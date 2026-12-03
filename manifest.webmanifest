@@ -1,0 +1,14 @@
+{
+  "name": "YMP Electric",
+  "short_name": "YMP Electric",
+  "description": "PV design tools: row pitch and PV sizing.",
+  "lang": "el",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f5f2",
+  "theme_color": "#0a0b0a",
+  "icons": [
+    { "src": "assets/img/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

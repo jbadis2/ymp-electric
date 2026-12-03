@@ -1,0 +1,3 @@
+* text=auto eol=lf
+assets/vendor/** -diff linguist-vendored
+*.svg text eol=lf
