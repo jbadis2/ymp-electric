@@ -16,6 +16,14 @@ const fields = Object.keys(DEFAULTS);
 const numericFields = Object.keys(LIMITS);
 const pageSize = 100;
 
+/* Form steps (Project → Module → Inverter): the fields each step needs for the
+   calculation. Other fields in a step (names, Isc, Imp, efficiency) are optional. */
+const STEPS = {
+  project: ['C3'],
+  module: ['C7', 'C8', 'C9', 'C13', 'C14'],
+  inverter: ['C18', 'C19', 'C20', 'C21', 'C22'],
+};
+
 export function createSizingTool({ root, toast, changed }) {
   const $ = selector => root.querySelector(selector);
   const byId = id => root.querySelector(`#${id}`);
@@ -195,6 +203,55 @@ export function createSizingTool({ root, toast, changed }) {
       : noInverters ? t('results.noInverters') : '';
     renderStringStatus(input, result);
     renderTable(result, input.H6);
+    renderSteps(input, errors);
+  }
+
+  /* ── form steps ─────────────────────────────────────────────────────── */
+  const steps = [...root.querySelectorAll('.sz-step')];
+
+  function stepSummary(id, input) {
+    const text = field => (state.inputs[field] || '').trim();
+    if (id === 'project') return [text('C1'), `${fmt.input(input.C3)} kWp`].filter(Boolean).join(' · ');
+    if (id === 'module') return [text('C6'), `${fmt.input(input.C7)} kWp`].filter(Boolean).join(' · ');
+    return [text('C17'), `${fmt.input(input.C18)} kW`].filter(Boolean).join(' · ');
+  }
+
+  function stepState(id, input, errors) {
+    const stepFields = [...root.querySelectorAll(`.sz-step[data-step="${id}"] [data-field]`)].map(el => el.dataset.field);
+    const hasError = errors.some(e => stepFields.includes(e.field));
+    const needed = STEPS[id];
+    const filled = needed.filter(field => Number.isFinite(input[field])).length;
+    return { hasError, done: !hasError && filled === needed.length, filled, total: needed.length };
+  }
+
+  function renderSteps(input, errors) {
+    for (const step of steps) {
+      const id = step.dataset.step;
+      const s = stepState(id, input, errors);
+      step.classList.toggle('is-done', s.done);
+      step.classList.toggle('has-error', s.hasError);
+      step.querySelector('[data-step-status]').textContent = s.hasError ? t('step.error')
+        : s.done ? stepSummary(id, input)
+        : t('step.progress', { n: fmt.int(s.filled), total: fmt.int(s.total) });
+    }
+  }
+
+  /** Open the first step that still needs input (all closed when everything is filled). */
+  function openFirstIncomplete() {
+    const target = steps.find(step => !step.classList.contains('is-done'));
+    for (const step of steps) step.open = step === target;
+  }
+
+  for (const [index, step] of steps.entries()) {
+    step.querySelector('[data-step-next]')?.addEventListener('click', () => {
+      const next = steps[index + 1];
+      step.open = false;
+      if (!next) return;
+      next.open = true;
+      const summary = next.querySelector('summary');
+      summary.focus();
+      summary.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
   }
 
   form.addEventListener('input', ({ target }) => {
@@ -226,6 +283,7 @@ export function createSizingTool({ root, toast, changed }) {
     state.visibleRows = pageSize;
     syncForm();
     render();
+    openFirstIncomplete();
     persist();
     toast(t('toast.reset'));
   });
@@ -249,6 +307,7 @@ export function createSizingTool({ root, toast, changed }) {
   loadStored();
   syncForm();
   render();
+  openFirstIncomplete();
 
   /* ── tool API for the shell ──────────────────────────────────────── */
   return {
@@ -287,6 +346,7 @@ export function createSizingTool({ root, toast, changed }) {
       state.visibleRows = pageSize;
       syncForm();
       render();
+      openFirstIncomplete();
     },
   };
 }

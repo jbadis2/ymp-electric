@@ -7,6 +7,11 @@ import { registerStrings } from '../../i18n.js';
 
 registerStrings({
   el: {
+    'sz.inverter': 'Inverter',
+    'sz.step.next': 'Επόμενο',
+    'sz.step.done': 'Ολοκληρώθηκε',
+    'sz.step.progress': '{n} από {total} βασικά πεδία',
+    'sz.step.error': 'Έλεγξε τις τιμές',
     'sz.project.title': 'Στοιχεία έργου',
     'sz.reset': 'Επαναφορά',
     'sz.project': 'Έργο',
@@ -101,6 +106,11 @@ registerStrings({
     'sz.pdf.highVoltage': 'Μέγιστη τάση MPPT',
   },
   en: {
+    'sz.inverter': 'Inverter',
+    'sz.step.next': 'Next',
+    'sz.step.done': 'Complete',
+    'sz.step.progress': '{n} of {total} key fields',
+    'sz.step.error': 'Check the values',
     'sz.project.title': 'Project details',
     'sz.reset': 'Reset',
     'sz.project': 'Project',

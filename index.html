@@ -241,110 +241,142 @@
                 </div>
               </fieldset>
             </details>
-            <div id="sz-fields">
-              <fieldset class="group">
-                <legend data-i18n="sz.project">Έργο</legend>
-                <label class="field">
-                  <span class="lbl" data-i18n="sz.field.C1">Όνομα έργου</span>
-                  <input type="text" name="C1" id="C1" maxlength="80">
-                </label>
-                <label class="field" data-field="C3">
-                  <span class="lbl" data-i18n="sz.field.C3">Ισχύς στόχος</span>
-                  <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C3" id="C3" aria-describedby="sz-error-C3"><i>kWp</i></span>
-                  <span class="err" id="sz-error-C3" aria-live="polite"></span>
-                </label>
-              </fieldset>
-              <fieldset class="group">
-                <legend data-i18n="sz.panel">Φωτοβολταϊκό πλαίσιο</legend>
-                <label class="field">
-                  <span class="lbl" data-i18n="sz.field.C6">Μοντέλο πλαισίου</span>
-                  <input type="text" name="C6" id="C6" maxlength="80">
-                </label>
-                <div class="row-2">
-                  <label class="field" data-field="C7">
-                    <span class="lbl" data-i18n="sz.field.C7">Ισχύς πλαισίου</span>
-                    <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C7" id="C7" aria-describedby="sz-error-C7"><i>kWp</i></span>
-                    <span class="err" id="sz-error-C7" aria-live="polite"></span>
-                  </label>
-                  <label class="field" data-field="C12">
-                    <span class="lbl" data-i18n-html="sz.field.C12">Απόδοση <em>η</em></span>
-                    <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C12" id="C12" aria-describedby="sz-error-C12"><i>%</i></span>
-                    <span class="err" id="sz-error-C12" aria-live="polite"></span>
-                  </label>
-                </div>
-                <div class="row-2">
-                  <label class="field" data-field="C8">
-                    <span class="lbl">Voc</span>
-                    <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C8" id="C8" aria-describedby="sz-error-C8"><i>V</i></span>
-                    <span class="err" id="sz-error-C8" aria-live="polite"></span>
-                  </label>
-                  <label class="field" data-field="C9">
-                    <span class="lbl">Vmp</span>
-                    <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C9" id="C9" aria-describedby="sz-error-C9"><i>V</i></span>
-                    <span class="err" id="sz-error-C9" aria-live="polite"></span>
-                  </label>
-                </div>
-                <div class="row-2">
-                  <label class="field" data-field="C10">
-                    <span class="lbl">Isc</span>
-                    <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C10" id="C10" aria-describedby="sz-error-C10"><i>A</i></span>
-                    <span class="err" id="sz-error-C10" aria-live="polite"></span>
-                  </label>
-                  <label class="field" data-field="C11">
-                    <span class="lbl">Imp</span>
-                    <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C11" id="C11" aria-describedby="sz-error-C11"><i>A</i></span>
-                    <span class="err" id="sz-error-C11" aria-live="polite"></span>
-                  </label>
-                </div>
-                <div class="row-2">
-                  <label class="field sz-coef" data-field="C13">
-                    <span class="lbl" data-i18n="sz.field.C13">Συντ. θερμ. Voc</span>
-                    <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C13" id="C13" aria-describedby="sz-error-C13"><i>%/°C</i></span>
-                    <span class="err" id="sz-error-C13" aria-live="polite"></span>
-                  </label>
-                  <label class="field sz-coef" data-field="C14">
-                    <span class="lbl" data-i18n="sz.field.C14">Συντ. θερμ. Vmp</span>
-                    <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C14" id="C14" aria-describedby="sz-error-C14"><i>%/°C</i></span>
-                    <span class="err" id="sz-error-C14" aria-live="polite"></span>
-                  </label>
-                </div>
-              </fieldset>
-              <fieldset class="group">
-                <legend>Inverter</legend>
-                <label class="field">
-                  <span class="lbl" data-i18n="sz.field.C17">Μοντέλο inverter</span>
-                  <input type="text" name="C17" id="C17" maxlength="80">
-                </label>
-                <label class="field" data-field="C18">
-                  <span class="lbl" data-i18n="sz.field.C18">Ισχύς inverter</span>
-                  <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C18" id="C18" aria-describedby="sz-error-C18"><i>kW</i></span>
-                  <span class="err" id="sz-error-C18" aria-live="polite"></span>
-                </label>
-                <div class="row-2">
-                  <label class="field" data-field="C19">
-                    <span class="lbl" data-i18n="sz.field.C19">Πλήθος MPPT</span>
-                    <input class="sz-num" type="text" inputmode="numeric" name="C19" id="C19" aria-describedby="sz-error-C19">
-                    <span class="err" id="sz-error-C19" aria-live="polite"></span>
-                  </label>
-                  <label class="field" data-field="C20">
-                    <span class="lbl">Strings / MPPT</span>
-                    <input class="sz-num" type="text" inputmode="numeric" name="C20" id="C20" aria-describedby="sz-error-C20">
-                    <span class="err" id="sz-error-C20" aria-live="polite"></span>
-                  </label>
-                </div>
-                <div class="row-2">
-                  <label class="field" data-field="C21">
-                    <span class="lbl">Vmpp,min</span>
-                    <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C21" id="C21" aria-describedby="sz-error-C21"><i>V</i></span>
-                    <span class="err" id="sz-error-C21" aria-live="polite"></span>
-                  </label>
-                  <label class="field" data-field="C22">
-                    <span class="lbl">Vmpp,max</span>
-                    <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C22" id="C22" aria-describedby="sz-error-C22"><i>V</i></span>
-                    <span class="err" id="sz-error-C22" aria-live="polite"></span>
-                  </label>
-                </div>
-              </fieldset>
+            <div id="sz-fields" class="sz-steps">
+              <details class="sz-step" data-step="project">
+                <summary class="sz-step-head">
+                  <span class="sz-step-icon" aria-hidden="true"><svg viewBox="0 0 24 24" class="i-step"><path d="M5 21V4h11l-2 4 2 4H5"/></svg><svg viewBox="0 0 24 24" class="i-done"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+                  <span class="sz-step-text">
+                    <span class="sz-step-title" data-i18n="sz.project">Έργο</span>
+                    <span class="sz-step-status" data-step-status></span>
+                  </span>
+                  <svg class="sz-step-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                </summary>
+                <fieldset class="group sz-step-body">
+                  <legend class="sr-only" data-i18n="sz.project">Έργο</legend>
+                    <label class="field">
+                      <span class="lbl" data-i18n="sz.field.C1">Όνομα έργου</span>
+                      <input type="text" name="C1" id="C1" maxlength="80">
+                    </label>
+                    <label class="field" data-field="C3">
+                      <span class="lbl" data-i18n="sz.field.C3">Ισχύς στόχος</span>
+                      <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C3" id="C3" aria-describedby="sz-error-C3"><i>kWp</i></span>
+                      <span class="err" id="sz-error-C3" aria-live="polite"></span>
+                    </label>
+                  <button type="button" class="btn ghost sz-step-next" data-step-next><span><span data-i18n="sz.step.next">Επόμενο</span>: <span data-i18n="sz.panel">Φωτοβολταϊκό πλαίσιο</span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+                </fieldset>
+              </details>
+              <details class="sz-step" data-step="module">
+                <summary class="sz-step-head">
+                  <span class="sz-step-icon" aria-hidden="true"><svg viewBox="0 0 24 24" class="i-step"><rect x="3" y="5" width="18" height="12" rx="1.2"/><path d="M3 11h18M9 5v12M15 5v12M12 17v3"/></svg><svg viewBox="0 0 24 24" class="i-done"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+                  <span class="sz-step-text">
+                    <span class="sz-step-title" data-i18n="sz.panel">Φωτοβολταϊκό πλαίσιο</span>
+                    <span class="sz-step-status" data-step-status></span>
+                  </span>
+                  <svg class="sz-step-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                </summary>
+                <fieldset class="group sz-step-body">
+                  <legend class="sr-only" data-i18n="sz.panel">Φωτοβολταϊκό πλαίσιο</legend>
+                    <label class="field">
+                      <span class="lbl" data-i18n="sz.field.C6">Μοντέλο πλαισίου</span>
+                      <input type="text" name="C6" id="C6" maxlength="80">
+                    </label>
+                    <div class="row-2">
+                      <label class="field" data-field="C7">
+                        <span class="lbl" data-i18n="sz.field.C7">Ισχύς πλαισίου</span>
+                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C7" id="C7" aria-describedby="sz-error-C7"><i>kWp</i></span>
+                        <span class="err" id="sz-error-C7" aria-live="polite"></span>
+                      </label>
+                      <label class="field" data-field="C12">
+                        <span class="lbl" data-i18n-html="sz.field.C12">Απόδοση <em>η</em></span>
+                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C12" id="C12" aria-describedby="sz-error-C12"><i>%</i></span>
+                        <span class="err" id="sz-error-C12" aria-live="polite"></span>
+                      </label>
+                    </div>
+                    <div class="row-2">
+                      <label class="field" data-field="C8">
+                        <span class="lbl">Voc</span>
+                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C8" id="C8" aria-describedby="sz-error-C8"><i>V</i></span>
+                        <span class="err" id="sz-error-C8" aria-live="polite"></span>
+                      </label>
+                      <label class="field" data-field="C9">
+                        <span class="lbl">Vmp</span>
+                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C9" id="C9" aria-describedby="sz-error-C9"><i>V</i></span>
+                        <span class="err" id="sz-error-C9" aria-live="polite"></span>
+                      </label>
+                    </div>
+                    <div class="row-2">
+                      <label class="field" data-field="C10">
+                        <span class="lbl">Isc</span>
+                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C10" id="C10" aria-describedby="sz-error-C10"><i>A</i></span>
+                        <span class="err" id="sz-error-C10" aria-live="polite"></span>
+                      </label>
+                      <label class="field" data-field="C11">
+                        <span class="lbl">Imp</span>
+                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C11" id="C11" aria-describedby="sz-error-C11"><i>A</i></span>
+                        <span class="err" id="sz-error-C11" aria-live="polite"></span>
+                      </label>
+                    </div>
+                    <div class="row-2">
+                      <label class="field sz-coef" data-field="C13">
+                        <span class="lbl" data-i18n="sz.field.C13">Συντ. θερμ. Voc</span>
+                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C13" id="C13" aria-describedby="sz-error-C13"><i>%/°C</i></span>
+                        <span class="err" id="sz-error-C13" aria-live="polite"></span>
+                      </label>
+                      <label class="field sz-coef" data-field="C14">
+                        <span class="lbl" data-i18n="sz.field.C14">Συντ. θερμ. Vmp</span>
+                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C14" id="C14" aria-describedby="sz-error-C14"><i>%/°C</i></span>
+                        <span class="err" id="sz-error-C14" aria-live="polite"></span>
+                      </label>
+                    </div>
+                  <button type="button" class="btn ghost sz-step-next" data-step-next><span><span data-i18n="sz.step.next">Επόμενο</span>: <span data-i18n="sz.inverter">Inverter</span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+                </fieldset>
+              </details>
+              <details class="sz-step" data-step="inverter">
+                <summary class="sz-step-head">
+                  <span class="sz-step-icon" aria-hidden="true"><svg viewBox="0 0 24 24" class="i-step"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 12c1.2-1.8 2.3-1.8 3.5 0s2.3 1.8 3.5 0"/></svg><svg viewBox="0 0 24 24" class="i-done"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+                  <span class="sz-step-text">
+                    <span class="sz-step-title" data-i18n="sz.inverter">Inverter</span>
+                    <span class="sz-step-status" data-step-status></span>
+                  </span>
+                  <svg class="sz-step-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                </summary>
+                <fieldset class="group sz-step-body">
+                  <legend class="sr-only" data-i18n="sz.inverter">Inverter</legend>
+                    <label class="field">
+                      <span class="lbl" data-i18n="sz.field.C17">Μοντέλο inverter</span>
+                      <input type="text" name="C17" id="C17" maxlength="80">
+                    </label>
+                    <label class="field" data-field="C18">
+                      <span class="lbl" data-i18n="sz.field.C18">Ισχύς inverter</span>
+                      <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C18" id="C18" aria-describedby="sz-error-C18"><i>kW</i></span>
+                      <span class="err" id="sz-error-C18" aria-live="polite"></span>
+                    </label>
+                    <div class="row-2">
+                      <label class="field" data-field="C19">
+                        <span class="lbl" data-i18n="sz.field.C19">Πλήθος MPPT</span>
+                        <input class="sz-num" type="text" inputmode="numeric" name="C19" id="C19" aria-describedby="sz-error-C19">
+                        <span class="err" id="sz-error-C19" aria-live="polite"></span>
+                      </label>
+                      <label class="field" data-field="C20">
+                        <span class="lbl">Strings / MPPT</span>
+                        <input class="sz-num" type="text" inputmode="numeric" name="C20" id="C20" aria-describedby="sz-error-C20">
+                        <span class="err" id="sz-error-C20" aria-live="polite"></span>
+                      </label>
+                    </div>
+                    <div class="row-2">
+                      <label class="field" data-field="C21">
+                        <span class="lbl">Vmpp,min</span>
+                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C21" id="C21" aria-describedby="sz-error-C21"><i>V</i></span>
+                        <span class="err" id="sz-error-C21" aria-live="polite"></span>
+                      </label>
+                      <label class="field" data-field="C22">
+                        <span class="lbl">Vmpp,max</span>
+                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C22" id="C22" aria-describedby="sz-error-C22"><i>V</i></span>
+                        <span class="err" id="sz-error-C22" aria-live="polite"></span>
+                      </label>
+                    </div>
+                </fieldset>
+              </details>
             </div>
           </section>
 
