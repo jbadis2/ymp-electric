@@ -483,61 +483,60 @@ input[type="range"]::-moz-range-thumb {
   *, *::before, *::after { transition: none !important; }
 }
 
-/* ── brand intro (first open of a visit) ──────────────────────────────
-   Animation design by ChatGPT (ymp-electric-intro.html), adapted to the shell:
-   fixed overlay, prefixed names, no inline script/style (CSP). ─────────── */
+/* ── brand intro "plasma" (first open of a visit) ───────────────────────
+   Design by ChatGPT (ymp-electric-plasma.html), adapted to the shell: fixed
+   overlay, prefixed names, script in assets/js/intro.js (CSP-safe). ──────── */
 .ymp-intro { display: none; }
 .intro-play .ymp-intro {
+  --ymp-charge: #ffce45;
+  --ymp-core: #fff3a7;
   --ymp-ease-out: cubic-bezier(.16, 1, .3, 1);
   position: fixed; inset: 0; z-index: 1000;
-  display: grid; place-items: center; pointer-events: none;
-  color: #edf0e9; font-family: var(--font-ui);
-  background:
-    radial-gradient(ellipse at 50% 49%, rgba(200, 240, 60, .08), transparent 52%),
-    linear-gradient(rgba(237, 240, 233, .035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(237, 240, 233, .035) 1px, transparent 1px),
-    var(--brand-black);
-  background-size: auto, 28px 28px, 28px 28px, auto;
-  animation: ymp-intro-reveal 1.64s both;
+  display: grid; place-items: center; padding: 18px; pointer-events: none;
+  background: var(--brand-black); color: #edf0e9; font-family: var(--font-ui);
+  transition: opacity .42s ease;
+  /* failsafe: never cover the app for long, even if intro.js does not run */
+  animation: ymp-intro-failsafe 0s 4.5s forwards;
 }
+.ymp-intro.is-out { opacity: 0; }
 .ymp-intro-lockup {
-  position: relative; display: flex; align-items: center; gap: .16em; white-space: nowrap;
-  font-size: clamp(39px, 9.5vw, 112px);
-  animation: ymp-intro-open .62s var(--ymp-ease-out) both;
+  position: relative; isolation: isolate; display: flex; align-items: center; white-space: nowrap;
+  font-size: clamp(29px, 9.6vw, 108px); line-height: 1.1;
 }
-.ymp-intro-mark { width: 1em; height: 1em; flex: none; animation: ymp-intro-mark .49s var(--ymp-ease-out) both; }
-.ymp-intro-mark circle { fill: var(--brand-lime); }
-.ymp-intro-cut { animation: ymp-intro-cut .27s var(--ymp-ease-out) both; }
-.ymp-intro-cut:nth-child(1) { animation-delay: .18s; }
-.ymp-intro-cut:nth-child(2) { animation-delay: .24s; }
-.ymp-intro-cut:nth-child(3) { animation-delay: .30s; }
-.ymp-intro-clip { display: block; overflow: hidden; padding-bottom: .07em; margin-bottom: -.07em; }
-.ymp-intro-word {
-  display: block; font-weight: 300; line-height: 1.1; letter-spacing: -.025em; color: #edf0e9;
-  animation: ymp-intro-word .48s .28s var(--ymp-ease-out) both;
+.ymp-intro-lockup:not(.playing) { opacity: 0; }
+.ymp-intro-base {
+  position: relative; z-index: 2; display: inline-flex; align-items: center; gap: .09em;
+  font-weight: 700; letter-spacing: .01em;
 }
-.ymp-intro-word b { font-weight: 700; letter-spacing: .01em; }
-.intro-play .topbar { animation: ymp-intro-header .31s 1.27s var(--ymp-ease-out, ease-out) both; }
+.ymp-intro-mark { width: .98em; height: .98em; flex: none; fill: var(--brand-lime); }
+.ymp-intro-letters {
+  position: relative; z-index: 2; display: inline-block; margin-inline-start: .015em;
+  font-weight: 300; letter-spacing: -.025em;
+}
+.ymp-intro-discharge {
+  position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; overflow: visible;
+  pointer-events: none; fill: none; stroke-linecap: round; stroke-linejoin: round;
+}
+.ymp-intro-filament { stroke: var(--ymp-charge); filter: drop-shadow(0 0 2px rgba(255, 206, 69, .45)); }
+.ymp-intro-filament:first-child { stroke: var(--ymp-core); filter: drop-shadow(0 0 3px var(--ymp-charge)); }
+.ymp-intro-afterglow { stroke: var(--ymp-charge); }
 
-@keyframes ymp-intro-open { 0%, 27% { transform: translateX(42%); } 100% { transform: none; } }
-@keyframes ymp-intro-mark {
-  0% { opacity: 0; transform: scale(.66) translateX(.2em); }
-  35% { opacity: 1; }
-  60% { transform: scale(1.055); }
-  100% { opacity: 1; transform: none; }
+.ymp-intro-lockup.playing .ymp-intro-base { animation: ymp-intro-settle .29s var(--ymp-ease-out) both; }
+.ymp-intro-lockup.playing:not(.lit) .ymp-intro-letters { opacity: 0; }
+.ymp-intro-lockup.playing.lit .ymp-intro-letters { animation: ymp-intro-light .39s var(--ymp-ease-out) both; }
+
+@keyframes ymp-intro-settle { from { opacity: 0; transform: translateX(-.07em); } to { opacity: 1; transform: none; } }
+@keyframes ymp-intro-light {
+  0% { opacity: 0; clip-path: inset(-25% 98% -25% -4%); color: var(--ymp-core); }
+  26% { opacity: 1; color: var(--ymp-core); text-shadow: 0 0 .11em rgba(255, 206, 69, .72); }
+  60% { clip-path: inset(-25% -4% -25% -4%); }
+  100% { opacity: 1; clip-path: inset(-25% -4% -25% -4%); color: #edf0e9; text-shadow: none; }
 }
-@keyframes ymp-intro-cut { from { transform: translateX(46px); } to { transform: translateX(0); } }
-@keyframes ymp-intro-word { from { transform: translateY(105%); opacity: .15; } to { transform: none; opacity: 1; } }
-@keyframes ymp-intro-reveal {
-  0%, 74% { visibility: visible; opacity: 1; }
-  99% { visibility: visible; opacity: 0; }
-  100% { visibility: hidden; opacity: 0; }
-}
-@keyframes ymp-intro-header { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: none; } }
+@keyframes ymp-intro-failsafe { to { visibility: hidden; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .intro-play .ymp-intro { display: none; }
-  .intro-play .topbar { animation: none; }
+  .ymp-intro-lockup.playing .ymp-intro-base, .ymp-intro-lockup.playing.lit .ymp-intro-letters { animation: none; }
+  .ymp-intro-discharge { display: none; }
 }
 
 /* ── print: one clean report page ─────────────────────────────────────── */

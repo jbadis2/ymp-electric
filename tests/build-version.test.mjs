@@ -33,7 +33,7 @@ test('relative module imports are versioned', () => {
 
 test('page assets are versioned', () => {
   const html = readFileSync(join(root, 'index.html'), 'utf8');
-  for (const asset of ['assets/css/styles.css', 'assets/js/intro-gate.js', 'assets/js/shell.js']) {
+  for (const asset of ['assets/css/styles.css', 'assets/js/intro-gate.js', 'assets/js/intro.js', 'assets/js/shell.js']) {
     assert.ok(html.includes(`"${asset}?v=__BUILD__"`), asset);
   }
 });

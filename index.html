@@ -16,26 +16,39 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
   <link rel="stylesheet" href="assets/css/styles.css?v=__BUILD__">
   <script src="assets/js/intro-gate.js?v=__BUILD__"></script>
+  <script src="assets/js/intro.js?v=__BUILD__" defer></script>
   <script type="module" src="assets/js/shell.js?v=__BUILD__"></script>
 </head>
 <body>
-  <!-- ═══ Brand intro: plays once per visit (assets/js/intro-gate.js). Animation design: ChatGPT. ═══ -->
+  <!-- ═══ Brand intro "plasma": plays once per visit (intro-gate.js + intro.js). Design: ChatGPT. ═══ -->
   <div class="ymp-intro" id="ymp-intro" aria-hidden="true">
     <div class="ymp-intro-lockup">
-      <svg class="ymp-intro-mark" viewBox="0 0 32 32">
-        <defs>
-          <mask id="ympIntroMark">
-            <rect width="32" height="32" fill="#fff"/>
-            <g transform="rotate(-20 16 16)" fill="#000">
-              <rect class="ymp-intro-cut" x="-6" y="16.4" width="44" height="1.5"/>
-              <rect class="ymp-intro-cut" x="-6" y="20" width="44" height="2"/>
-              <rect class="ymp-intro-cut" x="-6" y="24.1" width="44" height="2.6"/>
-            </g>
-          </mask>
-        </defs>
-        <circle cx="16" cy="16" r="11.5" mask="url(#ympIntroMark)"/>
+      <span class="ymp-intro-base">
+        <svg class="ymp-intro-mark" viewBox="0 0 32 32">
+          <defs>
+            <mask id="ympIntroMark">
+              <rect width="32" height="32" fill="#fff"/>
+              <g transform="rotate(-20 16 16)" fill="#000">
+                <rect x="-6" y="16.4" width="44" height="1.5"/>
+                <rect x="-6" y="20" width="44" height="2"/>
+                <rect x="-6" y="24.1" width="44" height="2.6"/>
+              </g>
+            </mask>
+          </defs>
+          <circle cx="16" cy="16" r="11.5" mask="url(#ympIntroMark)"/>
+        </svg>
+        <b>YMP</b>
+      </span>
+      <span class="ymp-intro-letters">electric</span>
+      <svg class="ymp-intro-discharge">
+        <path class="ymp-intro-filament"/>
+        <path class="ymp-intro-filament"/>
+        <path class="ymp-intro-filament"/>
+        <path class="ymp-intro-filament"/>
+        <path class="ymp-intro-afterglow"/>
+        <path class="ymp-intro-afterglow"/>
+        <path class="ymp-intro-afterglow"/>
       </svg>
-      <span class="ymp-intro-clip"><span class="ymp-intro-word"><b>YMP</b>electric</span></span>
     </div>
   </div>
 

@@ -171,18 +171,6 @@ window.addEventListener('hashchange', () => {
   if (id) showTool(id);
 });
 
-/* ── brand intro: tidy up once the reveal animation has finished ───────── */
-const intro = $('#ymp-intro');
-if (document.documentElement.classList.contains('intro-play')) {
-  intro.addEventListener('animationend', (e) => {
-    if (e.animationName !== 'ymp-intro-reveal') return;
-    document.documentElement.classList.remove('intro-play');
-    intro.remove();
-  });
-} else {
-  intro.remove();
-}
-
 /* ── boot ─────────────────────────────────────────────────────────────── */
 $('#year').textContent = String(new Date().getFullYear());
 for (const tool of Object.values(tools)) tool.onLangChange?.();   // initial language formatting
