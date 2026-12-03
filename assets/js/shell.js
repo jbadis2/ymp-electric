@@ -8,9 +8,9 @@
  *
  * URL hash:  #tool=<id>&lang=<el|en>&<tool-specific params…>
  */
-import { LANGS, setLang, getLang, t, applyStatic } from './i18n.js';
-import { createPitchTool } from './tools/pitch/app.js';
-import { createSizingTool } from './tools/sizing/app.js';
+import { LANGS, setLang, getLang, t, applyStatic } from './i18n.js?v=__BUILD__';
+import { createPitchTool } from './tools/pitch/app.js?v=__BUILD__';
+import { createSizingTool } from './tools/sizing/app.js?v=__BUILD__';
 
 const LANG_KEY = 'ymp:lang';
 const THEME_KEY = 'ymp:theme';

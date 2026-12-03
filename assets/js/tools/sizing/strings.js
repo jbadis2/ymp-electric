@@ -3,7 +3,7 @@
  * Source: Sizing Calculator/assets/js/i18n.js (ChatGPT). Shell keys (share, print,
  * theme, language, toast.copied) live in assets/js/i18n.js.
  */
-import { registerStrings } from '../../i18n.js';
+import { registerStrings } from '../../i18n.js?v=__BUILD__';
 
 registerStrings({
   el: {

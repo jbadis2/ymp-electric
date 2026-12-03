@@ -7,9 +7,9 @@
  * share link, print, toasts and the URL hash now belong to the shell.
  * All DOM lookups stay inside `root`.
  */
-import { balanceStrings, calculate, DEFAULTS, inverterRows, LIMITS, validate } from './calc.js';
-import { setupDatasheets } from './datasheet-ui.js';
-import { getLang, getLocale, t } from './i18n.js';
+import { balanceStrings, calculate, DEFAULTS, inverterRows, LIMITS, validate } from './calc.js?v=__BUILD__';
+import { setupDatasheets } from './datasheet-ui.js?v=__BUILD__';
+import { getLang, getLocale, t } from './i18n.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:sizing:v1';
 const fields = Object.keys(DEFAULTS);

@@ -2,7 +2,7 @@
  * Pitch Calculator: interface texts (Greek / English). Keys are prefixed "pc.".
  * Shared keys (reset, err.*, toast.*, share, print...) live in assets/js/i18n.js.
  */
-import { registerStrings } from '../../i18n.js';
+import { registerStrings } from '../../i18n.js?v=__BUILD__';
 
 registerStrings({
   el: {

@@ -12,10 +12,10 @@
  * The shell owns the URL hash, language, theme, share, print and toasts.
  * All DOM lookups stay inside `root`; ids are prefixed "pc-".
  */
-import { calculate, validate, DEFAULTS, MODES } from './calc.js';
-import { renderSection } from './diagrams.js';
-import { t, numberFormat, parseNum } from '../../i18n.js';
-import './strings.js';
+import { calculate, validate, DEFAULTS, MODES } from './calc.js?v=__BUILD__';
+import { renderSection } from './diagrams.js?v=__BUILD__';
+import { t, numberFormat, parseNum } from '../../i18n.js?v=__BUILD__';
+import './strings.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:pitch:v1';
 const FIELDS = ['latitude', 'gamma', 'moduleDim', 'stack', 'beta'];

@@ -1,7 +1,7 @@
-import { validate } from './calc.js';
-import { analyseDatasheet, datasheetFields, specifications } from './datasheet.js';
-import { DatasheetError, readDatasheet } from './datasheet-pdf.js';
-import { getLocale, t } from './i18n.js';
+import { validate } from './calc.js?v=__BUILD__';
+import { analyseDatasheet, datasheetFields, specifications } from './datasheet.js?v=__BUILD__';
+import { DatasheetError, readDatasheet } from './datasheet-pdf.js?v=__BUILD__';
+import { getLocale, t } from './i18n.js?v=__BUILD__';
 
 const fieldLabels = { C12: 'pdf.efficiency', C18: 'pdf.acPower', C21: 'pdf.lowVoltage', C22: 'pdf.highVoltage' };
 
