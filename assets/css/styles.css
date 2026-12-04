@@ -569,36 +569,13 @@ input[type="range"]::-moz-range-thumb {
    PV Sizing Calculator — tool-specific rules (prefix: sz-)
    ========================================================================== */
 
-.sz-num:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px; }
 .sz-inputs { position: static; }
-.sz-num, .sz-table tbody th { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.sz-num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.sz-num:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px; }
 .sz-coef .input-unit input { padding-right: 58px; }
-.sz-distribution-head { flex-wrap: wrap; }
-.sz-table-wrap { max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); margin-top: 12px; }
-.sz-table { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
-.sz-table th, .sz-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; }
-.sz-table thead th {
-  position: sticky; top: 0; background: var(--surface-2); color: var(--ink-2);
-  font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
-}
-.sz-table tbody th, .sz-table td { font-weight: 600; }
-.sz-table td { font-family: var(--font-num); white-space: nowrap; }
-.sz-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface-2) 50%, transparent); }
-.sz-table tbody tr:last-child > * { border-bottom: 0; }
-.sz-remainder { color: var(--sun-strong); }
-.sz-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); cursor: pointer; }
-.sz-toggle input { width: 17px; height: 17px; margin: 0; accent-color: var(--sun); }
-.sz-toggle:has(input:disabled) { color: var(--ink-3); cursor: default; }
 .field.sz-ok input { border-color: var(--ok); }
 .field.sz-bad input { border-color: var(--danger); }
-.sz-status { margin: 8px 0; font-size: 12px; font-weight: 600; color: var(--ink-2); }
-.sz-status.sz-ok { color: var(--ok); }
-.sz-status.sz-bad { color: var(--danger); }
-#sz-balance-note[hidden] { display: none; }
-#sz-more-inverters { margin-top: 12px; }
-#sz-more-inverters[hidden] { display: none; }
-#sz-kwp[hidden] { display: none; }
-#sz-design-note:empty { display: none; }
+#sz-kwp[hidden], #sz-design-note[hidden] { display: none; }
 
 /* ── form steps: Project → Module → Inverter ─────────────────────────── */
 .sr-only {
@@ -644,54 +621,83 @@ input[type="range"]::-moz-range-thumb {
 .sz-step-body { padding: 2px 14px 14px; margin: 0; }
 .sz-step-next { margin-top: 2px; height: 36px; font-size: 13px; }
 .sz-step-next svg { width: 16px; height: 16px; }
-.sz-distribution h2 .step { flex: none; }
 
-.sz-datasheets { border: 1px solid var(--line); border-radius: var(--radius-sm); margin-bottom: 18px; padding: 10px 12px; }
-.sz-datasheets summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700; color: var(--ink); }
-.sz-datasheets summary::-webkit-details-marker { display: none; }
-.sz-datasheet-icon { width: .9em; text-align: center; color: var(--sun-strong); }
-.sz-datasheet-icon::before { content: '+'; }
-.sz-datasheets[open] .sz-datasheet-icon::before { content: '−'; }
-.sz-datasheets[open] summary { margin-bottom: 12px; }
-.sz-datasheet-device { min-inline-size: 0; }
-.sz-datasheet-drop {
-  position: relative; display: block; padding: 9px 10px; cursor: pointer;
-  border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-2);
-  font-size: 13px; font-weight: 600; color: var(--ink-2);
+/* ── string layout ─────────────────────────────────────────────────────── */
+.sz-h6 { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: start; margin-bottom: 18px; }
+.sz-h6 .field { margin: 0; }
+.sz-stepper {
+  display: inline-flex; align-self: flex-start; align-items: stretch; height: 46px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg); overflow: hidden;
 }
-.sz-datasheet-drop.sz-dragover, .sz-datasheet-drop:focus-within { border-color: var(--sun); background: var(--sun-soft); }
-.sz-datasheet-drop input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.sz-datasheet-status { overflow-wrap: anywhere; }
-.sz-datasheet-status:empty { display: none; }
-.sz-datasheet-review { list-style: none; padding: 0; margin: 0 0 10px; }
-.sz-datasheet-review li { padding: 6px 0; border-top: 1px solid var(--line); }
-.sz-datasheet-line { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
-.sz-datasheet-value { font-family: var(--font-num); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.sz-datasheet-review select { margin-block: 4px; }
-.sz-datasheet-select {
-  width: 100%; min-width: 0; padding: 7px 8px; color: var(--ink); background: var(--bg);
-  border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font: inherit;
+.sz-stepper input[type="text"] {
+  width: 64px; height: 100%; border: 0; border-radius: 0; background: transparent; text-align: center;
+  font-size: 20px; font-weight: 600; padding: 0 4px; box-shadow: none;
 }
-.sz-datasheet-evidence { display: block; color: var(--ink-2); overflow-wrap: anywhere; }
-.sz-datasheets .sz-datasheet-apply { width: auto; height: auto; min-height: 34px; margin-top: 8px; padding: 5px 10px; line-height: 1.25; }
-.sz-datasheet-apply:disabled { opacity: .6; cursor: default; }
+.sz-stepper:focus-within { border-color: var(--sun); box-shadow: 0 0 0 3px var(--sun-soft); }
+.field.sz-ok .sz-stepper { border-color: var(--ok); }
+.field.sz-bad .sz-stepper { border-color: var(--danger); }
+.sz-stepper-btn {
+  width: 42px; border: 0; background: var(--surface-2); color: var(--ink-2); cursor: pointer;
+  display: grid; place-items: center; transition: background-color .15s, color .15s;
+}
+.sz-stepper-btn:hover { background: var(--sun-soft); color: var(--ink); }
+.sz-stepper-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 
-@media (max-width: 680px) {
-  #sz-more-inverters { width: auto; height: auto; min-height: 40px; padding: 8px 14px; }
+.sz-range { padding-top: 22px; min-width: 0; }
+.sz-range[hidden] { display: none; }
+.sz-range-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; color: var(--ink-2); }
+.sz-status { font-size: 12px; font-weight: 700; color: var(--ink-3); white-space: nowrap; }
+.sz-status.sz-ok { color: var(--ok); }
+.sz-status.sz-bad { color: var(--danger); }
+.sz-range-bar { position: relative; height: 8px; margin: 10px 0 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); }
+.sz-range-fill { position: absolute; top: -1px; bottom: -1px; border-radius: 999px; background: var(--accent-grad); opacity: .85; }
+.sz-range-dot {
+  position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%;
+  background: var(--surface); border: 3px solid var(--sun); box-shadow: 0 2px 6px rgba(0, 0, 0, .25);
+  transition: left .2s ease;
 }
+.sz-range-dot.bad { border-color: var(--danger); }
+.sz-range-dot[hidden] { display: none; }
+.sz-volts { font-family: var(--font-num); font-size: 11.5px; color: var(--ink-3); }
+
+.sz-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.sz-group {
+  position: relative; padding: 14px 16px; border-radius: var(--radius-sm);
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.sz-group::before {
+  content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0;
+  background: var(--accent-grad);
+}
+.sz-group.is-warn { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); }
+.sz-group.is-warn::before { background: var(--danger); }
+.sz-group-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.sz-group-name { font-weight: 700; font-size: 14px; }
+.sz-group-count { font-family: var(--font-num); font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.sz-group-modules { margin: 2px 0 10px; font-size: 13px; color: var(--ink-2); }
+.sz-group-modules b { font-family: var(--font-num); font-size: 22px; font-weight: 600; color: var(--ink); margin-right: 2px; }
+.sz-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.sz-chip {
+  display: inline-grid; place-items: center; min-width: 34px; height: 30px; padding: 0 8px; border-radius: 7px;
+  background: var(--panel); color: var(--surface); font-family: var(--font-num); font-size: 13px; font-weight: 600;
+}
+.sz-chip.more { background: transparent; color: var(--ink-2); border: 1px solid var(--line-strong); }
+.sz-chip.left { background: transparent; color: var(--sun-strong); border: 1.5px dashed var(--sun); }
+.sz-group-line { font-size: 12.5px; color: var(--ink-2); }
+.sz-group-balance, .sz-group-note, .sz-group-warn { margin-top: 6px; font-size: 12.5px; font-weight: 600; }
+.sz-group-balance { color: var(--sun-strong); }
+.sz-group-balance::before { content: '✓ '; }
+.sz-group-note { color: var(--ink-3); font-weight: 500; }
+.sz-group-warn { color: var(--danger); }
+
 @media (max-width: 540px) {
-  .sz-table { table-layout: fixed; }
-  .sz-table th, .sz-table td { padding-inline: 5px; overflow-wrap: anywhere; white-space: normal; }
+  .sz-h6 { grid-template-columns: 1fr; gap: 6px; }
+  .sz-range { padding-top: 0; }
+  .sz-groups { grid-template-columns: 1fr; }
 }
 @media print {
-  .sz-datasheets, .sz-step-next, .sz-step-chevron { display: none !important; }
+  .sz-step-next, .sz-step-chevron, .sz-stepper-btn { display: none !important; }
   .sz-step { border: 0; box-shadow: none; }
   .sz-step:not([open]) .sz-step-head { padding-block: 4px; }
-  .sz-distribution { break-inside: auto; }
-  .sz-table-wrap { max-height: none; overflow: visible; }
-  .sz-table thead th { position: static; }
-  .sz-table tr { break-inside: avoid; }
-  .sz-toggle, #sz-more-inverters { display: none !important; }
-  .sz-inputs .row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sz-inputs input { min-width: 0; }
+  .sz-group { break-inside: avoid; }
 }

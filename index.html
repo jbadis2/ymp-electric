@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>YMP Electric</title>
   <meta name="description" content="Εργαλεία μελέτης φωτοβολταϊκών της YMP Electric: απόσταση σειρών χωρίς σκίαση (pitch) και διαστασιολόγηση πλαισίων, inverters και strings.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' blob:; base-uri 'self'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f4f5f2" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0a0b0a" media="(prefers-color-scheme: dark)">
@@ -212,48 +212,6 @@
               <h2 id="sz-inputs-title"><span class="step">1</span> <span data-i18n="sz.project.title">Στοιχεία έργου</span></h2>
               <button type="button" class="link-btn" id="sz-reset" data-i18n="sz.reset">Επαναφορά</button>
             </div>
-            <details class="sz-datasheets">
-              <summary><span class="sz-datasheet-icon" aria-hidden="true"></span> <span data-i18n="sz.pdf.title">Εισαγωγή από datasheet</span></summary>
-              <fieldset class="group sz-datasheet-device" data-datasheet="panel">
-                <legend data-i18n="sz.pdf.panel">Datasheet πλαισίου</legend>
-                <label class="sz-datasheet-drop">
-                  <span data-i18n="sz.pdf.drop">Σύρε ή επίλεξε PDF</span>
-                  <input type="file" accept=".pdf,application/pdf" aria-label="PDF πλαισίου" data-i18n-aria="sz.pdf.panelFile">
-                </label>
-                <p class="sz-status sz-datasheet-status" data-datasheet-status role="status"></p>
-                <div data-datasheet-review hidden>
-                  <label class="field" data-datasheet-model hidden>
-                    <span class="lbl" data-i18n="sz.pdf.model">Επίλεξε μοντέλο</span>
-                    <select class="sz-datasheet-select"></select>
-                  </label>
-                  <div data-datasheet-actions hidden>
-                    <ul class="sz-datasheet-review"></ul>
-                    <p class="hint" data-i18n="sz.pdf.replace">Τα πεδία χωρίς τιμή θα μείνουν κενά.</p>
-                    <button type="button" class="btn ghost sz-datasheet-apply" data-datasheet-apply disabled data-i18n="sz.pdf.apply">Εφαρμογή τιμών</button>
-                  </div>
-                </div>
-              </fieldset>
-              <fieldset class="group sz-datasheet-device" data-datasheet="inverter">
-                <legend data-i18n="sz.pdf.inverter">Datasheet inverter</legend>
-                <label class="sz-datasheet-drop">
-                  <span data-i18n="sz.pdf.drop">Σύρε ή επίλεξε PDF</span>
-                  <input type="file" accept=".pdf,application/pdf" aria-label="PDF inverter" data-i18n-aria="sz.pdf.inverterFile">
-                </label>
-                <p class="sz-status sz-datasheet-status" data-datasheet-status role="status"></p>
-                <div data-datasheet-review hidden>
-                  <label class="field" data-datasheet-model hidden>
-                    <span class="lbl" data-i18n="sz.pdf.model">Επίλεξε μοντέλο</span>
-                    <select class="sz-datasheet-select"></select>
-                  </label>
-                  <div data-datasheet-actions hidden>
-                    <ul class="sz-datasheet-review"></ul>
-                    <p class="err" data-datasheet-apply-error role="status"></p>
-                    <p class="hint" data-i18n="sz.pdf.replace">Τα πεδία χωρίς τιμή θα μείνουν κενά.</p>
-                    <button type="button" class="btn ghost sz-datasheet-apply" data-datasheet-apply disabled data-i18n="sz.pdf.apply">Εφαρμογή τιμών</button>
-                  </div>
-                </div>
-              </fieldset>
-            </details>
             <div id="sz-fields" class="sz-steps">
               <details class="sz-step" data-step="project">
                 <summary class="sz-step-head">
@@ -293,18 +251,11 @@
                       <span class="lbl" data-i18n="sz.field.C6">Μοντέλο πλαισίου</span>
                       <input type="text" name="C6" id="C6" maxlength="80">
                     </label>
-                    <div class="row-2">
-                      <label class="field" data-field="C7">
-                        <span class="lbl" data-i18n="sz.field.C7">Ισχύς πλαισίου</span>
-                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C7" id="C7" aria-describedby="sz-error-C7"><i>kWp</i></span>
-                        <span class="err" id="sz-error-C7" aria-live="polite"></span>
-                      </label>
-                      <label class="field" data-field="C12">
-                        <span class="lbl" data-i18n-html="sz.field.C12">Απόδοση <em>η</em></span>
-                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C12" id="C12" aria-describedby="sz-error-C12"><i>%</i></span>
-                        <span class="err" id="sz-error-C12" aria-live="polite"></span>
-                      </label>
-                    </div>
+                    <label class="field" data-field="C7">
+                      <span class="lbl" data-i18n="sz.field.C7">Ισχύς πλαισίου</span>
+                      <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C7" id="C7" aria-describedby="sz-error-C7"><i>kWp</i></span>
+                      <span class="err" id="sz-error-C7" aria-live="polite"></span>
+                    </label>
                     <div class="row-2">
                       <label class="field" data-field="C8">
                         <span class="lbl">Voc</span>
@@ -315,18 +266,6 @@
                         <span class="lbl">Vmp</span>
                         <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C9" id="C9" aria-describedby="sz-error-C9"><i>V</i></span>
                         <span class="err" id="sz-error-C9" aria-live="polite"></span>
-                      </label>
-                    </div>
-                    <div class="row-2">
-                      <label class="field" data-field="C10">
-                        <span class="lbl">Isc</span>
-                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C10" id="C10" aria-describedby="sz-error-C10"><i>A</i></span>
-                        <span class="err" id="sz-error-C10" aria-live="polite"></span>
-                      </label>
-                      <label class="field" data-field="C11">
-                        <span class="lbl">Imp</span>
-                        <span class="input-unit"><input class="sz-num" type="text" inputmode="decimal" name="C11" id="C11" aria-describedby="sz-error-C11"><i>A</i></span>
-                        <span class="err" id="sz-error-C11" aria-live="polite"></span>
                       </label>
                     </div>
                     <div class="row-2">
@@ -396,77 +335,49 @@
           <section class="results" aria-labelledby="sz-results-title">
             <div class="card hero">
               <div class="hero-main">
-                <p class="eyebrow" id="sz-results-title"><span class="step">2</span> <span data-i18n="sz.results.title">Διαστασιολόγηση</span></p>
+                <p class="eyebrow" id="sz-results-title"><span class="step">2</span> <span data-i18n="sz.results.title">Αποτελέσματα</span></p>
                 <p class="hero-label" data-i18n="sz.results.power">Εγκατεστημένη ισχύς</p>
-                <p class="hero-value"><output id="F3">—</output> <span class="unit" id="sz-kwp" hidden>kWp</span></p>
+                <p class="hero-value"><output id="F3">—</output><span class="unit" id="sz-kwp" hidden>kWp</span></p>
                 <p class="hero-sub" id="sz-design-note" role="status"></p>
               </div>
               <dl class="metrics">
                 <div><dt data-i18n="sz.results.panels">Πλαίσια</dt><dd id="F6">—</dd></div>
                 <div><dt>Inverters</dt><dd id="F7">—</dd></div>
-                <div><dt data-i18n="sz.results.ratio">Λόγος DC/AC</dt><dd id="F22">—</dd></div>
+                <div class="wide accent"><dt data-i18n="sz.results.ratio">Λόγος DC/AC</dt><dd id="F22">—</dd></div>
               </dl>
             </div>
 
-            <section class="card" aria-labelledby="sz-strings-title">
+            <section class="card sz-design" aria-labelledby="sz-strings-title">
               <div class="card-head">
-                <h2 id="sz-strings-title"><span class="step">3</span> <span data-i18n="sz.strings.title">Διαμόρφωση strings</span></h2>
+                <h2 id="sz-strings-title"><span class="step">3</span> <span data-i18n="sz.strings.title">Διάταξη strings</span></h2>
+                <span class="badge" id="sz-capacity" hidden></span>
               </div>
-              <label class="field" data-field="H6">
-                <span class="lbl" data-i18n="sz.field.H6">Πλαίσια ανά string</span>
-                <input class="sz-num" type="text" inputmode="numeric" name="H6" id="H6" aria-describedby="sz-error-H6 sz-string-status">
-                <span class="err" id="sz-error-H6" aria-live="polite"></span>
-              </label>
-              <p class="sz-status" id="sz-string-status" role="status" hidden></p>
-              <dl class="table">
-                <div><dt data-i18n="sz.strings.min">Ελάχιστα πλαίσια / string</dt><dd id="F8">—</dd></div>
-                <div><dt data-i18n="sz.strings.max">Μέγιστα πλαίσια / string</dt><dd id="F9">—</dd></div>
-                <div><dt>Strings / inverter</dt><dd id="F13">—</dd></div>
-                <div><dt data-i18n="sz.strings.cold">Voc στους −10 °C</dt><dd id="F18">—</dd></div>
-                <div><dt data-i18n="sz.strings.hot">Vmp στους +65 °C</dt><dd id="F19">—</dd></div>
-              </dl>
-            </section>
 
-            <section class="card sz-distribution" aria-labelledby="sz-distribution-title">
-              <div class="card-head sz-distribution-head">
-                <h2 id="sz-distribution-title"><span class="step">4</span> <span data-i18n="sz.distribution.title">Κατανομή ανά inverter</span></h2>
-                <label class="sz-toggle">
-                  <input id="sz-show-balance" name="sz-show-balance" type="checkbox">
-                  <span data-i18n="sz.distribution.balance">Πρόταση ισομοιρασμού</span>
-                </label>
+              <div class="sz-h6">
+                <div class="field" data-field="H6">
+                  <label class="lbl" for="H6" data-i18n="sz.field.H6">Πλαίσια ανά string</label>
+                  <span class="sz-stepper">
+                    <button type="button" class="sz-stepper-btn" data-h6-step="-1" aria-label="−1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+                    <input class="sz-num" type="text" inputmode="numeric" name="H6" id="H6" aria-describedby="sz-error-H6 sz-string-status">
+                    <button type="button" class="sz-stepper-btn" data-h6-step="1" aria-label="+1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
+                  </span>
+                  <span class="err" id="sz-error-H6" aria-live="polite"></span>
+                </div>
+                <div class="sz-range" id="sz-range" hidden>
+                  <div class="sz-range-head">
+                    <span id="sz-range-text">—</span>
+                    <span class="sz-status" id="sz-string-status" role="status"></span>
+                  </div>
+                  <div class="sz-range-bar" aria-hidden="true">
+                    <span class="sz-range-fill" id="sz-range-fill"></span>
+                    <span class="sz-range-dot" id="sz-range-dot"></span>
+                  </div>
+                  <p class="sz-volts" id="sz-volts"></p>
+                </div>
               </div>
-              <dl class="table">
-                <div><dt data-i18n="sz.distribution.base">Βάση πλαισίων / inverter</dt><dd id="F12">—</dd></div>
-                <div><dt data-i18n="sz.distribution.before">Πλαίσια πριν το μοίρασμα</dt><dd id="F14">—</dd></div>
-                <div class="strong"><dt data-i18n="sz.distribution.remainder">Υπόλοιπο προς μοίρασμα</dt><dd id="F15">—</dd></div>
-                <div class="extra" id="sz-balance-note" hidden><dt data-i18n="sz.distribution.proposal">Η πρόταση μοιράζει τα πλαίσια που περισσεύουν στα πλήρη strings του ίδιου inverter.</dt><dd></dd></div>
-              </dl>
-              <p class="sz-status" id="sz-table-status" role="status" hidden></p>
-              <div class="sz-table-wrap" id="sz-distribution-table" tabindex="0" role="region" aria-label="Πίνακας ανά inverter" data-i18n-aria="sz.distribution.table" hidden>
-                <table class="sz-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Inverter</th>
-                      <th scope="col" data-i18n="sz.results.panels">Πλαίσια</th>
-                      <th scope="col" data-i18n="sz.distribution.full">Πλήρη strings</th>
-                      <th scope="col" data-i18n="sz.distribution.left">Πλαίσια που περισσεύουν</th>
-                      <th scope="col" id="sz-balance-column" hidden data-i18n="sz.field.H6">Πλαίσια ανά string</th>
-                    </tr>
-                  </thead>
-                  <tbody id="sz-inverter-rows"></tbody>
-                </table>
-              </div>
-              <button type="button" class="btn ghost" id="sz-more-inverters" hidden data-i18n="sz.distribution.more">Εμφάνιση επόμενων inverters</button>
-            </section>
 
-            <aside class="card notes">
-              <h3 data-i18n="sz.notes">Σημειώσεις</h3>
-              <ul>
-                <li data-i18n="sz.notes.temperature">Οι τάσεις πλαισίου διορθώνονται ως προς τους 25 °C με τις παραδοχές του φύλλου για −10 °C και +65 °C.</li>
-                <li data-i18n="sz.notes.ratio">Για το πλήθος των inverters, το φύλλο συγκρίνει τον συνολικό λόγο DC/AC με το 1,20.</li>
-                <li data-i18n="sz.notes.design">Τα αποτελέσματα είναι ενδεικτικά και δεν αντικαθιστούν τη μελέτη του έργου.</li>
-              </ul>
-            </aside>
+              <div class="sz-groups" id="sz-groups" aria-live="polite"></div>
+            </section>
           </section>
         </div>
       </form>

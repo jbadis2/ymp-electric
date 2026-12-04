@@ -1,23 +1,22 @@
 /**
  * PV Sizing Calculator — tool module for the YMP Electric shell.
  *
- * Adapted from "Sizing Calculator/assets/js/app.js" (ChatGPT) to the tool
- * contract described in tools/pitch/app.js. The calculation, validation,
- * datasheet import and table logic are unchanged; theme, language buttons,
- * share link, print, toasts and the URL hash now belong to the shell.
- * All DOM lookups stay inside `root`.
+ * Calculation and validation come unchanged from calc.js (port of the
+ * "Solar Sizing Calculator" workbook). The interface is result-first:
+ * headline results, a modules-per-string stepper with the allowed range, and
+ * one card per inverter type (inverters with the same module count) showing
+ * the strings, the modules left over and the balanced suggestion.
+ * Theme, language, share link, print, toasts and the URL hash belong to the
+ * shell. All DOM lookups stay inside `root`.
  */
 import { balanceStrings, calculate, DEFAULTS, inverterRows, LIMITS, validate } from './calc.js?v=__BUILD__';
-import { setupDatasheets } from './datasheet-ui.js?v=__BUILD__';
 import { getLang, getLocale, t } from './i18n.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:sizing:v1';
-const fields = Object.keys(DEFAULTS);
-const numericFields = Object.keys(LIMITS);
-const pageSize = 100;
+const MAX_CHIPS = 14;   // string chips drawn per card before "+N"
 
 /* Form steps (Project → Module → Inverter): the fields each step needs for the
-   calculation. Other fields in a step (names, Isc, Imp, efficiency) are optional. */
+   calculation. Names are optional. */
 const STEPS = {
   project: ['C3'],
   module: ['C7', 'C8', 'C9', 'C13', 'C14'],
@@ -26,10 +25,12 @@ const STEPS = {
 
 export function createSizingTool({ root, toast, changed }) {
   const $ = selector => root.querySelector(selector);
-  const byId = id => root.querySelector(`#${id}`);
   const form = $('#sz-form');
   const results = $('.results');
-  const balanceToggle = $('#sz-show-balance');
+  // Only the fields that exist in the form (the workbook's Isc, Imp and
+  // efficiency cells are not used by any formula and are not shown).
+  const fields = Object.keys(DEFAULTS).filter(field => form.elements.namedItem(field));
+  const numericFields = Object.keys(LIMITS).filter(field => fields.includes(field));
 
   let numbers;
   function rebuildFormatters() {
@@ -46,10 +47,7 @@ export function createSizingTool({ root, toast, changed }) {
     int: value => numbers.int.format(value),
     input: value => numbers.input.format(value),
   };
-  const outputs = {
-    F3: fmt.kw, F6: fmt.int, F7: fmt.int, F8: fmt.int, F9: fmt.int,
-    F12: fmt.int, F13: fmt.int, F14: fmt.int, F15: fmt.int, F18: fmt.v, F19: fmt.v, F22: fmt.ratio,
-  };
+  const outputs = { F3: fmt.kw, F6: fmt.int, F7: fmt.int, F22: fmt.ratio };
 
   function normalizeNumber(raw) {
     return String(raw ?? '').trim().replace(/\s/g, '').replace(',', '.').replace('−', '-');
@@ -80,7 +78,7 @@ export function createSizingTool({ root, toast, changed }) {
     }));
   }
 
-  const state = { inputs: defaultTexts(), showBalance: false, visibleRows: pageSize };
+  const state = { inputs: defaultTexts() };
 
   function loadStored() {
     try {
@@ -89,22 +87,18 @@ export function createSizingTool({ root, toast, changed }) {
         const value = stored?.inputs?.[field];
         if (typeof value === 'string') state.inputs[field] = field in LIMITS ? value : value.slice(0, 80);
       }
-      state.showBalance = stored?.showBalance === true;
     } catch { /* Storage is optional. */ }
   }
 
   function persist() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        inputs: state.inputs, showBalance: state.showBalance,
-      }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ inputs: state.inputs }));
     } catch { /* Storage is optional. */ }
     changed();
   }
 
   function syncForm() {
     for (const field of fields) form.elements.namedItem(field).value = state.inputs[field];
-    balanceToggle.checked = state.showBalance;
   }
 
   function showErrors(errors) {
@@ -118,70 +112,125 @@ export function createSizingTool({ root, toast, changed }) {
     }
   }
 
-  function showStatus(id, message) {
-    const element = byId(id);
-    element.textContent = message;
-    element.hidden = !message;
-  }
+  const display = (value, format = fmt.int) => (Number.isFinite(value) ? format(value) : '—');
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  };
 
-  function display(value, format = fmt.int) {
-    return Number.isFinite(value) ? format(value) : '—';
-  }
-
-  function renderStringStatus(input, result) {
+  /* ── modules per string: allowed range bar + status ──────────────────── */
+  function renderRange(input, result) {
     const { H6 } = input;
-    const { F7, F8, F9 } = result;
-    const below = Number.isFinite(H6) && Number.isFinite(F8) && H6 < F8;
-    const above = Number.isFinite(H6) && Number.isFinite(F9) && H6 > F9;
-    const within = Number.isFinite(H6) && Number.isFinite(F8) && Number.isFinite(F9) && !below && !above;
-    for (const element of [$('[data-field="H6"]'), $('#sz-string-status')]) {
-      element.classList.toggle('sz-ok', within);
-      element.classList.toggle('sz-bad', below || above);
-    }
-    showStatus('sz-string-status', above ? t('strings.above')
-      : below ? t('strings.below')
-      : within ? t('strings.within')
-      : H6 === null && F7 > 0 ? t('strings.enter') : '');
+    const { F8, F9, F13, F18, F19 } = result;
+    const hasRange = Number.isFinite(F8) && Number.isFinite(F9);
+    $('#sz-range').hidden = !hasRange;
+
+    const below = hasRange && Number.isFinite(H6) && H6 < F8;
+    const above = hasRange && Number.isFinite(H6) && H6 > F9;
+    const within = hasRange && Number.isFinite(H6) && !below && !above;
+    const field = $('[data-field="H6"]');
+    field.classList.toggle('sz-ok', within);
+    field.classList.toggle('sz-bad', below || above);
+    const status = $('#sz-string-status');
+    status.className = `sz-status${within ? ' sz-ok' : below || above ? ' sz-bad' : ''}`;
+    status.textContent = above ? t('strings.above') : below ? t('strings.below') : within ? t('strings.within') : '';
+
+    const capacity = $('#sz-capacity');
+    capacity.hidden = !Number.isFinite(F13);
+    if (Number.isFinite(F13)) capacity.textContent = t('strings.capacity', { n: fmt.int(F13) });
+
+    if (!hasRange) return;
+    $('#sz-range-text').textContent = t('strings.range', { min: fmt.int(F8), max: fmt.int(F9) });
+    $('#sz-volts').textContent = [
+      Number.isFinite(F18) ? t('strings.cold', { v: fmt.v(F18) }) : '',
+      Number.isFinite(F19) ? t('strings.hot', { v: fmt.v(F19) }) : '',
+    ].filter(Boolean).join(' · ');
+
+    // Scale: 0 … a little beyond the larger of the max limit and the chosen value.
+    const top = Math.max(F9, Number.isFinite(H6) ? H6 : 0) * 1.15 || 1;
+    const pos = value => `${Math.max(0, Math.min(100, (value / top) * 100)).toFixed(2)}%`;
+    const fill = $('#sz-range-fill');
+    fill.style.left = pos(F8);
+    fill.style.width = `calc(${pos(F9)} - ${pos(F8)})`;
+    const dot = $('#sz-range-dot');
+    dot.hidden = !Number.isFinite(H6);
+    if (Number.isFinite(H6)) dot.style.left = pos(H6);
+    dot.classList.toggle('bad', below || above);
   }
 
-  function balanceText(row, result) {
-    const plan = balanceStrings(row, result);
-    if (plan) return plan.map(({ count, panels }) => `${fmt.int(count)} × ${fmt.int(panels)}`).join(' + ');
-    if (!Number.isFinite(row.L)) return '—';
-    return t(row.L === 0 ? 'distribution.noFull' : 'distribution.outside');
-  }
-
-  function renderTable(result, panelsPerString) {
-    const rows = inverterRows(result, panelsPerString, 0, state.visibleRows);
-    const hasRows = rows.length > 0;
-    $('#sz-distribution-table').hidden = !hasRows;
-    $('#sz-more-inverters').hidden = !hasRows || rows.length >= result.F7;
-    balanceToggle.disabled = !hasRows;
-    $('#sz-balance-column').hidden = !state.showBalance;
-    $('#sz-balance-note').hidden = !hasRows || !state.showBalance;
-
-    const fragment = document.createDocumentFragment();
+  /* ── one card per inverter type ─────────────────────────────────────── */
+  function inverterGroups(result, H6) {
+    const rows = inverterRows(result, H6, 0, result.F7);
+    const groups = [];
     for (const row of rows) {
-      const element = document.createElement('tr');
-      const inverter = document.createElement('th');
-      inverter.scope = 'row';
-      inverter.textContent = fmt.int(row.J);
-      element.append(inverter);
-      for (const key of ['K', 'L', 'M']) {
-        const cell = document.createElement('td');
-        cell.textContent = display(row[key]);
-        if (key === 'M' && Number.isFinite(row.M) && row.M > 0) cell.classList.add('sz-remainder');
-        element.append(cell);
-      }
-      if (state.showBalance) {
-        const cell = document.createElement('td');
-        cell.textContent = balanceText(row, result);
-        element.append(cell);
-      }
-      fragment.append(element);
+      const last = groups[groups.length - 1];
+      if (last && last.row.K === row.K) last.to = row.J;
+      else groups.push({ from: row.J, to: row.J, row });
     }
-    $('#sz-inverter-rows').replaceChildren(fragment);
-    showStatus('sz-table-status', hasRows ? '' : t('distribution.waiting'));
+    return groups;
+  }
+
+  function chip(text, className) {
+    return el('span', `sz-chip${className ? ` ${className}` : ''}`, text);
+  }
+
+  function stringChips(sizes, leftover) {
+    const box = el('div', 'sz-chips');
+    sizes.slice(0, MAX_CHIPS).forEach(size => box.append(chip(fmt.int(size))));
+    if (sizes.length > MAX_CHIPS) box.append(chip(`+${fmt.int(sizes.length - MAX_CHIPS)}`, 'more'));
+    if (leftover > 0) box.append(chip(`+${fmt.int(leftover)}`, 'left'));
+    return box;
+  }
+
+  function renderGroups(input, result, ready) {
+    const box = $('#sz-groups');
+    if (!ready) { box.replaceChildren(); return; }
+    const H6 = Number.isSafeInteger(input.H6) && input.H6 > 0 ? input.H6 : null;
+    const cards = inverterGroups(result, H6).map(({ from, to, row }) => {
+      const count = to - from + 1;
+      const card = el('article', 'sz-group');
+      const head = el('header', 'sz-group-head');
+      head.append(el('span', 'sz-group-name', count === 1
+        ? t('group.one', { n: fmt.int(from) })
+        : t('group.many', { from: fmt.int(from), to: fmt.int(to) })));
+      if (count > 1) head.append(el('span', 'sz-group-count', `× ${fmt.int(count)}`));
+      const modules = el('p', 'sz-group-modules');
+      modules.append(el('b', '', fmt.int(row.K)), ` ${t('group.modules')}`);
+      card.append(head, modules);
+
+      if (H6 === null) {
+        card.append(el('p', 'sz-group-note', t('group.needH6')));
+        return card;
+      }
+
+      const strings = Number.isFinite(row.L) ? row.L : 0;
+      const left = Number.isFinite(row.M) ? row.M : 0;
+      card.append(stringChips(Array(strings).fill(H6), left));
+      const words = {
+        s: fmt.int(strings), n: fmt.int(H6), left: fmt.int(left),
+        strings: t(strings === 1 ? 'group.string' : 'group.strings'),
+        verb: t(left === 1 ? 'group.left1' : 'group.leftN'),
+      };
+      card.append(el('p', 'sz-group-line', t(left > 0 ? 'group.layoutLeft' : 'group.layout', words)));
+
+      if (left > 0) {
+        const plan = balanceStrings(row, result);
+        const line = el('p', plan ? 'sz-group-balance' : 'sz-group-note');
+        line.textContent = plan
+          ? t('group.balanced', { plan: plan.map(p => `${fmt.int(p.count)} × ${fmt.int(p.panels)}`).join(' + ') })
+          : t('group.noBalance');
+        card.append(line);
+      }
+
+      if (Number.isFinite(result.F13) && strings > result.F13) {
+        card.classList.add('is-warn');
+        card.append(el('p', 'sz-group-warn', t('group.overCapacity', { n: fmt.int(result.F13) })));
+      }
+      return card;
+    });
+    box.replaceChildren(...cards);
   }
 
   function render() {
@@ -196,13 +245,16 @@ export function createSizingTool({ root, toast, changed }) {
     showErrors(errors);
     results.classList.toggle('stale', errors.length > 0 || missingPower || noInverters);
 
-    for (const [id, format] of Object.entries(outputs)) byId(id).textContent = display(result[id], format);
+    for (const [id, format] of Object.entries(outputs)) $(`#${id}`).textContent = display(result[id], format);
     $('#sz-kwp').hidden = !Number.isFinite(result.F3);
-    $('#sz-design-note').textContent = errors.length ? t('results.invalid')
+    const note = $('#sz-design-note');
+    note.textContent = errors.length ? t('results.invalid')
       : missingPower ? t('results.missing')
       : noInverters ? t('results.noInverters') : '';
-    renderStringStatus(input, result);
-    renderTable(result, input.H6);
+    note.hidden = !note.textContent;
+
+    renderRange(input, result);
+    renderGroups(input, result, !errors.length && !missingPower && !noInverters);
     renderSteps(input, errors);
   }
 
@@ -217,7 +269,7 @@ export function createSizingTool({ root, toast, changed }) {
   }
 
   function stepState(id, input, errors) {
-    const stepFields = [...root.querySelectorAll(`.sz-step[data-step="${id}"] [data-field]`)].map(el => el.dataset.field);
+    const stepFields = [...root.querySelectorAll(`.sz-step[data-step="${id}"] [data-field]`)].map(node => node.dataset.field);
     const hasError = errors.some(e => stepFields.includes(e.field));
     const needed = STEPS[id];
     const filled = needed.filter(field => Number.isFinite(input[field])).length;
@@ -254,15 +306,10 @@ export function createSizingTool({ root, toast, changed }) {
     });
   }
 
+  /* ── events ─────────────────────────────────────────────────────────── */
   form.addEventListener('input', ({ target }) => {
-    if (target === balanceToggle) {
-      state.showBalance = target.checked;
-    } else if (fields.includes(target.name)) {
-      state.inputs[target.name] = target.value;
-      if (['C3', 'C7', 'C18'].includes(target.name)) state.visibleRows = pageSize;
-    } else {
-      return;
-    }
+    if (!fields.includes(target.name)) return;
+    state.inputs[target.name] = target.value;
     render();
     persist();
   });
@@ -276,32 +323,27 @@ export function createSizingTool({ root, toast, changed }) {
   });
   form.addEventListener('submit', event => event.preventDefault());
 
+  // − / + next to "modules per string"
+  for (const button of root.querySelectorAll('[data-h6-step]')) {
+    button.addEventListener('click', () => {
+      const current = parseNum(state.inputs.H6);
+      const fallback = parseNum(String(calculate(Object.fromEntries(numericFields.map(f => [f, parseNum(state.inputs[f]) || null]))).F8));
+      const base = Number.isFinite(current) ? current : (Number.isFinite(fallback) ? fallback : 1);
+      const next = Math.max(1, Math.round(base) + (Number.isFinite(current) ? Number(button.dataset.h6Step) : 0));
+      state.inputs.H6 = fmt.input(next);
+      form.elements.namedItem('H6').value = state.inputs.H6;
+      render();
+      persist();
+    });
+  }
+
   $('#sz-reset').addEventListener('click', () => {
-    datasheets.reset();
     state.inputs = defaultTexts();
-    state.showBalance = false;
-    state.visibleRows = pageSize;
     syncForm();
     render();
     openFirstIncomplete();
     persist();
     toast(t('toast.reset'));
-  });
-
-  $('#sz-more-inverters').addEventListener('click', () => {
-    state.visibleRows += pageSize;
-    render();
-  });
-
-  const datasheets = setupDatasheets(form, values => {
-    for (const [field, value] of Object.entries(values)) {
-      state.inputs[field] = typeof value === 'number' ? fmt.input(value) : value;
-    }
-    state.visibleRows = pageSize;
-    syncForm();
-    render();
-    persist();
-    toast(t('pdf.applied'));
   });
 
   loadStored();
@@ -318,7 +360,6 @@ export function createSizingTool({ root, toast, changed }) {
       reformatInputs();
       syncForm();
       render();
-      datasheets.translate();
     },
     hashParams() {
       const params = new URLSearchParams();
@@ -331,19 +372,16 @@ export function createSizingTool({ root, toast, changed }) {
           params.set(field, '');
         }
       }
-      if (state.showBalance) params.set('balance', '1');
       return params;
     },
     applyHash(params) {
-      if (!fields.some(field => params.has(field)) && !params.has('balance')) return;
+      if (!fields.some(field => params.has(field))) return;
       state.inputs = defaultTexts();
       for (const field of fields) {
         if (!params.has(field)) continue;
         const value = params.get(field);
         state.inputs[field] = field in LIMITS ? localizedNumber(value) : value.slice(0, 80);
       }
-      state.showBalance = params.get('balance') === '1';
-      state.visibleRows = pageSize;
       syncForm();
       render();
       openFirstIncomplete();

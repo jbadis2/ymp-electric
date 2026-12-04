@@ -3,9 +3,9 @@
 Εργαλεία μελέτης φωτοβολταϊκών σε μία εφαρμογή, στα ελληνικά και στα αγγλικά:
 
 - **Pitch Calculator:** απόσταση σειρών χωρίς σκίαση για επίπεδες στέγες, κεκλιμένες στέγες και προσόψεις (φύλλο Excel «Υπολογισμός Σκίασης»).
-- **PV Sizing Calculator:** πλαίσια, inverters και strings (φύλλο Excel «Solar Sizing Calculator»), με εισαγωγή τιμών από datasheet PDF.
+- **PV Sizing Calculator:** πλαίσια, inverters και strings (φύλλο Excel «Solar Sizing Calculator»).
 
-Είναι στατική σελίδα (HTML/CSS/JavaScript), χωρίς build και χωρίς backend. Τα δεδομένα και τα PDF μένουν στον browser του χρήστη.
+Είναι στατική σελίδα (HTML/CSS/JavaScript), χωρίς build και χωρίς backend. Τα δεδομένα μένουν στον browser του χρήστη.
 
 ## Μέθοδος
 
@@ -32,7 +32,8 @@
 | Όρια string | Οι τάσεις πλαισίου διορθώνονται για −10 °C και +65 °C, με τις στρογγυλοποιήσεις του Excel. |
 | Πλήρη strings και υπόλοιπο | Πλαίσια ανά inverter ÷ πλαίσια ανά string, στρογγυλοποιημένο προς τα κάτω, με το υπόλοιπο. |
 
-**Εισαγωγή από datasheet:** δέχεται ψηφιακά PDF με επιλέξιμο κείμενο, έως 20 MB και 30 σελίδες. Η ανάγνωση γίνεται μόνο στον browser, με το ενσωματωμένο PDF.js. Οι αμφίβολες τιμές ζητούν επιβεβαίωση πριν περάσουν στη φόρμα.
+Τα αποτελέσματα εμφανίζονται ανά τύπο inverter (inverters με ίδιο πλήθος πλαισίων). Κάθε κάρτα δείχνει τα strings, τα πλαίσια που περισσεύουν και τον ισομοιρασμό τους, όταν χωράει στα όρια. Τα πεδία Isc, Imp και απόδοση του Excel δεν εμφανίζονται, γιατί δεν μπαίνουν σε κανέναν τύπο.
+
 
 Τα τεστ στο `tests/` ελέγχουν ότι τα αποτελέσματα είναι ίδια με τις τιμές των δύο Excel.
 
@@ -73,8 +74,7 @@ assets/js/intro.js                 intro «plasma» του λογότυπου
 assets/js/shell.js                 επιλογή εργαλείου, γλώσσα, θέμα, σύνδεσμος, εκτύπωση, toast
 assets/js/i18n.js                  κοινό λεξικό EL/EN, μορφοποίηση και ανάγνωση αριθμών
 assets/js/tools/pitch/             Pitch Calculator: calc, diagrams, strings (pc.*), app
-assets/js/tools/sizing/            PV Sizing: calc, datasheet*, strings (sz.*), i18n adapter, app
-assets/vendor/pdfjs/               PDF.js (Apache-2.0, βλ. LICENSE)
+assets/js/tools/sizing/            PV Sizing: calc, strings (sz.*), i18n adapter, app
 tests/                             τεστ με τις τιμές των Excel
 ```
 
