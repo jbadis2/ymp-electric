@@ -171,6 +171,31 @@ window.addEventListener('hashchange', () => {
   if (id) showTool(id);
 });
 
+/* ── stay on the latest deploy ─────────────────────────────────────────
+   GitHub Pages lets browsers keep index.html for up to 10 minutes. On load,
+   ask for version.txt (never cached) and, if a newer build is live, reopen
+   the page under a fresh URL so the browser fetches the new index.html. */
+async function ensureLatestBuild() {
+  const build = document.documentElement.dataset.build;
+  if (!build || build.startsWith('__')) return;                 // local development
+  const params = new URLSearchParams(location.search);
+  if (params.has('u')) {                                         // tidy the address bar
+    params.delete('u');
+    const search = params.toString();
+    history.replaceState(null, '', `${location.pathname}${search ? `?${search}` : ''}${location.hash}`);
+  }
+  try {
+    const res = await fetch(`version.txt?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const latest = (await res.text()).trim();
+    if (!/^[0-9a-f]{6,40}$/.test(latest) || latest === build) return;
+    if (sessionStorage.getItem('ymp:reloaded-for') === latest) return;   // never loop
+    sessionStorage.setItem('ymp:reloaded-for', latest);
+    location.replace(`${location.pathname}?u=${latest}${location.hash}`);
+  } catch { /* offline or blocked: keep the current page */ }
+}
+ensureLatestBuild();
+
 /* ── boot ─────────────────────────────────────────────────────────────── */
 $('#year').textContent = String(new Date().getFullYear());
 for (const tool of Object.values(tools)) tool.onLangChange?.();   // initial language formatting

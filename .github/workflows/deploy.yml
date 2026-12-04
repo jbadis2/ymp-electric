@@ -44,6 +44,7 @@ jobs:
           VERSION="${GITHUB_SHA::8}"
           find _site -type f \( -name '*.html' -o -name '*.js' \) -not -path '*/vendor/*' -exec sed -i "s/__BUILD__/${VERSION}/g" {} +
           ! grep -rq "__BUILD__" _site --include='*.html' --include='*.js'
+          echo "$VERSION" > _site/version.txt
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
