@@ -483,13 +483,13 @@ input[type="range"]::-moz-range-thumb {
   *, *::before, *::after { transition: none !important; }
 }
 
-/* ── brand intro "plasma" (first open of a visit) ───────────────────────
-   Design by ChatGPT (ymp-electric-plasma.html), adapted to the shell: fixed
-   overlay, prefixed names, script in assets/js/intro.js (CSP-safe). ──────── */
+/* ── brand intro "plasma pro" (first open of a visit, replay on logo click)
+   Design by ChatGPT (ymp-electric-plasma-pro.html), adapted to the shell: fixed
+   overlay, prefixed names, script and sound in assets/js/intro.js (CSP-safe). ── */
 .ymp-intro { display: none; }
 .intro-play .ymp-intro {
-  --ymp-charge: #ffce45;
-  --ymp-core: #fff3a7;
+  --ymp-charge: #ffc43d;
+  --ymp-core: #fff6cf;
   --ymp-ease-out: cubic-bezier(.16, 1, .3, 1);
   position: fixed; inset: 0; z-index: 1000;
   display: grid; place-items: center; padding: 18px; pointer-events: none;
@@ -515,27 +515,40 @@ input[type="range"]::-moz-range-thumb {
 }
 .ymp-intro-discharge {
   position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; overflow: visible;
-  pointer-events: none; fill: none; stroke-linecap: round; stroke-linejoin: round;
+  pointer-events: none; fill: none; stroke-linecap: round; stroke-linejoin: bevel;
 }
-.ymp-intro-filament { stroke: var(--ymp-charge); filter: drop-shadow(0 0 2px rgba(255, 206, 69, .45)); }
-.ymp-intro-filament:first-child { stroke: var(--ymp-core); filter: drop-shadow(0 0 3px var(--ymp-charge)); }
-.ymp-intro-afterglow { stroke: var(--ymp-charge); }
+.ymp-intro-filament { stroke: var(--ymp-charge); filter: drop-shadow(0 0 2px rgba(255, 196, 61, .46)); }
+.ymp-intro-filament.ymp-intro-core { stroke: var(--ymp-core); filter: drop-shadow(0 0 4px var(--ymp-charge)); }
+.ymp-intro-leader { stroke: #fffce9; filter: drop-shadow(0 0 3px #fff0a8) drop-shadow(0 0 7px var(--ymp-charge)); }
+.ymp-intro-afterglow { stroke: var(--ymp-core); filter: drop-shadow(0 0 2px var(--ymp-charge)); }
 
-.ymp-intro-lockup.playing .ymp-intro-base { animation: ymp-intro-settle .29s var(--ymp-ease-out) both; }
+.ymp-intro-lockup.playing .ymp-intro-base { animation: ymp-intro-settle .32s var(--ymp-ease-out) both; }
+.ymp-intro-lockup.playing .ymp-intro-mark { animation: ymp-intro-charge .42s .17s var(--ymp-ease-out) both; }
 .ymp-intro-lockup.playing:not(.lit) .ymp-intro-letters { opacity: 0; }
-.ymp-intro-lockup.playing.lit .ymp-intro-letters { animation: ymp-intro-light .39s var(--ymp-ease-out) both; }
+.ymp-intro-lockup.playing.lit .ymp-intro-letters > span { animation: ymp-intro-switch .44s var(--ymp-ease-out) both; }
+.ymp-intro-lockup.playing.lit .ymp-intro-letters > span:nth-child(2) { animation-delay: 31ms; }
+.ymp-intro-lockup.playing.lit .ymp-intro-letters > span:nth-child(3) { animation-delay: 62ms; }
+.ymp-intro-lockup.playing.lit .ymp-intro-letters > span:nth-child(4) { animation-delay: 93ms; }
+.ymp-intro-lockup.playing.lit .ymp-intro-letters > span:nth-child(5) { animation-delay: 124ms; }
+.ymp-intro-lockup.playing.lit .ymp-intro-letters > span:nth-child(6) { animation-delay: 155ms; }
+.ymp-intro-lockup.playing.lit .ymp-intro-letters > span:nth-child(7) { animation-delay: 186ms; }
+.ymp-intro-lockup.playing.lit .ymp-intro-letters > span:nth-child(8) { animation-delay: 217ms; }
 
 @keyframes ymp-intro-settle { from { opacity: 0; transform: translateX(-.07em); } to { opacity: 1; transform: none; } }
-@keyframes ymp-intro-light {
-  0% { opacity: 0; clip-path: inset(-25% 98% -25% -4%); color: var(--ymp-core); }
-  26% { opacity: 1; color: var(--ymp-core); text-shadow: 0 0 .11em rgba(255, 206, 69, .72); }
-  60% { clip-path: inset(-25% -4% -25% -4%); }
-  100% { opacity: 1; clip-path: inset(-25% -4% -25% -4%); color: #edf0e9; text-shadow: none; }
+@keyframes ymp-intro-charge {
+  0%, 100% { filter: none; }
+  54% { filter: drop-shadow(0 0 .14em rgba(255, 196, 61, .62)); }
+}
+@keyframes ymp-intro-switch {
+  0% { opacity: 0; color: var(--ymp-charge); text-shadow: none; }
+  16% { opacity: 1; color: var(--ymp-core); text-shadow: 0 0 .11em rgba(255, 196, 61, .64); }
+  100% { opacity: 1; color: #edf0e9; text-shadow: none; }
 }
 @keyframes ymp-intro-failsafe { to { visibility: hidden; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .ymp-intro-lockup.playing .ymp-intro-base, .ymp-intro-lockup.playing.lit .ymp-intro-letters { animation: none; }
+  .ymp-intro-lockup.playing .ymp-intro-base, .ymp-intro-lockup.playing .ymp-intro-mark,
+  .ymp-intro-lockup.playing.lit .ymp-intro-letters > span { animation: none; }
   .ymp-intro-discharge { display: none; }
 }
 

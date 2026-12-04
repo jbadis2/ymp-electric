@@ -20,7 +20,7 @@
   <script type="module" src="assets/js/shell.js?v=__BUILD__"></script>
 </head>
 <body>
-  <!-- ═══ Brand intro "plasma": plays once per visit (intro-gate.js + intro.js). Design: ChatGPT. ═══ -->
+  <!-- ═══ Brand intro "plasma pro": plays once per visit, again (with sound) on a logo click (intro-gate.js + intro.js). Design: ChatGPT. ═══ -->
   <div class="ymp-intro" id="ymp-intro" aria-hidden="true">
     <div class="ymp-intro-lockup">
       <span class="ymp-intro-base">
@@ -39,15 +39,23 @@
         </svg>
         <b>YMP</b>
       </span>
-      <span class="ymp-intro-letters">electric</span>
+      <span class="ymp-intro-letters"><span>e</span><span>l</span><span>e</span><span>c</span><span>t</span><span>r</span><span>i</span><span>c</span></span>
       <svg class="ymp-intro-discharge">
+        <defs>
+          <radialGradient id="ympIntroHalo">
+            <stop offset="0" stop-color="#fff5a8" stop-opacity=".85"/>
+            <stop offset=".25" stop-color="#ffd557" stop-opacity=".48"/>
+            <stop offset="1" stop-color="#ffab31" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <ellipse class="ymp-intro-halo-launch" fill="url(#ympIntroHalo)" opacity="0"/>
+        <ellipse class="ymp-intro-halo-impact" fill="url(#ympIntroHalo)" opacity="0"/>
+        <path class="ymp-intro-filament ymp-intro-core"/>
         <path class="ymp-intro-filament"/>
         <path class="ymp-intro-filament"/>
         <path class="ymp-intro-filament"/>
-        <path class="ymp-intro-filament"/>
-        <path class="ymp-intro-afterglow"/>
-        <path class="ymp-intro-afterglow"/>
-        <path class="ymp-intro-afterglow"/>
+        <path class="ymp-intro-leader"/>
+        <g class="ymp-intro-sparks"></g>
       </svg>
     </div>
   </div>
