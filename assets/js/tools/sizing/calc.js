@@ -119,3 +119,42 @@ export function balanceStrings(row, { F8, F9 }) {
     ? [{ count: strings - larger, panels: lower }, { count: larger, panels: upper }]
     : [{ count: strings, panels: lower }];
 }
+
+/**
+ * Suggested string layout for one inverter (not part of the workbook).
+ * Searches every possible number of strings n and keeps the layouts whose
+ * string sizes differ by at most one module and stay within F8…F9. Layouts
+ * that fit the inverter inputs (F13) are preferred; among them the one whose
+ * average string size is closest to the chosen modules per string wins
+ * (ties → fewer, longer strings). Without a preference, the fewest strings win.
+ * @returns {{ strings: number, plan: {count: number, panels: number}[], fitsInputs: boolean } | null}
+ */
+export function bestStringLayout(panels, preferred, { F8, F9, F13 }) {
+  if (!Number.isSafeInteger(panels) || panels < 1) return null;
+  const min = Number.isSafeInteger(F8) && F8 > 0 ? F8 : 1;
+  const max = Number.isSafeInteger(F9) && F9 > 0 ? F9 : panels;
+  const inputs = Number.isSafeInteger(F13) && F13 > 0 ? F13 : Infinity;
+  const target = Number.isFinite(preferred) && preferred > 0 ? preferred : null;
+
+  let best = null;
+  for (let n = Math.ceil(panels / max); n <= Math.floor(panels / min); n++) {
+    const lower = Math.floor(panels / n);
+    const larger = panels % n;
+    const upper = lower + Number(larger > 0);
+    if (lower < min || upper > max) continue;
+    const candidate = {
+      strings: n,
+      plan: larger ? [{ count: n - larger, panels: lower }, { count: larger, panels: upper }] : [{ count: n, panels: lower }],
+      fitsInputs: n <= inputs,
+      distance: target === null ? 0 : Math.abs(panels / n - target),
+    };
+    if (!best
+      || (candidate.fitsInputs && !best.fitsInputs)
+      || (candidate.fitsInputs === best.fitsInputs && candidate.distance < best.distance - 1e-9)) {
+      best = candidate;
+    }
+  }
+  if (!best) return null;
+  const { distance, ...layout } = best;
+  return layout;
+}

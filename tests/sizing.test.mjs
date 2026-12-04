@@ -74,3 +74,29 @@ test('validation accepts the saved defaults and identifies invalid filled fields
   assert.deepEqual(validate({ C7: 0, C13: .25, H6: 2.5, C22: NaN }).map(error => error.field),
     ['C7', 'C13', 'C22', 'H6']);
 });
+
+test('bestStringLayout finds a valid layout for every string count', async () => {
+  const { bestStringLayout } = await import('../assets/js/tools/sizing/calc.js');
+  const limits = { F8: 6, F9: 21, F13: 4 };
+  // 18 modules with 21 per string: no full string in the workbook, but one string of 18 fits.
+  assert.deepEqual(bestStringLayout(18, 21, limits), { strings: 1, plan: [{ count: 1, panels: 18 }], fitsInputs: true });
+  assert.deepEqual(bestStringLayout(18, 9, limits).plan, [{ count: 2, panels: 9 }]);
+  // 22 modules with 16 per string → 1 × 16 + 6 left; best is 2 × 11 (or 1 × 22 is above the max).
+  assert.deepEqual(bestStringLayout(22, 16, { F8: 5, F9: 18, F13: 2 }).plan, [{ count: 2, panels: 11 }]);
+  // sizes never differ by more than one and always stay within the limits
+  for (let panels = 1; panels <= 200; panels++) {
+    for (const preferred of [null, 6, 12, 21, 30]) {
+      const layout = bestStringLayout(panels, preferred, limits);
+      if (!layout) continue;
+      const sizes = layout.plan.map(p => p.panels);
+      assert.equal(layout.plan.reduce((s, p) => s + p.count * p.panels, 0), panels);
+      assert.equal(layout.plan.reduce((s, p) => s + p.count, 0), layout.strings);
+      assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1);
+      assert.ok(Math.min(...sizes) >= 6 && Math.max(...sizes) <= 21);
+    }
+  }
+  // nothing fits: 5 modules with a 6-module minimum
+  assert.equal(bestStringLayout(5, 6, limits), null);
+  // prefers layouts that fit the inverter inputs
+  assert.equal(bestStringLayout(84, 7, { F8: 6, F9: 21, F13: 4 }).strings, 4);
+});

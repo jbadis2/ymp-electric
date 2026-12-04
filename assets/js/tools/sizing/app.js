@@ -9,7 +9,7 @@
  * Theme, language, share link, print, toasts and the URL hash belong to the
  * shell. All DOM lookups stay inside `root`.
  */
-import { balanceStrings, calculate, DEFAULTS, inverterRows, LIMITS, validate } from './calc.js?v=__BUILD__';
+import { bestStringLayout, calculate, DEFAULTS, inverterRows, LIMITS, validate } from './calc.js?v=__BUILD__';
 import { getLang, getLocale, t } from './i18n.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:sizing:v1';
@@ -200,31 +200,40 @@ export function createSizingTool({ root, toast, changed }) {
       modules.append(el('b', '', fmt.int(row.K)), ` ${t('group.modules')}`);
       card.append(head, modules);
 
-      if (H6 === null) {
-        card.append(el('p', 'sz-group-note', t('group.needH6')));
-        return card;
-      }
-
-      const strings = Number.isFinite(row.L) ? row.L : 0;
-      const left = Number.isFinite(row.M) ? row.M : 0;
-      card.append(stringChips(Array(strings).fill(H6), left));
+      const strings = H6 !== null && Number.isFinite(row.L) ? row.L : 0;
+      const left = H6 !== null && Number.isFinite(row.M) ? row.M : 0;
       const words = {
-        s: fmt.int(strings), n: fmt.int(H6), left: fmt.int(left),
+        s: fmt.int(strings), n: fmt.int(H6 ?? 0), left: fmt.int(left),
         strings: t(strings === 1 ? 'group.string' : 'group.strings'),
         verb: t(left === 1 ? 'group.left1' : 'group.leftN'),
       };
-      card.append(el('p', 'sz-group-line', t(left > 0 ? 'group.layoutLeft' : 'group.layout', words)));
+      const inRange = H6 !== null && Number.isFinite(result.F8) && Number.isFinite(result.F9)
+        && H6 >= result.F8 && H6 <= result.F9;
+      let used = strings;
 
-      if (left > 0) {
-        const plan = balanceStrings(row, result);
-        const line = el('p', plan ? 'sz-group-balance' : 'sz-group-note');
-        line.textContent = plan
-          ? t('group.balanced', { plan: plan.map(p => `${fmt.int(p.count)} × ${fmt.int(p.panels)}`).join(' + ') })
-          : t('group.noBalance');
-        card.append(line);
+      if (strings >= 1 && left === 0 && inRange) {
+        // The chosen modules per string divides this inverter exactly.
+        card.append(stringChips(Array(strings).fill(H6), 0));
+        card.append(el('p', 'sz-group-balance', t('group.layout', words)));
+      } else {
+        const best = bestStringLayout(row.K, H6, result);
+        if (best) {
+          used = best.strings;
+          card.append(stringChips(best.plan.flatMap(p => Array(p.count).fill(p.panels)), 0));
+          card.append(el('p', 'sz-group-balance', t('group.recommended', {
+            plan: best.plan.map(p => `${fmt.int(p.count)} × ${fmt.int(p.panels)}`).join(' + '),
+          })));
+          if (H6 !== null) card.append(el('p', 'sz-group-line', t(strings === 0 ? 'group.tooLong' : 'group.withH6', words)));
+        } else {
+          if (H6 !== null) card.append(stringChips(Array(strings).fill(H6), left));
+          card.classList.add('is-warn');
+          card.append(el('p', 'sz-group-warn', t('group.none', {
+            min: display(result.F8), max: display(result.F9),
+          })));
+        }
       }
 
-      if (Number.isFinite(result.F13) && strings > result.F13) {
+      if (Number.isFinite(result.F13) && used > result.F13) {
         card.classList.add('is-warn');
         card.append(el('p', 'sz-group-warn', t('group.overCapacity', { n: fmt.int(result.F13) })));
       }
