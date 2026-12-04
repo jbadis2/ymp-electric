@@ -714,3 +714,241 @@ input[type="range"]::-moz-range-thumb {
   .sz-step:not([open]) .sz-step-head { padding-block: 4px; }
   .sz-group { break-inside: avoid; }
 }
+
+/* ==========================================================================
+   Home — tool chooser (shown when the address has no #tool=…)
+   ========================================================================== */
+.home-hero { max-width: 760px; margin: 18px 0 26px; }
+.home-hero h1 { font-size: clamp(28px, 4vw, 40px); font-weight: 700; letter-spacing: -0.03em; line-height: 1.12; margin: 6px 0 10px; }
+.home-lead { color: var(--ink-2); font-size: 16px; }
+.home-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+.home-card {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left;
+  padding: 22px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface);
+  box-shadow: var(--shadow); color: var(--ink); cursor: pointer; overflow: hidden;
+  transition: border-color .15s, transform .15s, box-shadow .15s;
+}
+.home-card::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px;
+  background: var(--accent-grad); opacity: 0; transition: opacity .15s;
+}
+.home-card:hover { border-color: var(--line-strong); transform: translateY(-2px); }
+.home-card:hover::after, .home-card:focus-visible::after { opacity: 1; }
+.home-icon {
+  display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px;
+  background: var(--sun-soft); border: 1px solid color-mix(in srgb, var(--sun) 30%, transparent);
+}
+.home-icon svg { width: 26px; height: 26px; fill: none; stroke: var(--sun-strong); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.home-card b { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; margin-top: 4px; }
+.home-desc { font-size: 14px; color: var(--ink-2); line-height: 1.45; flex: 1; }
+.home-go { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; font-weight: 700; color: var(--sun-strong); }
+.home-go svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+.home-card:hover .home-go svg { transform: translateX(3px); }
+html[data-tool="home"] #btn-print { display: none; }
+
+/* ==========================================================================
+   SLD editor — tool-specific rules (ids/classes prefixed sld-)
+   On screen the symbols keep a colour per category; the sheet (PDF / DXF)
+   is always black linework on white paper.
+   ========================================================================== */
+#tool-sld {
+  --sld-dc: #c2410c; --sld-ac: #1d4ed8; --sld-pe: #15803d; --sld-sig: #6b7280;
+  --sld-pv: #b45309; --sld-conv: #6d28d9; --sld-prot: #1d4ed8; --sld-meter: #0f766e;
+  --sld-grid: #334155; --sld-earth: #15803d; --sld-misc: #4b5249;
+  --sld-canvas: var(--surface); --sld-dot: var(--line-strong);
+}
+:root[data-theme="dark"] #tool-sld {
+  --sld-dc: #fb923c; --sld-ac: #7fa6f5; --sld-pe: #9bdb6e; --sld-sig: #a3a3a3;
+  --sld-pv: #fbbf24; --sld-conv: #c4b5fd; --sld-prot: #7fa6f5; --sld-meter: #5eead4;
+  --sld-grid: #cbd5e1; --sld-earth: #9bdb6e; --sld-misc: #c4cac0;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) #tool-sld {
+    --sld-dc: #fb923c; --sld-ac: #7fa6f5; --sld-pe: #9bdb6e; --sld-sig: #a3a3a3;
+    --sld-pv: #fbbf24; --sld-conv: #c4b5fd; --sld-prot: #7fa6f5; --sld-meter: #5eead4;
+    --sld-grid: #cbd5e1; --sld-earth: #9bdb6e; --sld-misc: #c4cac0;
+  }
+}
+
+/* ── app frame ─────────────────────────────────────────────────────────── */
+.sld-app {
+  display: flex; flex-direction: column; padding: 0; overflow: hidden;
+  height: calc(100vh - 150px); min-height: 560px;
+}
+.sld-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--surface);
+}
+.sld-bar .btn { height: 36px; font-size: 13px; padding: 0 12px; }
+.sld-bar .btn.icon { width: 36px; padding: 0; }
+.sld-bar .btn:disabled { opacity: .4; cursor: default; }
+.sld-sep { width: 1px; height: 22px; background: var(--line); margin: 0 2px; }
+.sld-grow { flex: 1; }
+.btn.sld-primary { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.btn.sld-primary:hover { border-color: var(--ink); opacity: .9; }
+.btn.sld-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--line-strong)); }
+
+.sld-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr) 290px; grid-template-rows: minmax(0, 1fr); }
+.sld-lib, .sld-insp { min-height: 0; overflow-y: auto; overflow-x: hidden; background: var(--surface); }
+.sld-lib { border-right: 1px solid var(--line); padding: 10px; }
+.sld-insp { border-left: 1px solid var(--line); padding: 14px 16px; }
+#tool-sld input[type="text"] { height: 38px; font-size: 14px; }
+#sld-lib-search { margin-bottom: 4px; }
+
+/* ── library ──────────────────────────────────────────────────────────── */
+.sld-lib-title { margin: 14px 2px 6px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.sld-lib-items { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.sld-lib-item {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0;
+  padding: 8px 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg);
+  font-size: 11.5px; line-height: 1.2; text-align: center; color: var(--ink-2); cursor: grab; overflow-wrap: break-word; hyphens: auto;
+  transition: border-color .15s, background-color .15s;
+}
+.sld-lib-item:hover { border-color: var(--sun); background: var(--sun-soft); color: var(--ink); }
+.sld-lib-item svg { width: 40px; height: 40px; overflow: visible; }
+.sld-lib-item .geo * { fill: none; stroke: currentColor; stroke-width: .7; stroke-linecap: round; }
+.sld-lib-item .geo .fill { fill: currentColor; stroke: none; }
+
+/* ── inspector ────────────────────────────────────────────────────────── */
+.sld-insp-head { margin: 16px 0 10px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.sld-insp-head:first-child { margin-top: 2px; }
+.sld-insp-title { font-size: 16px; font-weight: 700; margin: 2px 0 2px; }
+.sld-insp .field { margin-bottom: 10px; }
+#tool-sld select, #tool-sld textarea, #tool-sld input[type="number"] {
+  width: 100%; padding: 8px 10px; font: inherit; font-size: 14px; color: var(--ink);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg); outline: none;
+}
+#tool-sld select, #tool-sld input[type="number"] { height: 38px; padding-block: 0; }
+#tool-sld textarea { resize: vertical; line-height: 1.4; }
+#tool-sld select:focus, #tool-sld textarea:focus, #tool-sld input[type="number"]:focus {
+  border-color: var(--sun); box-shadow: 0 0 0 3px var(--sun-soft); background: var(--surface);
+}
+.sld-insp .row-2 { gap: 8px; }
+.sld-btnrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0; }
+.sld-btnrow .btn { height: 34px; font-size: 13px; padding: 0 12px; }
+.sld-muted { color: var(--ink-3); font-size: 12px; margin: 4px 0; }
+.sld-check { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--ink-2); margin: 2px 0 10px; cursor: pointer; }
+.sld-check input { accent-color: var(--sun); }
+.sld-help { margin-top: 16px; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); font-size: 12px; line-height: 1.75; color: var(--ink-2); }
+.sld-help kbd { font-family: var(--font-num); font-size: 11px; background: var(--surface); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
+
+/* ── canvas ───────────────────────────────────────────────────────────── */
+.sld-stage { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#sld-canvas { flex: 1; width: 100%; display: block; background: var(--sld-canvas); touch-action: none; user-select: none; }
+#sld-canvas.panning, #sld-canvas.panning * { cursor: grab !important; }
+#sld-canvas.placing { cursor: copy; }
+#sld-canvas.wiring { cursor: crosshair; }
+.sld-status {
+  display: flex; justify-content: space-between; gap: 12px; padding: 5px 12px;
+  font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--line); background: var(--surface);
+}
+.sld-status-right { display: flex; gap: 16px; font-family: var(--font-num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#sld-status-msg.ok { color: var(--ok); }
+#sld-status-msg.warn { color: var(--danger); }
+.sld-griddot { fill: var(--sld-dot); }
+
+#tool-sld #sld-world text, #sld-preview-sheet text { font-family: Arial, Helvetica, sans-serif; }
+#sld-world .gridfill { fill: url(#sld-grid5); pointer-events: none; }
+#sld-world .geo * { fill: none; stroke: currentColor; stroke-width: .4; stroke-linecap: round; stroke-linejoin: round; }
+#sld-world .geo .fill, #sld-world .geo text { fill: currentColor; stroke: none; }
+#sld-world .geo .thick { stroke-width: .9; }
+#sld-world .dash { stroke-dasharray: 1.6 .9; }
+#tool-sld .cat-pv { color: var(--sld-pv); }
+#tool-sld .cat-conv { color: var(--sld-conv); }
+#tool-sld .cat-prot { color: var(--sld-prot); }
+#tool-sld .cat-meter { color: var(--sld-meter); }
+#tool-sld .cat-grid { color: var(--sld-grid); }
+#tool-sld .cat-earth { color: var(--sld-earth); }
+#tool-sld .cat-misc { color: var(--sld-misc); }
+#sld-world .sym .selbox { fill: none; stroke: var(--sun); stroke-width: .35; stroke-dasharray: 1 .8; }
+#sld-world .hit { fill: transparent; cursor: move; }
+#sld-world .port { fill: var(--surface); stroke: var(--sun); stroke-width: .35; opacity: 0; cursor: crosshair; }
+#sld-world .sym:hover .port, #sld-canvas.wiring .port { opacity: 1; }
+#sld-world .port.busy { fill: var(--sun); }
+#sld-world .port:hover { fill: var(--sun); }
+#sld-world .slbl { cursor: move; }
+#sld-world .slbl .fill { fill: var(--ink); }
+#sld-world .slbl .tag { font-weight: 700; }
+#sld-world .slbl.sel .fill { fill: var(--sun-strong); }
+#sld-world .wire .wl { fill: none; stroke-width: .5; stroke-linejoin: round; }
+#sld-world .wire .tick { stroke-width: .4; stroke-linecap: round; }
+#sld-world .wire.k-dc .wl, #sld-world .wire.k-dc .tick { stroke: var(--sld-dc); }
+#sld-world .wire.k-ac .wl, #sld-world .wire.k-ac .tick { stroke: var(--sld-ac); }
+#sld-world .wire.k-pe .wl, #sld-world .wire.k-pe .tick { stroke: var(--sld-pe); }
+#sld-world .wire.k-sig .wl, #sld-world .wire.k-sig .tick { stroke: var(--sld-sig); }
+#sld-world .wire.k-pe .wl { stroke-dasharray: 2 1; }
+#sld-world .wire.k-sig .wl { stroke-dasharray: .8 .8; }
+#sld-world .wire.sel .wl { stroke-width: .9; }
+#sld-world .whit { fill: none; stroke: transparent; stroke-width: 3; cursor: pointer; }
+#sld-world .jdot { fill: var(--ink); stroke: none; }
+#sld-world .box .boxfill { fill: var(--sun-soft); opacity: .35; stroke: none; pointer-events: none; }
+#sld-world .box .boxline { fill: none; stroke: var(--ink-3); stroke-width: .35; stroke-dasharray: 4 1 .5 1; pointer-events: none; }
+#sld-world .box .boxhit { fill: none; stroke: transparent; stroke-width: 2.5; cursor: move; pointer-events: stroke; }
+#sld-world .box .fill, #sld-world .txt .fill { fill: var(--ink-2); }
+#sld-world .box.sel .boxline { stroke: var(--sun); }
+#sld-world .txt.sel .fill { fill: var(--sun-strong); }
+#sld-world .resize { fill: var(--sun); cursor: nwse-resize; }
+#sld-world .ghost { opacity: .55; color: var(--sun); pointer-events: none; }
+#sld-world .rubber { fill: none; stroke: var(--sun); stroke-width: .4; stroke-dasharray: 1.2 .8; pointer-events: none; }
+#sld-world .snapring { fill: none; stroke: var(--sun); stroke-width: .5; pointer-events: none; }
+#sld-world .snapring.from { stroke-width: .35; }
+
+/* ── sheet preview (fixed sheet, exactly what is printed / exported) ── */
+.sld-preview { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--bg); }
+.sld-preview[hidden] { display: none; }
+.sld-pv-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.sld-pv-bar label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.sld-pv-bar select { width: auto !important; }
+.sld-pv-bar .btn { height: 36px; font-size: 13px; }
+.sld-pv-bar .btn.icon { width: 36px; padding: 0; }
+.sld-pv-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 20px; overflow: hidden; }
+#sld-preview-sheet { width: auto; height: auto; max-width: 100%; max-height: 100%; background: #fff; box-shadow: var(--shadow), 0 2px 18px rgba(0, 0, 0, .18); }
+.sld-pv-hint { padding: 4px 16px 10px; font-size: 12px; color: var(--ink-3); text-align: center; }
+#sld-preview-sheet .paper { fill: #fff; }
+#sld-preview-sheet .frame line, #sld-preview-sheet .geo *, #sld-preview-sheet .boxline, #sld-preview-sheet .wl, #sld-preview-sheet .tick {
+  fill: none; stroke: #000; stroke-width: .25; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: none;
+}
+#sld-preview-sheet .fill, #sld-preview-sheet .geo .fill, #sld-preview-sheet .geo text, #sld-preview-sheet .slbl .fill { fill: #000; stroke: none; }
+#sld-preview-sheet .geo .thick { stroke-width: .7; }
+#sld-preview-sheet .dash { stroke-dasharray: 2 1; }
+#sld-preview-sheet .boxline { stroke-dasharray: 4 1 .5 1; }
+#sld-preview-sheet .k-sig .wl { stroke-dasharray: 2 1; }
+#sld-preview-sheet .boxfill { display: none; }
+#sld-preview-sheet .jdot { fill: #000; }
+#sld-preview-sheet .sym { color: #000; }
+
+@media (max-width: 1180px) {
+  .sld-body { grid-template-columns: 200px minmax(0, 1fr) 250px; }
+  .sld-insp { padding: 12px; }
+}
+@media (max-width: 860px) {
+  .sld-body { grid-template-columns: 170px minmax(0, 1fr); }
+  .sld-insp { display: none; }
+}
+@media (max-width: 680px) {
+  .sld-bar .btn span { display: inline; }
+  .sld-body { grid-template-columns: minmax(0, 1fr); }
+  .sld-lib { display: none; }
+}
+
+/* Printing from the SLD editor: only the sheet, at its real paper size. */
+@page sld-a3l { size: A3 landscape; margin: 0; }
+@page sld-a3p { size: A3 portrait; margin: 0; }
+@page sld-a4l { size: A4 landscape; margin: 0; }
+@page sld-a4p { size: A4 portrait; margin: 0; }
+@media print {
+  html[data-tool="sld"] body { background: #fff; }
+  html[data-tool="sld"] .topbar, html[data-tool="sld"] .footer, html[data-tool="sld"] .sld-app,
+  html[data-tool="sld"] .sld-pv-bar, html[data-tool="sld"] .sld-pv-hint { display: none !important; }
+  html[data-tool="sld"] .layout { padding: 0; max-width: none; }
+  html[data-tool="sld"] .sld-preview { position: static; display: block; background: #fff; }
+  html[data-tool="sld"] .sld-pv-stage { padding: 0; display: block; }
+  #sld-preview-sheet { box-shadow: none !important; max-width: none; max-height: none; display: block; }
+  #sld-preview-sheet[data-page="a3l"] { page: sld-a3l; width: 420mm; height: 297mm; }
+  #sld-preview-sheet[data-page="a3p"] { page: sld-a3p; width: 297mm; height: 420mm; }
+  #sld-preview-sheet[data-page="a4l"] { page: sld-a4l; width: 297mm; height: 210mm; }
+  #sld-preview-sheet[data-page="a4p"] { page: sld-a4p; width: 210mm; height: 297mm; }
+}

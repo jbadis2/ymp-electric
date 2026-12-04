@@ -7,18 +7,21 @@
  * assets/js/tools/<id>/app.js (see the contract in tools/pitch/app.js).
  *
  * URL hash:  #tool=<id>&lang=<el|en>&<tool-specific params…>
+ * No #tool=… in the address → the home page, where the visitor picks a tool.
  */
 import { LANGS, setLang, getLang, t, applyStatic } from './i18n.js?v=__BUILD__';
 import { createPitchTool } from './tools/pitch/app.js?v=__BUILD__';
 import { createSizingTool } from './tools/sizing/app.js?v=__BUILD__';
+import { createSldTool } from './tools/sld/app.js?v=__BUILD__';
 
 const LANG_KEY = 'ymp:lang';
 const THEME_KEY = 'ymp:theme';
-const TOOL_KEY = 'ymp:tool';
+const HOME = 'home';
 
 const FACTORIES = {
   pitch: createPitchTool,
   sizing: createSizingTool,
+  sld: createSldTool,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -66,6 +69,7 @@ const tools = {};
 let active = null;
 
 function shareUrl() {
+  if (active === HOME) return `${location.origin}${location.pathname}`;
   const p = new URLSearchParams({ tool: active });
   p.set('lang', getLang());
   const extra = tools[active]?.hashParams() || new URLSearchParams();
@@ -86,22 +90,30 @@ for (const sec of sections) {
   if (FACTORIES[id]) tools[id] = FACTORIES[id]({ root: sec, toast, changed });
 }
 
+const toolTitle = (id) => (id === HOME ? t('tool.home') : t(`tool.${id}`));
+const pageTitle = (id) => (id === HOME ? 'YMP Electric' : `${t(`tool.${id}`)} · YMP Electric`);
+
 function showTool(id, { fromUser = false } = {}) {
-  if (!(id in tools)) id = Object.keys(tools)[0];
+  if (id !== HOME && !(id in tools)) id = HOME;
   active = id;
   for (const sec of sections) sec.hidden = sec.dataset.tool !== id;
   for (const b of toolBtns) {
     const on = b.dataset.toolBtn === id;
     b.setAttribute('aria-selected', String(on));
-    b.tabIndex = on ? 0 : -1;
+    b.tabIndex = on || (id === HOME && b === toolBtns[0]) ? 0 : -1;
   }
   document.documentElement.dataset.tool = id;
-  $('#brand-tag').textContent = t(`tool.${id}`);
-  document.title = `${t(`tool.${id}`)} · YMP Electric`;
-  try { localStorage.setItem(TOOL_KEY, id); } catch { /* ignore */ }
-  tools[id].onShow?.();
-  if (fromUser) changed();
+  $('#brand-tag').textContent = toolTitle(id);
+  document.title = pageTitle(id);
+  tools[id]?.onShow?.();
+  if (fromUser) { changed(); window.scrollTo(0, 0); }
 }
+
+// Home page: one card per tool. The logo also leads back home.
+for (const card of document.querySelectorAll('[data-home-tool]')) {
+  card.addEventListener('click', () => showTool(card.dataset.homeTool, { fromUser: true }));
+}
+document.querySelector('.brand').addEventListener('click', () => showTool(HOME, { fromUser: true }));
 
 for (const b of toolBtns) b.disabled = !(b.dataset.toolBtn in tools);   // tool not integrated yet
 
@@ -122,8 +134,8 @@ function syncLang() {
   applyStatic();
   for (const b of langBtns) b.setAttribute('aria-pressed', String(b.dataset.lang === getLang()));
   if (active) {
-    $('#brand-tag').textContent = t(`tool.${active}`);
-    document.title = `${t(`tool.${active}`)} · YMP Electric`;
+    $('#brand-tag').textContent = toolTitle(active);
+    document.title = pageTitle(active);
   }
 }
 langBtns.forEach((b) => b.addEventListener('click', () => {
@@ -146,7 +158,8 @@ $('#btn-share').addEventListener('click', async () => {
     window.prompt(t('prompt.copy'), url);
   }
 });
-$('#btn-print').addEventListener('click', () => window.print());
+// A tool may print its own way (the SLD editor prints its sheet).
+$('#btn-print').addEventListener('click', () => (tools[active]?.print ? tools[active].print() : window.print()));
 
 /* ── hash routing ─────────────────────────────────────────────────────── */
 function applyHash() {
@@ -167,8 +180,7 @@ window.addEventListener('hashchange', () => {
     syncLang();
     for (const tool of Object.values(tools)) tool.onLangChange?.();
   }
-  const id = applyHash();
-  if (id) showTool(id);
+  showTool(applyHash() || HOME);
 });
 
 /* ── stay on the latest deploy ─────────────────────────────────────────
@@ -200,8 +212,4 @@ ensureLatestBuild();
 $('#year').textContent = String(new Date().getFullYear());
 for (const tool of Object.values(tools)) tool.onLangChange?.();   // initial language formatting
 syncLang();
-let startTool = applyHash();
-if (!startTool) {
-  try { startTool = localStorage.getItem(TOOL_KEY); } catch { /* ignore */ }
-}
-showTool(startTool);
+showTool(applyHash() || HOME);

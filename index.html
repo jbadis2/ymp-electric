@@ -85,6 +85,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="11" rx="1"/><path d="M5 8h4M5 11h4M15 7h6v10h-6zM11 10h4M18 17v3"/></svg>
         <span><b data-i18n="tool.sizing">PV Sizing</b><small data-i18n="tool.sizing.sub">Πλαίσια, inverters, strings</small></span>
       </button>
+      <button role="tab" type="button" data-tool-btn="sld" aria-controls="tool-sld">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4M17 12h4M7 9h10v6H7zM7 15l10-6M12 3v6M12 15v6"/></svg>
+        <span><b data-i18n="tool.sld">SLD Editor</b><small data-i18n="tool.sld.sub">Μονογραμμικό, PDF, DXF</small></span>
+      </button>
     </nav>
 
     <div class="top-actions">
@@ -108,6 +112,35 @@
   </header>
 
   <main id="main" class="layout" tabindex="-1">
+
+    <!-- ═══ Home: choose a tool (shown when the address has no #tool=…) ═══ -->
+    <section class="tool home" data-tool="home" id="tool-home" hidden>
+      <div class="home-hero">
+        <p class="eyebrow" data-i18n="home.eyebrow">YMP Electric · Εργαλεία</p>
+        <h1 data-i18n="home.title">Εργαλεία μελέτης φωτοβολταϊκών</h1>
+        <p class="home-lead" data-i18n="home.lead">Διάλεξε εργαλείο. Όλα τρέχουν στον browser σου και τα δεδομένα μένουν σε αυτόν.</p>
+      </div>
+      <div class="home-cards">
+        <button type="button" class="home-card" data-home-tool="pitch">
+          <span class="home-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20h20M4 20l6-5v5M13 20l6-5v5"/><circle cx="18" cy="6" r="2.5"/></svg></span>
+          <b data-i18n="tool.pitch">Pitch Calculator</b>
+          <span class="home-desc" data-i18n="home.pitch">Απόσταση σειρών χωρίς σκίαση για επίπεδες στέγες, κεκλιμένες στέγες και προσόψεις.</span>
+          <span class="home-go"><span data-i18n="home.open">Άνοιγμα</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+        </button>
+        <button type="button" class="home-card" data-home-tool="sizing">
+          <span class="home-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="11" rx="1"/><path d="M5 8h4M5 11h4M15 7h6v10h-6zM11 10h4M18 17v3"/></svg></span>
+          <b data-i18n="tool.sizing">PV Sizing</b>
+          <span class="home-desc" data-i18n="home.sizing">Πλαίσια, inverters και strings: πλήθος, ισχύς, λόγος DC/AC και όρια τάσης.</span>
+          <span class="home-go"><span data-i18n="home.open">Άνοιγμα</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+        </button>
+        <button type="button" class="home-card" data-home-tool="sld">
+          <span class="home-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4M17 12h4M7 9h10v6H7zM7 15l10-6M12 3v6M12 15v6"/></svg></span>
+          <b data-i18n="tool.sld">SLD Editor</b>
+          <span class="home-desc" data-i18n="home.sld">Μονογραμμικό σχέδιο με σύμβολα EN 60617, αυτόματη όδευση καλωδίων και εξαγωγή σε PDF και DXF για AutoCAD.</span>
+          <span class="home-go"><span data-i18n="home.open">Άνοιγμα</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+        </button>
+      </div>
+    </section>
 
     <!-- ═══ Tool: Pitch Calculator (ids prefixed pc-) ═══ -->
     <section class="tool" data-tool="pitch" id="tool-pitch" role="tabpanel" hidden>
@@ -389,6 +422,69 @@
           </section>
         </div>
       </form>
+    </section>
+
+
+    <!-- ═══ Tool: SLD editor (ids prefixed sld-) ═══ -->
+    <section class="tool" data-tool="sld" id="tool-sld" role="tabpanel" hidden>
+      <div class="card sld-app">
+        <div class="sld-bar">
+          <button type="button" class="btn" id="sld-btn-new" data-i18n-title="sld.new.title"><span data-i18n="sld.new">Νέο</span></button>
+          <button type="button" class="btn" id="sld-btn-example" data-i18n-title="sld.example.title"><span data-i18n="sld.example">Παράδειγμα</span></button>
+          <button type="button" class="btn" id="sld-btn-open" data-i18n-title="sld.open.title"><span data-i18n="sld.open">Άνοιγμα</span></button>
+          <button type="button" class="btn" id="sld-btn-save" data-i18n-title="sld.save.title"><span data-i18n="sld.save">Αποθήκευση</span></button>
+          <input type="file" id="sld-file-input" accept=".json,application/json" hidden>
+          <span class="sld-sep"></span>
+          <button type="button" class="btn icon" id="sld-btn-undo" data-i18n-title="sld.undo" data-i18n-aria="sld.undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+          <button type="button" class="btn icon" id="sld-btn-redo" data-i18n-title="sld.redo" data-i18n-aria="sld.redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+          <button type="button" class="btn icon" id="sld-btn-fit" data-i18n-title="sld.fit" data-i18n-aria="sld.fit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+          <span class="sld-grow"></span>
+          <button type="button" class="btn sld-primary" id="sld-btn-preview" data-i18n-title="sld.preview.title">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8"/></svg>
+            <span data-i18n="sld.preview">Προεπισκόπηση &amp; εξαγωγή</span>
+          </button>
+        </div>
+        <div class="sld-body">
+          <aside class="sld-lib">
+            <input type="text" id="sld-lib-search" autocomplete="off" data-i18n-aria="sld.search">
+            <div id="sld-lib-list"></div>
+          </aside>
+          <div class="sld-stage">
+            <svg id="sld-canvas" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <pattern id="sld-grid5" width="5" height="5" patternUnits="userSpaceOnUse">
+                  <circle cx="0" cy="0" r="0.22" class="sld-griddot"/>
+                </pattern>
+              </defs>
+              <g id="sld-world"></g>
+            </svg>
+            <div class="sld-status">
+              <span id="sld-status-msg"></span>
+              <span class="sld-status-right"><span id="sld-coords"></span><span id="sld-zoom-level"></span></span>
+            </div>
+          </div>
+          <aside class="sld-insp" id="sld-inspector"></aside>
+        </div>
+      </div>
+
+      <!-- Sheet preview: the fixed sheet exactly as it is printed and exported. -->
+      <div class="sld-preview" id="sld-preview" hidden role="dialog" aria-modal="true" data-i18n-aria="sld.pv.title">
+        <div class="sld-pv-bar">
+          <b data-i18n="sld.pv.title">Προεπισκόπηση φύλλου</b>
+          <label><span data-i18n="sld.pv.sheet">Φύλλο</span> <select id="sld-pv-size"><option>A3</option><option>A4</option></select></label>
+          <label><select id="sld-pv-orient"><option value="landscape" data-i18n="sld.landscape">Οριζόντιο</option><option value="portrait" data-i18n="sld.portrait">Κατακόρυφο</option></select></label>
+          <span class="sld-muted" id="sld-pv-scale"></span>
+          <span class="sld-grow"></span>
+          <button type="button" class="btn sld-primary" id="sld-pv-print" data-i18n-title="sld.pv.print.title"><span data-i18n="sld.pv.print">PDF / Εκτύπωση</span></button>
+          <button type="button" class="btn" id="sld-pv-dxf" data-i18n-title="sld.pv.dxf.title">DXF</button>
+          <button type="button" class="btn" id="sld-pv-svg">SVG</button>
+          <button type="button" class="btn icon" id="sld-pv-close" data-i18n-title="sld.pv.close" data-i18n-aria="sld.pv.close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        </div>
+        <div class="sld-pv-stage">
+          <svg id="sld-preview-sheet" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+        <p class="sld-pv-hint" data-i18n="sld.pv.hint">Στο παράθυρο εκτύπωσης διάλεξε «Αποθήκευση ως PDF». Το μέγεθος χαρτιού ορίζεται αυτόματα.</p>
+      </div>
     </section>
 
   </main>

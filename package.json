@@ -1,7 +1,7 @@
 {
   "name": "ymp-electric",
   "version": "1.0.0",
-  "description": "YMP Electric PV design tools: Pitch Calculator and PV Sizing Calculator.",
+  "description": "YMP Electric PV design tools: Pitch Calculator, PV Sizing Calculator and SLD Editor.",
   "private": true,
   "type": "module",
   "scripts": {
