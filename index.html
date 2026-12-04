@@ -62,7 +62,7 @@
 
   <a class="skip-link" href="#main" data-i18n="skip">Μετάβαση στο περιεχόμενο</a>
 
-  <!-- ═══ Shell: brand · tool switch · language · link · print · theme ═══ -->
+  <!-- ═══ Shell: brand (→ home) · language · link · print · theme ═══ -->
   <header class="topbar">
     <a class="brand" href="./" aria-label="YMP Electric">
       <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
@@ -76,20 +76,6 @@
       </span>
     </a>
 
-    <nav class="tool-switch" role="tablist" data-i18n-aria="tools.aria">
-      <button role="tab" type="button" data-tool-btn="pitch" aria-controls="tool-pitch">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20h20M4 20l6-5v5M13 20l6-5v5"/><circle cx="18" cy="6" r="2.5"/></svg>
-        <span><b data-i18n="tool.pitch">Pitch Calculator</b><small data-i18n="tool.pitch.sub">Απόσταση σειρών</small></span>
-      </button>
-      <button role="tab" type="button" data-tool-btn="sizing" aria-controls="tool-sizing">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="11" rx="1"/><path d="M5 8h4M5 11h4M15 7h6v10h-6zM11 10h4M18 17v3"/></svg>
-        <span><b data-i18n="tool.sizing">PV Sizing</b><small data-i18n="tool.sizing.sub">Πλαίσια, inverters, strings</small></span>
-      </button>
-      <button role="tab" type="button" data-tool-btn="sld" aria-controls="tool-sld">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4M17 12h4M7 9h10v6H7zM7 15l10-6M12 3v6M12 15v6"/></svg>
-        <span><b data-i18n="tool.sld">SLD Editor</b><small data-i18n="tool.sld.sub">Μονογραμμικό, PDF, DXF</small></span>
-      </button>
-    </nav>
 
     <div class="top-actions">
       <div class="lang-switch" role="group" data-i18n-aria="lang.aria">
@@ -115,31 +101,24 @@
 
     <!-- ═══ Home: choose a tool (shown when the address has no #tool=…) ═══ -->
     <section class="tool home" data-tool="home" id="tool-home" hidden>
-      <div class="home-hero">
-        <p class="eyebrow" data-i18n="home.eyebrow">YMP Electric · Εργαλεία</p>
-        <h1 data-i18n="home.title">Εργαλεία μελέτης φωτοβολταϊκών</h1>
-        <p class="home-lead" data-i18n="home.lead">Διάλεξε εργαλείο. Όλα τρέχουν στον browser σου και τα δεδομένα μένουν σε αυτόν.</p>
-      </div>
-      <div class="home-cards">
-        <button type="button" class="home-card" data-home-tool="pitch">
+      <h1 class="home-title" data-i18n="home.title">Εργαλεία μελέτης φωτοβολταϊκών</h1>
+      <nav class="home-list" data-i18n-aria="tools.aria">
+        <button type="button" class="home-row" data-home-tool="pitch">
           <span class="home-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20h20M4 20l6-5v5M13 20l6-5v5"/><circle cx="18" cy="6" r="2.5"/></svg></span>
-          <b data-i18n="tool.pitch">Pitch Calculator</b>
-          <span class="home-desc" data-i18n="home.pitch">Απόσταση σειρών χωρίς σκίαση για επίπεδες στέγες, κεκλιμένες στέγες και προσόψεις.</span>
-          <span class="home-go"><span data-i18n="home.open">Άνοιγμα</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+          <span class="home-text"><b data-i18n="tool.pitch">Pitch Calculator</b><small data-i18n="tool.pitch.sub">Απόσταση σειρών</small></span>
+          <svg class="home-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
-        <button type="button" class="home-card" data-home-tool="sizing">
+        <button type="button" class="home-row" data-home-tool="sizing">
           <span class="home-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="11" rx="1"/><path d="M5 8h4M5 11h4M15 7h6v10h-6zM11 10h4M18 17v3"/></svg></span>
-          <b data-i18n="tool.sizing">PV Sizing</b>
-          <span class="home-desc" data-i18n="home.sizing">Πλαίσια, inverters και strings: πλήθος, ισχύς, λόγος DC/AC και όρια τάσης.</span>
-          <span class="home-go"><span data-i18n="home.open">Άνοιγμα</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+          <span class="home-text"><b data-i18n="tool.sizing">PV Sizing</b><small data-i18n="tool.sizing.sub">Πλαίσια, inverters, strings</small></span>
+          <svg class="home-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
-        <button type="button" class="home-card" data-home-tool="sld">
+        <button type="button" class="home-row" data-home-tool="sld">
           <span class="home-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4M17 12h4M7 9h10v6H7zM7 15l10-6M12 3v6M12 15v6"/></svg></span>
-          <b data-i18n="tool.sld">SLD Editor</b>
-          <span class="home-desc" data-i18n="home.sld">Μονογραμμικό σχέδιο με σύμβολα EN 60617, αυτόματη όδευση καλωδίων και εξαγωγή σε PDF και DXF για AutoCAD.</span>
-          <span class="home-go"><span data-i18n="home.open">Άνοιγμα</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+          <span class="home-text"><b data-i18n="tool.sld">SLD Editor</b><small data-i18n="tool.sld.sub">Μονογραμμικό, PDF, DXF</small></span>
+          <svg class="home-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
-      </div>
+      </nav>
     </section>
 
     <!-- ═══ Tool: Pitch Calculator (ids prefixed pc-) ═══ -->

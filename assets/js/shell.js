@@ -109,11 +109,19 @@ function showTool(id, { fromUser = false } = {}) {
   if (fromUser) { changed(); window.scrollTo(0, 0); }
 }
 
-// Home page: one card per tool. The logo also leads back home.
-for (const card of document.querySelectorAll('[data-home-tool]')) {
-  card.addEventListener('click', () => showTool(card.dataset.homeTool, { fromUser: true }));
+// Navigation: home → a tool → back (browser Back or the logo) → home.
+// Each move is a browser history step, so the Back button works as expected.
+function goTo(id) {
+  if (id === active) return;
+  showTool(id);
+  try { history.pushState(null, '', shareUrl()); } catch { /* ignore */ }
+  window.scrollTo(0, 0);
 }
-document.querySelector('.brand').addEventListener('click', () => showTool(HOME, { fromUser: true }));
+for (const row of document.querySelectorAll('[data-home-tool]')) {
+  row.addEventListener('click', () => goTo(row.dataset.homeTool));
+}
+document.querySelector('.brand').addEventListener('click', () => goTo(HOME));
+window.addEventListener('popstate', () => showTool(applyHash() || HOME));
 
 for (const b of toolBtns) b.disabled = !(b.dataset.toolBtn in tools);   // tool not integrated yet
 

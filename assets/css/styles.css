@@ -145,30 +145,7 @@ em { font-family: var(--font-greek); font-style: italic; font-weight: 500; }
 
 .top-actions { display: flex; gap: 8px; flex: none; margin-left: auto; }
 
-/* ── shell: tool switch ───────────────────────────────────────────────── */
-.tool-switch {
-  display: inline-flex; gap: 4px; padding: 4px; margin: 0 auto;
-  background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px;
-}
-.tool-switch button {
-  position: relative; display: flex; align-items: center; gap: 10px; text-align: left;
-  height: 46px; padding: 0 18px 0 12px; border: 1px solid transparent; border-radius: 999px;
-  background: transparent; color: var(--ink-2); cursor: pointer;
-  transition: background-color .15s, color .15s, box-shadow .15s;
-}
-.tool-switch button:hover:not(:disabled) { background: var(--surface); }
-.tool-switch button:disabled { opacity: .45; cursor: not-allowed; }
-.tool-switch svg { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.tool-switch b { display: block; font-size: 14px; font-weight: 700; color: var(--ink); line-height: 1.15; }
-.tool-switch small { display: block; font-size: 11.5px; line-height: 1.2; color: var(--ink-3); }
-.tool-switch button[aria-selected="true"] {
-  background: var(--surface); border-color: var(--line-strong); box-shadow: var(--shadow);
-}
-.tool-switch button[aria-selected="true"] svg { stroke: var(--sun); }
-.tool-switch button[aria-selected="true"]::after {
-  content: ''; position: absolute; left: 18px; right: 18px; bottom: -1px; height: 2px; border-radius: 2px;
-  background: var(--accent-grad);
-}
+/* ── shell ──────────────────────────────────────────────────────────── */
 .tool[hidden] { display: none !important; }
 .lang-switch {
   display: inline-flex; align-items: center; gap: 2px; height: 40px; padding: 3px;
@@ -447,10 +424,6 @@ input[type="range"]::-moz-range-thumb {
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* ── responsive ───────────────────────────────────────────────────────── */
-@media (max-width: 1180px) {
-  .tool-switch { order: 3; width: 100%; margin: 0; }
-  .tool-switch button { flex: 1; justify-content: center; }
-}
 @media (max-width: 1080px) {
   .hero { grid-template-columns: 1fr; }
 }
@@ -467,8 +440,6 @@ input[type="range"]::-moz-range-thumb {
   .btn span { display: none; }
   .btn { width: 40px; padding: 0; justify-content: center; }
   .modes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; }
-  .tool-switch small { display: none; }
-  .tool-switch button { height: 40px; padding: 0 10px; }
   .mode { flex-direction: column; gap: 4px; padding: 10px 4px; text-align: center; }
   .mode small { display: none; }
   .mode b { font-size: 12px; }
@@ -562,7 +533,7 @@ input[type="range"]::-moz-range-thumb {
     --shadow: none; color-scheme: light;
   }
   body { background: #fff; font-size: 11pt; }
-  .ymp-intro, .top-actions, .tool-switch, .modes, .skip-link, .toast, #btn-reset, .hint, input[type="range"], .hero::before, .hero::after { display: none !important; }
+  .ymp-intro, .top-actions, .modes, .skip-link, .toast, #btn-reset, .hint, input[type="range"], .hero::before, .hero::after { display: none !important; }
   .topbar, .layout, .footer { padding-left: 0; padding-right: 0; max-width: none; }
   .grid { grid-template-columns: 1fr; gap: 10px; }
   .inputs { position: static; }
@@ -718,32 +689,31 @@ input[type="range"]::-moz-range-thumb {
 /* ==========================================================================
    Home — tool chooser (shown when the address has no #tool=…)
    ========================================================================== */
-.home-hero { max-width: 760px; margin: 18px 0 26px; }
-.home-hero h1 { font-size: clamp(28px, 4vw, 40px); font-weight: 700; letter-spacing: -0.03em; line-height: 1.12; margin: 6px 0 10px; }
-.home-lead { color: var(--ink-2); font-size: 16px; }
-.home-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
-.home-card {
-  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left;
-  padding: 22px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface);
+#tool-home { max-width: 640px; margin: 4vh auto 0; }
+.home-title { font-size: clamp(26px, 3.6vw, 36px); font-weight: 700; letter-spacing: -0.03em; line-height: 1.15; margin: 0 0 22px; }
+.home-list { display: grid; gap: 12px; }
+.home-row {
+  position: relative; display: flex; align-items: center; gap: 18px; width: 100%; text-align: left;
+  padding: 18px 20px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface);
   box-shadow: var(--shadow); color: var(--ink); cursor: pointer; overflow: hidden;
-  transition: border-color .15s, transform .15s, box-shadow .15s;
+  transition: border-color .15s, transform .15s;
 }
-.home-card::after {
-  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px;
+.home-row::before {
+  content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0;
   background: var(--accent-grad); opacity: 0; transition: opacity .15s;
 }
-.home-card:hover { border-color: var(--line-strong); transform: translateY(-2px); }
-.home-card:hover::after, .home-card:focus-visible::after { opacity: 1; }
+.home-row:hover { border-color: var(--line-strong); transform: translateX(2px); }
+.home-row:hover::before, .home-row:focus-visible::before { opacity: 1; }
 .home-icon {
-  display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px;
+  display: grid; place-items: center; width: 48px; height: 48px; flex: none; border-radius: 12px;
   background: var(--sun-soft); border: 1px solid color-mix(in srgb, var(--sun) 30%, transparent);
 }
 .home-icon svg { width: 26px; height: 26px; fill: none; stroke: var(--sun-strong); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.home-card b { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; margin-top: 4px; }
-.home-desc { font-size: 14px; color: var(--ink-2); line-height: 1.45; flex: 1; }
-.home-go { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; font-weight: 700; color: var(--sun-strong); }
-.home-go svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
-.home-card:hover .home-go svg { transform: translateX(3px); }
+.home-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.home-text b { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+.home-text small { font-size: 13px; color: var(--ink-3); }
+.home-arrow { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--ink-3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s, stroke .15s; }
+.home-row:hover .home-arrow { transform: translateX(3px); stroke: var(--sun-strong); }
 html[data-tool="home"] #btn-print { display: none; }
 
 /* ==========================================================================
@@ -770,10 +740,15 @@ html[data-tool="home"] #btn-print { display: none; }
   }
 }
 
-/* ── app frame ─────────────────────────────────────────────────────────── */
+/* ── app frame: the editor uses the whole window below the top bar ──── */
+html[data-tool="sld"] body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+html[data-tool="sld"] .topbar { max-width: none; width: 100%; padding: 12px 20px; }
+html[data-tool="sld"] .layout { flex: 1; min-height: 0; width: 100%; max-width: none; padding: 0; }
+html[data-tool="sld"] .footer { display: none; }
+#tool-sld { height: 100%; }
 .sld-app {
-  display: flex; flex-direction: column; padding: 0; overflow: hidden;
-  height: calc(100vh - 150px); min-height: 560px;
+  display: flex; flex-direction: column; padding: 0; overflow: hidden; height: 100%; min-height: 0;
+  border-radius: 0; border-width: 1px 0 0; box-shadow: none;
 }
 .sld-bar {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
