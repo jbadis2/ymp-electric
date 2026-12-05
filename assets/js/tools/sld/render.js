@@ -116,7 +116,10 @@ function wireSVG(doc, w, opt) {
 // The drawing itself (no sheet): boxes, wires, symbols, labels.
 // opt: { cad, ui, selection:{kind,id} }
 export function renderDrawing(doc, opt) {
-  const isSel = (kind, id) => opt.selection && opt.selection.kind === kind && opt.selection.id === id;
+  const sel = opt.selection;
+  const isSel = (kind, id) => !!sel && (sel.kind === 'multi'
+    ? (kind === 'el' ? sel.els : sel.wires).includes(id)
+    : sel.kind === kind && sel.id === id);
   const busy = new Set();
   doc.wires.forEach((w) => { busy.add(w.a.el + ':' + w.a.port); busy.add(w.b.el + ':' + w.b.port); });
 

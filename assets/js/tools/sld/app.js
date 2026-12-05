@@ -8,7 +8,7 @@ import { SYMBOLS, DRAW_ITEMS, LIBRARY_GROUPS, symGeom, symParams } from './symbo
 import { renderDrawing, renderSheet, ghostSVG, gridSVG, exportSVG, symbolInnerSVG, esc } from './render.js?v=__BUILD__';
 import { routeAvoid } from './router.js?v=__BUILD__';
 import { buildDXF } from './dxf.js?v=__BUILD__';
-import { snap, portWorld, drawingBBox, routingObstacles } from './geom.js?v=__BUILD__';
+import { snap, portWorld, drawingBBox, routingObstacles, bboxWorld, wireGeom } from './geom.js?v=__BUILD__';
 import { TITLE_FIELDS, tbCaption } from './sheet.js?v=__BUILD__';
 import { exampleDoc, emptyDoc } from './example.js?v=__BUILD__';
 import { symName, symLabel } from './strings.js?v=__BUILD__';
@@ -95,11 +95,28 @@ function redo() {
   changed(true);
 }
 
+// Selection: null | { kind: 'el' | 'wire', id } | { kind: 'multi', els: [ids], wires: [ids] }
+const selEls = (s = state.sel) => (!s ? [] : s.kind === 'el' ? [s.id] : s.kind === 'multi' ? s.els : []);
+const selWires = (s = state.sel) => (!s ? [] : s.kind === 'wire' ? [s.id] : s.kind === 'multi' ? s.wires : []);
+function makeSel(els, wires) {
+  if (els.length + wires.length === 0) return null;
+  if (els.length === 1 && !wires.length) return { kind: 'el', id: els[0] };
+  if (wires.length === 1 && !els.length) return { kind: 'wire', id: wires[0] };
+  return { kind: 'multi', els, wires };
+}
+// Shift+click: add to or remove from the selection.
+function toggleSel(kind, id) {
+  const els = selEls(), wires = selWires();
+  const list = kind === 'el' ? els : wires;
+  const next = list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+  select(kind === 'el' ? makeSel(next, wires) : makeSel(els, next));
+}
+
 function fixSelection() {
-  const s = state.sel;
-  if (!s) return;
-  const list = s.kind === 'el' ? state.doc.elements : state.doc.wires;
-  if (!list.find((x) => x.id === s.id)) state.sel = null;
+  if (!state.sel) return;
+  const els = selEls().filter((id) => getEl(id));
+  const wires = selWires().filter((id) => getWire(id));
+  state.sel = makeSel(els, wires);
 }
 
 const getEl = (id) => state.doc.elements.find((e) => e.id === id);
@@ -143,15 +160,11 @@ function placeElement(type, x, y, rot = 0) {
 }
 
 function deleteSelection() {
-  const s = state.sel;
-  if (!s) return;
+  if (!state.sel) return;
+  const els = new Set(selEls()), wires = new Set(selWires());
   commit((d) => {
-    if (s.kind === 'el') {
-      d.elements = d.elements.filter((e) => e.id !== s.id);
-      d.wires = d.wires.filter((w) => w.a.el !== s.id && w.b.el !== s.id);
-    } else {
-      d.wires = d.wires.filter((w) => w.id !== s.id);
-    }
+    d.elements = d.elements.filter((e) => !els.has(e.id));
+    d.wires = d.wires.filter((w) => !wires.has(w.id) && !els.has(w.a.el) && !els.has(w.b.el));
   });
   state.sel = null;
   renderInspector();
@@ -159,21 +172,59 @@ function deleteSelection() {
 
 function rotateSelection(delta = 90) {
   if (state.tool && state.tool.type === 'place') { state.tool.rot = (state.tool.rot + delta + 360) % 360; scheduleRender(); return; }
-  const s = state.sel;
-  if (!s || s.kind !== 'el') return;
-  const el = getEl(s.id);
-  if (!SYMBOLS[el.type]) return;
-  commit(() => { el.rot = ((el.rot || 0) + delta + 360) % 360; });
+  const els = selEls().map(getEl).filter((el) => el && SYMBOLS[el.type]);
+  if (!els.length) return;
+  commit(() => { for (const el of els) el.rot = ((el.rot || 0) + delta + 360) % 360; });
 }
 
+// Copies the selected elements (+10 mm) and the wires that run between them.
 function duplicateSelection() {
-  const s = state.sel;
-  if (!s || s.kind !== 'el') return;
-  const src = getEl(s.id);
-  const el = { ...clone(src), id: uid('e'), x: src.x + 10, y: src.y + 10 };
-  if (SYMBOLS[el.type]) el.tag = nextTag(SYMBOLS[el.type].prefix);
-  commit((d) => d.elements.push(el));
-  select({ kind: 'el', id: el.id });
+  const srcEls = selEls().map(getEl).filter(Boolean);
+  if (!srcEls.length) return;
+  const map = new Map();
+  const newEls = [];
+  commit((d) => {
+    for (const src of srcEls) {
+      const el = { ...clone(src), id: uid('e'), x: src.x + 10, y: src.y + 10 };
+      map.set(src.id, el.id);
+      d.elements.push(el);
+      if (SYMBOLS[el.type]) el.tag = nextTag(SYMBOLS[el.type].prefix);
+      newEls.push(el.id);
+    }
+    for (const w of [...d.wires]) {
+      if (map.has(w.a.el) && map.has(w.b.el)) {
+        d.wires.push({ ...clone(w), id: uid('w'), a: { ...w.a, el: map.get(w.a.el) }, b: { ...w.b, el: map.get(w.b.el) }, labelOffset: null });
+      }
+    }
+  });
+  select(makeSel(newEls, []));
+}
+
+// Window / crossing selection (as in AutoCAD): a box dragged left → right
+// takes what lies completely inside; right → left takes what it touches.
+function boxSelect(a, b) {
+  const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+  const crossing = b.x < a.x;
+  const inside = (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
+  const touches = (ax, ay, bx, by) => ax <= x1 && bx >= x0 && ay <= y1 && by >= y0;
+  const els = state.doc.elements.filter((el) => {
+    const [ax, ay, bx, by] = bboxWorld(el);
+    if (!crossing) return inside(ax, ay) && inside(bx, by);
+    if (!touches(ax, ay, bx, by)) return false;
+    // A panel outline is touched only when the box crosses its border.
+    return el.type !== 'box' || !(x0 > ax && x1 < bx && y0 > ay && y1 < by);
+  }).map((el) => el.id);
+  const wires = state.doc.wires.filter((w) => {
+    const g = wireGeom(state.doc, w);
+    if (!g) return false;
+    if (!crossing) return g.pts.every(([x, y]) => inside(x, y));
+    for (let i = 0; i < g.pts.length - 1; i++) {
+      const [p, q] = [g.pts[i], g.pts[i + 1]];
+      if (touches(Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1]))) return true;
+    }
+    return false;
+  }).map((w) => w.id);
+  select(makeSel(els, wires));
 }
 
 // ------------------------------------------------------------ rendering ----
@@ -235,6 +286,11 @@ function render() {
     s += ghostSVG(t.sym, SYMBOLS[t.sym].params, snap(state.cursor.x), snap(state.cursor.y), t.rot);
   }
   if (t && t.type === 'wire') s += wirePreviewSVG();
+  const d = state.drag;
+  if (d && d.type === 'box' && d.moved) {
+    const crossing = d.b.x < d.a.x;
+    s += `<rect class="sld-selbox ${crossing ? 'crossing' : 'window'}" x="${Math.min(d.a.x, d.b.x)}" y="${Math.min(d.a.y, d.b.y)}" width="${Math.abs(d.b.x - d.a.x)}" height="${Math.abs(d.b.y - d.a.y)}"/>`;
+  }
   world.innerHTML = s;
   const v = state.view;
   world.setAttribute('transform', `matrix(${v.s} 0 0 ${v.s} ${v.tx} ${v.ty})`);
@@ -282,9 +338,15 @@ function cancelWire() {
 }
 
 svg.addEventListener('pointerdown', (e) => {
-  if (e.button === 2) return;
   const p = toWorld(e);
-  svg.setPointerCapture(e.pointerId);
+  if (e.button === 2) {
+    // Right-drag on empty space: window / crossing selection box.
+    if (state.tool || e.target.closest('[data-port],[data-resize],[data-label],[data-wire],[data-el]')) return;
+    try { svg.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+    state.drag = { type: 'box', a: p, b: p, sx: e.clientX, sy: e.clientY, moved: false };
+    return;
+  }
+  try { svg.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
 
   if (e.button === 1 || spaceDown) {
     state.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, tx: state.view.tx, ty: state.view.ty };
@@ -331,11 +393,13 @@ svg.addEventListener('pointerdown', (e) => {
     const o = obj.labelOffset || { dx: 0, dy: 0 };
     state.drag = { type: 'label', obj, p0: p, o0: { ...o }, snapshot };
   } else if (ds.wire) {
-    select({ kind: 'wire', id: ds.wire });
+    if (e.shiftKey) toggleSel('wire', ds.wire); else select({ kind: 'wire', id: ds.wire });
   } else if (ds.el) {
-    const el = getEl(ds.el);
-    select({ kind: 'el', id: el.id });
-    state.drag = { type: 'move', el, p0: p, x0: el.x, y0: el.y, snapshot };
+    if (e.shiftKey) { toggleSel('el', ds.el); return; }
+    // Pressing on an element of a multi-selection moves the whole selection.
+    if (!selEls().includes(ds.el) || state.sel.kind !== 'multi') select({ kind: 'el', id: ds.el });
+    const group = selEls().map(getEl).filter(Boolean).map((el) => ({ el, x0: el.x, y0: el.y }));
+    state.drag = { type: 'move', group, p0: p, snapshot };
   } else {
     state.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, tx: state.view.tx, ty: state.view.ty, click: true };
   }
@@ -356,9 +420,15 @@ svg.addEventListener('pointermove', (e) => {
   } else if (d.type === 'wire') {
     if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 4) d.moved = true;
   } else if (d.type === 'move') {
-    const g = d.el.type === 'text' ? 2.5 : 5;
-    const nx = snap(d.x0 + p.x - d.p0.x, g), ny = snap(d.y0 + p.y - d.p0.y, g);
-    if (nx !== d.el.x || ny !== d.el.y) { d.el.x = nx; d.el.y = ny; d.moved = true; }
+    // One snapped offset for the whole group keeps everything aligned.
+    const g = d.group.length === 1 && d.group[0].el.type === 'text' ? 2.5 : 5;
+    const dx = snap(p.x - d.p0.x, g), dy = snap(p.y - d.p0.y, g);
+    for (const it of d.group) {
+      if (it.el.x !== it.x0 + dx || it.el.y !== it.y0 + dy) { it.el.x = it.x0 + dx; it.el.y = it.y0 + dy; d.moved = true; }
+    }
+  } else if (d.type === 'box') {
+    d.b = p;
+    if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 4) d.moved = true;
   } else if (d.type === 'resize') {
     d.el.w = Math.max(10, snap(d.w0 + p.x - d.p0.x)); d.el.h = Math.max(10, snap(d.h0 + p.y - d.p0.y)); d.moved = true;
   } else if (d.type === 'label') {
@@ -380,6 +450,7 @@ function endDrag() {
     // not moved = click: stay in click-click mode, waiting for the second terminal
     return;
   }
+  if (d.type === 'box') { if (d.moved) boxSelect(d.a, d.b); scheduleRender(); return; }
   if (d.type === 'pan' && d.click) { select(null); return; }
   if (d.moved && d.snapshot) {
     hist.past.push(d.snapshot); hist.future = []; hist.key = null;
@@ -403,7 +474,7 @@ svg.addEventListener('wheel', (e) => {
   scheduleRender();
 }, { passive: false });
 
-svg.addEventListener('contextmenu', (e) => { e.preventDefault(); if (state.tool) { state.tool = null; scheduleRender(); } });
+svg.addEventListener('contextmenu', (e) => { e.preventDefault(); if (state.tool) { state.tool = null; state.snapPort = null; setStatus(''); scheduleRender(); } });
 
 // Drag from library onto the sheet.
 svg.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
@@ -433,7 +504,7 @@ function guessKind(a, b) {
 
 window.addEventListener('keydown', (e) => {
   if (root.hidden) return;
-  if (e.target.closest('input, textarea, select')) return;
+  if (e.target.closest?.('input, textarea, select')) return;
   const k = e.key.toLowerCase();
   const mod = e.ctrlKey || e.metaKey;
   if (!preview.hidden) {                       // sheet preview open: only Esc / Ctrl+P
@@ -451,12 +522,12 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteSelection(); }
   else if (k === 'f') fitView();
   else if (k === 'p') openPreview();
-  else if (k.startsWith('arrow') && state.sel && state.sel.kind === 'el') {
+  else if (k.startsWith('arrow') && selEls().length) {
     e.preventDefault();
-    const el = getEl(state.sel.id);
-    const step = el.type === 'text' ? 2.5 : 5;
+    const els = selEls().map(getEl).filter(Boolean);
+    const step = els.length === 1 && els[0].type === 'text' ? 2.5 : 5;
     const [dx, dy] = { arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step] }[k];
-    commit(() => { el.x += dx; el.y += dy; }, 'nudge' + el.id);
+    commit(() => { for (const el of els) { el.x += dx; el.y += dy; } }, 'nudge' + els.map((el) => el.id).join());
   }
 });
 window.addEventListener('keyup', (e) => { if (e.key === ' ') { spaceDown = false; svg.classList.remove('panning'); } });
@@ -540,6 +611,12 @@ function renderInspector() {
     h += head('sld.titleblock');
     for (const key of TITLE_FIELDS) h += field(esc(tbCaption(key)), `<input type="text" data-tb="${key}" value="${esc(tb[key] || '')}">`);
     h += `<div class="sld-help">${tr('sld.help')}</div>`;
+  } else if (s.kind === 'multi') {
+    h += head('sld.multi');
+    h += `<p class="sld-insp-title">${esc(tr('sld.multi.count', { e: s.els.length, w: s.wires.length }))}</p>`;
+    h += `<div class="sld-btnrow">${s.els.length ? `<button type="button" class="btn" data-act="rotl" title="Shift+R">⟲ 90°</button><button type="button" class="btn" data-act="rotr" title="R">⟳ 90°</button>` : ''}</div>`;
+    h += `<div class="sld-btnrow">${s.els.length ? `<button type="button" class="btn" data-act="dup">${esc(tr('sld.dup'))}</button>` : ''}<button type="button" class="btn sld-danger" data-act="del">${esc(tr('sld.del'))}</button></div>`;
+    h += `<p class="sld-muted">${esc(tr('sld.multi.hint'))}</p>`;
   } else if (s.kind === 'el') {
     const el = getEl(s.id);
     if (el.type === 'box') {
