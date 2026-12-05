@@ -33,7 +33,24 @@ test('relative module imports are versioned', () => {
 
 test('page assets are versioned', () => {
   const html = readFileSync(join(root, 'index.html'), 'utf8');
-  for (const asset of ['assets/css/styles.css', 'assets/js/intro-gate.js', 'assets/js/intro.js', 'assets/js/shell.js']) {
+  for (const asset of ['assets/css/styles.css', 'assets/css/terms.css', 'assets/js/intro-gate.js',
+    'assets/js/terms-gate.js', 'assets/js/terms.js', 'assets/js/intro.js', 'assets/js/shell.js']) {
     assert.ok(html.includes(`"${asset}?v=__BUILD__"`), asset);
   }
+});
+
+// The terms gate (head) and the terms dialog must agree on the version, and the
+// Greek and English texts must have the same sections.
+test('terms of use: versions match, both languages complete', () => {
+  const gate = readFileSync(join(root, 'assets/js/terms-gate.js'), 'utf8');
+  const terms = readFileSync(join(root, 'assets/js/terms.js'), 'utf8');
+  const gateVersion = gate.match(/TERMS_VERSION = '([^']+)'/)?.[1];
+  const termsVersion = terms.match(/var VERSION = '([^']+)'/)?.[1];
+  assert.ok(gateVersion);
+  assert.equal(gateVersion, termsVersion);
+  const elPart = terms.slice(terms.indexOf('el: {'), terms.indexOf('en: {'));
+  const enPart = terms.slice(terms.indexOf('en: {'), terms.indexOf('/* ── helpers'));
+  const heads = (s) => [...s.matchAll(/\['(\d+)\. /g)].map((m) => m[1]);
+  assert.equal(heads(elPart).length, 17);
+  assert.deepEqual(heads(elPart), heads(enPart));
 });
