@@ -7,7 +7,7 @@
  *
  *   node scripts/build-cable-data.mjs [path-to-research/cable-sizing]
  *
- * tests/cables-data.test.mjs re-reads the same files (when present) and
+ * tests/cables.test.mjs re-reads the same files (when present) and
  * checks that data.js still matches them value for value.
  */
 import { readFileSync, writeFileSync } from 'node:fs';

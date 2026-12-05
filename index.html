@@ -121,6 +121,11 @@
           <span class="home-text"><b data-i18n="tool.sld">SLD Editor</b><small data-i18n="tool.sld.sub">Μονογραμμικό, PDF, DXF</small></span>
           <svg class="home-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
+        <button type="button" class="home-row" data-home-tool="cables">
+          <span class="home-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7a3 3 0 0 1 3 3v4a3 3 0 0 0 3 3h5M3 12h4M17 7h4M19 5v4"/></svg></span>
+          <span class="home-text"><b data-i18n="tool.cables">Cable Sizing</b><small data-i18n="tool.cables.sub">Καλώδια ΧΤ και Φ/Β κατά ΕΛΟΤ 60364</small></span>
+          <svg class="home-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </button>
       </nav>
     </section>
 
@@ -406,6 +411,30 @@
       </form>
     </section>
 
+
+    <!-- ═══ Tool: Cable Sizing (ids prefixed cb-) ═══ -->
+    <section class="tool" data-tool="cables" id="tool-cables" role="tabpanel" hidden>
+      <nav class="modes cb-modes" role="tablist" data-i18n-aria="cb.modes.aria">
+        <button role="tab" type="button" class="mode" data-cb-mode="ac" aria-controls="cb-results">
+          <svg viewBox="0 0 40 24" aria-hidden="true"><path d="M2 12h6M32 12h6M8 7h24v10H8zM12 12c2-4 4-4 6 0s4 4 6 0 4-4 4 0"/></svg>
+          <span><b data-i18n="cb.mode.ac">Κύκλωμα AC</b><small data-i18n="cb.mode.ac.sub"></small></span>
+        </button>
+        <button role="tab" type="button" class="mode" data-cb-mode="pv" aria-controls="cb-results">
+          <svg viewBox="0 0 40 24" aria-hidden="true"><path d="M3 4h16v12H3zM3 10h16M11 4v12M19 10h8v8h10M30 15h4M30 21h4"/></svg>
+          <span><b data-i18n="cb.mode.pv">Φ/Β string DC</b><small data-i18n="cb.mode.pv.sub"></small></span>
+        </button>
+      </nav>
+      <div class="grid">
+        <section class="card inputs cb-inputs" aria-labelledby="cb-inputs-title">
+          <div class="card-head">
+            <h2 id="cb-inputs-title" data-i18n="cb.inputs">Δεδομένα</h2>
+            <button type="button" class="link-btn" id="cb-reset" data-i18n="cb.reset">Επαναφορά</button>
+          </div>
+          <form id="cb-form" novalidate autocomplete="off"></form>
+        </section>
+        <div class="results" id="cb-results" aria-live="polite"></div>
+      </div>
+    </section>
 
     <!-- ═══ Tool: SLD editor (ids prefixed sld-) ═══ -->
     <section class="tool" data-tool="sld" id="tool-sld" role="tabpanel" hidden>
