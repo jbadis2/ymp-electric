@@ -339,16 +339,11 @@ function cancelWire() {
 
 svg.addEventListener('pointerdown', (e) => {
   const p = toWorld(e);
-  if (e.button === 2) {
-    // Right-drag on empty space: window / crossing selection box.
-    if (state.tool || e.target.closest('[data-port],[data-resize],[data-label],[data-wire],[data-el]')) return;
-    try { svg.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
-    state.drag = { type: 'box', a: p, b: p, sx: e.clientX, sy: e.clientY, moved: false };
-    return;
-  }
   try { svg.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
 
-  if (e.button === 1 || spaceDown) {
+  // Pan: middle or right button drag, or Space + drag. (A plain right-click
+  // still cancels the current action, see the contextmenu handler.)
+  if (e.button === 1 || e.button === 2 || spaceDown) {
     state.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, tx: state.view.tx, ty: state.view.ty };
     return;
   }
@@ -401,7 +396,8 @@ svg.addEventListener('pointerdown', (e) => {
     const group = selEls().map(getEl).filter(Boolean).map((el) => ({ el, x0: el.x, y0: el.y }));
     state.drag = { type: 'move', group, p0: p, snapshot };
   } else {
-    state.drag = { type: 'pan', sx: e.clientX, sy: e.clientY, tx: state.view.tx, ty: state.view.ty, click: true };
+    // Left-drag on empty space: window / crossing selection box (a click clears the selection).
+    state.drag = { type: 'box', a: p, b: p, sx: e.clientX, sy: e.clientY, moved: false };
   }
 });
 
@@ -450,8 +446,7 @@ function endDrag() {
     // not moved = click: stay in click-click mode, waiting for the second terminal
     return;
   }
-  if (d.type === 'box') { if (d.moved) boxSelect(d.a, d.b); scheduleRender(); return; }
-  if (d.type === 'pan' && d.click) { select(null); return; }
+  if (d.type === 'box') { if (d.moved) boxSelect(d.a, d.b); else select(null); scheduleRender(); return; }
   if (d.moved && d.snapshot) {
     hist.past.push(d.snapshot); hist.future = []; hist.key = null;
     changed();

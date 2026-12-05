@@ -27,7 +27,7 @@ registerStrings({
     // inspector
     'sld.sheet': 'Φύλλο', 'sld.size': 'Μέγεθος', 'sld.orient': 'Προσανατολισμός',
     'sld.landscape': 'Οριζόντιο', 'sld.portrait': 'Κατακόρυφο', 'sld.titleblock': 'Πινακίδα',
-    'sld.help': '<b>Συντομεύσεις</b><br>Κλικ σε σύμβολο → κλικ στον καμβά<br>Σύρσιμο από ακροδέκτη σε ακροδέκτη = σύνδεση<br>Δεξί σύρσιμο στο κενό = επιλογή: → όσα είναι ολόκληρα μέσα, ← όσα ακουμπά · <kbd>Shift</kbd>+κλικ προσθήκη<br><kbd>R</kbd> περιστροφή · <kbd>Del</kbd> διαγραφή · <kbd>Ctrl+D</kbd> αντίγραφο<br><kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd> αναίρεση/επανάληψη · <kbd>F</kbd> όλο το σχέδιο<br><kbd>P</kbd> προεπισκόπηση · ροδέλα = zoom · σύρσιμο κενού = μετακίνηση',
+    'sld.help': '<b>Συντομεύσεις</b><br>Κλικ σε σύμβολο → κλικ στον καμβά<br>Σύρσιμο από ακροδέκτη σε ακροδέκτη = σύνδεση<br>Σύρσιμο στο κενό = επιλογή: → όσα είναι ολόκληρα μέσα, ← όσα ακουμπά · <kbd>Shift</kbd>+κλικ προσθήκη<br><kbd>R</kbd> περιστροφή · <kbd>Del</kbd> διαγραφή · <kbd>Ctrl+D</kbd> αντίγραφο<br><kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd> αναίρεση/επανάληψη · <kbd>F</kbd> όλο το σχέδιο<br><kbd>P</kbd> προεπισκόπηση · ροδέλα = zoom · δεξί ή μεσαίο σύρσιμο (ή <kbd>Space</kbd>+σύρσιμο) = μετακίνηση',
     'sld.box.title': 'Πλαίσιο πίνακα', 'sld.box.name': 'Τίτλος', 'sld.width': 'Πλάτος (mm)', 'sld.height': 'Ύψος (mm)',
     'sld.text.title': 'Κείμενο', 'sld.text.h': 'Ύψος γραμμάτων (mm)',
     'sld.tag': 'Κωδικός', 'sld.tag.ph': 'π.χ. -Q1',
@@ -91,7 +91,7 @@ registerStrings({
     'sld.box.default': 'PANEL', 'sld.text.default': 'Text',
     'sld.sheet': 'Sheet', 'sld.size': 'Size', 'sld.orient': 'Orientation',
     'sld.landscape': 'Landscape', 'sld.portrait': 'Portrait', 'sld.titleblock': 'Title block',
-    'sld.help': '<b>Shortcuts</b><br>Click a symbol → click on the canvas<br>Drag from terminal to terminal = connection<br>Right-drag on empty space = selection: → fully inside, ← touching · <kbd>Shift</kbd>+click to add<br><kbd>R</kbd> rotate · <kbd>Del</kbd> delete · <kbd>Ctrl+D</kbd> duplicate<br><kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd> undo/redo · <kbd>F</kbd> whole drawing<br><kbd>P</kbd> preview · wheel = zoom · drag empty space = pan',
+    'sld.help': '<b>Shortcuts</b><br>Click a symbol → click on the canvas<br>Drag from terminal to terminal = connection<br>Drag on empty space = selection: → fully inside, ← touching · <kbd>Shift</kbd>+click to add<br><kbd>R</kbd> rotate · <kbd>Del</kbd> delete · <kbd>Ctrl+D</kbd> duplicate<br><kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd> undo/redo · <kbd>F</kbd> whole drawing<br><kbd>P</kbd> preview · wheel = zoom · right or middle drag (or <kbd>Space</kbd>+drag) = pan',
     'sld.box.title': 'Panel outline', 'sld.box.name': 'Title', 'sld.width': 'Width (mm)', 'sld.height': 'Height (mm)',
     'sld.text.title': 'Text', 'sld.text.h': 'Text height (mm)',
     'sld.tag': 'Designation', 'sld.tag.ph': 'e.g. -Q1',
