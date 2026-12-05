@@ -30,7 +30,8 @@ registerStrings({
     'sld.help': '<b>Συντομεύσεις</b><br>Κλικ σε σύμβολο → κλικ στον καμβά<br>Σύρσιμο από ακροδέκτη σε ακροδέκτη = σύνδεση<br>Σύρσιμο στο κενό = επιλογή: → όσα είναι ολόκληρα μέσα, ← όσα ακουμπά · <kbd>Shift</kbd>+κλικ προσθήκη<br><kbd>R</kbd> περιστροφή · <kbd>Del</kbd> διαγραφή · <kbd>Ctrl+D</kbd> αντίγραφο<br><kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd> αναίρεση/επανάληψη · <kbd>F</kbd> όλο το σχέδιο<br><kbd>P</kbd> προεπισκόπηση · ροδέλα = zoom · δεξί ή μεσαίο σύρσιμο (ή <kbd>Space</kbd>+σύρσιμο) = μετακίνηση',
     'sld.box.title': 'Πλαίσιο πίνακα', 'sld.box.name': 'Τίτλος', 'sld.width': 'Πλάτος (mm)', 'sld.height': 'Ύψος (mm)',
     'sld.text.title': 'Κείμενο', 'sld.text.h': 'Ύψος γραμμάτων (mm)',
-    'sld.tag': 'Κωδικός', 'sld.tag.ph': 'π.χ. -Q1',
+    'sld.tag': 'Κωδικός', 'sld.tag.ph': 'π.χ. Q1',
+    'sld.mppt': 'Είσοδοι DC (MPPT)', 'sld.taps': 'Σημεία σύνδεσης',
     'sld.desc': 'Περιγραφή (έως 4 γραμμές)', 'sld.desc.ph': 'π.χ. Fronius Symo 10.0-3-M',
     'sld.devtext': 'Κείμενο μέσα στο σύμβολο', 'sld.devtext.ph': 'π.χ. EV, DL, WiFi',
     'sld.string': 'Σχέδιο string', 'sld.modules': 'Πλαίσια ανά string', 'sld.strings': 'Αριθμός strings',
@@ -100,7 +101,8 @@ registerStrings({
     'sld.help': '<b>Shortcuts</b><br>Click a symbol → click on the canvas<br>Drag from terminal to terminal = connection<br>Drag on empty space = selection: → fully inside, ← touching · <kbd>Shift</kbd>+click to add<br><kbd>R</kbd> rotate · <kbd>Del</kbd> delete · <kbd>Ctrl+D</kbd> duplicate<br><kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd> undo/redo · <kbd>F</kbd> whole drawing<br><kbd>P</kbd> preview · wheel = zoom · right or middle drag (or <kbd>Space</kbd>+drag) = pan',
     'sld.box.title': 'Panel outline', 'sld.box.name': 'Title', 'sld.width': 'Width (mm)', 'sld.height': 'Height (mm)',
     'sld.text.title': 'Text', 'sld.text.h': 'Text height (mm)',
-    'sld.tag': 'Designation', 'sld.tag.ph': 'e.g. -Q1',
+    'sld.tag': 'Designation', 'sld.tag.ph': 'e.g. Q1',
+    'sld.mppt': 'DC inputs (MPPT)', 'sld.taps': 'Connection points',
     'sld.desc': 'Description (up to 4 lines)', 'sld.desc.ph': 'e.g. Fronius Symo 10.0-3-M',
     'sld.devtext': 'Text inside the symbol', 'sld.devtext.ph': 'e.g. EV, DL, WiFi',
     'sld.string': 'String drawing', 'sld.modules': 'Modules per string', 'sld.strings': 'Number of strings',
@@ -147,7 +149,7 @@ registerStrings({
 
 // English symbol names (Greek ones are in symbols.js).
 const SYMBOL_NAMES_EN = {
-  pv_string: 'PV string / array', pv_gen: 'PV generator (IEC)', inverter: 'Inverter (1 DC input)', inverter2: 'Inverter (2 MPPT)',
+  pv_string: 'PV string / array', pv_gen: 'PV generator (IEC)', inverter: 'Inverter',
   hybrid: 'Hybrid inverter (PV + battery)', inverter_bi: 'Battery inverter (bidirectional)', rectifier: 'Rectifier / charger (AC→DC)',
   dcdc: 'DC/DC converter', battery: 'Battery', generator: 'Generator', transformer: 'Transformer',
   switch_disc: 'Switch-disconnector (load-break)', isolator: 'Disconnector', fuse_disc: 'Fuse-disconnector', fuse_sw_disc: 'Fuse switch-disconnector',

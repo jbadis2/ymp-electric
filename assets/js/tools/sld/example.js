@@ -33,7 +33,7 @@ export function exampleDoc() {
   const dcCable = { cable: 'H1Z2Z2-K', cores: '2', size: '6' };
   const pv = { modules: 18, strings: 1, show: 2, outputs: 'common' };
   return {
-    version: 1,
+    version: 2,
     sheet: {
       size: 'A3',
       orient: 'landscape',
@@ -41,16 +41,16 @@ export function exampleDoc() {
     },
     elements: [
       { id: 'box1', type: 'box', x: 225, y: 105, w: 95, h: 85, text: x.panel, rot: 0 },
-      { ...el('pv1', 'pv_string', 95, 110, 270, '-G1', x.pv1), params: { ...pv } },
-      { ...el('pv2', 'pv_string', 95, 170, 270, '-G2', x.pv2), params: { ...pv } },
-      el('q1', 'switch_disc', 150, 110, 270, '-Q1', x.q),
-      el('q2', 'switch_disc', 150, 170, 270, '-Q2', x.q),
-      el('inv1', 'inverter2', 200, 140, 270, '-T1', x.inv),
-      el('q3', 'breaker', 250, 140, 270, '-Q3', x.q3),
+      { ...el('pv1', 'pv_string', 95, 110, 270, 'G1', x.pv1), params: { ...pv } },
+      { ...el('pv2', 'pv_string', 95, 170, 270, 'G2', x.pv2), params: { ...pv } },
+      el('q1', 'switch_disc', 150, 110, 270, 'Q1', x.q),
+      el('q2', 'switch_disc', 150, 170, 270, 'Q2', x.q),
+      { ...el('inv1', 'inverter', 200, 140, 270, 'T1', x.inv), params: { mppt: 2 } },
+      el('q3', 'breaker', 250, 140, 270, 'Q3', x.q3),
       el('n1', 'node', 270, 140, 0, '', ''),
-      el('f1', 'rcd', 295, 140, 270, '-F1', x.f1),
-      el('f2', 'spd', 270, 165, 0, '-F2', x.f2),
-      el('p1', 'meter_bi', 340, 140, 270, '-P1', x.p1),
+      el('f1', 'rcd', 295, 140, 270, 'F1', x.f1),
+      el('f2', 'spd', 270, 165, 0, 'F2', x.f2),
+      el('p1', 'meter_bi', 340, 140, 270, 'P1', x.p1),
       el('g1', 'grid', 385, 140, 90, '', x.grid),
     ],
     wires: [

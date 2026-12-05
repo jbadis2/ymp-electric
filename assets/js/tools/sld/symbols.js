@@ -12,7 +12,7 @@
 // symbol). In the DXF it is written as a block attribute, which keeps its own
 // rotation.
 //
-// Parametric symbols (PV string/array) have `params` defaults and a `build()`
+// Parametric symbols (PV string/array, inverters, busbars, device) have `params` defaults and a `build()`
 // function; use symGeom(type, params) to get their geometry.
 
 const L = (x1, y1, x2, y2, o = {}) => ({ t: 'line', x1, y1, x2, y2, ...o });
@@ -125,7 +125,7 @@ const meterBody = () => [R(-5, -7.5, 10, 5), R(-5, -2.5, 10, 10), L(0, -15, 0, -
 // Module: long rectangle with a triangle at its output end, the apex pointing
 // back along the string (drawn vertically here; in a left-to-right layout it
 // reads ▭◁ with the triangle at the right end).
-const MOD_W = 6, MOD_H = 14, MOD_LINK = 3, MOD_PITCH = MOD_H + MOD_LINK, COL_PITCH = 20;
+const MOD_W = 6, MOD_H = 10, MOD_LINK = 3, MOD_PITCH = MOD_H + MOD_LINK, COL_PITCH = 20;
 
 // The triangle's base IS the short side of the rectangle: its two base corners
 // are the rectangle's corners at the output end, the apex points inward.
@@ -207,6 +207,66 @@ function buildPvArray(p) {
   };
 }
 
+// ---- multi-input converters and busbars ------------------------------------
+// n inputs on the 5 mm grid, symmetric about 0 (the centre is skipped for even n).
+function inputXs(n) {
+  const xs = [];
+  if (n % 2) for (let i = -(n - 1) / 2; i <= (n - 1) / 2; i++) xs.push(i * 5);
+  else for (let i = 1; i <= n / 2; i++) { xs.unshift(-i * 5); xs.push(i * 5); }
+  return xs;
+}
+
+// Inverter S00896 with n DC inputs (MPPT) on top, AC output below. The square
+// becomes a rectangle when the inputs need more width.
+function buildInverter(p) {
+  const n = p.mppt;
+  const xs = inputXs(n);
+  const hw = Math.max(10, xs[xs.length - 1] + 5);
+  const prims = [R(-hw, -10, 2 * hw, 20), L(-hw, 10, hw, -10), ...dcMark(-hw / 2, -5), ...acMark(hw / 2, 5), L(0, 10, 0, 15)];
+  xs.forEach((x, i) => {
+    prims.push(L(x, -10, x, -15));
+    if (n > 1) prims.push(T(x + 0.8, -12.5, 1.5, String(i + 1), 'left'));
+  });
+  return {
+    bbox: [-hw, -15, hw, 15],
+    ports: [...xs.map((x, i) => ({ id: 'dc' + (i + 1), x, y: -15, d: 'up' })), { id: 'ac', x: 0, y: 15, d: 'down' }],
+    prims,
+  };
+}
+
+// Hybrid inverter: n PV inputs and the battery on top, AC below, EPS on the right.
+function buildHybrid(p) {
+  const n = p.mppt;
+  const xs = inputXs(n + 1);
+  const hw = Math.max(10, xs[xs.length - 1] + 5);
+  const bx = xs[n];
+  const prims = [
+    R(-hw, -10, 2 * hw, 20), L(-hw, 10, hw, -10), ...dcMark(-hw / 2, -5), ...acMark(hw / 2, 5),
+    L(0, 10, 0, 15), L(hw, 0, hw + 5, 0), L(bx, -10, bx, -15),
+    T(xs[0] - 1, -12.5, 1.6, 'PV', 'right'), T(bx + 1, -12.5, 1.6, 'BAT', 'left'),
+    T(hw + 2.5, -1.8, 1.6, 'EPS'), T(1, 12.5, 1.6, 'AC', 'left'),
+  ];
+  const ports = [];
+  for (let i = 0; i < n; i++) {
+    prims.push(L(xs[i], -10, xs[i], -15));
+    if (n > 1) prims.push(T(xs[i] + 0.8, -12.5, 1.5, String(i + 1), 'left'));
+    ports.push({ id: 'pv' + (i + 1), x: xs[i], y: -15, d: 'up' });
+  }
+  ports.push({ id: 'bat', x: bx, y: -15, d: 'up' }, { id: 'ac', x: 0, y: 15, d: 'down' }, { id: 'eps', x: hw + 5, y: 0, d: 'right' });
+  return { bbox: [-hw, -15, hw + 5, 15], ports, prims };
+}
+
+// Busbar with n connection points 5 mm apart (thick line, 5 mm past each end).
+function buildBar(p) {
+  const n = p.taps;
+  const x0 = -Math.floor((n - 1) / 2) * 5, x1 = x0 + (n - 1) * 5;
+  return {
+    bbox: [x0 - 5, -2, x1 + 5, 2],
+    ports: Array.from({ length: n }, (_, i) => ({ id: 'p' + (i + 1), x: x0 + i * 5, y: 0, d: null })),
+    prims: [P([[x0 - 5, 0], [x1 + 5, 0]], false, { width: 0.7 })],
+  };
+}
+
 function shift(q, f) {
   switch (q.t) {
     case 'line': { const [x1, y1] = f(q.x1, q.y1); const [x2, y2] = f(q.x2, q.y2); return { ...q, x1, y1, x2, y2 }; }
@@ -229,20 +289,11 @@ export const SYMBOLS = {
     label: 'Φ/Β string', desc: '... Wp',
   },
   inverter: {
-    name: 'Αντιστροφέας (1 είσοδος DC)',
-    keywords: 'inverter dc ac converter μετατροπέας αντιστροφέας',
+    name: 'Αντιστροφέας (inverter)',
+    keywords: 'inverter mppt dc ac string converter μετατροπέας αντιστροφέας',
     cat: 'conv', prefix: 'T', iec: 'S00896',
-    bbox: [-10, -15, 10, 15],
-    ports: [{ id: 'dc', x: 0, y: -15, d: 'up' }, { id: 'ac', x: 0, y: 15, d: 'down' }],
-    prims: [R(-10, -10, 20, 20), L(-10, 10, 10, -10), ...dcMark(-5, -5), ...acMark(5, 5), L(0, -10, 0, -15), L(0, 10, 0, 15)],
-  },
-  inverter2: {
-    name: 'Αντιστροφέας (2 MPPT)',
-    keywords: 'inverter mppt dc ac string αντιστροφέας μετατροπέας',
-    cat: 'conv', prefix: 'T', iec: 'S00896',
-    bbox: [-10, -15, 10, 15],
-    ports: [{ id: 'dc1', x: -5, y: -15, d: 'up' }, { id: 'dc2', x: 5, y: -15, d: 'up' }, { id: 'ac', x: 0, y: 15, d: 'down' }],
-    prims: [R(-10, -10, 20, 20), L(-10, 10, 10, -10), ...dcMark(-5, -5), ...acMark(5, 5), L(-5, -10, -5, -15), L(5, -10, 5, -15), L(0, 10, 0, 15)],
+    params: { mppt: 2 },
+    build: buildInverter,
   },
   dcdc: {
     name: 'Μετατροπέας DC/DC',
@@ -446,9 +497,9 @@ export const SYMBOLS = {
   busbar: {
     name: 'Ζυγός',
     keywords: 'busbar bus ζυγός μπάρα',
-    cat: 'misc', prefix: '', iec: 'γραμμή αυξημένου πάχους', bbox: [-20, -2, 20, 2],
-    ports: [-15, -10, -5, 0, 5, 10, 15].map((x, i) => ({ id: 'p' + (i + 1), x, y: 0, d: null })),
-    prims: [P([[-20, 0], [20, 0]], false, { width: 0.7 })],
+    cat: 'misc', prefix: '', iec: 'γραμμή αυξημένου πάχους',
+    params: { taps: 7 },
+    build: buildBar,
   },
   node: {
     name: 'Σημείο σύνδεσης (κόμβος)',
@@ -473,16 +524,9 @@ export const SYMBOLS = {
   hybrid: {
     name: 'Υβριδικός αντιστροφέας (PV + μπαταρία)',
     keywords: 'hybrid inverter battery eps backup υβριδικός αντιστροφέας μπαταρία εφεδρεία',
-    cat: 'conv', prefix: 'T', iec: 'σύνθετο από S00896', bbox: [-10, -15, 15, 15],
-    ports: [
-      { id: 'pv', x: -5, y: -15, d: 'up' }, { id: 'bat', x: 5, y: -15, d: 'up' },
-      { id: 'ac', x: 0, y: 15, d: 'down' }, { id: 'eps', x: 15, y: 0, d: 'right' },
-    ],
-    prims: [
-      R(-10, -10, 20, 20), L(-10, 10, 10, -10), ...dcMark(-5, -5), ...acMark(5, 5),
-      L(-5, -10, -5, -15), L(5, -10, 5, -15), L(0, 10, 0, 15), L(10, 0, 15, 0),
-      T(-6, -12.5, 1.6, 'PV', 'right'), T(6, -12.5, 1.6, 'BAT', 'left'), T(12.5, -1.8, 1.6, 'EPS'), T(1, 12.5, 1.6, 'AC', 'left'),
-    ],
+    cat: 'conv', prefix: 'T', iec: 'σύνθετο από S00896',
+    params: { mppt: 1 },
+    build: buildHybrid,
   },
   inverter_bi: {
     name: 'Αντιστροφέας μπαταρίας (αμφίδρομος)',
@@ -557,9 +601,9 @@ export const SYMBOLS = {
   pe_bar: {
     name: 'Ζυγός γειώσεων (ΚΜΓ)',
     keywords: 'earthing busbar met κμγ ζυγός γειώσεων κύριος ακροδέκτης γείωσης',
-    cat: 'earth', prefix: '', iec: 'ζυγός + S00202', bbox: [-15, -2, 15, 2],
-    ports: [-10, -5, 0, 5, 10].map((x, i) => ({ id: 'p' + (i + 1), x, y: 0, d: null })),
-    prims: [P([[-15, 0], [15, 0]], false, { width: 0.7 })],
+    cat: 'earth', prefix: '', iec: 'ζυγός + S00202',
+    params: { taps: 5 },
+    build: buildBar,
     label: 'ΚΜΓ (PE)',
   },
   bonding: {
@@ -578,7 +622,7 @@ export const DRAW_ITEMS = {
 };
 
 export const LIBRARY_GROUPS = [
-  { key: 'sld.grp.pv', items: ['pv_string', 'pv_gen', 'inverter', 'inverter2', 'hybrid', 'inverter_bi', 'rectifier', 'dcdc', 'battery', 'generator', 'transformer'] },
+  { key: 'sld.grp.pv', items: ['pv_string', 'pv_gen', 'inverter', 'hybrid', 'inverter_bi', 'rectifier', 'dcdc', 'battery', 'generator', 'transformer'] },
   { key: 'sld.grp.prot', items: ['switch_disc', 'isolator', 'fuse_disc', 'fuse_sw_disc', 'breaker', 'rcd', 'rcbo', 'fuse', 'spd', 'spd_t1', 'contactor', 'switch', 'nc', 'changeover', 'relay_uf'] },
   { key: 'sld.grp.meter', items: ['meter_bi', 'meter', 'smart_meter', 'ct', 'voltmeter', 'ammeter', 'lamp', 'coil'] },
   { key: 'sld.grp.grid', items: ['grid', 'load', 'motor', 'socket', 'connector', 'device'] },
@@ -589,12 +633,16 @@ export const LIBRARY_GROUPS = [
 // ---- geometry access --------------------------------------------------------
 const cache = new Map();
 
+export const MAX_MPPT = 12, MAX_TAPS = 40;
+
 // Normalised parameters for a parametric symbol.
 export function symParams(type, params) {
   const sym = SYMBOLS[type];
   if (!sym || !sym.params) return null;
   const p = { ...sym.params, ...(params || {}) };
   if ('text' in sym.params) return { text: String(p.text ?? '').slice(0, 14) };
+  if ('mppt' in sym.params) return { mppt: Math.min(MAX_MPPT, Math.max(1, Math.floor(+p.mppt) || 1)) };
+  if ('taps' in sym.params) return { taps: Math.min(MAX_TAPS, Math.max(2, Math.floor(+p.taps) || 2)) };
   p.modules = Math.min(999, Math.max(1, Math.floor(+p.modules) || 1));
   p.strings = Math.min(99, Math.max(1, Math.floor(+p.strings) || 1));
   p.show = Math.min(3, Math.max(1, Math.floor(+p.show) || 2));
@@ -611,6 +659,8 @@ export function symKey(type, params) {
     for (const ch of p.text) h = (h * 31 + ch.codePointAt(0)) >>> 0;
     return `${type}_${h.toString(36)}`;
   }
+  if ('mppt' in p) return `${type}_${p.mppt}`;
+  if ('taps' in p) return `${type}_${p.taps}`;
   const r = visibleItems(p.modules, p.show).join('-');
   const c = visibleItems(p.strings, p.show).join('-');
   return `${type}_${r}_${c}_${p.outputs === 'each' && p.strings > 1 ? 'E' : 'C'}`.replace(/gap/g, 'G');

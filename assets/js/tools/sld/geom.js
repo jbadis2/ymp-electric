@@ -94,8 +94,8 @@ export function routingObstacles(doc) {
       obstacles: syms.map((e) => {
         if (e.type === 'node') return { x0: e.x, y0: e.y, x1: e.x, y1: e.y };
         if (e.type === 'busbar' || e.type === 'pe_bar') {
-          const half = SYMBOLS[e.type].bbox[2];
-          const [ax, ay] = rotPt(-half, 0, e.rot || 0), [bx, by] = rotPt(half, 0, e.rot || 0);
+          const [l, , r] = symGeom(e.type, e.params).bbox;
+          const [ax, ay] = rotPt(l, 0, e.rot || 0), [bx, by] = rotPt(r, 0, e.rot || 0);
           return { x0: e.x + Math.min(ax, bx), y0: e.y + Math.min(ay, by), x1: e.x + Math.max(ax, bx), y1: e.y + Math.max(ay, by) };
         }
         const [x0, y0, x1, y1] = bboxWorld(e);

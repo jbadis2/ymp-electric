@@ -4,7 +4,7 @@
  * → { id, onShow, onLangChange, hashParams, applyHash, print }.
  * All DOM lookups stay inside `root`; ids are prefixed "sld-".
  */
-import { SYMBOLS, DRAW_ITEMS, LIBRARY_GROUPS, symGeom, symParams } from './symbols.js?v=__BUILD__';
+import { SYMBOLS, DRAW_ITEMS, LIBRARY_GROUPS, symGeom, symParams, MAX_MPPT, MAX_TAPS } from './symbols.js?v=__BUILD__';
 import { renderDrawing, renderSheet, ghostSVG, gridSVG, exportSVG, symbolInnerSVG, esc } from './render.js?v=__BUILD__';
 import { routeAvoid } from './router.js?v=__BUILD__';
 import { buildDXF } from './dxf.js?v=__BUILD__';
@@ -37,10 +37,33 @@ function validDoc(d) {
   return d && typeof d === 'object' && d.sheet && Array.isArray(d.elements) && Array.isArray(d.wires);
 }
 
+// Brings drawings saved by older versions up to date:
+// - "inverter2" (2 MPPT) and "inverter" (1 DC input) become one inverter with an
+//   MPPT count; the hybrid's PV input becomes "pv1".
+// - Tags lose the leading "-" (G1 instead of -G1).
+function migrateDoc(d) {
+  if ((d.version || 1) >= 2) return d;
+  const portMap = new Map();
+  for (const e of d.elements) {
+    if (e.type === 'inverter2') { e.type = 'inverter'; e.params = { mppt: 2 }; }
+    else if (e.type === 'inverter' && !e.params) { e.params = { mppt: 1 }; portMap.set(e.id, { dc: 'dc1' }); }
+    else if (e.type === 'hybrid' && !e.params) { e.params = { mppt: 1 }; portMap.set(e.id, { pv: 'pv1' }); }
+    if (typeof e.tag === 'string') e.tag = e.tag.replace(/^-(?=[A-Z])/, '');
+  }
+  for (const w of d.wires) {
+    for (const end of [w.a, w.b]) {
+      const m = portMap.get(end.el);
+      if (m && m[end.port]) end.port = m[end.port];
+    }
+  }
+  d.version = 2;
+  return d;
+}
+
 function loadInitial() {
   try {
     const d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-    if (validDoc(d)) return d;
+    if (validDoc(d)) return migrateDoc(d);
   } catch { /* ignore */ }
   return exampleDoc();
 }
@@ -129,7 +152,8 @@ function select(sel) {
   scheduleRender();
 }
 
-// Reference designations per IEC 81346: "-" (product aspect) + class letter + number, e.g. -Q1.
+// Reference designations: IEC 81346 class letter + number, e.g. Q1 (written
+// without the "-" product-aspect prefix).
 function nextTag(prefix) {
   if (!prefix) return '';
   let max = 0;
@@ -137,7 +161,7 @@ function nextTag(prefix) {
     const m = (e.tag || '').match(new RegExp('^-?' + prefix + '(\\d+)$'));
     if (m) max = Math.max(max, +m[1]);
   }
-  return '-' + prefix + (max + 1);
+  return prefix + (max + 1);
 }
 
 function newElement(type, x, y, rot = 0) {
@@ -489,8 +513,8 @@ function guessKind(a, b) {
     if (e.type === 'earth') return 'pe';
     if (e.type === 'pv_string' || e.type === 'battery') return 'dc';
     if (port === 'com' || port === 's') return 'sig';
-    if ((e.type === 'inverter' || e.type === 'inverter2') && port.startsWith('dc')) return 'dc';
-    if (e.type === 'inverter' || e.type === 'inverter2' || e.type === 'meter' || e.type === 'grid') return 'ac';
+    if ((e.type === 'inverter' && port.startsWith('dc')) || (e.type === 'hybrid' && (port.startsWith('pv') || port === 'bat'))) return 'dc';
+    if (e.type === 'inverter' || e.type === 'hybrid' || e.type === 'meter' || e.type === 'grid') return 'ac';
     const other = state.doc.wires.find((w) => (w.a.el === el || w.b.el === el));
     return other ? other.kind : null;
   });
@@ -635,6 +659,12 @@ function renderInspector() {
       if (sym.params && 'text' in sym.params) {
         const p = symParams(el.type, el.params);
         h += field(tr('sld.devtext'), `<input type="text" data-p="text" maxlength="14" value="${esc(p.text)}" placeholder="${esc(tr('sld.devtext.ph'))}">`);
+      } else if (sym.params && 'mppt' in sym.params) {
+        const p = symParams(el.type, el.params);
+        h += field(tr('sld.mppt'), `<input type="number" min="1" max="${MAX_MPPT}" step="1" data-p="mppt" value="${p.mppt}">`);
+      } else if (sym.params && 'taps' in sym.params) {
+        const p = symParams(el.type, el.params);
+        h += field(tr('sld.taps'), `<input type="number" min="2" max="${MAX_TAPS}" step="1" data-p="taps" value="${p.taps}">`);
       } else if (sym.params) {
         const p = symParams(el.type, el.params);
         h += head('sld.string');
@@ -706,7 +736,7 @@ $('#sld-inspector').addEventListener('input', (e) => {
       d.wires = d.wires.filter((w) => !((w.a.el === el.id && !ids.has(w.a.port)) || (w.b.el === el.id && !ids.has(w.b.port))));
     }, el.id + 'p' + key);
     if (key === 'strings' || key === 'show' || key === 'outputs') renderInspector();
-    else if (key === 'text') { /* keep focus while typing */ }
+    else if (key === 'text' || key === 'mppt' || key === 'taps') { /* keep focus while typing */ }
     else {
       const note = $('#sld-inspector .pv-note');
       const p = symParams(el.type, el.params);
@@ -769,7 +799,7 @@ function openJSON(file) {
       const d = JSON.parse(r.result);
       if (!validDoc(d)) throw new Error('bad');
       hist.past.push(clone(state.doc)); hist.future = [];
-      state.doc = d; state.sel = null; state.tool = null;
+      state.doc = migrateDoc(d); state.sel = null; state.tool = null;
       changed(true); fitView();
       setStatus(tr('sld.st.opened', { name: file.name }), 'ok');
     } catch {
