@@ -140,7 +140,10 @@ export function renderDrawing(doc, opt) {
   return { svg: s };
 }
 
-const lineSVG = (l, cls = '') => `<line${cls ? ` class="${cls}"` : ''} x1="${n(l[0])}" y1="${n(l[1])}" x2="${n(l[2])}" y2="${n(l[3])}"/>`;
+// Pen classes for the frame: 0.5 and 0.7 mm (thin lines need none).
+const pen = (w) => (w >= 0.6 ? ' class="w7"' : w >= 0.4 ? ' class="w5"' : '');
+const lineSVG = (l) => `<line${pen(l[4])} x1="${n(l[0])}" y1="${n(l[1])}" x2="${n(l[2])}" y2="${n(l[3])}"/>`;
+const rectSVG = (r) => `<rect${pen(r[4])} x="${n(r[0])}" y="${n(r[1])}" width="${n(r[2] - r[0])}" height="${n(r[3] - r[1])}"/>`;
 
 // The printable sheet: paper, frame, title block and the drawing
 // fitted inside. Same content as the DXF.
@@ -148,7 +151,7 @@ export function renderSheet(doc) {
   const lay = sheetLayout(doc);
   const { frame } = lay;
   let s = `<rect class="paper" x="0" y="0" width="${frame.W}" height="${frame.H}"/>`;
-  s += '<g class="frame">' + frame.lines.map((l) => lineSVG(l)).join('');
+  s += '<g class="frame">' + frame.rects.map(rectSVG).join('') + frame.lines.map(lineSVG).join('');
   s += frame.texts.filter((t) => t.s).map((t) => textSVG(t)).join('') + '</g>';
   const body = renderDrawing(doc, { cad: true, ui: false }).svg;
   s += `<g class="drawing" transform="translate(${n(lay.tx)} ${n(lay.ty)}) scale(${+lay.k.toFixed(5)})">${body}</g>`;
@@ -169,7 +172,7 @@ export function ghostSVG(type, params, x, y, rot) {
 
 export function exportSVG(doc) {
   const { svg, W, H } = renderSheet(doc);
-  const css = '.paper{fill:#fff}.frame line,.geo *,.boxline,.wl,.tick{fill:none;stroke:#000;stroke-width:.25;stroke-linecap:round;stroke-linejoin:round}'
+  const css = '.paper{fill:#fff}.frame rect{fill:none;stroke:#000;stroke-width:.25;stroke-linejoin:miter}.frame .w5{stroke-width:.5}.frame .w7{stroke-width:.7}.frame line,.geo *,.boxline,.wl,.tick{fill:none;stroke:#000;stroke-width:.25;stroke-linecap:round;stroke-linejoin:round}'
     + '.fill,.geo .fill,.geo text{fill:#000;stroke:none}text{font-family:Arial,Helvetica,sans-serif}.dash,.boxline{stroke-dasharray:2 1}'
     + '.geo .thick{stroke-width:.7}.boxfill{display:none}.boxline{stroke-dasharray:4 1 .5 1}.k-sig .wl{stroke-dasharray:2 1}.jdot{fill:#000}';
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}"><style>${css}</style>${svg}</svg>\n`;

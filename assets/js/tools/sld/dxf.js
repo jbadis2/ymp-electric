@@ -240,7 +240,16 @@ export function buildDXF(doc) {
     const [x1, y1] = tf(l[0], l[1]), [x2, y2] = tf(l[2], l[3]);
     w.g(0, 'LINE').g(8, layer).pt(x1, y1).pt(x2, y2, 11);
   };
-  for (const l of frame.lines) line(LAYERS.FRAME, l, tfs);
+  // R12 has no lineweights: 0.5 / 0.7 mm pens become polyline widths.
+  const penW = (v) => (v >= 0.4 ? v : 0);
+  for (const r of frame.rects) {
+    const pts = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
+    writePolyline(w, LAYERS.FRAME, pts.map(([x, y]) => tfs(x, y)), true, { width: penW(r[4]) });
+  }
+  for (const l of frame.lines) {
+    if (penW(l[4])) writePolyline(w, LAYERS.FRAME, [tfs(l[0], l[1]), tfs(l[2], l[3])], false, { width: l[4] });
+    else line(LAYERS.FRAME, l, tfs);
+  }
   for (const t of frame.texts) if (t.s) writeText(w, LAYERS.FRAME, t, tfs);
   // Wires
   for (const wire of doc.wires) {

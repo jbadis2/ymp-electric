@@ -70,6 +70,12 @@ registerStrings({
     // title block captions (printed on the sheet)
     'sld.tb.project': 'ΕΡΓΟ', 'sld.tb.location': 'ΘΕΣΗ', 'sld.tb.title': 'ΤΙΤΛΟΣ ΣΧΕΔΙΟΥ', 'sld.tb.author': 'ΣΥΝΤΑΞΗ',
     'sld.tb.date': 'ΗΜΕΡΟΜΗΝΙΑ', 'sld.tb.drawingNo': 'ΑΡ. ΣΧΕΔΙΟΥ', 'sld.tb.rev': 'ΑΝΑΘ.', 'sld.tb.scale': 'ΚΛΙΜΑΚΑ', 'sld.tb.sheetNo': 'ΦΥΛΛΟ',
+    'sld.tb.notes': 'ΣΗΜΕΙΩΣΕΙΣ', 'sld.tb.stamp': 'ΣΦΡΑΓΙΔΑ / ΥΠΟΓΡΑΦΗ ΜΕΛΕΤΗΤΗ', 'sld.tb.approval': 'ΕΓΚΡΙΣΗ / ΘΕΩΡΗΣΗ',
+    // frame styles
+    'sld.frame': 'Περίγραμμα',
+    'sld.frame.classic': 'Κλασικό', 'sld.frame.iso': 'ISO 5457 με ζώνες', 'sld.frame.double': 'Διπλή γραμμή',
+    'sld.frame.strip': 'Πινακίδα σε λωρίδα', 'sld.frame.column': 'Πινακίδα σε στήλη', 'sld.frame.minimal': 'Λιτό (γωνίες)',
+    'sld.frame.stamp': 'Με θέση σφραγίδας',
   },
   en: {
     'sld.new': 'New', 'sld.new.title': 'New empty drawing',
@@ -131,6 +137,11 @@ registerStrings({
     'sld.pv.scale1': 'Drawing scale 1:1', 'sld.pv.scaled': 'The drawing was reduced to {p}% to fit', 'sld.pv.empty': 'The drawing is empty',
     'sld.tb.project': 'PROJECT', 'sld.tb.location': 'LOCATION', 'sld.tb.title': 'DRAWING TITLE', 'sld.tb.author': 'DRAWN BY',
     'sld.tb.date': 'DATE', 'sld.tb.drawingNo': 'DRAWING No.', 'sld.tb.rev': 'REV.', 'sld.tb.scale': 'SCALE', 'sld.tb.sheetNo': 'SHEET',
+    'sld.tb.notes': 'NOTES', 'sld.tb.stamp': 'ENGINEER STAMP / SIGNATURE', 'sld.tb.approval': 'APPROVAL',
+    'sld.frame': 'Frame',
+    'sld.frame.classic': 'Classic', 'sld.frame.iso': 'ISO 5457 with zones', 'sld.frame.double': 'Double line',
+    'sld.frame.strip': 'Title strip', 'sld.frame.column': 'Title column', 'sld.frame.minimal': 'Minimal (corners)',
+    'sld.frame.stamp': 'With stamp box',
   },
 });
 

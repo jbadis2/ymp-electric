@@ -891,6 +891,9 @@ html[data-tool="sld"] .footer { display: none; }
   fill: none; stroke: #000; stroke-width: .25; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: none;
 }
 #sld-preview-sheet .fill, #sld-preview-sheet .geo .fill, #sld-preview-sheet .geo text, #sld-preview-sheet .slbl .fill { fill: #000; stroke: none; }
+#sld-preview-sheet .frame rect { fill: none; stroke: #000; stroke-width: .25; stroke-linejoin: miter; }
+#sld-preview-sheet .frame .w5 { stroke-width: .5; }
+#sld-preview-sheet .frame .w7 { stroke-width: .7; }
 #sld-preview-sheet .geo .thick { stroke-width: .7; }
 #sld-preview-sheet .dash { stroke-dasharray: 2 1; }
 #sld-preview-sheet .boxline { stroke-dasharray: 4 1 .5 1; }

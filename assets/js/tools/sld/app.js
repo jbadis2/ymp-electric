@@ -9,7 +9,7 @@ import { renderDrawing, renderSheet, ghostSVG, gridSVG, exportSVG, symbolInnerSV
 import { routeAvoid } from './router.js?v=__BUILD__';
 import { buildDXF } from './dxf.js?v=__BUILD__';
 import { snap, portWorld, drawingBBox, routingObstacles, bboxWorld, wireGeom } from './geom.js?v=__BUILD__';
-import { TITLE_FIELDS, tbCaption } from './sheet.js?v=__BUILD__';
+import { TITLE_FIELDS, tbCaption, FRAME_STYLES, frameStyle } from './sheet.js?v=__BUILD__';
 import { exampleDoc, emptyDoc } from './example.js?v=__BUILD__';
 import { symName, symLabel } from './strings.js?v=__BUILD__';
 import { t as tr } from '../../i18n.js?v=__BUILD__';
@@ -603,6 +603,7 @@ function renderInspector() {
       field(tr('sld.size'), `<select data-sheet="size">${['A3', 'A4'].map((v) => opt(v, v, sh.size === v)).join('')}</select>`) +
       field(tr('sld.orient'), `<select data-sheet="orient">${opt('landscape', tr('sld.landscape'), sh.orient !== 'portrait')}${opt('portrait', tr('sld.portrait'), sh.orient === 'portrait')}</select>`) +
       '</div>';
+    h += field(tr('sld.frame'), `<select data-sheet="frame">${FRAME_STYLES.map((v) => opt(v, tr('sld.frame.' + v), frameStyle(sh) === v)).join('')}</select>`);
     h += head('sld.titleblock');
     for (const key of TITLE_FIELDS) h += field(esc(tbCaption(key)), `<input type="text" data-tb="${key}" value="${esc(tb[key] || '')}">`);
     h += `<div class="sld-help">${tr('sld.help')}</div>`;
@@ -801,6 +802,7 @@ function renderPreview() {
   sheet.dataset.page = (sh.size || 'A3').toLowerCase() + (sh.orient === 'portrait' ? 'p' : 'l');
   $('#sld-pv-size').value = sh.size || 'A3';
   $('#sld-pv-orient').value = sh.orient === 'portrait' ? 'portrait' : 'landscape';
+  $('#sld-pv-frame').value = frameStyle(sh);
   $('#sld-pv-scale').textContent = state.doc.elements.length
     ? (k >= 0.995 ? tr('sld.pv.scale1') : tr('sld.pv.scaled', { p: Math.round(k * 100) }))
     : tr('sld.pv.empty');
@@ -819,9 +821,8 @@ $('#sld-pv-close').onclick = closePreview;
 $('#sld-pv-print').onclick = () => { renderPreview(); window.print(); };
 $('#sld-pv-dxf').onclick = exportDXF;
 $('#sld-pv-svg').onclick = exportSvgFile;
-for (const id of ['pv-size', 'pv-orient']) {
-  $('#sld-' + id).addEventListener('change', (e) => {
-    const key = id === 'pv-size' ? 'size' : 'orient';
+for (const key of ['size', 'orient', 'frame']) {
+  $('#sld-pv-' + key).addEventListener('change', (e) => {
     commit((d) => { d.sheet[key] = e.target.value; });
     renderPreview();
     if (!state.sel) renderInspector();
