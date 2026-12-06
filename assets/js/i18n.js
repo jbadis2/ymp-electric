@@ -49,6 +49,8 @@ registerStrings({
     'toast.reset': 'Οι τιμές επανήλθαν στις προεπιλογές.',
     'toast.copied': 'Ο σύνδεσμος αντιγράφηκε.',
     'prompt.copy': 'Αντιγράψτε τον σύνδεσμο:',
+    'auth.account': 'Λογαριασμός',
+    'auth.signout': 'Αποσύνδεση',
   },
   en: {
     'meta.description': 'YMP Electric PV design tools: shade-free row spacing (pitch), sizing of modules, inverters and strings, and single-line diagrams with PDF and DXF export.',
@@ -75,6 +77,8 @@ registerStrings({
     'toast.reset': 'Inputs reset to defaults.',
     'toast.copied': 'Link copied.',
     'prompt.copy': 'Copy the link:',
+    'auth.account': 'Account',
+    'auth.signout': 'Sign out',
   },
 });
 

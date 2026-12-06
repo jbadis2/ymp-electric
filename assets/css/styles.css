@@ -429,6 +429,30 @@ input[type="range"]::-moz-range-thumb {
 .notes h3 { margin-bottom: 8px; font-size: 14px; }
 .notes ul { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 13px; display: grid; gap: 6px; }
 
+/* ── account (signed-in user: e-mail + sign out) ─────────────────────── */
+html.auth-leaving body { visibility: hidden; }        /* on the way to login.html */
+.account { position: relative; }
+.account-btn b {
+  display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--pop); color: var(--on-pop); font-size: 13px; font-weight: 700;
+}
+.account-menu {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; min-width: 230px; max-width: 300px;
+  padding: 6px; background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.account-email {
+  padding: 8px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line);
+  font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere;
+}
+.account-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px;
+  border: 0; border-radius: var(--radius-sm); background: transparent; cursor: pointer;
+  font-size: 14px; font-weight: 600; text-align: left;
+}
+.account-item:hover { background: var(--surface-2); }
+.account-item svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
 /* ── footer + toast ───────────────────────────────────────────────────── */
 .footer { max-width: 1280px; margin: 0 auto; padding: 8px 24px 32px; color: var(--ink-3); font-size: 12px; }
 .toast {
