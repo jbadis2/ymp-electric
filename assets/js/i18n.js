@@ -25,7 +25,7 @@ export function registerStrings(dict) {
 // Shell + strings shared by every tool.
 registerStrings({
   el: {
-    'meta.description': 'Εργαλεία μελέτης φωτοβολταϊκών της YMP Electric: απόσταση σειρών χωρίς σκίαση (pitch), διαστασιολόγηση πλαισίων, inverters και strings, μονογραμμικό σχέδιο με εξαγωγή PDF και DXF, και διαστασιολόγηση καλωδίων κατά ΕΛΟΤ 60364.',
+    'meta.description': 'Εργαλεία μελέτης φωτοβολταϊκών της YMP Electric: απόσταση σειρών χωρίς σκίαση (pitch), διαστασιολόγηση πλαισίων, inverters και strings, και μονογραμμικό σχέδιο με εξαγωγή PDF και DXF.',
     'skip': 'Μετάβαση στο περιεχόμενο',
     'lang.aria': 'Γλώσσα',
     'tools.aria': 'Εργαλείο',
@@ -51,7 +51,7 @@ registerStrings({
     'prompt.copy': 'Αντιγράψτε τον σύνδεσμο:',
   },
   en: {
-    'meta.description': 'YMP Electric PV design tools: shade-free row spacing (pitch), sizing of modules, inverters and strings, single-line diagrams with PDF and DXF export, and cable sizing to ELOT 60364.',
+    'meta.description': 'YMP Electric PV design tools: shade-free row spacing (pitch), sizing of modules, inverters and strings, and single-line diagrams with PDF and DXF export.',
     'skip': 'Skip to content',
     'lang.aria': 'Language',
     'tools.aria': 'Tool',
