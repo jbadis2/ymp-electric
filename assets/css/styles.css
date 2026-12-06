@@ -754,33 +754,22 @@ html.intro-play .home-card { animation-play-state: paused; }
 .ill-wire { fill: none; stroke: var(--line-strong); stroke-width: 1.6; stroke-linecap: round; }
 .ill-shade { fill: var(--shade); }
 
-/* pitch: the dimension d lights up while the shadow touches the next row */
-.ill-dim path { stroke: var(--ink-3); stroke-width: 1; fill: var(--ink-3); transition: stroke .3s, fill .3s; }
-.ill-pitch.hit .ill-dim path { stroke: var(--sun); fill: var(--sun); }
-.ill-pitch.hit .ill-dim text { fill: var(--sun); }
-.ill-dim text { transition: fill .3s; }
 
 /* Every illustration is a still picture until the card is hovered (or focused);
    then it plays. On touch screens it stays still. */
 
-/* sizing: modules light up in wiring order, current runs down the strings, the kWp gauge sweeps */
-.ill-roof { fill: none; stroke: var(--line); stroke-dasharray: 3 3; }
+/* sizing: two strings of modules wired to an inverter. On hover the modules
+   light up one by one along each string, then current runs to the inverter. */
 .z-hl rect { fill: var(--brand-lime); opacity: 0; }
-.z-str { fill: none; stroke: var(--ink-3); stroke-width: 1; stroke-opacity: .8; }
-.z-node { stroke: var(--ink-2); stroke-width: 3; stroke-linecap: round; }
+.z-str { fill: none; stroke: var(--ink-3); stroke-width: 1.2; stroke-opacity: .8; }
 .z-flow { fill: none; stroke: var(--sun); stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: .1 8; opacity: 0; transition: opacity .3s; }
-.z-track { fill: none; stroke: var(--line-strong); stroke-width: 5; stroke-linecap: round; }
-.z-gauge { fill: none; stroke: var(--sun); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 22; }
-.z-needle { stroke: var(--ink); stroke-width: 2; stroke-linecap: round; transform-box: view-box; transform-origin: 261px 96px; transform: rotate(50deg); }
-.z-hub { fill: var(--ink); }
-.home-card:is(:hover, :focus-visible) .z-hl rect { animation: z-lit .9s ease-out both; animation-delay: calc(var(--n, 0) * 1ms); }
-@keyframes z-lit { 0% { opacity: 0; } 35% { opacity: .6; } 100% { opacity: .2; } }
-.home-card:is(:hover, :focus-visible) .z-flow { opacity: 1; animation: z-flow .6s linear infinite; }
+.z-inv { fill: none; stroke: var(--ink-2); stroke-width: 1.4; stroke-linecap: round; transition: stroke .35s; }
+.z-term { fill: var(--surface); stroke: var(--ink-2); stroke-width: 1.2; }
+.home-card:is(:hover, :focus-visible) .z-hl rect { animation: z-lit .5s ease-out both; animation-delay: calc(var(--n, 0) * 1ms); }
+@keyframes z-lit { 0% { opacity: 0; } 40% { opacity: .65; } 100% { opacity: .28; } }
+.home-card:is(:hover, :focus-visible) .z-flow { opacity: 1; transition-delay: .7s; animation: z-flow .6s linear .7s infinite; }
 @keyframes z-flow { to { stroke-dashoffset: -8.1; } }
-.home-card:is(:hover, :focus-visible) .z-gauge { animation: z-gauge 1.6s cubic-bezier(.2, .8, .2, 1) .3s both; }
-@keyframes z-gauge { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 22; } }
-.home-card:is(:hover, :focus-visible) .z-needle { animation: z-needle 1.6s cubic-bezier(.2, .8, .2, 1) .3s both; }
-@keyframes z-needle { from { transform: rotate(-90deg); } to { transform: rotate(50deg); } }
+.home-card:is(:hover, :focus-visible) .z-inv { stroke: var(--sun); transition-delay: .9s; }
 
 /* SLD: a drawing sheet with a branching single-line diagram; on hover the symbols light
    up from the PV generators down to the grid, and the sheet slides aside to fan out
@@ -814,10 +803,21 @@ html.intro-play .home-card { animation-play-state: paused; }
   position: absolute; z-index: 2; top: 12px; left: 12px; font-family: var(--font-num); font-size: 12px; font-weight: 600;
   letter-spacing: .08em; color: rgba(255, 255, 255, .85);
   padding: 3px 8px; border-radius: 999px; background: rgba(10, 11, 10, .45); border: 1px solid rgba(255, 255, 255, .16);
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px); transition: color .25s, background-color .25s, border-color .25s;
 }
 .home-body { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 14px 0 16px 18px; }
-.home-body b { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+/* tool name: bold ink at rest; on hover a lime→yellow fill wipes across it */
+.home-body b {
+  align-self: flex-start; max-width: 100%;
+  font-size: 21px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.2;
+  color: transparent; -webkit-background-clip: text; background-clip: text;
+  background-image: var(--accent-grad), linear-gradient(var(--ink), var(--ink));
+  background-repeat: no-repeat; background-size: 0% 100%, 100% 100%;
+  transition: background-size .5s cubic-bezier(.2, .8, .2, 1);
+}
+.home-card:is(:hover, :focus-visible) .home-body b { background-size: 100% 100%, 100% 100%; }
+.home-card:is(:hover, :focus-visible) .home-num { color: var(--brand-black); background: var(--brand-lime); border-color: var(--brand-lime); }
+@media (forced-colors: active) { .home-body b { color: CanvasText; background: none; } }
 .home-body small { font-size: 13.5px; color: var(--ink-3); }
 .home-play {
   position: relative; z-index: 2; display: grid; place-items: center; width: 46px; height: 46px; margin-right: 16px; border-radius: 50%;

@@ -142,14 +142,14 @@ for (const card of homeCards) {
 for (const el of document.querySelectorAll('.ill [data-n]')) el.style.setProperty('--n', el.dataset.n);
 
 // Pitch illustration: on hover the sun runs along its arc; the ray through the top edge
-// of the first row, its shadow and the angle α follow the real geometry. The rows are
-// spaced so that at the lowest sun (α = 25°) the shadow just reaches the second row:
-// at that moment the dimension d lights up. When the cursor leaves, the sun eases back.
+// of the first row and the shadows follow the real geometry. The rows are spaced so that
+// at the lowest sun (25°) the shadow just reaches the second row. When the cursor
+// leaves, the sun eases back.
 const pitchIll = $('#ill-pitch');
 const pitchSvg = (() => {
   if (!pitchIll) return null;
   const q = (id) => pitchIll.querySelector(`#${id}`);
-  const el = { sun: q('p-sun-g'), ray: q('p-ray'), ang: q('p-ang'), alpha: q('p-alpha'), s1: q('p-shade1'), s2: q('p-shade2') };
+  const el = { sun: q('p-sun-g'), ray: q('p-ray'), s1: q('p-shade1'), s2: q('p-shade2') };
   const rows = [{ bx: 60, tx: 123.4 }, { bx: 208, tx: 271.4 }];
   const G = 150, BY = 140, TY = 110.4, AMIN = 25, AMAX = 62, AREST = 45, MID = (AMIN + AMAX) / 2, AMP = (AMAX - AMIN) / 2;
   const card = pitchIll.closest('.home-card');
@@ -165,11 +165,6 @@ const pitchSvg = (() => {
     el.sun.setAttribute('transform', `translate(${sx.toFixed(1)} ${sy.toFixed(1)})`);
     el.ray.setAttribute('x1', sx.toFixed(1)); el.ray.setAttribute('y1', sy.toFixed(1));
     el.ray.setAttribute('x2', tip.toFixed(1)); el.ray.setAttribute('y2', G);
-    const R = 15, ex = tip - R * Math.cos(a), ey = G - R * Math.sin(a);
-    el.ang.setAttribute('d', `M${(tip - R).toFixed(1)} ${G}A${R} ${R} 0 0 1 ${ex.toFixed(1)} ${ey.toFixed(1)}`);
-    el.alpha.setAttribute('x', (tip - 23 * Math.cos(a / 2) - 3).toFixed(1));
-    el.alpha.setAttribute('y', (G - 23 * Math.sin(a / 2) + 3).toFixed(1));
-    pitchIll.classList.toggle('hit', deg < AMIN + 2.5);
   }
   function frame(now) {
     const dt = last ? Math.min(now - last, 50) : 16; last = now;
