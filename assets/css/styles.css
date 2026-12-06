@@ -149,10 +149,9 @@ em { font-family: var(--font-greek); font-style: italic; font-weight: 500; }
 /* Brand: same mark + wordmark as YMPenergy, in the YMP Electric accent. */
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; color: inherit; text-decoration: none; }
 .brand-mark { width: 38px; height: 38px; flex: none; }
-.mark-tile { fill: var(--brand-black); }
+/* just the sun, no tile behind it, in both themes */
+.mark-tile { fill: transparent; }
 .mark-sun { fill: url(#ympSunGrad); }
-:root[data-theme="dark"] .mark-tile { fill: transparent; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .mark-tile { fill: transparent; } }
 ::selection { background: var(--pop); color: var(--on-pop); }
 .brand-text { display: flex; flex-direction: column; min-width: 0; }
 .wordmark { font-size: 22px; font-weight: 300; letter-spacing: -0.02em; line-height: 1.1; color: var(--ink-2); }
