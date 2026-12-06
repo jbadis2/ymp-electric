@@ -1,10 +1,10 @@
 /**
  * Pitch Calculator — calculation engine.
  *
- * Port of the pitch part of the three sheets of the original shading workbook:
+ * Port of the pitch part of two sheets of the original shading workbook:
  *   flat    → "Ebene Dächer"         (horizontal surfaces)
  *   pitched → "Geneigte Dächer"      (inclined roofs, roof facing the sun)
- *   facade  → "Senkrechte Fassaden"  (vertical facades)
+ * (The workbook's third sheet, vertical facades, is not part of this app.)
  *
  * The shading formulas are reproduced 1:1, including the 23.5° solar
  * declination constant. The workbook's area comparison (row length, number of
@@ -15,7 +15,7 @@
 /** Solar declination at the solstices, as used by the workbook. */
 export const DECLINATION = 23.5;
 
-export const MODES = /** @type {const} */ (['flat', 'pitched', 'facade']);
+export const MODES = /** @type {const} */ (['flat', 'pitched']);
 
 const rad = (deg) => (deg * Math.PI) / 180;
 
@@ -27,7 +27,6 @@ const rad = (deg) => (deg * Math.PI) / 180;
 export const DEFAULTS = {
   flat:    { latitude: 38, moduleDim: 1.134, stack: 2, beta: 10 },
   pitched: { latitude: 48, moduleDim: 1.067, stack: 1, beta: 10, gamma: 25 },
-  facade:  { latitude: 48, moduleDim: 1,     stack: 1, beta: 30 },
 };
 
 /** Allowed input ranges (inclusive). */
@@ -41,8 +40,7 @@ export const LIMITS = {
 
 /**
  * Validate raw inputs for a mode. Language-neutral: the UI turns each
- * { field, code, params } into a message (codes: required, range, integer,
- * facadeLatitude).
+ * { field, code, params } into a message (codes: required, range, integer).
  * @returns {{field: string, code: string, params?: object}[]} problems (empty = ok)
  */
 export function validate(mode, input) {
@@ -61,11 +59,6 @@ export function validate(mode, input) {
       errors.push({ field: f, code: 'integer' });
     }
   }
-
-  // Physical limit of the method: the summer sun must stay below the zenith.
-  if (mode === 'facade' && Number.isFinite(input.latitude) && input.latitude <= DECLINATION) {
-    errors.push({ field: 'latitude', code: 'facadeLatitude', params: { min: DECLINATION } });
-  }
   return errors;
 }
 
@@ -76,10 +69,10 @@ export function validate(mode, input) {
  *  alpha   shading angle (solar elevation at solar noon on the design day)
  *  L       module length in the tilt direction  (moduleDim × stack)
  *  base    a — horizontal projection            [pitched: along the roof]
- *  height  h / b — vertical projection          [pitched: normal to the roof]
+ *  height  h — vertical projection              [pitched: normal to the roof]
  *  gap     c — minimum clear gap between rows
  *  pitch   d — row-to-row distance (front edge to front edge)
- *  gcr     L / d (roofs only), extra — not in the workbook
+ *  gcr     L / d, extra — not in the workbook
  */
 export function calculate(mode, input) {
   const { latitude, moduleDim, stack, beta } = input;
@@ -111,14 +104,6 @@ export function calculate(mode, input) {
     }
     pitch = base + gap;
     designDay = 'winter';
-  } else if (mode === 'facade') {
-    // α = 90 − φ + 23.5   (summer solstice, solar noon — highest sun is the worst case)
-    alpha = 90 - latitude + DECLINATION;
-    base = L * Math.cos(b);                       // projection out of the wall
-    height = L * Math.sin(b);                     // vertical drop of the row
-    gap = (L * Math.cos(b)) / Math.tan(rad(90 - alpha));
-    pitch = height + gap;                         // vertical distance between rows
-    designDay = 'summer';
   } else {
     throw new Error(`Unknown mode: ${mode}`);
   }
@@ -131,7 +116,7 @@ export function calculate(mode, input) {
     height,
     gap,
     pitch,
-    gcr: mode === 'facade' ? null : L / pitch,
+    gcr: L / pitch,
     designDay,
     noShade,
   };

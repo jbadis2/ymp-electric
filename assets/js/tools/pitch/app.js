@@ -111,7 +111,7 @@ export function createPitchTool({ root, toast, changed }) {
   function errorText(e) {
     const params = {};
     for (const [k, v] of Object.entries(e.params || {})) params[k] = fmt.input(v);
-    return t(e.code === 'facadeLatitude' ? 'pc.err.facadeLatitude' : `err.${e.code}`, params);
+    return t(`err.${e.code}`, params);
   }
 
   function showErrors(errors) {

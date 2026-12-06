@@ -244,68 +244,7 @@ function sectionRoof(W, mode, input, r, fmt) {
   return cv.svg();
 }
 
-/* ── facade section ───────────────────────────────────────────────────── */
-function sectionFacade(W, input, r, fmt) {
-  const { base: a, height: b, gap: c, pitch: d, alpha, L } = r;
-  const beta = input.beta;
-  const Y1 = d + b + Math.max(0.35 * d, 0.4 * L);   // top of row 1 on the wall
-  const Y2 = Y1 - d;
-
-  const out1 = [-a, Y1 - b], top1 = [0, Y1];
-  const out2 = [-a, Y2 - b], top2 = [0, Y2];
-  const al = alpha * D2R;
-  const tSun = Math.max(0.45 * d, 0.8 * L);
-  const sunW = add(out1, mul([-Math.cos(al), Math.sin(al)], tSun));
-  const wallTop = [0, Math.max(Y1 + 0.2 * L, sunW[1] - 0.2 * L)];
-  const groundL = [Math.min(-a - 0.4 * L, sunW[0] - 0.3 * L), 0];
-  const groundR = [0.35 * L, 0];
-
-  const pts = [out1, top1, out2, top2, sunW, wallTop, groundL, groundR];
-  const pad = { l: 46, r: 120, t: 46, b: 56 };
-  const H = autoHeight(pts, W, pad, Math.max(320, W * 0.5), Math.max(480, W * 0.8));
-  const { toS } = fit(pts, W, H, pad);
-
-  const cv = new Canvas(W, H);
-
-  // shadow zone on the wall below row 1
-  cv.poly([toS(out1), toS(top2), toS([0, Y1 - b])], 'd-shade');
-
-  // ground + wall
-  cv.hatch(toS(groundL), toS(groundR), 1);
-  cv.hatch(toS([0, 0]), toS(wallTop), 1);
-
-  // brackets + panels
-  for (const [o, t] of [[out1, top1], [out2, top2]]) {
-    cv.line(toS(t), toS([0, t[1] - b - 0.08 * L]), 'd-rail');
-    cv.line(toS([o[0] * 0.82, t[1] - b * 0.82]), toS([0, t[1] - b - 0.08 * L]), 'd-struct');
-    drawPanel(cv, toS(o), toS(t));
-  }
-
-  // sun ray
-  const sunS = toS(sunW);
-  cv.ray(sunS, toS(top2));
-  cv.circle(toS(out1), 3.5, 'd-node');
-  cv.circle(toS(top2), 3.5, 'd-node');
-  cv.sun(sunS);
-
-  // vertical dimensions right of the wall (downwards → negative offset = right)
-  cv.dim(toS(top1), toS([0, Y1 - b]), -30, `b = ${fmt.m(b)}`, '', 'short');
-  cv.dim(toS([0, Y1 - b]), toS(top2), -30, `c = ${fmt.m(c)}`, 'accent');
-  cv.dim(toS(top1), toS(top2), -66, `d = ${fmt.m(d)}`, 'strong');
-  // horizontal projection under row 2
-  cv.dim(toS([-a, Y2 - b]), toS([0, Y2 - b]), 26, `a = ${fmt.m(a)}`);
-  // angles at row 2's wall point
-  const c2 = toS(top2);
-  cv.line(c2, add(c2, [-70, 0]), 'd-ref');
-  cv.arc(c2, 46, 180 - alpha, 180, 'α', 'sun');
-  cv.arc(c2, 30, 180, 180 + beta, 'β');
-
-  return cv.svg();
-}
-
 export function renderSection(el, mode, input, result, fmt) {
   const W = Math.round(Math.min(Math.max(el.clientWidth || 720, 320), 1100));
-  el.innerHTML = mode === 'facade'
-    ? sectionFacade(W, input, result, fmt)
-    : sectionRoof(W, mode, input, result, fmt);
+  el.innerHTML = sectionRoof(W, mode, input, result, fmt);
 }

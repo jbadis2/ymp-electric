@@ -211,7 +211,7 @@ em { font-family: var(--font-greek); font-style: italic; font-weight: 500; }
 
 /* ── mode switch ──────────────────────────────────────────────────────── */
 .modes {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
   padding: 6px; margin-bottom: 20px;
   background: var(--surface-2); border: 1px solid var(--line); border-radius: calc(var(--radius) + 4px);
 }
@@ -439,7 +439,7 @@ input[type="range"]::-moz-range-thumb {
   .brand-tag { display: none; }
   .btn span { display: none; }
   .btn { width: 40px; padding: 0; justify-content: center; }
-  .modes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; }
+  .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; }
   .mode { flex-direction: column; gap: 4px; padding: 10px 4px; text-align: center; }
   .mode small { display: none; }
   .mode b { font-size: 12px; }
