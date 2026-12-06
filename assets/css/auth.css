@@ -1,13 +1,26 @@
 /* ==========================================================================
    YMP Electric — login page (login.html). Builds on styles.css.
+   Always the light theme (data-theme="light" on <html>, no theme switch).
+   Big centred logo above a large centred card; only EL/EN at the top.
    ========================================================================== */
 
-.auth-page { display: flex; flex-direction: column; }
+.auth-page { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+
+/* ── top: language only ───────────────────────────────────────────────── */
+.auth-top { display: flex; justify-content: flex-end; padding: 22px 28px 0; }
+
+/* ── centred column: logo + card ──────────────────────────────────────── */
 .auth-main {
-  flex: 1; display: grid; place-items: start center;
-  width: 100%; padding: clamp(24px, 8vh, 80px) 16px 32px;
+  flex: 1; display: flex; align-items: center; justify-content: center;
+  width: 100%; padding: 24px 20px 40px;
 }
-.auth-footer { width: 100%; }
+.auth-wrap { width: 100%; max-width: 520px; display: flex; flex-direction: column; align-items: center; }
+
+.auth-brand { display: flex; align-items: center; justify-content: center; gap: 18px; margin-bottom: 34px; }
+.auth-brand-mark { width: 76px; height: 76px; flex: none; }
+.auth-wordmark { font-size: 50px; line-height: 1; letter-spacing: -0.03em; }
+
+.auth-footer { width: 100%; text-align: center; }
 
 /* While Firebase checks for an earlier sign-in the card stays hidden (no flash
    for a visitor who is already signed in). If the check never answers, the
@@ -15,79 +28,67 @@
 html.auth-checking .auth { visibility: hidden; animation: auth-reveal 0s 2.5s forwards; }
 @keyframes auth-reveal { to { visibility: visible; } }
 
-.auth-off { display: none !important; }      /* parts that need a Firebase project */
-.auth { width: 100%; max-width: 420px; padding: 28px; }
-.auth-title { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; margin: 0 0 20px; }
+/* ── card ─────────────────────────────────────────────────────────────── */
+.auth {
+  width: 100%; padding: 40px 44px 36px;
+  border-radius: 22px;
+  box-shadow: 0 1px 0 rgba(18, 22, 18, .03), 0 24px 60px -28px rgba(18, 22, 18, .35);
+}
+.auth-title { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; margin: 0 0 26px; text-align: center; }
 
 /* ── sign in / new account switch ─────────────────────────────────────── */
 .auth-tabs {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 22px;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 5px; margin-bottom: 28px;
   background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px;
 }
 .auth-tabs button {
-  height: 36px; border: 0; border-radius: 999px; background: transparent; cursor: pointer;
-  font-size: 14px; font-weight: 600; color: var(--ink-3);
+  height: 44px; border: 0; border-radius: 999px; background: transparent; cursor: pointer;
+  font-size: 15px; font-weight: 600; color: var(--ink-3);
   transition: background-color .15s, color .15s, box-shadow .15s;
 }
 .auth-tabs button:hover { color: var(--ink); }
-.auth-tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
-
-/* ── Google ───────────────────────────────────────────────────────────── */
-.auth-google {
-  display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 46px;
-  border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface);
-  font-size: 15px; font-weight: 600; cursor: pointer;
-  transition: border-color .15s, background-color .15s;
-}
-.auth-google:hover { border-color: var(--ink-3); background: var(--surface-2); }
-.auth-google svg { width: 20px; height: 20px; flex: none; }
-
-.auth-or {
-  display: flex; align-items: center; gap: 12px; margin: 18px 0;
-  color: var(--ink-3); font-size: 13px;
-}
-.auth-or::before, .auth-or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.auth-tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
 
 /* ── fields ───────────────────────────────────────────────────────────── */
-.auth .field { margin-bottom: 14px; }
-.auth .field label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.auth .field { margin-bottom: 18px; gap: 7px; }
+.auth .field label { font-size: 14px; font-weight: 600; color: var(--ink-2); }
 .field-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .auth input[type="email"], .auth input[type="password"], .auth input[type="text"] {
-  width: 100%; height: 46px; padding: 0 14px;
-  border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
-  background: var(--bg); outline: none; font-size: 15px;
+  width: 100%; height: 54px; padding: 0 16px;
+  border: 1px solid var(--line-strong); border-radius: 12px;
+  background: var(--bg); outline: none; font-size: 16px;
   transition: border-color .15s, box-shadow .15s, background-color .15s;
 }
-.auth input:focus { border-color: var(--sun); box-shadow: 0 0 0 3px var(--sun-soft); background: var(--surface); }
+.auth input:focus { border-color: var(--sun); box-shadow: 0 0 0 4px var(--sun-soft); background: var(--surface); }
 .auth .field.invalid input { border-color: var(--danger); }
-.field-msg { font-size: 13px; color: var(--danger); min-height: 0; }
+.field-msg { font-size: 13px; color: var(--danger); }
 .field-msg:empty { display: none; }
-.auth-forgot { font-size: 13px; padding: 0; }
+.auth-forgot { font-size: 14px; padding: 0; }
 
 .auth-pass { position: relative; display: block; }
-.auth-pass input { padding-right: 46px; }
+.auth-pass input { padding-right: 52px; }
 .auth-eye {
-  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
-  display: grid; place-items: center; width: 38px; height: 38px;
-  border: 0; border-radius: 8px; background: transparent; color: var(--ink-3); cursor: pointer;
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  display: grid; place-items: center; width: 42px; height: 42px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--ink-3); cursor: pointer;
 }
 .auth-eye:hover { color: var(--ink); }
-.auth-eye svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.auth-eye svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .auth-eye .i-eye-off { display: none; }
 .auth-eye[aria-pressed="true"] .i-eye { display: none; }
 .auth-eye[aria-pressed="true"] .i-eye-off { display: block; }
 
 /* ── messages + main button ───────────────────────────────────────────── */
 .auth-error, .auth-done {
-  margin: 4px 0 14px; padding: 10px 12px; border-radius: var(--radius-sm); font-size: 14px;
+  margin: 4px 0 16px; padding: 12px 14px; border-radius: 12px; font-size: 15px;
 }
 .auth-error { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .auth-done { color: var(--ink); background: var(--sun-soft); }
 
 .auth-submit {
-  display: flex; align-items: center; justify-content: center; width: 100%; height: 48px; margin-top: 6px;
-  border: 0; border-radius: var(--radius-sm); cursor: pointer;
-  background: var(--pop); color: var(--on-pop); font-size: 15px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center; width: 100%; height: 56px; margin-top: 8px;
+  border: 0; border-radius: 12px; cursor: pointer;
+  background: var(--pop); color: var(--on-pop); font-size: 16px; font-weight: 700;
   transition: filter .15s, transform .1s;
 }
 .auth-submit:hover { filter: brightness(1.06); }
@@ -95,24 +96,48 @@ html.auth-checking .auth { visibility: hidden; animation: auth-reveal 0s 2.5s fo
 .auth button:disabled { opacity: .55; cursor: progress; }
 .auth [aria-busy="true"] .auth-submit { position: relative; color: transparent; }
 .auth [aria-busy="true"] .auth-submit::after {
-  content: ''; position: absolute; width: 20px; height: 20px; border-radius: 50%;
+  content: ''; position: absolute; width: 22px; height: 22px; border-radius: 50%;
   border: 2px solid var(--on-pop); border-right-color: transparent; animation: auth-spin .7s linear infinite;
 }
 @keyframes auth-spin { to { transform: rotate(360deg); } }
 
-.auth-back { display: block; margin: 16px auto 0; }
+/* ── other ways in (Google, Facebook) ─────────────────────────────────── */
+.auth-or {
+  display: flex; align-items: center; gap: 14px; margin: 26px 0 18px;
+  color: var(--ink-3); font-size: 14px;
+}
+.auth-or::before, .auth-or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.auth-social { display: flex; justify-content: center; gap: 16px; }
+.auth-social-btn {
+  display: grid; place-items: center; width: 76px; height: 56px;
+  border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); cursor: pointer;
+  transition: border-color .15s, background-color .15s, transform .1s;
+}
+.auth-social-btn:hover { border-color: var(--ink-3); background: var(--surface-2); }
+.auth-social-btn:active { transform: translateY(1px); }
+.auth-social-btn svg { width: 26px; height: 26px; }
+
+.auth-back { display: block; margin: 18px auto 0; font-size: 14px; }
 
 /* ── confirm your e-mail ──────────────────────────────────────────────── */
-.auth-verify { text-align: center; }
-.auth-verify p { margin-bottom: 10px; overflow-wrap: anywhere; }
+.auth-verify { text-align: center; font-size: 16px; }
+.auth-verify p { margin-bottom: 12px; overflow-wrap: anywhere; }
 .auth-mail {
-  width: 56px; height: 56px; margin: 0 auto 14px; display: block;
+  width: 64px; height: 64px; margin: 0 auto 16px; display: block;
   fill: none; stroke: var(--sun); stroke-width: 2; stroke-linejoin: round;
 }
-.auth-muted { color: var(--ink-3); font-size: 13px; }
-.auth-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 18px; margin-top: 16px; }
+.auth-muted { color: var(--ink-3); font-size: 14px; }
+.auth-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 20px; margin-top: 18px; }
 
-@media (max-width: 680px) {
-  .auth { padding: 22px 18px; }
-  .auth-title { font-size: 20px; }
+/* ── phones ───────────────────────────────────────────────────────────── */
+@media (max-width: 560px) {
+  .auth-top { padding: 14px 16px 0; }
+  .auth-main { padding: 16px 14px 28px; }
+  .auth-brand { gap: 12px; margin-bottom: 24px; }
+  .auth-brand-mark { width: 56px; height: 56px; }
+  .auth-wordmark { font-size: 38px; }
+  .auth { padding: 28px 20px 26px; border-radius: 18px; }
+  .auth-title { font-size: 22px; margin-bottom: 22px; }
+  .auth-tabs { margin-bottom: 22px; }
+  .auth-tabs button { font-size: 14px; }
 }

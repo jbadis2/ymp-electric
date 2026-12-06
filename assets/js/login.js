@@ -1,7 +1,9 @@
 /**
  * YMP Electric — login page (login.html): sign in, create an account (e-mail +
  * own password, or Google), new password by e-mail, and the "confirm your
- * e-mail" step. Once signed in, the visitor goes back to the tools (to the
+ * e-mail" step. Always in the light theme (no theme switch on this page).
+ * The Google and Facebook icons are shown but do nothing yet: Google starts
+ * working once the Firebase project is set up; Facebook is a placeholder. Once signed in, the visitor goes back to the tools (to the
  * address they first asked for, kept in sessionStorage "ymp:next").
  */
 import { LANGS, setLang, getLang, t, applyStatic } from './i18n.js?v=__BUILD__';
@@ -12,13 +14,12 @@ import {
 } from './auth.js?v=__BUILD__';
 
 const LANG_KEY = 'ymp:lang';
-const THEME_KEY = 'ymp:theme';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
 
 const $ = (sel) => document.querySelector(sel);
 
-/* ── language + theme (same storage as the tools page) ─────────────────── */
+/* ── language (same storage as the tools page) ─────────────────────────── */
 function initialLang() {
   try {
     const stored = localStorage.getItem(LANG_KEY);
@@ -27,19 +28,6 @@ function initialLang() {
   return (navigator.language || '').toLowerCase().startsWith('el') ? 'el' : 'en';
 }
 setLang(initialLang());
-
-function applyTheme(th) {
-  if (th === 'light' || th === 'dark') document.documentElement.dataset.theme = th;
-  else delete document.documentElement.dataset.theme;
-}
-const currentTheme = () => document.documentElement.dataset.theme
-  || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-try { applyTheme(localStorage.getItem(THEME_KEY)); } catch { /* ignore */ }
-$('#btn-theme').addEventListener('click', () => {
-  const next = currentTheme() === 'dark' ? 'light' : 'dark';
-  applyTheme(next);
-  try { localStorage.setItem(THEME_KEY, next); } catch { /* ignore */ }
-});
 
 /* ── views: signin · signup · reset · verify ───────────────────────────── */
 const form = $('#auth-form');
@@ -71,7 +59,7 @@ function setView(next) {
   fields.email.type = takesName ? 'text' : 'email';
   fields.email.autocomplete = takesName ? 'username' : 'email';
   fields.email.inputMode = takesName ? 'text' : 'email';
-  $('#f-email-label').textContent = t(!takesName ? 'auth.email' : isConfigured ? 'auth.login' : 'auth.user');
+  $('#f-email-label').textContent = t(takesName ? 'auth.login' : 'auth.email');
   clearErrors();
   $('#reset-done').hidden = true;
   $('#verify-msg').hidden = true;
@@ -85,7 +73,7 @@ function renderTexts() {
   $('#auth-title').textContent = t(titleKey);
   $('#auth-submit').textContent = t(view === 'signup' ? 'auth.submit.signup' : 'auth.submit.signin');
   const takesName = view === 'signin' && keyEnabled;
-  $('#f-email-label').textContent = t(!takesName ? 'auth.email' : isConfigured ? 'auth.login' : 'auth.user');
+  $('#f-email-label').textContent = t(takesName ? 'auth.login' : 'auth.email');
   document.title = `${t('auth.page')} · YMP Electric`;
 }
 
@@ -142,7 +130,7 @@ form.addEventListener('submit', async (e) => {
   const email = fields.email.value.trim();
   const password = fields.password.value;
   // Sign in with a name instead of an e-mail → the shared access key.
-  const byKey = view === 'signin' && keyEnabled && (!isConfigured || !email.includes('@'));
+  const byKey = view === 'signin' && keyEnabled && !email.includes('@');
   let ok = true;
   if (byKey) { if (!email) { fieldError(fields.email, 'auth.err.login'); ok = false; } }
   else if (!EMAIL_RE.test(email)) { fieldError(fields.email, 'auth.err.email'); ok = false; }
@@ -185,6 +173,7 @@ form.addEventListener('submit', async (e) => {
 });
 
 $('#btn-google').addEventListener('click', async () => {
+  if (!isConfigured) return;                   // shown, not working yet
   clearErrors();
   busy(form, true);
   try {
@@ -306,10 +295,6 @@ $('#year').textContent = String(new Date().getFullYear());
 syncLang();
 setView('signin');
 
-// Only the shared key (no Firebase project yet): just username + password.
-if (!isConfigured) {
-  for (const el of document.querySelectorAll('.auth-tabs, #btn-google, .auth-or, #btn-forgot')) el.classList.add('auth-off');
-}
 if (!signInOn) location.replace('./');           // sign-in off: nothing to sign in to
 else if (!isConfigured) document.documentElement.classList.remove('auth-checking');
 else watchUser((user) => {
