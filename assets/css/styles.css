@@ -495,7 +495,7 @@ input[type="range"]::-moz-range-thumb {
   position: relative; z-index: 2; display: inline-flex; align-items: center; gap: .09em;
   font-weight: 700; letter-spacing: .01em;
 }
-.ymp-intro-mark { width: .98em; height: .98em; flex: none; fill: var(--brand-lime); }
+.ymp-intro-mark { width: .98em; height: .98em; flex: none; fill: url(#ympIntroSunGrad); }
 .ymp-intro-letters {
   position: relative; z-index: 2; display: inline-block; margin-inline-start: .015em;
   font-weight: 300; letter-spacing: -.025em;
