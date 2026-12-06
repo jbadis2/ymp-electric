@@ -7,7 +7,7 @@
 import { LANGS, setLang, getLang, t, applyStatic } from './i18n.js?v=__BUILD__';
 import { errorKey } from './auth-strings.js?v=__BUILD__';
 import {
-  isConfigured, watchUser, needsVerification, setHint, setAuthLang, NEXT_KEY,
+  isConfigured, keyEnabled, signInOn, checkAccessKey, KEY_USER, watchUser, needsVerification, setHint, setAuthLang, NEXT_KEY,
   signIn, signUp, signInGoogle, resetPassword, sendVerification, signOutUser,
 } from './auth.js?v=__BUILD__';
 
@@ -66,6 +66,12 @@ function setView(next) {
   for (const b of tabs) b.setAttribute('aria-selected', String(b.dataset.authTab === next));
   for (const el of document.querySelectorAll('[data-only]')) el.hidden = el.dataset.only !== next;
   fields.password.autocomplete = next === 'signup' ? 'new-password' : 'current-password';
+  // e-mail field: in "sign in" it also takes the username of the shared key
+  const takesName = next === 'signin' && keyEnabled;
+  fields.email.type = takesName ? 'text' : 'email';
+  fields.email.autocomplete = takesName ? 'username' : 'email';
+  fields.email.inputMode = takesName ? 'text' : 'email';
+  $('#f-email-label').textContent = t(!takesName ? 'auth.email' : isConfigured ? 'auth.login' : 'auth.user');
   clearErrors();
   $('#reset-done').hidden = true;
   $('#verify-msg').hidden = true;
@@ -78,6 +84,8 @@ function renderTexts() {
   const titleKey = { signin: 'auth.title.signin', signup: 'auth.title.signup', reset: 'auth.title.reset', verify: 'auth.title.verify' }[view];
   $('#auth-title').textContent = t(titleKey);
   $('#auth-submit').textContent = t(view === 'signup' ? 'auth.submit.signup' : 'auth.submit.signin');
+  const takesName = view === 'signin' && keyEnabled;
+  $('#f-email-label').textContent = t(!takesName ? 'auth.email' : isConfigured ? 'auth.login' : 'auth.user');
   document.title = `${t('auth.page')} · YMP Electric`;
 }
 
@@ -116,8 +124,8 @@ function busy(container, on) {
 }
 
 /* ── after sign-in: back to the tools ──────────────────────────────────── */
-function goToApp() {
-  setHint(true);
+function goToApp(kind = true) {
+  setHint(kind);
   let next = '';
   try {
     next = sessionStorage.getItem(NEXT_KEY) || '';
@@ -133,8 +141,11 @@ form.addEventListener('submit', async (e) => {
   clearErrors();
   const email = fields.email.value.trim();
   const password = fields.password.value;
+  // Sign in with a name instead of an e-mail → the shared access key.
+  const byKey = view === 'signin' && keyEnabled && (!isConfigured || !email.includes('@'));
   let ok = true;
-  if (!EMAIL_RE.test(email)) { fieldError(fields.email, 'auth.err.email'); ok = false; }
+  if (byKey) { if (!email) { fieldError(fields.email, 'auth.err.login'); ok = false; } }
+  else if (!EMAIL_RE.test(email)) { fieldError(fields.email, 'auth.err.email'); ok = false; }
   if (view === 'signup') {
     if (password.length < MIN_PASSWORD) { fieldError(fields.password, 'auth.err.short'); ok = false; }
     else if (fields.password2.value !== password) { fieldError(fields.password2, 'auth.err.match'); ok = false; }
@@ -144,6 +155,17 @@ form.addEventListener('submit', async (e) => {
   if (!ok) { form.querySelector('[aria-invalid="true"]')?.focus(); return; }
 
   busy(form, true);
+  if (byKey) {
+    const match = await checkAccessKey(email, password).catch(() => false);
+    if (match) {
+      try { localStorage.setItem(KEY_USER, email); } catch { /* ignore */ }
+      goToApp('key');
+      return;
+    }
+    formError($('#auth-error'), 'auth.err.key');
+    busy(form, false);
+    return;
+  }
   try {
     if (view === 'signup') {
       const { user } = await signUp(email, password);
@@ -284,8 +306,12 @@ $('#year').textContent = String(new Date().getFullYear());
 syncLang();
 setView('signin');
 
-// Sign-in off (no Firebase project yet): there is nothing to sign in to.
-if (!isConfigured) location.replace('./');
+// Only the shared key (no Firebase project yet): just username + password.
+if (!isConfigured) {
+  for (const el of document.querySelectorAll('.auth-tabs, #btn-google, .auth-or, #btn-forgot')) el.classList.add('auth-off');
+}
+if (!signInOn) location.replace('./');           // sign-in off: nothing to sign in to
+else if (!isConfigured) document.documentElement.classList.remove('auth-checking');
 else watchUser((user) => {
   document.documentElement.classList.remove('auth-checking');
   if (!user) { setHint(false); return; }

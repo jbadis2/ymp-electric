@@ -76,8 +76,9 @@
 
 Σελίδα `login.html`: σύνδεση με email + κωδικό, νέος λογαριασμός, «Συνέχεια με Google», νέος κωδικός με email και επιβεβαίωση email. Τα εργαλεία (`index.html`) στέλνουν όποιον δεν έχει συνδεθεί στο `login.html` (`auth-gate.js` στο `<head>`, `auth-guard.js` μετά). Πάνω δεξιά: email + «Αποσύνδεση».
 
-- **Ανενεργή μέχρι να μπουν τα στοιχεία του Firebase project** στο `assets/js/firebase-config.js`. Με κενό `apiKey` το site ανοίγει για όλους όπως πριν.
+- Λογαριασμοί (email/Google): ενεργοί μόλις μπουν τα στοιχεία του Firebase project στο `assets/js/firebase-config.js`. Χωρίς Firebase και χωρίς κοινό κλειδί το site ανοίγει για όλους.
 - Στο Firebase Console: Authentication → Sign-in method → Email/Password και Google· Settings → Authorized domains → `jbadis2.github.io`.
+- **Κοινό κλειδί** (`assets/js/access-key.js`): ένα όνομα χρήστη + κωδικός για όποιον τα ξέρει, χωρίς δικό του λογαριασμό. Στον κώδικα υπάρχει μόνο salted PBKDF2 hash, όχι ο κωδικός. Λειτουργεί και χωρίς Firebase (τότε η σελίδα δείχνει μόνο όνομα χρήστη + κωδικό).
 - Ο έλεγχος γίνεται στον browser: ελέγχει ποιος χρησιμοποιεί τα εργαλεία, δεν κρύβει τον κώδικα (το GitHub Pages είναι στατικό).
 
 ## Τοπική εκτέλεση

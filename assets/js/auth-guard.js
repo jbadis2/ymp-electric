@@ -1,9 +1,12 @@
 /**
  * YMP Electric — guard of the tools page (index.html). Confirms the account
  * with Firebase, fills the account menu in the top bar (e-mail + sign out) and
- * sends anyone not signed in, or not yet verified, to login.html.
+ * sends anyone not signed in, or not yet verified, to login.html. A browser
+ * that came in with the shared key (access-key.js) needs no Firebase account.
  */
-import { isConfigured, watchUser, needsVerification, setHint, signOutUser, NEXT_KEY } from './auth.js?v=__BUILD__';
+import {
+  isConfigured, signInOn, watchUser, needsVerification, setHint, getHint, signOutUser, NEXT_KEY, KEY_USER,
+} from './auth.js?v=__BUILD__';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -32,13 +35,26 @@ $('#btn-signout').addEventListener('click', async () => {
   location.replace('login.html');
 });
 
-// Sign-in off (no Firebase project yet): the tools stay open, no account menu.
-if (isConfigured) watchUser((user) => {
-  if (!user || needsVerification(user)) { toLogin(); return; }
-  setHint(true);
-  const email = user.email || '';
-  $('#account-email').textContent = email;
-  $('#account-initial').textContent = (user.displayName || email || '?').trim().charAt(0).toUpperCase();
-  btn.title = email;
+function showAccount(name, label = name) {
+  $('#account-email').textContent = label;
+  $('#account-initial').textContent = (name || '?').trim().charAt(0).toUpperCase();
+  btn.title = label;
   box.hidden = false;
-});
+}
+
+const hint = getHint();
+if (!signInOn) {
+  // sign-in off: the tools stay open, no account menu
+} else if (hint === 'key') {
+  let name = '';
+  try { name = localStorage.getItem(KEY_USER) || ''; } catch { /* ignore */ }
+  showAccount(name || '?');
+} else if (!isConfigured) {
+  toLogin();                                    // only the shared key is on, and it was not used
+} else {
+  watchUser((user) => {
+    if (!user || needsVerification(user)) { toLogin(); return; }
+    setHint(true);
+    showAccount(user.displayName || user.email || '', user.email || '');
+  });
+}

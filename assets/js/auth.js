@@ -24,18 +24,41 @@ const { config: FIREBASE_CONFIG = {}, requireVerifiedEmail: REQUIRE_VERIFIED_EMA
 
 export const HINT_KEY = 'ymp:auth';
 export const NEXT_KEY = 'ymp:next';
+export const KEY_USER = 'ymp:auth-user';
+
+/* Shared access key (access-key.js): one username + password for everyone who knows it. */
+const ACCESS_KEY = window.YMP_KEY || {};
+export const keyEnabled = Boolean(ACCESS_KEY.hash && ACCESS_KEY.salt);
 
 export const isConfigured = Boolean(FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.authDomain);
+/** Sign-in is on with a Firebase project, a shared key, or both. */
+export const signInOn = isConfigured || keyEnabled;
 export const auth = isConfigured ? getAuth(initializeApp(FIREBASE_CONFIG)) : null;
 
 /** E-mail/password accounts wait for the confirmation link; Google ones are verified. */
 export const needsVerification = (user) => REQUIRE_VERIFIED_EMAIL && !user.emailVerified;
 
+/** Remembers how this browser signed in: '1' Firebase account, 'key' shared key. */
 export function setHint(on) {
   try {
-    if (on) localStorage.setItem(HINT_KEY, '1');
-    else localStorage.removeItem(HINT_KEY);
+    if (on) localStorage.setItem(HINT_KEY, on === 'key' ? 'key' : '1');
+    else { localStorage.removeItem(HINT_KEY); localStorage.removeItem(KEY_USER); }
   } catch { /* storage blocked */ }
+}
+export function getHint() {
+  try { return localStorage.getItem(HINT_KEY); } catch { return null; }
+}
+
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/** True when username + password match the shared key (compared as a PBKDF2 hash). */
+export async function checkAccessKey(username, password) {
+  if (!keyEnabled || !crypto?.subtle) return false;
+  const enc = new TextEncoder();
+  const material = await crypto.subtle.importKey('raw', enc.encode(`${username.trim().toLowerCase()}\n${password}`), 'PBKDF2', false, ['deriveBits']);
+  const salt = new Uint8Array(ACCESS_KEY.salt.match(/../g).map((h) => parseInt(h, 16)));
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ACCESS_KEY.iterations }, material, 256);
+  return hex(bits) === ACCESS_KEY.hash;
 }
 
 /** Language of the e-mails Firebase sends (verification, password reset). */

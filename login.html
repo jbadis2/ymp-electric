@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="assets/css/styles.css?v=__BUILD__">
   <link rel="stylesheet" href="assets/css/auth.css?v=__BUILD__">
   <script src="assets/js/firebase-config.js?v=__BUILD__"></script>
+  <script src="assets/js/access-key.js?v=__BUILD__"></script>
   <script type="module" src="assets/js/login.js?v=__BUILD__"></script>
 </head>
 <body class="auth-page">
@@ -69,7 +70,7 @@
         <div class="auth-or"><span data-i18n="auth.or">ή</span></div>
 
         <div class="field">
-          <label for="f-email" data-i18n="auth.email">Email</label>
+          <label for="f-email" id="f-email-label">Email</label>
           <input type="email" id="f-email" name="email" autocomplete="email" inputmode="email" spellcheck="false" autocapitalize="off" required>
           <span class="field-msg" aria-live="polite"></span>
         </div>

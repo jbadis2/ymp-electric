@@ -15,6 +15,7 @@
 html.auth-checking .auth { visibility: hidden; animation: auth-reveal 0s 2.5s forwards; }
 @keyframes auth-reveal { to { visibility: visible; } }
 
+.auth-off { display: none !important; }      /* parts that need a Firebase project */
 .auth { width: 100%; max-width: 420px; padding: 28px; }
 .auth-title { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; margin: 0 0 20px; }
 

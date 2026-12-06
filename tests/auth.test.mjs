@@ -38,9 +38,19 @@ test('both pages allow Firebase sign-in in their CSP', () => {
 test('the sign-in gate runs after its settings and before the intro', () => {
   const html = read('index.html');
   assert.ok(html.indexOf('firebase-config.js') < html.indexOf('auth-gate.js'));
+  assert.ok(html.indexOf('access-key.js') < html.indexOf('auth-gate.js'));
   assert.ok(html.indexOf('auth-gate.js') < html.indexOf('intro-gate.js'));
 });
 
 test('the deploy ships login.html', () => {
   assert.match(read('.github/workflows/deploy.yml'), /cp -r [^\n]*login\.html/);
+});
+
+test('the shared access key is stored only as a hash', () => {
+  const src = read('assets/js/access-key.js');
+  const hash = src.match(/hash: '([0-9a-f]*)'/)[1];
+  const salt = src.match(/salt: '([0-9a-f]*)'/)[1];
+  assert.equal(hash.length, 64);
+  assert.equal(salt.length, 32);
+  assert.match(src, /iterations: \d{6,}/);
 });
