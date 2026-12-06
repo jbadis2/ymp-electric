@@ -2,12 +2,13 @@
 // All values are illustrative; the engineer fills in the real project data.
 // Texts follow the interface language when the example is created.
 import { getLang } from '../../i18n.js?v=__BUILD__';
+import { pvDesc } from './symbols.js?v=__BUILD__';
 
 const TXT = {
   el: {
     project: 'ΦΩΤΟΒΟΛΤΑΪΚΟΣ ΣΤΑΘΜΟΣ 10 kWp (ΠΑΡΑΔΕΙΓΜΑ)', location: 'ΟΔΟΣ ..., ΔΗΜΟΣ ...',
     title: 'ΜΟΝΟΓΡΑΜΜΙΚΟ ΣΧΕΔΙΟ ΣΥΝΔΕΣΗΣ', emptyTitle: 'ΜΟΝΟΓΡΑΜΜΙΚΟ ΣΧΕΔΙΟ', drawingNo: 'Η-01',
-    panel: 'ΠΙΝΑΚΑΣ AC', pv1: 'Φ/Β string · MPPT 1\n... Wp', pv2: 'Φ/Β string · MPPT 2\n... Wp',
+    panel: 'ΠΙΝΑΚΑΣ AC',
     q: 'Διακόπτης-αποζεύκτης DC\n... A / ... V', inv: 'Αντιστροφέας\n... kW 3Φ', q3: 'Αυτόματος διακόπτης\nC ... A 4P',
     f1: 'Διαφορικός\n... A / 30 mA τύπος A', f2: 'Απαγωγός υπερτάσεων\nT2 · Uc 275 V', p1: 'Μετρητής ΔΕΔΔΗΕ\nαμφίδρομος',
     grid: 'ΔΙΚΤΥΟ ΧΤ ΔΕΔΔΗΕ\n3/N ~ 400/230 V 50 Hz',
@@ -15,7 +16,7 @@ const TXT = {
   en: {
     project: 'PV PLANT 10 kWp (EXAMPLE)', location: 'STREET ..., CITY ...',
     title: 'SINGLE-LINE DIAGRAM OF THE CONNECTION', emptyTitle: 'SINGLE-LINE DIAGRAM', drawingNo: 'E-01',
-    panel: 'AC PANEL', pv1: 'PV string · MPPT 1\n... Wp', pv2: 'PV string · MPPT 2\n... Wp',
+    panel: 'AC PANEL',
     q: 'DC switch-disconnector\n... A / ... V', inv: 'Inverter\n... kW 3-phase', q3: 'Circuit breaker\nC ... A 4P',
     f1: 'RCD\n... A / 30 mA type A', f2: 'Surge protective device\nT2 · Uc 275 V', p1: 'Utility meter\nbidirectional',
     grid: 'LV GRID\n3/N ~ 400/230 V 50 Hz',
@@ -31,9 +32,10 @@ export function exampleDoc() {
     return { id, a: { el: ae, port: ap }, b: { el: be, port: bp }, kind, label: '', cores: '', size: '', cable: '', length: '', ...cable, labelOffset: null };
   };
   const dcCable = { cable: 'H1Z2Z2-K', cores: '2', size: '6' };
-  const pv = { modules: 18, strings: 1, show: 2, outputs: 'common' };
+  const pv = { modules: 18, strings: 1, show: 2, outputs: 'common', wp: 0, brand: '' };
+  const pvText = pvDesc(pv, getLang() === 'en' ? '.' : ',');
   return {
-    version: 2,
+    version: 3,
     sheet: {
       size: 'A3',
       orient: 'landscape',
@@ -41,8 +43,8 @@ export function exampleDoc() {
     },
     elements: [
       { id: 'box1', type: 'box', x: 225, y: 105, w: 95, h: 85, text: x.panel, rot: 0 },
-      { ...el('pv1', 'pv_string', 95, 110, 270, 'G1', x.pv1), params: { ...pv } },
-      { ...el('pv2', 'pv_string', 95, 170, 270, 'G2', x.pv2), params: { ...pv } },
+      { ...el('pv1', 'pv_string', 95, 110, 270, 'G1', pvText), params: { ...pv } },
+      { ...el('pv2', 'pv_string', 95, 170, 270, 'G2', pvText), params: { ...pv } },
       el('q1', 'switch_disc', 150, 110, 270, 'Q1', x.q),
       el('q2', 'switch_disc', 150, 170, 270, 'Q2', x.q),
       { ...el('inv1', 'inverter', 200, 140, 270, 'T1', x.inv), params: { mppt: 2 } },

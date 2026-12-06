@@ -4,7 +4,7 @@
  * → { id, onShow, onLangChange, hashParams, applyHash, print }.
  * All DOM lookups stay inside `root`; ids are prefixed "sld-".
  */
-import { SYMBOLS, DRAW_ITEMS, LIBRARY_GROUPS, symGeom, symParams, MAX_MPPT, MAX_TAPS } from './symbols.js?v=__BUILD__';
+import { SYMBOLS, DRAW_ITEMS, LIBRARY_GROUPS, symGeom, symParams, pvDesc, MAX_MPPT, MAX_TAPS, MAX_WP, MAX_BRAND } from './symbols.js?v=__BUILD__';
 import { renderDrawing, renderSheet, ghostSVG, gridSVG, exportSVG, symbolInnerSVG, esc } from './render.js?v=__BUILD__';
 import { routeAvoid } from './router.js?v=__BUILD__';
 import { buildDXF } from './dxf.js?v=__BUILD__';
@@ -12,11 +12,14 @@ import { snap, portWorld, drawingBBox, routingObstacles, bboxWorld, wireGeom } f
 import { TITLE_FIELDS, tbCaption, FRAME_STYLES, frameStyle } from './sheet.js?v=__BUILD__';
 import { exampleDoc, emptyDoc } from './example.js?v=__BUILD__';
 import { symName, symLabel } from './strings.js?v=__BUILD__';
-import { t as tr } from '../../i18n.js?v=__BUILD__';
+import { t as tr, getLang } from '../../i18n.js?v=__BUILD__';
 
 const STORE_KEY = 'ymp:sld:v1';
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const uid = (p) => p + Math.random().toString(36).slice(2, 8);
+const decSep = () => (getLang() === 'en' ? '.' : ',');
+// Label of a symbol whose text is built from its parameters (PV string / array).
+const autoDesc = (type, params) => pvDesc(params, decSep());
 
 export function createSldTool({ root, toast, changed: shellChanged = () => {} }) {
 const $ = (s) => root.querySelector(s);
@@ -41,8 +44,17 @@ function validDoc(d) {
 // - "inverter2" (2 MPPT) and "inverter" (1 DC input) become one inverter with an
 //   MPPT count; the hybrid's PV input becomes "pv1".
 // - Tags lose the leading "-" (G1 instead of -G1).
+// - PV strings: the free description becomes module type + power (params);
+//   the label is then generated ("18 × 415 Wp = 7,47 kWp").
 function migrateDoc(d) {
-  if ((d.version || 1) >= 2) return d;
+  const v = d.version || 1;
+  if (v < 2) migrateV2(d);
+  if (v < 3) migrateV3(d);
+  d.version = 3;
+  return d;
+}
+
+function migrateV2(d) {
   const portMap = new Map();
   for (const e of d.elements) {
     if (e.type === 'inverter2') { e.type = 'inverter'; e.params = { mppt: 2 }; }
@@ -56,8 +68,24 @@ function migrateDoc(d) {
       if (m && m[end.port]) end.port = m[end.port];
     }
   }
-  d.version = 2;
-  return d;
+}
+
+function migrateV3(d) {
+  for (const e of d.elements) {
+    if (e.type !== 'pv_string') continue;
+    let wp = 0;
+    const keep = [];
+    for (const raw of String(e.desc || '').split('\n')) {
+      const s = raw.trim();
+      const m = s.match(/(\d+(?:[.,]\d+)?)\s*Wp\b/);
+      if (m && !wp) wp = Math.round(parseFloat(m[1].replace(',', '.')));
+      if (!s || /^(Φ\/Β|PV)\s+string\b/i.test(s)) continue;            // the old default label
+      const rest = s.replace(/k?Wp/gi, '').replace(/[\d\s.,×*=…]/g, '').replace(/^x+$/i, '');
+      if (rest) keep.push(s);                                              // not just a power figure
+    }
+    e.params = symParams('pv_string', { ...e.params, wp, brand: keep.join(' · ').slice(0, MAX_BRAND) });
+    e.desc = autoDesc(e.type, e.params);
+  }
 }
 
 function loadInitial() {
@@ -170,7 +198,8 @@ function newElement(type, x, y, rot = 0) {
   const sym = SYMBOLS[type];
   // The label on the drawing says what the equipment is (editable).
   const what = symLabel(type);
-  const desc = sym.noLabel ? '' : [what, sym.desc].filter(Boolean).join('\n');
+  let desc = sym.noLabel ? '' : [what, sym.desc].filter(Boolean).join('\n');
+  if (sym.autoDesc) desc = autoDesc(type, sym.params);
   const el = { id: uid('e'), type, x: snap(x), y: snap(y), rot, tag: nextTag(sym.prefix), desc, labelOffset: null };
   if (sym.params) el.params = { ...sym.params };
   return el;
@@ -654,7 +683,7 @@ function renderInspector() {
       if (sym.iec) h += `<p class="sld-muted">EN/IEC 60617: ${esc(sym.iec)}</p>`;
       if (!sym.noLabel) {
         h += field(tr('sld.tag'), `<input type="text" data-f="tag" value="${esc(el.tag || '')}" placeholder="${esc(tr('sld.tag.ph'))}">`);
-        h += field(tr('sld.desc'), `<textarea rows="4" data-f="desc" placeholder="${esc(tr('sld.desc.ph'))}">${esc(el.desc || '')}</textarea>`);
+        if (!sym.autoDesc) h += field(tr('sld.desc'), `<textarea rows="4" data-f="desc" placeholder="${esc(tr('sld.desc.ph'))}">${esc(el.desc || '')}</textarea>`);
       }
       if (sym.params && 'text' in sym.params) {
         const p = symParams(el.type, el.params);
@@ -667,13 +696,16 @@ function renderInspector() {
         h += field(tr('sld.taps'), `<input type="number" min="2" max="${MAX_TAPS}" step="1" data-p="taps" value="${p.taps}">`);
       } else if (sym.params) {
         const p = symParams(el.type, el.params);
-        h += head('sld.string');
+        h += field(tr('sld.brand'), `<input type="text" maxlength="${MAX_BRAND}" data-p="brand" value="${esc(p.brand)}" placeholder="${esc(tr('sld.brand.ph'))}">`);
         h += '<div class="row-2">' +
           field(tr('sld.modules'), `<input type="number" min="1" max="999" step="1" data-p="modules" value="${p.modules}">`) +
-          field(tr('sld.strings'), `<input type="number" min="1" max="99" step="1" data-p="strings" value="${p.strings}">`) + '</div>';
+          field(tr('sld.wp'), `<input type="number" min="0" max="${MAX_WP}" step="5" data-p="wp" value="${p.wp || ''}" placeholder="${esc(tr('sld.eg', { v: 450 }))}">`) + '</div>';
         h += '<div class="row-2">' +
-          field(tr('sld.show'), `<select data-p="show">${[1, 2, 3].map((v) => opt(v, v, p.show === v)).join('')}</select>`) +
+          field(tr('sld.strings'), `<input type="number" min="1" max="99" step="1" data-p="strings" value="${p.strings}">`) +
           field(tr('sld.outputs'), `<select data-p="outputs"${p.strings > 1 ? '' : ' disabled'}>${opt('common', tr('sld.out.common'), p.outputs === 'common')}${opt('each', tr('sld.out.each'), p.outputs === 'each')}</select>`) + '</div>';
+        h += `<p class="sld-muted">${esc(tr('sld.pvlabel'))} <b class="pv-label">${esc((el.desc || '').replace(/\n/g, ' · '))}</b></p>`;
+        h += head('sld.string');
+        h += field(tr('sld.show'), `<select data-p="show">${[1, 2, 3].map((v) => opt(v, v, p.show === v)).join('')}</select>`);
         h += `<p class="sld-muted pv-note">${esc(tr('sld.pvnote', { s: p.strings, m: p.modules, n: p.strings * p.modules, k: p.show }))}</p>`;
       }
       h += `<div class="sld-btnrow"><button type="button" class="btn" data-act="rotl" title="Shift+R">⟲ 90°</button><button type="button" class="btn" data-act="rotr" title="R">⟳ 90°</button><span class="sld-muted">${esc(tr('sld.angle', { a: el.rot || 0 }))}</span></div>`;
@@ -728,19 +760,27 @@ $('#sld-inspector').addEventListener('input', (e) => {
     const el = getEl(s.id);
     const key = t.dataset.p;
     let v = t.value;
-    if (key !== 'outputs' && key !== 'text') { v = parseInt(v, 10); if (!(v > 0)) return; }
+    if (key === 'wp') { v = v.trim() === '' ? 0 : parseInt(v, 10); if (!(v >= 0)) return; }
+    else if (key !== 'outputs' && key !== 'text' && key !== 'brand') { v = parseInt(v, 10); if (!(v > 0)) return; }
+    const sym = SYMBOLS[el.type];
     commit((d) => {
       el.params = symParams(el.type, { ...el.params, [key]: v });
+      if (sym.autoDesc) el.desc = autoDesc(el.type, el.params);
       // Drop connections whose port no longer exists (e.g. fewer strings shown).
       const ids = new Set(symGeom(el.type, el.params).ports.map((p) => p.id));
       d.wires = d.wires.filter((w) => !((w.a.el === el.id && !ids.has(w.a.port)) || (w.b.el === el.id && !ids.has(w.b.port))));
     }, el.id + 'p' + key);
-    if (key === 'strings' || key === 'show' || key === 'outputs') renderInspector();
+    if (key === 'show' || key === 'outputs') renderInspector();
     else if (key === 'text' || key === 'mppt' || key === 'taps') { /* keep focus while typing */ }
     else {
-      const note = $('#sld-inspector .pv-note');
+      // Typed fields of the PV string: update in place so the focus stays.
       const p = symParams(el.type, el.params);
+      const note = $('#sld-inspector .pv-note');
       if (note) note.textContent = tr('sld.pvnote', { s: p.strings, m: p.modules, n: p.strings * p.modules, k: p.show });
+      const lab = $('#sld-inspector .pv-label');
+      if (lab) lab.textContent = (el.desc || '').replace(/\n/g, ' · ');
+      const outs = $('#sld-inspector [data-p="outputs"]');
+      if (outs) outs.disabled = !(p.strings > 1);
     }
   }
 });

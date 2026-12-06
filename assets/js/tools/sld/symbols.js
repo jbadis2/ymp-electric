@@ -284,9 +284,9 @@ export const SYMBOLS = {
     name: 'Φ/Β string / συστοιχία',
     keywords: 'pv string array panel module φωτοβολταϊκό πλαίσιο συστοιχία στοιχειοσειρά',
     cat: 'pv', prefix: 'G', iec: 'σύμβολο έργου (όχι IEC 60617)',
-    params: { modules: 18, strings: 1, show: 2, outputs: 'common' },
+    params: { modules: 18, strings: 1, show: 2, outputs: 'common', wp: 0, brand: '' },
     build: buildPvArray,
-    label: 'Φ/Β string', desc: '... Wp',
+    autoDesc: true,                                   // label text comes from the params (pvDesc)
   },
   inverter: {
     name: 'Αντιστροφέας (inverter)',
@@ -633,7 +633,7 @@ export const LIBRARY_GROUPS = [
 // ---- geometry access --------------------------------------------------------
 const cache = new Map();
 
-export const MAX_MPPT = 12, MAX_TAPS = 40;
+export const MAX_MPPT = 12, MAX_TAPS = 40, MAX_WP = 2000, MAX_BRAND = 40;
 
 // Normalised parameters for a parametric symbol.
 export function symParams(type, params) {
@@ -647,7 +647,25 @@ export function symParams(type, params) {
   p.strings = Math.min(99, Math.max(1, Math.floor(+p.strings) || 1));
   p.show = Math.min(3, Math.max(1, Math.floor(+p.show) || 2));
   p.outputs = p.outputs === 'each' ? 'each' : 'common';
+  p.wp = Math.min(MAX_WP, Math.max(0, Math.floor(+p.wp) || 0));   // 0 = not given yet
+  p.brand = String(p.brand ?? '').replace(/[\r\n]+/g, ' ').slice(0, MAX_BRAND);
   return p;
+}
+
+// Label text of a PV string / array, e.g. "JA Solar JAM54S30-415/MR" and
+// "2 × 18 × 415 Wp = 14,94 kWp". `dec` is the decimal separator.
+export function pvDesc(params, dec = ',') {
+  const p = symParams('pv_string', params);
+  const lines = [];
+  if (p.brand.trim()) lines.push(p.brand.trim());
+  const count = p.strings > 1 ? `${p.strings} × ${p.modules}` : String(p.modules);
+  if (p.wp) {
+    const kwp = ((p.strings * p.modules * p.wp) / 1000).toFixed(3).replace(/0$/, '');
+    lines.push(`${count} × ${p.wp} Wp = ${kwp.replace('.', dec)} kWp`);
+  } else {
+    lines.push(`${count} × ... Wp`);
+  }
+  return lines.join('\n');
 }
 
 // Unique key per geometry (used for caching and as the DXF block name).
