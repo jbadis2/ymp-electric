@@ -37,7 +37,7 @@ test('page assets are versioned', () => {
     assert.ok(html.includes(`"${asset}?v=__BUILD__"`), asset);
   }
   const login = readFileSync(join(root, 'login.html'), 'utf8');
-  for (const asset of ['assets/css/styles.css', 'assets/css/auth.css', 'assets/js/firebase-config.js', 'assets/js/access-key.js', 'assets/js/login.js']) {
+  for (const asset of ['assets/css/styles.css', 'assets/css/auth.css', 'assets/js/login-theme.js', 'assets/js/firebase-config.js', 'assets/js/access-key.js', 'assets/js/login.js']) {
     assert.ok(login.includes(`"${asset}?v=__BUILD__"`), `login.html: ${asset}`);
   }
 });

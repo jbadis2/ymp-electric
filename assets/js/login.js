@@ -1,7 +1,8 @@
 /**
  * YMP Electric — login page (login.html): sign in, create an account (e-mail +
  * own password, or Google), new password by e-mail, and the "confirm your
- * e-mail" step. Always in the light theme (no theme switch on this page).
+ * e-mail" step. Opens dark unless the visitor chose otherwise (login-theme.js);
+ * the switch at the top changes it and remembers the choice.
  * The Google and Facebook icons are shown but do nothing yet: Google starts
  * working once the Firebase project is set up; Facebook is a placeholder. Once signed in, the visitor goes back to the tools (to the
  * address they first asked for, kept in sessionStorage "ymp:next").
@@ -14,6 +15,7 @@ import {
 } from './auth.js?v=__BUILD__';
 
 const LANG_KEY = 'ymp:lang';
+const THEME_KEY = 'ymp:theme';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
 
@@ -28,6 +30,14 @@ function initialLang() {
   return (navigator.language || '').toLowerCase().startsWith('el') ? 'el' : 'en';
 }
 setLang(initialLang());
+
+/* ── theme: dark by default here (login-theme.js), the visitor may switch ── */
+$('#btn-theme').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'dark' ? '#0a0b0a' : '#f4f5f2');
+  try { localStorage.setItem(THEME_KEY, next); } catch { /* ignore */ }
+});
 
 /* ── views: signin · signup · reset · verify ───────────────────────────── */
 const form = $('#auth-form');

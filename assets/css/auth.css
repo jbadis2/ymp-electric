@@ -1,13 +1,13 @@
 /* ==========================================================================
    YMP Electric — login page (login.html). Builds on styles.css.
-   Always the light theme (data-theme="light" on <html>, no theme switch).
-   Big centred logo above a large centred card; only EL/EN at the top.
+   Opens dark (login-theme.js) unless the visitor picked a theme; EL/EN and
+   the theme switch at the top. Big centred logo above a large centred card.
    ========================================================================== */
 
 .auth-page { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
 
-/* ── top: language only ───────────────────────────────────────────────── */
-.auth-top { display: flex; justify-content: flex-end; padding: 22px 28px 0; }
+/* ── top: language + theme ────────────────────────────────────────────── */
+.auth-top { display: flex; justify-content: flex-end; gap: 8px; padding: 22px 28px 0; }
 
 /* ── centred column: logo + card ──────────────────────────────────────── */
 .auth-main {
@@ -16,9 +16,9 @@
 }
 .auth-wrap { width: 100%; max-width: 520px; display: flex; flex-direction: column; align-items: center; }
 
-.auth-brand { display: flex; align-items: center; justify-content: center; gap: 18px; margin-bottom: 34px; }
-.auth-brand-mark { width: 76px; height: 76px; flex: none; }
-.auth-wordmark { font-size: 50px; line-height: 1; letter-spacing: -0.03em; }
+.auth-brand { display: flex; align-items: center; justify-content: center; gap: 20px; margin-bottom: 36px; }
+.auth-brand-mark { width: 92px; height: 92px; flex: none; }
+.auth-wordmark { font-size: 60px; line-height: 1; letter-spacing: -0.03em; }
 
 .auth-footer { width: 100%; text-align: center; }
 
@@ -133,9 +133,9 @@ html.auth-checking .auth { visibility: hidden; animation: auth-reveal 0s 2.5s fo
 @media (max-width: 560px) {
   .auth-top { padding: 14px 16px 0; }
   .auth-main { padding: 16px 14px 28px; }
-  .auth-brand { gap: 12px; margin-bottom: 24px; }
-  .auth-brand-mark { width: 56px; height: 56px; }
-  .auth-wordmark { font-size: 38px; }
+  .auth-brand { gap: 12px; margin-bottom: 26px; }
+  .auth-brand-mark { width: 62px; height: 62px; }
+  .auth-wordmark { font-size: 42px; }
   .auth { padding: 28px 20px 26px; border-radius: 18px; }
   .auth-title { font-size: 22px; margin-bottom: 22px; }
   .auth-tabs { margin-bottom: 22px; }
