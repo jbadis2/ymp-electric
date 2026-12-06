@@ -782,17 +782,17 @@ html.intro-play .home-card { animation-play-state: paused; }
 .home-card:is(:hover, :focus-visible) .z-needle { animation: z-needle 1.6s cubic-bezier(.2, .8, .2, 1) .3s both; }
 @keyframes z-needle { from { transform: rotate(-90deg); } to { transform: rotate(50deg); } }
 
-/* SLD: a drawing sheet; on hover current runs through the diagram, each symbol lights
-   as it passes, and the sheet slides aside to fan out its PDF and DXF exports */
+/* SLD: a drawing sheet with a branching single-line diagram; on hover the symbols light
+   up from the PV generators down to the grid, and the sheet slides aside to fan out
+   its PDF and DXF exports */
 .d-paper { fill: var(--surface); stroke: var(--line-strong); }
 .d-frame { fill: none; stroke: var(--line-strong); stroke-width: .8; }
 .d-tb { font-family: var(--font-num); font-size: 6px; font-weight: 600; fill: var(--ink-3); }
 .d-wire { fill: none; stroke: var(--ink-2); stroke-width: 1.2; }
 .d-sym { fill: none; stroke: var(--ink-2); stroke-width: 1.2; stroke-linejoin: round; }
-.d-sym .d-in { stroke: none; fill: var(--ink-2); font-family: var(--font-num); font-size: 5px; font-weight: 600; }
-.d-tags text { font-family: var(--font-num); font-size: 6px; font-weight: 600; fill: var(--ink-3); text-anchor: middle; }
-.d-current { fill: none; stroke: var(--sun); stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 7 93; stroke-dashoffset: 7; opacity: 0;
-  filter: drop-shadow(0 0 3px var(--sun)); }
+.d-lgd { stroke: var(--sun); stroke-width: 1.6; }
+.d-note { stroke: var(--line-strong); stroke-width: 1.6; stroke-linecap: round; }
+.d-tags text { font-family: var(--font-num); font-size: 5.5px; font-weight: 600; fill: var(--ink-3); text-anchor: middle; }
 .d-file > rect { fill: var(--surface-2); stroke: var(--line-strong); }
 .d-lines { stroke: var(--line-strong); stroke-width: 2; stroke-linecap: round; }
 .d-tag rect { fill: var(--sun-soft); stroke: var(--sun); stroke-width: .8; }
@@ -803,10 +803,8 @@ html.intro-play .home-card { animation-play-state: paused; }
 .home-card:is(:hover, :focus-visible) .d-sheet { transform: translate(-30px, 0); }
 .home-card:is(:hover, :focus-visible) .d-pdf { transform: translate(40px, 4px) rotate(3deg); }
 .home-card:is(:hover, :focus-visible) .d-dxf { transform: translate(70px, 10px) rotate(7deg); transition-delay: .08s; }
-.home-card:is(:hover, :focus-visible) .d-current { opacity: 1; animation: d-current 2.4s linear infinite; }
-@keyframes d-current { from { stroke-dashoffset: 7; } to { stroke-dashoffset: -93; } }
-.home-card:is(:hover, :focus-visible) .d-sym { animation: d-sym 2.4s linear infinite; animation-delay: calc(var(--n, 0) * 1ms); }
-@keyframes d-sym { 0% { stroke: var(--sun); } 30%, 100% { stroke: var(--ink-2); } }
+.d-sym { transition: stroke .35s; }
+.home-card:is(:hover, :focus-visible) .d-sym { stroke: var(--sun); transition-delay: calc(150ms + var(--n, 0) * 1ms); }
 
 .home-glow {
   position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity .3s;
