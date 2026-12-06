@@ -689,31 +689,165 @@ input[type="range"]::-moz-range-thumb {
 /* ==========================================================================
    Home — tool chooser (shown when the address has no #tool=…)
    ========================================================================== */
-#tool-home { max-width: 640px; margin: 4vh auto 0; }
-.home-title { font-size: clamp(26px, 3.6vw, 36px); font-weight: 700; letter-spacing: -0.03em; line-height: 1.15; margin: 0 0 22px; }
-.home-list { display: grid; gap: 12px; }
-.home-row {
-  position: relative; display: flex; align-items: center; gap: 18px; width: 100%; text-align: left;
-  padding: 18px 20px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface);
-  box-shadow: var(--shadow); color: var(--ink); cursor: pointer; overflow: hidden;
-  transition: border-color .15s, transform .15s;
+#tool-home { max-width: 1240px; margin: 4vh auto 0; }
+.home-title { font-size: clamp(30px, 4.4vw, 48px); font-weight: 700; letter-spacing: -0.035em; line-height: 1.1; margin: 0 0 18px; }
+
+/* blueprint lamp: around the cursor the page grid lights up in lime, with a node at
+   every crossing; the light trails the cursor a little (shell.js sets --cx / --cy) */
+html[data-tool="home"] body { position: relative; }
+.home-blueprint { display: none; }
+html[data-tool="home"] .home-blueprint {
+  --cx: 30%; --cy: 160px; --lamp: rgba(200, 240, 60, .5); --lamp-node: #c8f03c; --lamp-glow: rgba(200, 240, 60, .07);
+  display: block; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  opacity: .5; transition: opacity .6s ease;
 }
-.home-row::before {
-  content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0;
-  background: var(--accent-grad); opacity: 0; transition: opacity .15s;
+html[data-tool="home"] .home-blueprint.on { opacity: 1; }
+.home-blueprint::before, .home-blueprint::after { content: ''; position: absolute; inset: 0; }
+.home-blueprint::before {
+  background-image:
+    radial-gradient(circle at .5px .5px, var(--lamp-node) 1.4px, transparent 2px),
+    linear-gradient(var(--lamp) 1px, transparent 1px),
+    linear-gradient(90deg, var(--lamp) 1px, transparent 1px);
+  background-size: 28px 28px;
+  -webkit-mask-image: radial-gradient(circle 230px at var(--cx) var(--cy), #000 0%, rgba(0, 0, 0, .45) 40%, transparent 72%);
+          mask-image: radial-gradient(circle 230px at var(--cx) var(--cy), #000 0%, rgba(0, 0, 0, .45) 40%, transparent 72%);
 }
-.home-row:hover { border-color: var(--line-strong); transform: translateX(2px); }
-.home-row:hover::before, .home-row:focus-visible::before { opacity: 1; }
-.home-icon {
-  display: grid; place-items: center; width: 48px; height: 48px; flex: none; border-radius: 12px;
-  background: var(--sun-soft); border: 1px solid color-mix(in srgb, var(--sun) 30%, transparent);
+.home-blueprint::after {
+  background: radial-gradient(circle 420px at var(--cx) var(--cy), var(--lamp-glow), transparent 70%);
 }
-.home-icon svg { width: 26px; height: 26px; fill: none; stroke: var(--sun-strong); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.home-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.home-text b { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
-.home-text small { font-size: 13px; color: var(--ink-3); }
-.home-arrow { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--ink-3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s, stroke .15s; }
-.home-row:hover .home-arrow { transform: translateX(3px); stroke: var(--sun-strong); }
+:root:not([data-theme="dark"]) .home-blueprint { --lamp: rgba(94, 140, 7, .5); --lamp-node: #4f7a05; --lamp-glow: rgba(150, 200, 20, .13); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .home-blueprint { --lamp: rgba(200, 240, 60, .5); --lamp-node: #c8f03c; --lamp-glow: rgba(200, 240, 60, .07); }
+}
+
+/* tool cards: an animated 16:9 illustration on top, name + play button in a strip below */
+.home-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; }
+.home-card {
+  --mx: 50%; --my: 50%; --px: 0px; --py: 0px;
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  column-gap: 12px; width: 100%; padding: 0;
+  border-radius: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  text-align: left; cursor: pointer; overflow: hidden; isolation: isolate; box-shadow: var(--shadow);
+  transition: transform .35s cubic-bezier(.2, .8, .2, 1), border-color .25s, box-shadow .35s;
+  animation: home-in .6s cubic-bezier(.2, .8, .2, 1) both;
+}
+.home-card:nth-child(2) { animation-delay: .08s; }
+.home-card:nth-child(3) { animation-delay: .16s; }
+html.intro-play .home-card { animation-play-state: paused; }
+@keyframes home-in { from { opacity: 0; transform: translateY(18px); } }
+.home-media {
+  grid-column: 1 / -1; position: relative; display: block; aspect-ratio: 16 / 9;
+  overflow: hidden; background: var(--surface-2); border-bottom: 1px solid var(--line);
+}
+.ill { display: block; width: 100%; height: 100%; transition: transform .8s cubic-bezier(.2, .8, .2, 1); }
+
+/* ── tool illustrations (inline SVG, themed through the shell's colours) ── */
+.ill-grid { fill: none; stroke: var(--line); stroke-width: .6; }
+.ill-dot { fill: var(--line-strong); }
+.ill-ink { stroke: var(--ink-2); stroke-width: 1.2; }
+.ill-mute { stroke: var(--ink-3); stroke-width: .8; stroke-opacity: .7; }
+.ill-acc { stroke: var(--sun); stroke-width: 1.2; }
+.ill-acc-fill { fill: var(--sun); }
+.ill-t { font-family: var(--font-num); font-size: 8px; font-weight: 600; fill: var(--ink-3); letter-spacing: .04em; }
+.ill-t-acc { fill: var(--sun); }
+.ill-box { fill: var(--surface); stroke: var(--line-strong); }
+.ill-wire { fill: none; stroke: var(--line-strong); stroke-width: 1.6; stroke-linecap: round; }
+.ill-shade { fill: var(--shade); }
+
+/* pitch: the dimension d lights up while the shadow touches the next row */
+.ill-dim path { stroke: var(--ink-3); stroke-width: 1; fill: var(--ink-3); transition: stroke .3s, fill .3s; }
+.ill-pitch.hit .ill-dim path { stroke: var(--sun); fill: var(--sun); }
+.ill-pitch.hit .ill-dim text { fill: var(--sun); }
+.ill-dim text { transition: fill .3s; }
+
+/* Every illustration is a still picture until the card is hovered (or focused);
+   then it plays. On touch screens it stays still. */
+
+/* sizing: modules light up in wiring order, current runs down the strings, the kWp gauge sweeps */
+.ill-roof { fill: none; stroke: var(--line); stroke-dasharray: 3 3; }
+.z-hl rect { fill: var(--brand-lime); opacity: 0; }
+.z-str { fill: none; stroke: var(--ink-3); stroke-width: 1; stroke-opacity: .8; }
+.z-node { stroke: var(--ink-2); stroke-width: 3; stroke-linecap: round; }
+.z-flow { fill: none; stroke: var(--sun); stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: .1 8; opacity: 0; transition: opacity .3s; }
+.z-track { fill: none; stroke: var(--line-strong); stroke-width: 5; stroke-linecap: round; }
+.z-gauge { fill: none; stroke: var(--sun); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 22; }
+.z-needle { stroke: var(--ink); stroke-width: 2; stroke-linecap: round; transform-box: view-box; transform-origin: 261px 96px; transform: rotate(50deg); }
+.z-hub { fill: var(--ink); }
+.home-card:is(:hover, :focus-visible) .z-hl rect { animation: z-lit .9s ease-out both; animation-delay: calc(var(--n, 0) * 1ms); }
+@keyframes z-lit { 0% { opacity: 0; } 35% { opacity: .6; } 100% { opacity: .2; } }
+.home-card:is(:hover, :focus-visible) .z-flow { opacity: 1; animation: z-flow .6s linear infinite; }
+@keyframes z-flow { to { stroke-dashoffset: -8.1; } }
+.home-card:is(:hover, :focus-visible) .z-gauge { animation: z-gauge 1.6s cubic-bezier(.2, .8, .2, 1) .3s both; }
+@keyframes z-gauge { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 22; } }
+.home-card:is(:hover, :focus-visible) .z-needle { animation: z-needle 1.6s cubic-bezier(.2, .8, .2, 1) .3s both; }
+@keyframes z-needle { from { transform: rotate(-90deg); } to { transform: rotate(50deg); } }
+
+/* SLD: a drawing sheet; on hover current runs through the diagram, each symbol lights
+   as it passes, and the sheet slides aside to fan out its PDF and DXF exports */
+.d-paper { fill: var(--surface); stroke: var(--line-strong); }
+.d-frame { fill: none; stroke: var(--line-strong); stroke-width: .8; }
+.d-tb { font-family: var(--font-num); font-size: 6px; font-weight: 600; fill: var(--ink-3); }
+.d-wire { fill: none; stroke: var(--ink-2); stroke-width: 1.2; }
+.d-sym { fill: none; stroke: var(--ink-2); stroke-width: 1.2; stroke-linejoin: round; }
+.d-sym .d-in { stroke: none; fill: var(--ink-2); font-family: var(--font-num); font-size: 5px; font-weight: 600; }
+.d-tags text { font-family: var(--font-num); font-size: 6px; font-weight: 600; fill: var(--ink-3); text-anchor: middle; }
+.d-current { fill: none; stroke: var(--sun); stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 7 93; stroke-dashoffset: 7; opacity: 0;
+  filter: drop-shadow(0 0 3px var(--sun)); }
+.d-file > rect { fill: var(--surface-2); stroke: var(--line-strong); }
+.d-lines { stroke: var(--line-strong); stroke-width: 2; stroke-linecap: round; }
+.d-tag rect { fill: var(--sun-soft); stroke: var(--sun); stroke-width: .8; }
+.d-tag text { font-family: var(--font-num); font-size: 6.5px; font-weight: 700; fill: var(--sun-strong); }
+.d-sheet, .d-file { transition: transform .7s cubic-bezier(.2, .8, .2, 1); transform-box: fill-box; transform-origin: center; }
+.d-pdf { transform: translate(3px, -3px); }
+.d-dxf { transform: translate(6px, -6px); }
+.home-card:is(:hover, :focus-visible) .d-sheet { transform: translate(-30px, 0); }
+.home-card:is(:hover, :focus-visible) .d-pdf { transform: translate(40px, 4px) rotate(3deg); }
+.home-card:is(:hover, :focus-visible) .d-dxf { transform: translate(70px, 10px) rotate(7deg); transition-delay: .08s; }
+.home-card:is(:hover, :focus-visible) .d-current { opacity: 1; animation: d-current 2.4s linear infinite; }
+@keyframes d-current { from { stroke-dashoffset: 7; } to { stroke-dashoffset: -93; } }
+.home-card:is(:hover, :focus-visible) .d-sym { animation: d-sym 2.4s linear infinite; animation-delay: calc(var(--n, 0) * 1ms); }
+@keyframes d-sym { 0% { stroke: var(--sun); } 30%, 100% { stroke: var(--ink-2); } }
+
+.home-glow {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity .3s;
+  background: radial-gradient(260px circle at var(--mx) var(--my), rgba(200, 240, 60, .22), rgba(255, 225, 74, .06) 45%, transparent 70%);
+}
+.home-num {
+  position: absolute; z-index: 2; top: 12px; left: 12px; font-family: var(--font-num); font-size: 12px; font-weight: 600;
+  letter-spacing: .08em; color: rgba(255, 255, 255, .85);
+  padding: 3px 8px; border-radius: 999px; background: rgba(10, 11, 10, .45); border: 1px solid rgba(255, 255, 255, .16);
+  backdrop-filter: blur(6px);
+}
+.home-body { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 14px 0 16px 18px; }
+.home-body b { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+.home-body small { font-size: 13.5px; color: var(--ink-3); }
+.home-play {
+  position: relative; z-index: 2; display: grid; place-items: center; width: 46px; height: 46px; margin-right: 16px; border-radius: 50%;
+  background: var(--surface-2); border: 1px solid var(--line-strong);
+  transition: background-color .25s, border-color .25s, transform .35s cubic-bezier(.2, .8, .2, 1), box-shadow .25s;
+}
+.home-play svg { width: 18px; height: 18px; margin-left: 2px; fill: var(--ink); transition: fill .25s; }
+.home-card:hover, .home-card:focus-visible { transform: translateY(-4px); border-color: color-mix(in srgb, var(--sun) 55%, transparent); box-shadow: 0 22px 44px -22px rgba(10, 11, 10, .55); }
+.home-card:focus-visible { outline: 2px solid var(--sun); outline-offset: 3px; }
+/* a gentle zoom on hover only; at rest the whole photo shows */
+.home-card:hover .ill, .home-card:focus-visible .ill { transform: scale(1.04) translate(var(--px), var(--py)); }
+.home-card:hover .home-glow { opacity: 1; }
+.home-card:hover .home-play, .home-card:focus-visible .home-play {
+  background: var(--brand-lime); border-color: var(--brand-lime); transform: scale(1.08);
+  box-shadow: 0 0 0 6px rgba(200, 240, 60, .18), 0 0 22px rgba(200, 240, 60, .4);
+}
+.home-card:hover .home-play svg, .home-card:focus-visible .home-play svg { fill: var(--brand-black); }
+.home-card:active { transform: translateY(-1px) scale(.99); }
+
+@media (max-width: 860px) {
+  .home-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-card { animation: none; }
+  .ill, .home-card { transition: none; }
+  .ill * { animation: none !important; transition: none !important; }
+}
+html[data-tool="home"] #btn-share { display: none; }
 html[data-tool="home"] #btn-print { display: none; }
 
 /* ==========================================================================

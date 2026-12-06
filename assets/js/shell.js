@@ -106,6 +106,7 @@ function showTool(id, { fromUser = false } = {}) {
   $('#brand-tag').textContent = toolTitle(id);
   document.title = pageTitle(id);
   tools[id]?.onShow?.();
+  if (id === HOME) { requestAnimationFrame(lampRest); pitchSvg?.reset(); }
   if (fromUser) { changed(); window.scrollTo(0, 0); }
 }
 
@@ -117,9 +118,130 @@ function goTo(id) {
   try { history.pushState(null, '', shareUrl()); } catch { /* ignore */ }
   window.scrollTo(0, 0);
 }
-for (const row of document.querySelectorAll('[data-home-tool]')) {
-  row.addEventListener('click', () => goTo(row.dataset.homeTool));
+const homeCards = [...document.querySelectorAll('[data-home-tool]')];
+for (const card of homeCards) {
+  card.addEventListener('click', () => goTo(card.dataset.homeTool));
+  // Spotlight follows the cursor; the photo drifts a little the other way.
+  card.addEventListener('pointermove', (e) => {
+    const r = card.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width;
+    const y = (e.clientY - r.top) / r.height;
+    card.style.setProperty('--mx', `${(x * 100).toFixed(1)}%`);
+    card.style.setProperty('--my', `${(y * 100).toFixed(1)}%`);
+    card.style.setProperty('--px', `${((0.5 - x) * 14).toFixed(1)}px`);
+    card.style.setProperty('--py', `${((0.5 - y) * 10).toFixed(1)}px`);
+  });
+  card.addEventListener('pointerleave', () => {
+    card.style.setProperty('--px', '0px');
+    card.style.setProperty('--py', '0px');
+  });
 }
+// Card illustrations are still pictures; they play only while the card is hovered or
+// focused. Staggered delays (data-n, in ms) go in through the CSSOM: the CSP forbids
+// inline style attributes.
+for (const el of document.querySelectorAll('.ill [data-n]')) el.style.setProperty('--n', el.dataset.n);
+
+// Pitch illustration: on hover the sun runs along its arc; the ray through the top edge
+// of the first row, its shadow and the angle α follow the real geometry. The rows are
+// spaced so that at the lowest sun (α = 25°) the shadow just reaches the second row:
+// at that moment the dimension d lights up. When the cursor leaves, the sun eases back.
+const pitchIll = $('#ill-pitch');
+const pitchSvg = (() => {
+  if (!pitchIll) return null;
+  const q = (id) => pitchIll.querySelector(`#${id}`);
+  const el = { sun: q('p-sun-g'), ray: q('p-ray'), ang: q('p-ang'), alpha: q('p-alpha'), s1: q('p-shade1'), s2: q('p-shade2') };
+  const rows = [{ bx: 60, tx: 123.4 }, { bx: 208, tx: 271.4 }];
+  const G = 150, BY = 140, TY = 110.4, AMIN = 25, AMAX = 62, AREST = 45, MID = (AMIN + AMAX) / 2, AMP = (AMAX - AMIN) / 2;
+  const card = pitchIll.closest('.home-card');
+  let deg = AREST, hovered = false, t = 0, last = 0, raf = 0;
+  function draw() {
+    const a = deg * Math.PI / 180, k = 1 / Math.tan(a);
+    rows.forEach((r, i) => {
+      const b = r.bx + (G - BY) * k, tip = r.tx + (G - TY) * k;
+      el[`s${i + 1}`].setAttribute('points', `${r.bx},${BY} ${r.tx},${TY} ${tip.toFixed(1)},${G} ${b.toFixed(1)},${G}`);
+    });
+    const tip = rows[0].tx + (G - TY) * k;
+    const sx = rows[0].tx - 100 * Math.cos(a), sy = TY - 100 * Math.sin(a);
+    el.sun.setAttribute('transform', `translate(${sx.toFixed(1)} ${sy.toFixed(1)})`);
+    el.ray.setAttribute('x1', sx.toFixed(1)); el.ray.setAttribute('y1', sy.toFixed(1));
+    el.ray.setAttribute('x2', tip.toFixed(1)); el.ray.setAttribute('y2', G);
+    const R = 15, ex = tip - R * Math.cos(a), ey = G - R * Math.sin(a);
+    el.ang.setAttribute('d', `M${(tip - R).toFixed(1)} ${G}A${R} ${R} 0 0 1 ${ex.toFixed(1)} ${ey.toFixed(1)}`);
+    el.alpha.setAttribute('x', (tip - 23 * Math.cos(a / 2) - 3).toFixed(1));
+    el.alpha.setAttribute('y', (G - 23 * Math.sin(a / 2) + 3).toFixed(1));
+    pitchIll.classList.toggle('hit', deg < AMIN + 2.5);
+  }
+  function frame(now) {
+    const dt = last ? Math.min(now - last, 50) : 16; last = now;
+    if (hovered) {
+      // start from the resting sun and head down first, so the shadow soon reaches row 2
+      if (!t) t = Math.asin((MID - AREST) / AMP) / (2 * Math.PI) * 9000;
+      t += dt;
+      deg = MID - AMP * Math.sin((t / 9000) * 2 * Math.PI);
+    } else {
+      deg += (AREST - deg) * Math.min(1, dt / 120);
+      if (Math.abs(AREST - deg) < 0.05) deg = AREST;
+    }
+    draw();
+    raf = hovered || deg !== AREST ? requestAnimationFrame(frame) : 0;
+    if (!raf) last = 0;
+  }
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  function play(on) {
+    if (still.matches) return;
+    hovered = on; if (on) t = 0;
+    if (!raf) raf = requestAnimationFrame(frame);
+  }
+  card.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') play(true); });
+  card.addEventListener('pointerleave', () => play(false));
+  card.addEventListener('focus', () => play(true));
+  card.addEventListener('blur', () => play(false));
+  draw();
+  return { reset() { hovered = false; deg = AREST; draw(); } };
+})();
+
+// Blueprint lamp (home only): the lit patch of grid trails the cursor with a soft ease.
+// No cursor (touch) or cursor out of the window → it rests, dimmed, by the title.
+const lamp = $('#home-blueprint');
+const lampPos = { x: 0, y: 0, tx: 0, ty: 0, raf: 0, placed: false };
+function lampRest() {
+  const h = $('.home-title')?.getBoundingClientRect();
+  if (!h || !h.width) return;
+  lampPos.tx = h.left + window.scrollX + Math.min(h.width, 360) * 0.55;
+  lampPos.ty = h.top + window.scrollY + h.height / 2;
+  if (!lampPos.placed) { lampPos.x = lampPos.tx; lampPos.y = lampPos.ty; lampPos.placed = true; }
+  lampMove();
+}
+function lampFrame() {
+  const ease = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0.14;
+  lampPos.x += (lampPos.tx - lampPos.x) * ease;
+  lampPos.y += (lampPos.ty - lampPos.y) * ease;
+  lamp.style.setProperty('--cx', `${lampPos.x.toFixed(1)}px`);
+  lamp.style.setProperty('--cy', `${lampPos.y.toFixed(1)}px`);
+  const far = Math.abs(lampPos.tx - lampPos.x) + Math.abs(lampPos.ty - lampPos.y) > 0.5;
+  lampPos.raf = far ? requestAnimationFrame(lampFrame) : 0;
+}
+function lampMove() { if (!lampPos.raf) lampPos.raf = requestAnimationFrame(lampFrame); }
+document.addEventListener('pointermove', (e) => {
+  if (active !== HOME || e.pointerType === 'touch') return;
+  lampPos.tx = e.pageX; lampPos.ty = e.pageY;
+  lamp.classList.add('on');
+  lampMove();
+});
+document.addEventListener('pointerout', (e) => {
+  if (e.relatedTarget) return;                    // still inside the page
+  lamp.classList.remove('on');
+  lampRest();
+});
+window.addEventListener('resize', () => { if (!lamp.classList.contains('on')) lampRest(); });
+
+// On the home page the keys 1, 2, 3 … open the tools in card order.
+document.addEventListener('keydown', (e) => {
+  if (active !== HOME || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  const card = homeCards[Number(e.key) - 1];
+  if (card) { e.preventDefault(); goTo(card.dataset.homeTool); }
+});
 document.querySelector('.brand').addEventListener('click', () => goTo(HOME));
 window.addEventListener('popstate', () => showTool(applyHash() || HOME));
 
