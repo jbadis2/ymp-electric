@@ -99,6 +99,7 @@ const pageTitle = (id) => (id === HOME ? 'YMP Electric' : `${t(`tool.${id}`)} ·
 
 function showTool(id, { fromUser = false } = {}) {
   if (id !== HOME && !(id in tools)) id = HOME;
+  if (active !== id) tools[active]?.onHide?.();
   active = id;
   for (const sec of sections) sec.hidden = sec.dataset.tool !== id;
   for (const b of toolBtns) {
@@ -245,6 +246,8 @@ document.querySelector('.brand').addEventListener('click', () => goTo(HOME));
 // "Main menu" (tools only): back to the home page, without the brand intro.
 $('#btn-home').addEventListener('click', () => goTo(HOME));
 window.addEventListener('popstate', () => showTool(applyHash() || HOME));
+window.addEventListener('pagehide', () => tools[active]?.onHide?.());
+window.addEventListener('pageshow', (e) => { if (e.persisted) tools[active]?.onShow?.(); });
 
 for (const b of toolBtns) b.disabled = !(b.dataset.toolBtn in tools);   // tool not integrated yet
 

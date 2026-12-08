@@ -1,15 +1,11 @@
 /**
- * PV Layout — the printable project sheet: an SVG in millimetres with the map
- * at a standard scale (1:500, 1:1000 …), the layout drawn over it, a north
- * arrow, a scale bar, the legend, the project data and a title block.
- * The basemap tiles are <image> elements, so the cadastre (no CORS) prints too.
+ * PV Layout — a vector project sheet in millimetres with the layout at a
+ * standard scale, a north arrow, a scale bar, geometry sources and project data.
  */
-import { lonLatToMerc, mercToLonLat, MERC_MAX } from './geo.js?v=__BUILD__';
-import { BASEMAPS, nativeMax } from './map.js?v=__BUILD__';
+import { lonLatToMerc, mercToLonLat } from './geo.js?v=__BUILD__';
 
 export const PAPER = { A4: [297, 210], A3: [420, 297] };
 const RATIOS = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 25000, 50000, 100000];
-const WORLD = 2 * MERC_MAX;
 const INK = '#151815', GREY = '#5d655d', LINE = '#9aa39a', LIME = '#c8f03c', GREEN = '#4d7c0f';
 const SANS = 'Commissioner, Arial, sans-serif', MONO = "'JetBrains Mono', Consolas, monospace";
 
@@ -27,6 +23,26 @@ const fit = (s, mm, fs, mono) => {
   s = String(s ?? '');
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 };
+
+function wrap(s, width, size) {
+  const limit = width / size;
+  const lines = [];
+  let rest = s.trim().replace(/\s+/g, ' ');
+  while (rest) {
+    let used = 0, end = 0, space = 0;
+    for (; end < rest.length; end++) {
+      const ch = rest[end];
+      // Use conservative widths for Greek and Latin text, with extra room for wide glyphs.
+      used += ch === ' ' ? 0.35 : /[MWΩΘ@%&]|[^\u0020-\u03ff\u1f00-\u1fff]/.test(ch) ? 1.08 : 0.76;
+      if (used > limit) break;
+      if (ch === ' ') space = end;
+    }
+    const split = end < rest.length && space ? space : Math.max(1, end);
+    lines.push(rest.slice(0, split).trimEnd());
+    rest = rest.slice(split).trimStart();
+  }
+  return lines;
+}
 
 function niceLen(m) {
   const p = 10 ** Math.floor(Math.log10(m));
@@ -61,12 +77,12 @@ function projectBounds(sites, viewport, workArea) {
 
 /**
  * @param {object} d
- *   size 'A4'|'A3', orient 'landscape'|'portrait', basemap
+ *   size 'A4'|'A3', orient 'landscape'|'portrait'
  *   viewport and workArea (optional Mercator bounds: west, south, east, north)
  *   sites, zones [[[lon, lat]]]; pv [Float64Array(8) Mercator quads]; pvEdges (bool)
  *   lens [[edge length text]] per site
- *   tx { title, sub, legend: [site, zone, pv], dataHead, rows [[label, value]], block [[label, value]], scaleLbl, attribution }
- * @returns {{ svg: string, W: number, H: number, urls: string[], ratio: number }}
+ *   tx { sub, legend, legendHead, dataHead, rows, sourcesHead, sources, sourceNote, block, scaleLbl, stamp }
+ * @returns {{ svg: string, W: number, H: number, ratio: number }}
  */
 export function renderSheet(d) {
   const [pa, pb] = PAPER[d.size] || PAPER.A3;
@@ -81,7 +97,7 @@ export function renderSheet(d) {
     map = { x: m, y: m, w: W - 2 * m - S, h: H - 2 * m };
     panel = { x: W - m - S, y: m, w: S, h: H - 2 * m };
   } else {
-    const B = big ? 122 : 92;
+    const B = big ? 122 : 100;
     map = { x: m, y: m, w: W - 2 * m, h: H - 2 * m - B };
     panel = { x: m, y: H - m - B, w: W - 2 * m, h: B };
   }
@@ -98,8 +114,8 @@ export function renderSheet(d) {
   const X0 = centreX - (map.w / 2) * M, Y0 = centreY + (map.h / 2) * M;
   const P = (mx, my) => [map.x + (mx - X0) / M, map.y + (Y0 - my) / M];
   const pageBounds = [X0, Y0 - map.h * M, X0 + map.w * M, Y0];
-  const [tileWest, tileSouth, tileEast, tileNorth] = d.workArea ? intersectBounds(pageBounds, d.workArea) : pageBounds;
-  const [clipX, clipY] = P(tileWest, tileNorth), [clipRight, clipBottom] = P(tileEast, tileSouth);
+  const [clipWest, clipSouth, clipEast, clipNorth] = d.workArea ? intersectBounds(pageBounds, d.workArea) : pageBounds;
+  const [clipX, clipY] = P(clipWest, clipNorth), [clipRight, clipBottom] = P(clipEast, clipSouth);
 
   o.push(`<defs><clipPath id="lyMapClip"><rect x="${r2(clipX)}" y="${r2(clipY)}" width="${r2(clipRight - clipX)}" height="${r2(clipBottom - clipY)}"/></clipPath>`
     + '<linearGradient id="lyPV" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a4a8c"/><stop offset=".5" stop-color="#1a3268"/><stop offset="1" stop-color="#122652"/></linearGradient>'
@@ -107,37 +123,14 @@ export function renderSheet(d) {
     + '<mask id="lySheetMask"><rect width="32" height="32" fill="#fff"/><g transform="rotate(-20 16 16)" fill="#000"><rect x="-6" y="16.4" width="44" height="1.5"/><rect x="-6" y="20" width="44" height="2"/><rect x="-6" y="24.1" width="44" height="2.6"/></g></mask></defs>');
   o.push(`<rect width="${W}" height="${H}" fill="#fff"/>`);
 
-  /* ── basemap tiles ──────────────────────────────────────────────────── */
-  const bm = BASEMAPS[d.basemap] || BASEMAPS.esri;
-  const px = bm.tileSize || 256, lz = Math.log2(px / 256);
-  let z = Math.max(lz + 1, Math.min(nativeMax(d.basemap, centreX, centreY), Math.round(Math.log2((WORLD * 7) / (256 * M)))));
-  let tz, ts, tx0, tx1, ty0, ty1;
-  for (;;) {
-    tz = z - lz; ts = WORLD / 2 ** tz;
-    tx0 = Math.floor((tileWest + MERC_MAX) / ts); tx1 = Math.ceil((tileEast + MERC_MAX) / ts) - 1;
-    ty0 = Math.floor((MERC_MAX - tileNorth) / ts); ty1 = Math.ceil((MERC_MAX - tileSouth) / ts) - 1;
-    if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) <= 260 || z <= lz + 1) break;
-    z--;
-  }
-  const urls = [];
-  o.push(`<rect x="${r2(map.x)}" y="${r2(map.y)}" width="${r2(map.w)}" height="${r2(map.h)}" fill="#dfe3dc"/><g clip-path="url(#lyMapClip)">`);
-  const n = 2 ** tz, size = ts / M;
-  for (let ty = Math.max(0, ty0); ty <= Math.min(n - 1, ty1); ty++) {
-    for (let tx = tx0; tx <= tx1; tx++) {
-      const url = bm.url(tz, ((tx % n) + n) % n, ty, px);
-      urls.push(url);
-      const [x, y] = P(-MERC_MAX + tx * ts, MERC_MAX - ty * ts);
-      o.push(`<image href="${esc(url)}" x="${r2(x)}" y="${r2(y)}" width="${r2(size + 0.04)}" height="${r2(size + 0.04)}" preserveAspectRatio="none"/>`);
-    }
-  }
-
-  /* ── layout over the map ────────────────────────────────────────────── */
+  /* ── layout drawing ────────────────────────────────────────────────── */
+  o.push('<g clip-path="url(#lyMapClip)">');
   const ringPath = (ring) => ring.map(([lon, lat], i) => { const [x, y] = P(...lonLatToMerc(lon, lat)); return `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`; }).join('') + 'Z';
   const quad = (q) => { let s = ''; for (let i = 0; i < 4; i++) { const [x, y] = P(q[i * 2], q[i * 2 + 1]); s += `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`; } return `${s}Z`; };
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="rgba(200,240,60,0.10)" stroke="none"/>`);
   if (d.pv.length) o.push(`<path d="${d.pv.map(quad).join('')}" fill="url(#lyPV)" stroke="#cdd5df" stroke-width="${d.pvEdges ? 0.05 : 0.08}" stroke-linejoin="round"/>`);
   for (const z0 of d.zones) o.push(`<path d="${ringPath(z0)}" fill="rgba(255,90,75,0.25)" stroke="#e5483b" stroke-width="0.35" stroke-dasharray="1.6 1"/>`);
-  for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="none" stroke="#0a0b0a" stroke-width="0.9" stroke-linejoin="round" opacity="0.55"/><path d="${ringPath(s)}" fill="none" stroke="${LIME}" stroke-width="0.5" stroke-linejoin="round"/>`);
+  for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="none" stroke="${GREEN}" stroke-width="0.5" stroke-linejoin="round"/>`);
   // edge lengths, outside the site, along the edge
   d.sites.forEach((s, si) => {
     const sp = s.map(([lon, lat]) => P(...lonLatToMerc(lon, lat)));
@@ -176,7 +169,6 @@ export function renderSheet(d) {
   o.push(text(sb.x + Lmm, sb.y - 2.4, lenTxt(Lm), { fs: fs * 0.75, mono: true, anchor: 'middle' }));
   const scale = `1:${d.fmtRatio ? d.fmtRatio(ratio) : ratio}`;
   o.push(text(sb.x - 1, sb.y - fs * 2.25, `${d.tx.scaleLbl} ${scale}`, { fs: fs * 0.85, bold: true }));
-  o.push(text(map.x + map.w - 1.5, map.y + map.h - 1.5, d.tx.attribution, { fs: fs * 0.6, anchor: 'end', halo: true }));
 
   /* ── panel: logo, data, legend, title block ─────────────────────────── */
   o.push(`<rect x="${r2(panel.x)}" y="${r2(panel.y)}" width="${r2(panel.w)}" height="${r2(panel.h)}" fill="none" stroke="${INK}" stroke-width="0.35"/>`);
@@ -188,7 +180,7 @@ export function renderSheet(d) {
 
   const header = (c, y) => {
     const s = fs * 4.2;
-    o.push(`<g transform="translate(${r2(c.x + pad)} ${r2(y)}) scale(${r2(s / 32)})"><rect width="32" height="32" rx="8" fill="#0d0f0d"/><circle cx="16" cy="16" r="11.5" fill="url(#lySheetSun)" mask="url(#lySheetMask)"/></g>`);
+    o.push(`<g transform="translate(${r2(c.x + pad)} ${r2(y)}) scale(${r2(s / 32)})"><circle cx="16" cy="16" r="11.5" fill="url(#lySheetSun)" mask="url(#lySheetMask)"/></g>`);
     const tx = c.x + pad + s + 2.6;
     o.push(`<text x="${r2(tx)}" y="${r2(y + s * 0.52)}" font-family="${SANS}" font-size="${r2(fs * 1.75)}" fill="${INK}"><tspan font-weight="800">YMP</tspan><tspan font-weight="400">electric</tspan></text>`);
     o.push(text(tx, y + s * 0.92, d.tx.sub, { fs: fs * 0.9, fill: GREY }));
@@ -220,6 +212,24 @@ export function renderSheet(d) {
     }
     return y;
   };
+  const sources = (c, y) => {
+    y = head(c, y, d.tx.sourcesHead);
+    const x = c.x + pad, w = c.w - 2 * pad;
+    for (const [label, value] of d.tx.sources) {
+      o.push(text(x, y + fs * 0.82, label, { fs: fs * 0.82, bold: true, fill: GREY }));
+      y += fs * 1.1;
+      for (const line of wrap(value, w, fs)) {
+        o.push(text(x, y + fs, line, { fs }));
+        y += fs * 1.15;
+      }
+      y += fs * 0.55;
+    }
+    for (const line of wrap(d.tx.sourceNote, w, fs * 0.84)) {
+      o.push(text(x, y + fs * 0.84, line, { fs: fs * 0.84, fill: GREY }));
+      y += fs * 1.04;
+    }
+    return y;
+  };
   const block = (c, yBottom) => {
     const list = [...d.tx.block, [d.tx.scaleLbl, `${scale} · ${big ? 'A3' : 'A4'}`]];
     const cw = c.w - 2 * pad, ch = fs * 2.75;
@@ -243,9 +253,10 @@ export function renderSheet(d) {
     y = head(c, y, d.tx.dataHead);
     y = rows(c, y, d.tx.rows) + 2;
     y = head(c, y, d.tx.legendHead);
-    const yl = legend(c, y);
+    y = legend(c, y);
+    const ys = sources(c, y + 3);
     const yb = block(c, panel.y + panel.h - pad);
-    const sh = Math.min(big ? 42 : 30, yb - yl - 6);
+    const sh = Math.min(big ? 42 : 30, yb - ys - 6);
     if (sh > 14) {                                   // signature / stamp box above the title block
       o.push(`<rect x="${r2(c.x + pad)}" y="${r2(yb - sh - 2)}" width="${r2(c.w - 2 * pad)}" height="${r2(sh)}" fill="none" stroke="${INK}" stroke-width="0.2"/>`);
       o.push(text(c.x + pad + 1.2, yb - sh - 2 + fs * 0.85, d.tx.stamp, { fs: fs * 0.62, fill: GREY }));
@@ -253,7 +264,8 @@ export function renderSheet(d) {
   } else {
     let y = header(cols[0], top);
     y = head(cols[0], y, d.tx.legendHead);
-    legend(cols[0], y);
+    y = legend(cols[0], y);
+    sources(cols[0], y + 3);
     y = head(cols[1], top, d.tx.dataHead);
     rows(cols[1], y, d.tx.rows);
     const c = cols[2], yb = block(c, panel.y + panel.h - pad);
@@ -263,5 +275,5 @@ export function renderSheet(d) {
       o.push(text(c.x + pad + 1.2, top + fs * 0.85, d.tx.stamp, { fs: fs * 0.62, fill: GREY }));
     }
   }
-  return { svg: o.join(''), W, H, urls, ratio };
+  return { svg: o.join(''), W, H, ratio };
 }

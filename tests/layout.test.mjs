@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   egsaToWgs, wgsToEgsa, tmForward, tmInverse, GRS80, EGSA87, localFrame,
-  lonLatToMerc, mercToLonLat, MERC_MAX, parsePoint, parsePointList, parseKml, parseGeoJson, parseAngle,
+  lonLatToMerc, mercToLonLat, parsePoint, parsePointList, parseKml, parseGeoJson, parseAngle,
 } from '../assets/js/tools/layout/geo.js';
 import { fill, summary, tableGeom, autoPitch, area, selfIntersects, validate, DEFAULTS } from '../assets/js/tools/layout/fill.js';
 import { renderSheet } from '../assets/js/tools/layout/sheet.js';
@@ -201,16 +201,23 @@ test('coordinate lines: name / height columns, decimal commas, KML lon,lat,alt',
 
 const sheetSite = [[22.4183, 39.6207], [22.4197, 39.6207], [22.4197, 39.6195], [22.4183, 39.6195]];
 const sheetData = {
-  size: 'A4', orient: 'landscape', basemap: 'esri', sites: [sheetSite], zones: [], pv: [], lens: [['1 m', '2 m', '3 m', '4 m']],
-  tx: { sub: 's', dataHead: 'd', legendHead: 'l', legend: ['a', 'b', 'c'], rows: [['k', 'v']], block: [['Project', 'X & Y']], scaleLbl: 'Scale', attribution: 'Esri', stamp: 'st' },
+  size: 'A4', orient: 'landscape', sites: [sheetSite], zones: [], pv: [], lens: [['1 m', '2 m', '3 m', '4 m']],
+  tx: {
+    sub: 'PV layout drawing', dataHead: 'Data', legendHead: 'Legend', legend: ['a', 'b', 'c'], rows: [['k', 'v']],
+    block: [['Project', 'X & Y']], scaleLbl: 'Scale', stamp: 'Signature',
+    sourcesHead: 'Geometry sources', sources: [['Boundary source', 'Survey plan <A1>'], ['Zone source', 'Unspecified']],
+    sourceNote: 'Geometry based on the information entered in the project.',
+  },
 };
 
-test('project sheet: standard scale, tiles and title block', () => {
+test('project sheet: standard scale, title and documented geometry without imagery', () => {
   const r = renderSheet(sheetData);
   assert.equal(r.W, 297); assert.equal(r.H, 210);
   assert.ok([500, 750, 1000, 1250, 1500].includes(r.ratio), String(r.ratio));
-  assert.ok(r.urls.length > 0 && r.urls.length <= 260);
   assert.ok(r.svg.includes('X &amp; Y'));
+  assert.ok(r.svg.includes('Survey plan &lt;A1&gt;'));
+  assert.ok(r.svg.includes('Unspecified'));
+  assert.doesNotMatch(r.svg, /<image\b|arcgisonline|ktimanet/i);
 });
 
 test('project sheet: a distant zone or site does not zoom out the focused map', () => {
@@ -220,24 +227,22 @@ test('project sheet: a distant zone or site does not zoom out the focused map', 
   const withZone = renderSheet({ ...sheetData, zones: [distant] });
   const withViewport = renderSheet({ ...sheetData, sites: [sheetSite, distant], zones: [distant], viewport });
   assert.equal(withZone.ratio, reference.ratio);
-  assert.deepEqual(withViewport.urls, reference.urls);
   assert.equal(withViewport.ratio, reference.ratio);
+  const sitePath = reference.svg.match(/<path d="M[^"]+" fill="none" stroke="#4d7c0f"/)[0];
+  assert.ok(withViewport.svg.includes(sitePath));
   assert.ok(renderSheet({ ...sheetData, sites: [sheetSite, distant] }).ratio > reference.ratio);
 });
 
 test('project sheet: zoomed-in framing stays inside the locked work area in both orientations', () => {
   const workArea = [...lonLatToMerc(22.4188, 39.6199), ...lonLatToMerc(22.4192, 39.6203)];
   const viewport = [...lonLatToMerc(22.41885, 39.62004), ...lonLatToMerc(22.4191, 39.62017)];
-  const [west, south, east, north] = workArea;
   for (const orient of ['landscape', 'portrait']) {
     const r = renderSheet({ ...sheetData, orient, workArea, viewport });
-    assert.ok(r.ratio < renderSheet({ ...sheetData, orient }).ratio);
-    assert.ok(r.urls.length > 0);
-    for (const url of r.urls) {
-      const [z, y, x] = url.split('/').slice(-3).map(Number);
-      const span = 2 * MERC_MAX / 2 ** z;
-      const left = -MERC_MAX + x * span, top = MERC_MAX - y * span;
-      assert.ok(left < east && left + span > west && top > south && top - span < north, url);
-    }
+    const unlocked = renderSheet({ ...sheetData, orient });
+    assert.ok(r.ratio < unlocked.ratio);
+    const clipSize = (sheet) => sheet.svg.match(/<clipPath id="lyMapClip"><rect [^>]+width="([^"]+)" height="([^"]+)"/).slice(1).map(Number);
+    const [w, h] = clipSize(r), [fullW, fullH] = clipSize(unlocked);
+    assert.ok(w > 0 && h > 0 && w <= fullW && h <= fullH);
+    assert.ok(w < fullW || h < fullH);
   }
 });

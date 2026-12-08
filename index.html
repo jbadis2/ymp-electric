@@ -9,7 +9,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f4f5f2" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0a0b0a" media="(prefers-color-scheme: dark)">
-  <link rel="icon" href="assets/img/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/img/icon.svg?v=__BUILD__" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -79,7 +79,6 @@
     <a class="brand" href="./" aria-label="YMP Electric">
       <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
         <defs><linearGradient id="ympSunGrad" x1=".2" y1="0" x2=".5" y2="1"><stop offset=".42" stop-color="#c8f03c"/><stop offset="1" stop-color="#2a63d4"/></linearGradient><mask id="ympMarkHead"><rect width="32" height="32" fill="#fff"/><g transform="rotate(-20 16 16)" fill="#000"><rect x="-6" y="16.4" width="44" height="1.5"/><rect x="-6" y="20" width="44" height="2"/><rect x="-6" y="24.1" width="44" height="2.6"/></g></mask></defs>
-        <rect width="32" height="32" rx="8" class="mark-tile"/>
         <circle cx="16" cy="16" r="11.5" class="mark-sun" mask="url(#ympMarkHead)"/>
       </svg>
       <span class="brand-text">
@@ -815,6 +814,8 @@
             <label class="ly-p-sm"><span data-i18n="ly.p.date">Ημερομηνία</span><input type="text" data-proj="date"></label>
             <label class="ly-p-sm"><span data-i18n="ly.p.size">Χαρτί</span><select id="ly-p-size"><option>A3</option><option>A4</option></select></label>
             <label class="ly-p-sm"><span data-i18n="ly.p.orient">Προσανατολισμός</span><select id="ly-p-orient"><option value="landscape" data-i18n="ly.p.land">Οριζόντιο</option><option value="portrait" data-i18n="ly.p.port">Κάθετο</option></select></label>
+            <label class="ly-p-source"><span data-i18n="ly.p.siteSource">Πηγή ορίων</span><input type="text" data-proj="siteSource" maxlength="120"></label>
+            <label class="ly-p-source" id="ly-p-zone-source"><span data-i18n="ly.p.zoneSource">Πηγή ζωνών</span><input type="text" data-proj="zoneSource" maxlength="120"></label>
           </div>
           <div class="ly-print-actions">
             <button type="button" class="btn" id="ly-p-close" data-i18n="ly.p.close">Κλείσιμο</button>

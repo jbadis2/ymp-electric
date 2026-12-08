@@ -71,7 +71,7 @@ export function createLayoutTool({ root, toast, changed }) {
     sheet: { size: 'A3', orient: 'landscape' },
   });
   const state = projectDefaults();
-  const PROJ_KEYS = ['name', 'client', 'location', 'designer', 'model', 'dwg', 'rev', 'date'];
+  const PROJ_KEYS = ['name', 'client', 'location', 'designer', 'model', 'dwg', 'rev', 'date', 'siteSource', 'zoneSource'];
 
   function loadState(s) {
     if (!s || typeof s !== 'object') return;
@@ -107,15 +107,20 @@ export function createLayoutTool({ root, toast, changed }) {
     project: state.project, sheet: state.sheet, aoi: state.aoi,
   });
   try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }
-  let saveTimer;
-  const save = (immediate = false) => {
+  let saveTimer = null;
+  const writeSnapshot = () => {
     clearTimeout(saveTimer);
-    const write = () => {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* full or blocked */ }
-    };
-    if (immediate) write();
-    else saveTimer = setTimeout(write, 300);
+    saveTimer = null;
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* full or blocked */ }
   };
+  const save = (immediate = false) => {
+    if (immediate) writeSnapshot();
+    else {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(writeSnapshot, 300);
+    }
+  };
+  window.addEventListener('pagehide', () => { if (saveTimer !== null) writeSnapshot(); });
 
   function siteCentre(ring) {
     const lon0 = ring.reduce((s, p) => s + p[0], 0) / ring.length, lat0 = ring.reduce((s, p) => s + p[1], 0) / ring.length;
@@ -1322,7 +1327,6 @@ export function createLayoutTool({ root, toast, changed }) {
   const printEl = $('#ly-print'), sheetEl = $('#ly-sheet');
   function sheetData() {
     const p = layout?.params || lastParams, s = lastSummary;
-    const f = siteLocal.f;
     const all = state.sites.flat();
     const lons = all.map((q) => q[0]), lats = all.map((q) => q[1]);
     const lon = (Math.min(...lons) + Math.max(...lons)) / 2, lat = (Math.min(...lats) + Math.max(...lats)) / 2;
@@ -1340,6 +1344,7 @@ export function createLayoutTool({ root, toast, changed }) {
     if (state.zones.length) rows.push([t('ly.x.zones'), F.int.format(state.zones.length)]);
     rows.push([t('ly.power'), s ? `${F.kwp.format(s.kwp)} kWp` : dash]);
     rows.push([t('ly.m.modules'), s && p ? `${F.int.format(s.modules)} × ${F.m0.format(p.wp)} Wp` : dash]);
+    if (stale && layout) rows.push([t('ly.p.layoutStatus'), t('ly.p.layoutStale')]);
     if (pr.model) rows.push([t('ly.p.model'), pr.model]);
     if (p) {
       rows.push([t('ly.x.layout'), p.tableMode === 'row' ? `${p.stack}${p.orient} · ${t('ly.rows')}` : `${p.stack}${p.orient} · ${s ? F.int.format(s.tables) : dash} × ${g.cols * p.stack}`]);
@@ -1348,7 +1353,8 @@ export function createLayoutTool({ root, toast, changed }) {
       rows.push([t('ly.m.gcr'), `${F.pct.format((g.D / p.pitch) * 100)}%`]);
       rows.push([t('ly.p.setbacks'), `${fmtLen(p.setback)} / ${fmtLen(p.keepout)}`]);
     }
-    rows.push([t('ly.p.basemap'), t(state.basemap === 'esri' ? 'ly.map.esri' : 'ly.map.ktima')]);
+    const sources = [[t('ly.p.siteSource'), pr.siteSource?.trim() || t('ly.p.sourceMissing')]];
+    if (state.zones.length) sources.push([t('ly.p.zoneSource'), pr.zoneSource?.trim() || t('ly.p.sourceMissing')]);
     // modules: whole tables when they are tiny on paper and none was removed
     let pv = [], edges = false;
     if (layout) {
@@ -1356,14 +1362,15 @@ export function createLayoutTool({ root, toast, changed }) {
       edges = !!state.removed.size;
     }
     return {
-      size: state.sheet.size, orient: state.sheet.orient, basemap: state.basemap,
+      size: state.sheet.size, orient: state.sheet.orient,
       fmtRatio: (v) => F.int.format(v),
       sites: state.sites, zones: state.zones, pv, pvEdges: edges,
       lens: siteLocal.sites.map((r) => edgeLengths(r).map(fmtLen)),
       tx: {
-        sub: t('ly.x.title'), dataHead: t('ly.p.data'), legendHead: t('ly.p.legend'),
+        sub: t('ly.p.drawing'), dataHead: t('ly.p.data'), legendHead: t('ly.p.legend'),
         legend: [t('ly.p.site'), t('ly.zones'), t('ly.p.pv')],
-        rows, scaleLbl: t('ly.p.scale'), stamp: t('ly.p.stamp'), attribution: BASEMAPS[state.basemap].attribution,
+        rows, sources, sourcesHead: t('ly.p.sources'), sourceNote: t('ly.p.sourceNote'),
+        scaleLbl: t('ly.p.scale'), stamp: t('ly.p.stamp'),
         block: [
           [t('ly.p.name'), pr.name || t('ly.x.title')],
           [t('ly.p.client'), pr.client || ''], [t('ly.p.location'), pr.location || ''],
@@ -1373,7 +1380,7 @@ export function createLayoutTool({ root, toast, changed }) {
       },
     };
   }
-  let sheetUrls = [], previewViewport = null, printRequest = 0, projTimer;
+  let previewViewport = null, projTimer;
   function renderPreview() {
     const d = sheetData();
     const r = renderSheet({ ...d, viewport: previewViewport, workArea: aoiMercator() });
@@ -1382,7 +1389,6 @@ export function createLayoutTool({ root, toast, changed }) {
     sheetEl.setAttribute('height', `${r.H}mm`);
     sheetEl.innerHTML = r.svg;
     sheetEl.dataset.page = state.sheet.size.toLowerCase() + (state.sheet.orient === 'portrait' ? 'p' : 'l');
-    sheetUrls = r.urls;
   }
   function openPreview() {
     if (!state.sites.length) { toast(t('ly.err.export')); return false; }
@@ -1391,6 +1397,7 @@ export function createLayoutTool({ root, toast, changed }) {
     const [west, north] = map.screenToMerc(0, 0), [east, south] = map.screenToMerc(map.width, map.height);
     previewViewport = map.width > 1 && map.height > 1 ? [west, south, east, north] : null;
     for (const el of printEl.querySelectorAll('[data-proj]')) el.value = state.project[el.dataset.proj] || '';
+    $('#ly-p-zone-source').hidden = !state.zones.length;
     $('#ly-p-size').value = state.sheet.size;
     $('#ly-p-orient').value = state.sheet.orient;
     renderPreview();
@@ -1399,22 +1406,15 @@ export function createLayoutTool({ root, toast, changed }) {
     return true;
   }
   function closePreview() {
-    printRequest++;
     clearTimeout(projTimer);
     printEl.hidden = true;
     previewViewport = null;
   }
-  const loadImages = (urls) => Promise.race([
-    Promise.all(urls.map((u) => new Promise((ok) => { const im = new Image(); im.onload = im.onerror = ok; im.src = u; }))),
-    new Promise((ok) => setTimeout(ok, 12000)),
-  ]);
-  async function printSheet() {
+  function printSheet() {
     clearTimeout(projTimer);
-    const request = ++printRequest;
     renderPreview();
-    toast(t('ly.p.loading'));
-    await loadImages(sheetUrls);
-    if (request === printRequest && !printEl.hidden) window.print();
+    save(true);
+    window.print();
   }
   for (const el of printEl.querySelectorAll('[data-proj]')) {
     el.addEventListener('input', () => {
@@ -1434,19 +1434,31 @@ export function createLayoutTool({ root, toast, changed }) {
   // SHA-256 of "ympbeta:" + code; a light gate, not security.
   const BETA_HASH = 'fe9478bef2a13f845d190dcb35081ceea622a32a3aaa91e74c344aa69aae7bc3';
   const betaEl = $('#ly-beta');
-  const betaOk = () => { try { return localStorage.getItem('ymp:beta') === BETA_HASH; } catch { return false; } };
-  const betaGate = () => { betaEl.hidden = betaOk(); if (!betaEl.hidden) setTimeout(() => $('#ly-beta-code').focus(), 50); };
+  const betaInput = $('#ly-beta-code');
+  const betaError = $('#ly-beta-err');
+  let betaUnlocked = false;
+  let betaAttempt = 0;
+  try { localStorage.removeItem('ymp:beta'); } catch { /* storage unavailable */ }
+
+  function betaGate() {
+    betaEl.hidden = betaUnlocked;
+    if (!betaUnlocked) betaInput.focus({ preventScroll: true });
+  }
   async function betaTry() {
-    const code = $('#ly-beta-code').value.trim().toLowerCase();
+    const attempt = ++betaAttempt;
+    const code = betaInput.value.trim().toLowerCase();
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`ympbeta:${code}`));
+    if (attempt !== betaAttempt) return;
     const hex = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
-    if (hex !== BETA_HASH) { $('#ly-beta-err').textContent = t('ly.beta.bad'); return; }
-    try { localStorage.setItem('ymp:beta', BETA_HASH); } catch { /* session only */ }
-    betaEl.hidden = true;
+    if (hex !== BETA_HASH) { betaError.textContent = t('ly.beta.bad'); return; }
+    betaUnlocked = true;
+    betaInput.value = '';
+    betaError.textContent = '';
+    betaGate();
     map.redraw();
   }
   $('#ly-beta-go').addEventListener('click', betaTry);
-  $('#ly-beta-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') betaTry(); });
+  betaInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') betaTry(); });
 
   /* ── share link ──────────────────────────────────────────────────── */
   const ringStr = (r) => r.map(([lon, lat]) => `${lon.toFixed(7)},${lat.toFixed(7)}`).join(';');
@@ -1511,6 +1523,14 @@ export function createLayoutTool({ root, toast, changed }) {
   return {
     id: 'layout',
     onShow() { betaGate(); map.redraw(); updateScale(); },
+    onHide() {
+      betaAttempt++;
+      betaUnlocked = false;
+      betaEl.hidden = false;
+      betaInput.value = '';
+      betaError.textContent = '';
+      closePreview();
+    },
     onLangChange() {
       const vals = {};
       for (const f of NUM_FIELDS) vals[f] = parseNum(state.inputs[f]);
@@ -1524,6 +1544,6 @@ export function createLayoutTool({ root, toast, changed }) {
     },
     hashParams,
     applyHash,
-    print() { if (!betaEl.hidden) return; if (openPreview()) printSheet(); },
+    print() { if (betaUnlocked && openPreview()) printSheet(); },
   };
 }
