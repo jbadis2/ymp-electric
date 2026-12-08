@@ -5,7 +5,7 @@
  * The basemap tiles are <image> elements, so the cadastre (no CORS) prints too.
  */
 import { lonLatToMerc, MERC_MAX } from './geo.js?v=__BUILD__';
-import { BASEMAPS } from './map.js?v=__BUILD__';
+import { BASEMAPS, nativeMax } from './map.js?v=__BUILD__';
 
 export const PAPER = { A4: [297, 210], A3: [420, 297] };
 const RATIOS = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 25000, 50000, 100000];
@@ -79,7 +79,7 @@ export function renderSheet(d) {
   /* ── basemap tiles ──────────────────────────────────────────────────── */
   const bm = BASEMAPS[d.basemap] || BASEMAPS.esri;
   const px = bm.tileSize || 256, lz = Math.log2(px / 256);
-  let z = Math.max(lz + 1, Math.min(bm.maxNative, Math.round(Math.log2((WORLD * 7) / (256 * M)))));
+  let z = Math.max(lz + 1, Math.min(nativeMax(d.basemap, (minX + maxX) / 2, (minY + maxY) / 2), Math.round(Math.log2((WORLD * 7) / (256 * M)))));
   let tz, ts, tx0, tx1, ty0, ty1;
   for (;;) {
     tz = z - lz; ts = WORLD / 2 ** tz;

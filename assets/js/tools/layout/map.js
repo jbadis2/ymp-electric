@@ -40,6 +40,39 @@ export const BASEMAPS = {
   },
 };
 
+/*
+ * Esri answers past its imagery with a grey "Map data not yet available"
+ * tile. Such a tile is recognised by its pixels, and the deepest zoom with
+ * imagery is then remembered per zoom-12 cell, so the map (and the printed
+ * sheet) shows the last real imagery enlarged instead.
+ */
+const CAP_Z = 12;
+const caps = new Map();                       // `${basemap}/${x12}/${y12}` → highest zoom with imagery
+const capKey = (bm, mx, my) => {
+  const ts = WORLD / 2 ** CAP_Z;
+  return `${bm}/${Math.floor((mx + MERC_MAX) / ts)}/${Math.floor((MERC_MAX - my) / ts)}`;
+};
+/** Highest tile zoom worth asking for at Mercator (mx, my). */
+export function nativeMax(basemap, mx, my) {
+  const bm = BASEMAPS[basemap] || BASEMAPS.esri;
+  return Math.min(bm.maxNative, caps.get(capKey(basemap, mx, my)) ?? Infinity);
+}
+let probe;
+function isPlaceholder(img) {
+  try {
+    probe = probe || Object.assign(document.createElement('canvas'), { width: 16, height: 16 });
+    const c = probe.getContext('2d', { willReadFrequently: true });
+    c.drawImage(img, 0, 0, 16, 16);
+    const d = c.getImageData(0, 0, 16, 16).data;
+    let grey = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      if (Math.abs(r - g) < 5 && Math.abs(g - b) < 5 && r > 180 && r < 225) grey++;
+    }
+    return grey > 0.8 * 256;
+  } catch { return false; }
+}
+
 export function createMap(container, { handler = {}, onRender = () => {}, onView = () => {} } = {}) {
   const tilesEl = document.createElement('div');
   tilesEl.className = 'ly-tiles';
@@ -71,7 +104,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
   function renderTiles() {
     const bm = BASEMAPS[basemap];
     const px = bm.tileSize || 256, lz = Math.log2(px / 256);
-    const tz = Math.max(lz, Math.min(bm.maxNative, Math.round(view.z))) - lz;   // zoom of the tile grid
+    const tz = Math.max(lz, Math.min(nativeMax(basemap, view.cx, view.cy), Math.round(view.z))) - lz;   // zoom of the tile grid
     const n = 2 ** tz, ts = WORLD / n;
     const r = res();
     const [x0m, y1m] = screenToMerc(0, 0);
@@ -92,7 +125,18 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
           img.draggable = false;
           if (bm.cors) img.crossOrigin = 'anonymous';
           t = { img, z: tz, x: tx, y: ty, loaded: false, layer: basemap };
-          img.addEventListener('load', () => { t.loaded = true; img.classList.add('in'); schedule(); });
+          img.addEventListener('load', () => {
+            t.loaded = true;
+            if (bm.cors && tz >= 16 && isPlaceholder(img)) {
+              const tsz = WORLD / 2 ** tz;
+              const k = capKey(t.layer, -MERC_MAX + (tx + 0.5) * tsz, MERC_MAX - (ty + 0.5) * tsz);
+              caps.set(k, Math.min(caps.get(k) ?? Infinity, tz - 1));
+              t.failed = true;
+              schedule();
+              return;
+            }
+            img.classList.add('in'); schedule();
+          });
           img.addEventListener('error', () => { t.loaded = true; t.failed = true; schedule(); });
           img.src = bm.url(tz, tx, ty, px);
           tilesEl.append(img);
