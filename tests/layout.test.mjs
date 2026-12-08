@@ -201,7 +201,7 @@ test('coordinate lines: name / height columns, decimal commas, KML lon,lat,alt',
 
 const sheetSite = [[22.4183, 39.6207], [22.4197, 39.6207], [22.4197, 39.6195], [22.4183, 39.6195]];
 const sheetData = {
-  size: 'A4', orient: 'landscape', sites: [sheetSite], zones: [], pv: [], lens: [['1 m', '2 m', '3 m', '4 m']],
+  size: 'A4', orient: 'landscape', sites: [sheetSite], zones: [], pv: [],
   tx: {
     sub: 'PV layout drawing', dataHead: 'Data', legendHead: 'Legend', legend: ['a', 'b', 'c'], rows: [['k', 'v']],
     block: [['Project', 'X & Y']], scaleLbl: 'Scale', stamp: 'Signature',
@@ -218,6 +218,28 @@ test('project sheet: standard scale, title and documented geometry without image
   assert.ok(r.svg.includes('Survey plan &lt;A1&gt;'));
   assert.ok(r.svg.includes('Unspecified'));
   assert.doesNotMatch(r.svg, /<image\b|arcgisonline|ktimanet/i);
+  const drawing = r.svg.match(/<g clip-path="url\(#lyMapClip\)">([\s\S]*?)<\/g>/)[1];
+  assert.match(drawing, /<path\b/);
+  assert.doesNotMatch(drawing, /<text\b/);
+  assert.match(r.svg, />Scale 1:/);
+});
+
+test('project sheet: colored panels retain their borders and add seams only at a legible scale', () => {
+  const parcel = [[22.41832, 39.62065], [22.41852, 39.62065], [22.41852, 39.6204], [22.41832, 39.6204]];
+  const panel = [[22.41838, 39.6205], [22.4183935, 39.6205], [22.4183935, 39.62048], [22.41838, 39.62048]];
+  const closeUp = renderSheet({
+    ...sheetData, sites: [parcel], pvGroups: [
+      { color: '#3878dc', modules: [panel.flatMap(([lon, lat]) => lonLatToMerc(lon, lat))] },
+      { color: '#dc4d58', modules: [panel.flatMap(([lon, lat]) => lonLatToMerc(lon + 0.1, lat))] },
+    ],
+  });
+  assert.match(closeUp.svg, /fill="#3878dc" stroke="#cdd5df"/);
+  assert.doesNotMatch(closeUp.svg, /fill="#dc4d58"/);
+  assert.match(closeUp.svg, /stroke="#d4e4f6"/);
+
+  const overview = renderSheet({ ...sheetData, pv: [panel.flatMap(([lon, lat]) => lonLatToMerc(lon, lat))] });
+  assert.match(overview.svg, /fill="#244579" stroke="#cdd5df"/);
+  assert.doesNotMatch(overview.svg, /stroke="#d4e4f6"/);
 });
 
 test('project sheet: a distant zone or site does not zoom out the focused map', () => {

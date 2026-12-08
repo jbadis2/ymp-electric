@@ -1,4 +1,8 @@
 /** Pure calculation engine for the Excel sheet "Solar Sizing Calculator". */
+import {
+  MAX_PLAN_INVERTERS, MAX_PLAN_MODULES, MAX_PLAN_MODULE_WP, MIN_PLAN_MODULE_WP, parseInverterPlan,
+} from '../inverter-plan.js?v=__BUILD__';
+
 export const DIVIDE_BY_ZERO = '#DIV/0!';
 export const INVALID_VALUE = '#VALUE!';
 
@@ -99,6 +103,44 @@ export function inverterRows({ F7, F12, F15 }, panelsPerString, start, end) {
     const M = subtract(K, multiply(L, panelsPerString)); // IF(K2="","",K2-L2*$H$6)
     return { J, K, L, M };
   });
+}
+
+// Inverter rows are ordered by module count, with at most two distinct counts.
+// Each group uses one string selection for both its card and the layout export.
+export function sizingInverterGroups(result, panelsPerString) {
+  const { F7, F8, F9, F15 } = result;
+  if (!Number.isSafeInteger(F7) || F7 < 1) return [];
+  const extra = Number.isSafeInteger(F15) ? Math.min(F7, Math.max(0, F15)) : 0;
+  const ranges = [[1, extra], [extra + 1, F7]];
+  return ranges.filter(([from, to]) => from <= to).map(([from, to]) => {
+    const [{ K: modules, L, M }] = inverterRows(result, panelsPerString, from - 1, from);
+    const strings = Number.isFinite(L) ? L : 0;
+    const leftover = Number.isFinite(M) ? M : 0;
+    const exact = strings >= 1 && leftover === 0 && Number.isFinite(F8) && Number.isFinite(F9)
+      && panelsPerString >= F8 && panelsPerString <= F9;
+    const selected = exact
+      ? { strings, plan: [{ count: strings, panels: panelsPerString }] }
+      : bestStringLayout(modules, panelsPerString, result);
+    return { from, to, modules, strings, leftover, exact, selected };
+  });
+}
+
+/** Expand the selected string plans into a portable record for PV Layout. */
+export function buildSizingInverterPlan(moduleWp, groups, stringCapacity) {
+  if (!(moduleWp >= MIN_PLAN_MODULE_WP && moduleWp <= MAX_PLAN_MODULE_WP)
+    || !Number.isSafeInteger(stringCapacity) || stringCapacity < 1) return null;
+  const inverters = [];
+  let totalModules = 0;
+  for (const { from, to, modules, selected } of groups) {
+    const count = to - from + 1;
+    if (!selected || !Number.isSafeInteger(count) || count < 1 || count > MAX_PLAN_INVERTERS - inverters.length
+      || !Number.isSafeInteger(modules) || modules < 1 || count * modules > MAX_PLAN_MODULES - totalModules
+      || selected.strings > stringCapacity) return null;
+    const strings = selected.plan.flatMap(({ count: repeats, panels }) => Array(repeats).fill(panels));
+    totalModules += count * modules;
+    for (let i = 0; i < count; i++) inverters.push({ strings });
+  }
+  return parseInverterPlan({ ymp: 'pv-inverter-plan', v: 1, moduleWp, inverters });
 }
 
 // Optional distribution. It never feeds back into the workbook calculations.

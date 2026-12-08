@@ -16,6 +16,7 @@ import {
 } from './fill.js?v=__BUILD__';
 import { buildLayoutDXF, buildLayoutKML } from './export.js?v=__BUILD__';
 import { renderSheet } from './sheet.js?v=__BUILD__';
+import { assignInverterPlan, inverterColor, inverterPlanPanelCount, parseInverterPlan } from '../inverter-plan.js?v=__BUILD__';
 import { t, numberFormat, parseNum } from '../../i18n.js?v=__BUILD__';
 import './strings.js?v=__BUILD__';
 
@@ -64,6 +65,7 @@ export function createLayoutTool({ root, toast, changed }) {
     orient: DEFAULTS.orient, stack: DEFAULTS.stack, tableMode: DEFAULTS.tableMode, align: DEFAULTS.align,
     autoPitch: DEFAULTS.autoPitch,
     filled: false,
+    inverterPlan: null,
     removed: new Set(),
     pin: null,
     aoi: null,               // work area [west, south, east, north] or null
@@ -89,6 +91,7 @@ export function createLayoutTool({ root, toast, changed }) {
     if (s.tableMode === 'table' || s.tableMode === 'row') state.tableMode = s.tableMode;
     if (s.align === 'grid' || s.align === 'free') state.align = s.align;
     if (typeof s.autoPitch === 'boolean') state.autoPitch = s.autoPitch;
+    state.inverterPlan = parseInverterPlan(s.inverterPlan);
     state.filled = s.filled === true;
     state.removed = new Set(Array.isArray(s.removed) ? s.removed.filter((k) => typeof k === 'string').slice(0, 200000) : []);
     state.pin = Array.isArray(s.pin) && s.pin.every(Number.isFinite) ? s.pin : null;
@@ -104,6 +107,7 @@ export function createLayoutTool({ root, toast, changed }) {
     view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, origin: state.origin,
     inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
     autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], pin: state.pin,
+    inverterPlan: state.inverterPlan,
     project: state.project, sheet: state.sheet, aoi: state.aoi,
   });
   try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }
@@ -567,6 +571,7 @@ export function createLayoutTool({ root, toast, changed }) {
   const readParams = () => {
     const p = { ...DEFAULTS };
     for (const f of NUM_FIELDS) p[f] = parseNum(state.inputs[f]);
+    if (state.inverterPlan) p.wp = state.inverterPlan.moduleWp;
     p.orient = state.orient; p.stack = state.stack; p.tableMode = state.tableMode; p.align = state.align; p.autoPitch = state.autoPitch;
     return p;
   };
@@ -574,6 +579,8 @@ export function createLayoutTool({ root, toast, changed }) {
 
   function syncControls() {
     for (const f of NUM_FIELDS) if (document.activeElement !== inputs[f]) inputs[f].value = state.inputs[f];
+    inputs.wp.readOnly = !!state.inverterPlan;
+    if (state.inverterPlan) inputs.wp.value = F.plain.format(state.inverterPlan.moduleWp);
     const tilt = parseNum(state.inputs.tilt);
     if (Number.isFinite(tilt)) tiltRange.value = String(Math.round(tilt));
     for (const b of configsEl.children) b.setAttribute('aria-pressed', String(b.dataset.config === `${state.stack}${state.orient}`));
@@ -591,14 +598,14 @@ export function createLayoutTool({ root, toast, changed }) {
   form.addEventListener('input', (e) => {
     const name = e.target.name;
     if (!NUM_FIELDS.includes(name)) return;
-    if (name === 'pitch' && state.autoPitch) return;
+    if (e.target.readOnly) return;
     state.inputs[name] = e.target.value.slice(0, 20);
     if (name === 'tilt') { const v = parseNum(e.target.value); if (Number.isFinite(v)) tiltRange.value = String(Math.round(v)); }
     schedule();
   });
   form.addEventListener('focusout', (e) => {
     const name = e.target.name;
-    if (!NUM_FIELDS.includes(name)) return;
+    if (!NUM_FIELDS.includes(name) || e.target.readOnly) return;
     const v = parseNum(state.inputs[name]);
     if (Number.isFinite(v)) { state.inputs[name] = F.plain.format(v); e.target.value = state.inputs[name]; }
   });
@@ -691,10 +698,19 @@ export function createLayoutTool({ root, toast, changed }) {
   });
 
   const fileInput = $('#ly-file');
+  const projectFileTypes = fileInput.accept;
   let fileRead = 0;
-  $('#ly-btn-file').addEventListener('click', () => fileInput.click());
-  $('#ly-x-open').addEventListener('click', () => fileInput.click());
+  let planOnly = false;
+  function chooseFile(inverterPlanOnly = false) {
+    planOnly = inverterPlanOnly;
+    fileInput.accept = planOnly ? '.json,application/json' : projectFileTypes;
+    fileInput.click();
+  }
+  $('#ly-btn-file').addEventListener('click', () => chooseFile());
+  $('#ly-x-open').addEventListener('click', () => chooseFile());
+  $('#ly-import-plan').addEventListener('click', () => chooseFile(true));
   fileInput.addEventListener('change', async () => {
+    const expectPlan = planOnly;
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
@@ -703,19 +719,24 @@ export function createLayoutTool({ root, toast, changed }) {
     if (reading !== fileRead) return;
     const errEl = $('#ly-site-err');
     errEl.textContent = '';
-    // A project saved by this tool?
-    try {
-      const j = JSON.parse(text);
-      if (j && j.ymp === 'layout') {
-        clearProjectSession();
-        Object.assign(state, projectDefaults());
-        loadState(j);
-        afterLoad();
-        if (state.sites.length && !state.aoi) map.fitLonLat(allPoints());
-        toast(t('ly.toast.opened'));
-        return;
-      }
-    } catch { /* not JSON */ }
+    let data;
+    try { data = JSON.parse(text); } catch { /* may be KML */ }
+    if (expectPlan || data?.ymp === 'pv-inverter-plan') {
+      const plan = parseInverterPlan(data);
+      if (!plan) { toast(t('ly.plan.invalid')); return; }
+      setInverterPlan(plan);
+      toast(t('ly.plan.imported'));
+      return;
+    }
+    if (data?.ymp === 'layout') {
+      clearProjectSession();
+      Object.assign(state, projectDefaults());
+      loadState(data);
+      afterLoad();
+      if (state.sites.length && !state.aoi) map.fitLonLat(allPoints());
+      toast(t('ly.toast.opened'));
+      return;
+    }
     const rings = /<kml|<coordinates/i.test(text) ? parseKmlRings(text) : [parseGeoJson(text)].filter(Boolean);
     if (!rings.length) { errEl.textContent = t('ly.err.file'); return; }
     setMode('pan');
@@ -723,6 +744,7 @@ export function createLayoutTool({ root, toast, changed }) {
     for (const r of rings) addSite(r);
     map.fitLonLat(rings.flat());
   });
+  $('#ly-remove-plan').addEventListener('click', () => setInverterPlan(null));
   $('#ly-btn-clear').addEventListener('click', () => {
     if (!state.sites.length && !state.zones.length) return;
     pushHistory();
@@ -751,6 +773,15 @@ export function createLayoutTool({ root, toast, changed }) {
 
   /* ── computation ─────────────────────────────────────────────────── */
   let calcTimer;
+  function setInverterPlan(plan) {
+    clearTimeout(calcTimer);
+    state.inverterPlan = plan;
+    state.filled = false;
+    layout = null;
+    stale = false;
+    recompute();
+    save(true);
+  }
   function schedule(now = false) {
     syncControls();
     clearTimeout(calcTimer);
@@ -841,19 +872,16 @@ export function createLayoutTool({ root, toast, changed }) {
       else if (ov) lastError = t('ly.err.overlap', { a: ov[0], b: ov[1] });
       else {
         const zones = state.zones.map((r) => r.map(([lon, la]) => f.toLocal(lon, la)));
-        const tables = [];
-        let geom = null, frame = null;
+        const candidates = [];
+        let geom = null;
         sites.forEach((site, si) => {
           const r = fill(site, zones, p);
-          geom = r.geom; frame = r.frame;
-          for (const tb of r.tables) tables.push({ ...tb, row: `${si}:${tb.row}` });
+          geom = r.geom;
+          for (const tb of r.tables) candidates.push({ ...tb, row: `${si}:${tb.row}` });
         });
-        const result = { tables, geom, frame };
-        // each table as a box in row coordinates (u along the row, v towards its back), for the dimensions
-        const boxes = tables.map((tb) => {
-          const [u1, v1] = frame.toUV(tb.corners[0]), [u2, v2] = frame.toUV(tb.corners[2]);
-          return { u1, v1, u2, v2, row: tb.row };
-        });
+        const allocation = state.inverterPlan && assignInverterPlan(candidates, state.inverterPlan);
+        const tables = allocation ? allocation.tables : candidates;
+        const result = { tables, geom };
         if (!tables.length) lastError = t('ly.err.none');
         const quad = (c) => {
           const q = new Float64Array(8);
@@ -861,11 +889,21 @@ export function createLayoutTool({ root, toast, changed }) {
           return q;
         };
         const mods = [], tabs = [];
+        const inverterGroups = allocation ? new Map() : null;
         for (const tb of tables) {
-          tabs.push(quad(tb.corners));
-          for (const md of tb.modules) mods.push({ key: md.key, m: quad(md.corners) });
+          if (!allocation) tabs.push(quad(tb.corners));
+          for (const md of tb.modules) {
+            const mod = { key: md.key, m: quad(md.corners) };
+            mods.push(mod);
+            if (allocation) {
+              const { inverter } = allocation.assignments.get(md.key);
+              if (!inverterGroups.has(inverter)) inverterGroups.set(inverter, []);
+              inverterGroups.get(inverter).push(mod);
+              tabs.push(mod.m);
+            }
+          }
         }
-        layout = { result, mods, tabs, boxes, frame: f, params: p };
+        layout = { result, mods, tabs, frame: f, params: p, allocation, inverterGroups };
         const keys = new Set(mods.map((m) => m.key));
         for (const k of [...state.removed]) if (!keys.has(k)) state.removed.delete(k);
         state.filled = true;
@@ -918,6 +956,53 @@ export function createLayoutTool({ root, toast, changed }) {
   $('#ly-fill').addEventListener('click', runFill);
   $('#ly-unfill').addEventListener('click', () => { pushHistory(); layout = null; state.filled = false; state.removed.clear(); recompute(); });
 
+  function renderPlan() {
+    const plan = state.inverterPlan;
+    $('#ly-inverter-plan').hidden = !plan;
+    if (!plan) return;
+    const info = $('#ly-plan-info');
+    const missing = $('#ly-plan-missing');
+    const fmt = (n) => F.int.format(n);
+    const target = inverterPlanPanelCount(plan);
+    const placed = new Array(plan.inverters.length).fill(0);
+    if (layout?.inverterGroups) for (const [inverter, mods] of layout.inverterGroups) {
+      for (const mod of mods) if (!state.removed.has(mod.key)) placed[inverter]++;
+    }
+    info.textContent = layout
+      ? t('ly.plan.placed', { placed: fmt(lastSummary.modules), target: fmt(target) })
+      : t('ly.plan.ready', { target: fmt(target) });
+    const short = layout?.allocation ? target - layout.allocation.placed : 0;
+    missing.hidden = short <= 0;
+    missing.textContent = short > 0 ? t('ly.plan.short', { n: fmt(short) }) : '';
+    const fragment = document.createDocumentFragment();
+    plan.inverters.forEach(({ strings }, i) => {
+      const counts = new Map();
+      let panels = 0;
+      for (const n of strings) { counts.set(n, (counts.get(n) || 0) + 1); panels += n; }
+      const sizes = [...counts].map(([n, count]) => `${fmt(count)} × ${fmt(n)}`).join(' + ');
+      const li = document.createElement('li');
+      li.className = 'ly-plan-row';
+      const swatch = document.createElement('span');
+      swatch.className = 'ly-plan-swatch';
+      swatch.style.backgroundColor = inverterColor(i);
+      swatch.setAttribute('aria-hidden', 'true');
+      const detail = document.createElement('span');
+      const name = document.createElement('b');
+      name.textContent = t('ly.plan.inverter', { n: fmt(i + 1) });
+      const stringSizes = document.createElement('small');
+      stringSizes.textContent = t('ly.plan.strings', { n: fmt(strings.length), sizes });
+      detail.append(name, stringSizes);
+      const count = document.createElement('span');
+      count.className = 'ly-plan-count';
+      count.textContent = layout ? `${fmt(placed[i])}/${fmt(panels)}` : fmt(panels);
+      count.setAttribute('aria-label', layout
+        ? t('ly.plan.placed', { placed: fmt(placed[i]), target: fmt(panels) }) : t('ly.plan.target', { n: fmt(panels) }));
+      li.append(swatch, detail, count);
+      fragment.append(li);
+    });
+    $('#ly-plan-list').replaceChildren(fragment);
+  }
+
   function renderResults() {
     const p = lastParams;
     const s = layout ? summary(layout.result, layout.params, state.removed) : null;
@@ -936,66 +1021,10 @@ export function createLayoutTool({ root, toast, changed }) {
     out.removedN.textContent = t('ly.removed', { n: F.int.format(state.removed.size) });
     const res = root.querySelector('.ly-res');
     res.classList.toggle('stale', !s || stale);
+    renderPlan();
   }
 
   /* ── overlay drawing ─────────────────────────────────────────────── */
-  /*
-   * Dimensions, once the tables are big enough on screen, on the table
-   * nearest the centre of the view: table width and depth in plan (a), the
-   * gap to the next table in the row and the clear gap c to the next row
-   * (with the pitch d).
-   */
-  function drawDims(ctx, m) {
-    const g = layout.result.geom, fr = layout.result.frame, f = layout.frame;
-    if (!layout.boxes.length || g.a / m.metresPerPixel() < 22) return;
-    const [cu, cv] = fr.toUV(f.toLocal(...m.center()));
-    let T = null, best = Infinity;
-    for (const b of layout.boxes) {
-      const d = Math.hypot((b.u1 + b.u2) / 2 - cu, (b.v1 + b.v2) / 2 - cv);
-      if (d < best) { best = d; T = b; }
-    }
-    const S = (u, v) => scr(...f.toLonLat(...fr.toXY(u, v)));
-    const dim = (u1, v1, u2, v2, txt, ou = 0, ov = 0) => {
-      // ou / ov: offset of the dimension line, in pixels, along the u / v directions
-      const [ax0, ay0] = S(u1, v1), [bx0, by0] = S(u2, v2);
-      const [px, py] = S(u1 + 1, v1), [qx, qy] = S(u1, v1 + 1);
-      const lu = Math.hypot(px - ax0, py - ay0) || 1, lv = Math.hypot(qx - ax0, qy - ay0) || 1;
-      const ox = ((px - ax0) / lu) * ou + ((qx - ax0) / lv) * ov, oy = ((py - ay0) / lu) * ou + ((qy - ay0) / lv) * ov;
-      const ax = ax0 + ox, ay = ay0 + oy, bx = bx0 + ox, by = by0 + oy;
-      const L = Math.hypot(bx - ax, by - ay);
-      if (L < 6) return;
-      const nx = -(by - ay) / L, ny = (bx - ax) / L;
-      ctx.beginPath();
-      ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-      for (const [x, y] of [[ax, ay], [bx, by]]) { ctx.moveTo(x - nx * 5 - (bx - ax) / L * 3, y - ny * 5 - (by - ay) / L * 3); ctx.lineTo(x + nx * 5 + (bx - ax) / L * 3, y + ny * 5 + (by - ay) / L * 3); }
-      if (ou || ov) { ctx.moveTo(ax0, ay0); ctx.lineTo(ax, ay); ctx.moveTo(bx0, by0); ctx.lineTo(bx, by); }
-      ctx.lineWidth = 3; ctx.strokeStyle = C.halo; ctx.stroke();
-      ctx.lineWidth = 1.2; ctx.strokeStyle = C.sel; ctx.stroke();
-      label(ctx, txt, (ax + bx) / 2 + nx * 11, (ay + by) / 2 + ny * 11, { color: C.sel, bold: true });
-    };
-    const ovl = (b) => Math.min(T.u2, b.u2) - Math.max(T.u1, b.u1);
-    // next row (behind, else in front) over the same stretch
-    let R = null;
-    for (const b of layout.boxes) if (b.row !== T.row && ovl(b) > 0.5 && b.v1 >= T.v2 - 1e-6 && (!R || b.v1 < R.v1)) R = b;
-    let behind = !!R;
-    if (!R) for (const b of layout.boxes) if (b.row !== T.row && ovl(b) > 0.5 && b.v2 <= T.v1 + 1e-6 && (!R || b.v2 > R.v2)) R = b;
-    if (R) {
-      const um = (Math.max(T.u1, R.u1) + Math.min(T.u2, R.u2)) / 2;
-      const [va, vb] = behind ? [T.v2, R.v1] : [R.v2, T.v1];
-      dim(um, va, um, vb, `c ${fmtLen(vb - va)} · d ${fmtLen(Math.abs(R.v1 - T.v1))}`);
-    }
-    // next table in the same row (right, else left)
-    let N = null;
-    for (const b of layout.boxes) if (b.row === T.row && b !== T && b.u1 >= T.u2 - 1e-6 && (!N || b.u1 < N.u1)) N = b;
-    if (N) dim(T.u2, (T.v1 + T.v2) / 2, N.u1, (T.v1 + T.v2) / 2, fmtLen(N.u1 - T.u2));
-    else {
-      for (const b of layout.boxes) if (b.row === T.row && b !== T && b.u2 <= T.u1 + 1e-6 && (!N || b.u2 > N.u2)) N = b;
-      if (N) dim(N.u2, (T.v1 + T.v2) / 2, T.u1, (T.v1 + T.v2) / 2, fmtLen(T.u1 - N.u2));
-    }
-    // table width (front edge) and depth in plan (side edge)
-    dim(T.u1, T.v1, T.u2, T.v1, fmtLen(T.u2 - T.u1), 0, -16);
-    dim(T.u1, T.v1, T.u1, T.v2, `a ${fmtLen(T.v2 - T.v1)}`, -16, 0);
-  }
   function label(ctx, text, x, y, opt = {}) {
     ctx.font = `${opt.bold ? 700 : 600} ${opt.size || 11}px "JetBrains Mono", ui-monospace, monospace`;
     ctx.textAlign = opt.align || 'center';
@@ -1010,10 +1039,6 @@ export function createLayoutTool({ root, toast, changed }) {
   const pathRing = (ctx, ring) => {
     ring.forEach(([lon, lat], i) => { const [x, y] = scr(lon, lat); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
     ctx.closePath();
-  };
-  const ringLengths = (ring) => {
-    const f = state.origin ? localFrame(...state.origin) : localFrame(...ring[0]);
-    return edgeLengths(ring.map(([lon, lat]) => f.toLocal(lon, lat)));
   };
 
   function drawOverlay(ctx, m, forExport) {
@@ -1045,16 +1070,27 @@ export function createLayoutTool({ root, toast, changed }) {
       const [west, north] = m.screenToMerc(-2, -2), [east, south] = m.screenToMerc(m.width + 2, m.height + 2);
       const visible = (q) => Math.min(q[0], q[2], q[4], q[6]) < east && Math.max(q[0], q[2], q[4], q[6]) > west
         && Math.min(q[1], q[3], q[5], q[7]) < north && Math.max(q[1], q[3], q[5], q[7]) > south;
-      ctx.beginPath();
-      if (px < 2.5 && !state.removed.size) {
-        for (const q of layout.tabs) if (visible(q)) quad(q);
+      const paint = (color) => {
+        ctx.fillStyle = color; ctx.fill();
+        if (px >= 2.5) {
+          ctx.lineWidth = px >= 8 ? 1 : 0.6;
+          ctx.strokeStyle = C.modEdge; ctx.stroke();
+        }
+      };
+      if (layout.inverterGroups) {
+        for (const [inverter, mods] of layout.inverterGroups) {
+          ctx.beginPath();
+          for (const md of mods) if (!state.removed.has(md.key) && visible(md.m)) quad(md.m);
+          paint(inverterColor(inverter));
+        }
       } else {
-        for (const md of layout.mods) if (!state.removed.has(md.key) && visible(md.m)) quad(md.m);
-      }
-      ctx.fillStyle = C.mod; ctx.fill();
-      if (px >= 2.5) {
-        ctx.lineWidth = px >= 8 ? 1 : 0.6;
-        ctx.strokeStyle = C.modEdge; ctx.stroke();
+        ctx.beginPath();
+        if (px < 2.5 && !state.removed.size) {
+          for (const q of layout.tabs) if (visible(q)) quad(q);
+        } else {
+          for (const md of layout.mods) if (!state.removed.has(md.key) && visible(md.m)) quad(md.m);
+        }
+        paint(C.mod);
       }
       if (state.removed.size && px >= 1.5) {
         ctx.beginPath();
@@ -1066,23 +1102,6 @@ export function createLayoutTool({ root, toast, changed }) {
         const md = moduleAt(hoverPt);
         if (md) { ctx.beginPath(); quad(md.m); ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke(); }
       }
-    }
-    if (layout && !stale) drawDims(ctx, m);
-    // edge lengths of the sites
-    for (const b of state.sites) {
-      const lens = ringLengths(b);
-      const pts = b.map(([lon, lat]) => scr(lon, lat));
-      // signed area decides which side is outside
-      let s2 = 0;
-      pts.forEach(([x1, y1], i) => { const [x2, y2] = pts[(i + 1) % pts.length]; s2 += x1 * y2 - x2 * y1; });
-      const side = s2 > 0 ? -1 : 1;
-      pts.forEach(([x1, y1], i) => {
-        const [x2, y2] = pts[(i + 1) % pts.length];
-        const L = Math.hypot(x2 - x1, y2 - y1);
-        if (L < 70) return;
-        const nx = (-(y2 - y1) / L) * side, ny = ((x2 - x1) / L) * side;
-        label(ctx, fmtLen(lens[i]), (x1 + x2) / 2 + nx * 13, (y1 + y2) / 2 + ny * 13, { color: C.site });
-      });
     }
     // handles
     if (showHandles) {
@@ -1120,17 +1139,6 @@ export function createLayoutTool({ root, toast, changed }) {
         ctx.beginPath(); ctx.arc(x, y, i === 0 && pts.length >= 3 ? 6.5 : 4.5, 0, Math.PI * 2);
         ctx.fillStyle = '#0a0b0a'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.stroke();
       });
-      if (hoverPt) {
-        const f = localFrame(...drawing[0]);
-        const a = f.toLocal(...drawing[drawing.length - 1]), b = f.toLocal(hoverPt.lon, hoverPt.lat);
-        label(ctx, fmtLen(Math.hypot(b[0] - a[0], b[1] - a[1])), hoverPt.sx + 14, hoverPt.sy - 14, { align: 'left', color: col });
-        // finished segments
-        for (let i = 0; i + 1 < drawing.length; i++) {
-          const p1 = f.toLocal(...drawing[i]), p2 = f.toLocal(...drawing[i + 1]);
-          const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
-          if (Math.hypot(x2 - x1, y2 - y1) > 70) label(ctx, fmtLen(Math.hypot(p2[0] - p1[0], p2[1] - p1[1])), (x1 + x2) / 2, (y1 + y2) / 2 - 12, { color: col });
-        }
-      }
     }
     // Work area preview and lock share the outline; the map clips tiles only after locking.
     const aoi = state.aoi || (!aoiBox && aoiDraft);
@@ -1217,10 +1225,12 @@ export function createLayoutTool({ root, toast, changed }) {
   function summaryLines() {
     const p = layout?.params || lastParams, s = lastSummary;
     if (!p || !s) return [t('ly.x.title')];
+    const tableCount = `${F.int.format(s.tables)} ${t('ly.x.tables').toLowerCase()}`;
+    const tableCapacity = layout?.allocation ? '' : ` × ${tableGeom(p).cols * p.stack}`;
     return [
       t('ly.x.title'),
       `${F.kwp.format(s.kwp)} kWp · ${F.int.format(s.modules)} × ${F.m0.format(p.wp)} Wp`,
-      `${t('ly.x.layout')}: ${p.stack}${p.orient} · ${p.tableMode === 'row' ? t('ly.rows') : `${F.int.format(s.tables)} ${t('ly.x.tables').toLowerCase()} × ${tableGeom(p).cols * p.stack}`} · β ${F.plain.format(p.tilt)}° · ${t('ly.azimuth')} ${F.plain.format(p.azimuth)}°`,
+      `${t('ly.x.layout')}: ${p.stack}${p.orient} · ${p.tableMode === 'row' ? t('ly.rows') : tableCount + tableCapacity} · β ${F.plain.format(p.tilt)}° · ${t('ly.azimuth')} ${F.plain.format(p.azimuth)}°`,
       `${t('ly.x.pitch')} ${fmtLen(p.pitch)} · GCR ${F.pct.format((tableGeom(p).D / p.pitch) * 100)}% · ${t('ly.x.site')} ${siteLocal ? fmtArea(siteLocal.area) : '—'}`,
       stamp(),
     ];
@@ -1232,7 +1242,7 @@ export function createLayoutTool({ root, toast, changed }) {
     if (!state.sites.length) { toast(t('ly.err.export')); return; }
     const mods = liveModules();
     const tables = layout ? layout.result.tables.filter((tb) => tb.modules.some((md) => !state.removed.has(md.key))).map((tb) => toLL(tb.corners)) : [];
-    const dxf = buildLayoutDXF({ sites: state.sites, zones: state.zones, tables, modules: mods.map((md) => toLL(md.corners)), lines: summaryLines() });
+    const dxf = buildLayoutDXF({ sites: state.sites, zones: state.zones, tables, modules: mods.map((md) => toLL(md.corners)), lines: [] });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
   });
   $('#ly-x-kml').addEventListener('click', () => {
@@ -1258,22 +1268,9 @@ export function createLayoutTool({ root, toast, changed }) {
     c.fillStyle = '#1a1d1a'; c.fillRect(0, 0, W, H);
     if (BASEMAPS[state.basemap].cors) for (const tl of map.visibleTiles()) { try { c.drawImage(tl.img, tl.x, tl.y, tl.size + 0.5, tl.size + 0.5); } catch { /* skip */ } }
     drawOverlay(c, map, true);
-    // legend
-    const lines = summaryLines();
-    c.font = '600 12px "JetBrains Mono", ui-monospace, monospace';
-    const lw = Math.max(...lines.map((l) => c.measureText(l).width)) + 28;
-    const lh = 19 * lines.length + 18;
-    c.fillStyle = 'rgba(10, 11, 10, 0.82)';
-    c.beginPath(); c.roundRect(12, H - lh - 12, lw, lh, 10); c.fill();
-    lines.forEach((l, i) => {
-      c.font = `${i ? 500 : 700} ${i ? 12 : 14}px ${i ? '"JetBrains Mono", ui-monospace, monospace' : 'Commissioner, system-ui, sans-serif'}`;
-      c.fillStyle = i ? '#edf0e9' : C.site; c.textAlign = 'left'; c.textBaseline = 'middle';
-      c.fillText(l, 26, H - lh - 12 + 18 + i * 19);
-    });
     // scale bar + north arrow
     const sc = niceScale(map.metresPerPixel(), 140);
     const sx = W - sc.px - 24, sy = H - 26;
-    c.fillStyle = 'rgba(10, 11, 10, 0.7)'; c.beginPath(); c.roundRect(sx - 10, sy - 22, sc.px + 20, 34, 8); c.fill();
     c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.moveTo(sx, sy - 4); c.lineTo(sx, sy); c.lineTo(sx + sc.px, sy); c.lineTo(sx + sc.px, sy - 4); c.stroke();
     label(c, sc.m >= 1000 ? `${F.plain.format(sc.m / 1000)} km` : `${F.plain.format(sc.m)} m`, sx + sc.px / 2, sy - 11);
     c.fillStyle = '#fff'; c.beginPath(); c.moveTo(W - 34, 16); c.lineTo(W - 26, 38); c.lineTo(W - 34, 33); c.lineTo(W - 42, 38); c.closePath(); c.fill();
@@ -1307,7 +1304,10 @@ export function createLayoutTool({ root, toast, changed }) {
     if (stale && layout) rows.push([t('ly.p.layoutStatus'), t('ly.p.layoutStale')]);
     if (pr.model) rows.push([t('ly.p.model'), pr.model]);
     if (p) {
-      rows.push([t('ly.x.layout'), p.tableMode === 'row' ? `${p.stack}${p.orient} · ${t('ly.rows')}` : `${p.stack}${p.orient} · ${s ? F.int.format(s.tables) : dash} × ${g.cols * p.stack}`]);
+      const count = s ? F.int.format(s.tables) : dash;
+      const structure = p.tableMode === 'row' ? t('ly.rows') : layout?.allocation
+        ? `${count} ${t('ly.x.tables').toLowerCase()}` : `${count} × ${g.cols * p.stack}`;
+      rows.push([t('ly.x.layout'), `${p.stack}${p.orient} · ${structure}`]);
       rows.push([t('ly.p.tiltaz'), `${F.plain.format(p.tilt)}° / ${F.plain.format(p.azimuth)}°`]);
       rows.push([t('ly.p.pitchgap'), `${fmtLen(p.pitch)} / ${fmtLen(Math.max(0, p.pitch - g.a))}`]);
       rows.push([t('ly.m.gcr'), `${F.pct.format((g.D / p.pitch) * 100)}%`]);
@@ -1315,17 +1315,15 @@ export function createLayoutTool({ root, toast, changed }) {
     }
     const sources = [[t('ly.p.siteSource'), pr.siteSource?.trim() || t('ly.p.sourceMissing')]];
     if (state.zones.length) sources.push([t('ly.p.zoneSource'), pr.zoneSource?.trim() || t('ly.p.sourceMissing')]);
-    // modules: whole tables when they are tiny on paper and none was removed
-    let pv = [], edges = false;
-    if (layout) {
-      pv = state.removed.size ? layout.mods.filter((md) => !state.removed.has(md.key)).map((md) => md.m) : layout.tabs;
-      edges = !!state.removed.size;
-    }
+    const printedModules = (mods) => mods.filter((md) => !state.removed.has(md.key)).map((md) => md.m);
+    const pv = printedModules(layout?.mods || []);
+    const pvGroups = layout?.inverterGroups && [...layout.inverterGroups].map(([inverter, mods]) => ({
+      color: inverterColor(inverter), modules: printedModules(mods),
+    }));
     return {
       size: state.sheet.size, orient: state.sheet.orient,
       fmtRatio: (v) => F.int.format(v),
-      sites: state.sites, zones: state.zones, pv, pvEdges: edges,
-      lens: siteLocal.sites.map((r) => edgeLengths(r).map(fmtLen)),
+      sites: state.sites, zones: state.zones, pv, pvGroups,
       tx: {
         sub: t('ly.p.drawing'), dataHead: t('ly.p.data'), legendHead: t('ly.p.legend'),
         legend: [t('ly.p.site'), t('ly.zones'), t('ly.p.pv')],
@@ -1440,7 +1438,7 @@ export function createLayoutTool({ root, toast, changed }) {
       if (Number.isFinite(v) && v !== DEFAULTS[f]) p.set(key, String(v));
     }
     if (state.sites.length) p.set('sites', state.sites.map(ringStr).join('|'));
-    if (state.filled) p.set('f', '1');
+    if (state.filled && !state.inverterPlan) p.set('f', '1');
     if (state.zones.length) p.set('zones', state.zones.map(ringStr).join('|'));
     return p;
   }

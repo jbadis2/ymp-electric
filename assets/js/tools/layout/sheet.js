@@ -14,8 +14,7 @@ const esc = (s) => String(s ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>'
 const r2 = (v) => String(Math.round(v * 100) / 100);
 const text = (x, y, s, o = {}) => `<text x="${r2(x)}" y="${r2(y)}" font-family="${o.mono ? MONO : SANS}" font-size="${r2(o.fs)}"`
   + `${o.bold ? ' font-weight="700"' : ''}${o.anchor ? ` text-anchor="${o.anchor}"` : ''} fill="${o.fill || INK}"`
-  + `${o.halo ? ' stroke="#fff" stroke-width="0.7" paint-order="stroke" stroke-linejoin="round"' : ''}`
-  + `${o.rot ? ` transform="rotate(${r2(o.rot)} ${r2(x)} ${r2(y)})"` : ''}>${esc(s)}</text>`;
+  + `${o.halo ? ' stroke="#fff" stroke-width="0.7" paint-order="stroke" stroke-linejoin="round"' : ''}>${esc(s)}</text>`;
 
 /** Shorten a string to fit about `mm` millimetres at font size fs. */
 const fit = (s, mm, fs, mono) => {
@@ -80,8 +79,8 @@ function projectBounds(sites, viewport, workArea) {
  * @param {object} d
  *   size 'A4'|'A3', orient 'landscape'|'portrait'
  *   viewport and workArea (optional Mercator bounds: west, south, east, north)
- *   sites, zones [[[lon, lat]]]; pv [Float64Array(8) Mercator quads]; pvEdges (bool)
- *   lens [[edge length text]] per site
+ *   sites, zones [[[lon, lat]]]; pv [Float64Array(8) Mercator module quads]
+ *   pvGroups [{ color, modules: [Mercator module quads] }] (optional inverter colors)
  *   tx { sub, legend, legendHead, dataHead, rows, sourcesHead, sources, sourceNote, block, scaleLbl, stamp }
  * @returns {{ svg: string, W: number, H: number, ratio: number }}
  */
@@ -126,27 +125,28 @@ export function renderSheet(d) {
   /* ── layout drawing ────────────────────────────────────────────────── */
   o.push('<g clip-path="url(#lyMapClip)">');
   const ringPath = (ring) => ring.map(([lon, lat], i) => { const [x, y] = P(...lonLatToMerc(lon, lat)); return `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`; }).join('') + 'Z';
-  const quad = (q) => { let s = ''; for (let i = 0; i < 4; i++) { const [x, y] = P(q[i * 2], q[i * 2 + 1]); s += `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`; } return `${s}Z`; };
+  const visible = (q) => Math.min(q[0], q[2], q[4], q[6]) < clipEast && Math.max(q[0], q[2], q[4], q[6]) > clipWest
+    && Math.min(q[1], q[3], q[5], q[7]) < clipNorth && Math.max(q[1], q[3], q[5], q[7]) > clipSouth;
+  const coord = ([x, y]) => `${r2(x)} ${r2(y)}`;
+  const mid = (a, b) => coord([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+  const edge = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="rgba(200,240,60,0.10)" stroke="none"/>`);
-  if (d.pv.length) o.push(`<path d="${d.pv.map(quad).join('')}" fill="${PV}" stroke="#cdd5df" stroke-width="${d.pvEdges ? 0.05 : 0.08}" stroke-linejoin="round"/>`);
+  for (const { color, modules } of d.pvGroups || [{ color: PV, modules: d.pv }]) {
+    const bodies = [], seams = [];
+    for (const q of modules) {
+      if (!visible(q)) continue;
+      const a = P(q[0], q[1]), b = P(q[2], q[3]), c = P(q[4], q[5]), d = P(q[6], q[7]);
+      bodies.push(`M${coord(a)}L${coord(b)}L${coord(c)}L${coord(d)}Z`);
+      const along = edge(a, b), across = edge(b, c);
+      if (Math.min(along, across) >= 2.4 && Math.max(along, across) >= 4) {
+        seams.push(along >= across ? `M${mid(a, b)}L${mid(c, d)}` : `M${mid(a, d)}L${mid(b, c)}`);
+      }
+    }
+    if (bodies.length) o.push(`<path d="${bodies.join('')}" fill="${esc(color)}" stroke="#cdd5df" stroke-width="0.1" stroke-linejoin="round"/>`);
+    if (seams.length) o.push(`<path d="${seams.join('')}" fill="none" stroke="#d4e4f6" stroke-opacity="0.5" stroke-width="0.08"/>`);
+  }
   for (const z0 of d.zones) o.push(`<path d="${ringPath(z0)}" fill="rgba(255,90,75,0.25)" stroke="#e5483b" stroke-width="0.35" stroke-dasharray="1.6 1"/>`);
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="none" stroke="${GREEN}" stroke-width="0.5" stroke-linejoin="round"/>`);
-  // edge lengths, outside the site, along the edge
-  d.sites.forEach((s, si) => {
-    const sp = s.map(([lon, lat]) => P(...lonLatToMerc(lon, lat)));
-    let a2 = 0;
-    sp.forEach(([x1, y1], i) => { const [x2, y2] = sp[(i + 1) % sp.length]; a2 += x1 * y2 - x2 * y1; });
-    const side = a2 > 0 ? -1 : 1;
-    sp.forEach(([x1, y1], i) => {
-      const [x2, y2] = sp[(i + 1) % sp.length];
-      const L = Math.hypot(x2 - x1, y2 - y1);
-      if (L < 16 || !d.lens[si]) return;
-      const nx = (-(y2 - y1) / L) * side, ny = ((x2 - x1) / L) * side;
-      let rot = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
-      if (rot > 90) rot -= 180; else if (rot <= -90) rot += 180;
-      o.push(text((x1 + x2) / 2 + nx * 2.4, (y1 + y2) / 2 + ny * 2.4 + fs * 0.3, d.lens[si][i], { fs: fs * 0.85, mono: true, bold: true, anchor: 'middle', halo: true, rot }));
-    });
-  });
   o.push('</g>');
   o.push(`<rect x="${r2(map.x)}" y="${r2(map.y)}" width="${r2(map.w)}" height="${r2(map.h)}" fill="none" stroke="${INK}" stroke-width="0.35"/>`);
 

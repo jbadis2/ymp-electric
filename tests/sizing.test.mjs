@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { balanceStrings, calculate, DEFAULTS, DIVIDE_BY_ZERO, INVALID_VALUE, inverterRows, validate } from '../assets/js/tools/sizing/calc.js';
+import { balanceStrings, buildSizingInverterPlan, calculate, DEFAULTS, DIVIDE_BY_ZERO, INVALID_VALUE, inverterRows, sizingInverterGroups, validate } from '../assets/js/tools/sizing/calc.js';
 
 // The expected sizing values were obtained from the supplied workbook in Excel.
 const input = {
@@ -39,6 +39,22 @@ test('preserves both branches of the workbook inverter calculation', () => {
   const zeroCandidate = calculate({ ...input, C18: 10 });
   assert.equal(zeroCandidate.F7, DIVIDE_BY_ZERO);
   assert.deepEqual(inverterRows(zeroCandidate, 4, 0, 100), []);
+});
+
+test('selects the same exact and balanced strings for display and export groups', () => {
+  const project = { ...input, C3: 39, C7: 0.58, C18: 12, H6: 11 };
+  const totals = calculate(project);
+  const groups = sizingInverterGroups(totals, project.H6);
+  assert.equal(totals.F6, 67);
+  assert.deepEqual(groups.map(({ from, to, exact, selected }) => [from, to, exact, selected.plan]), [
+    [1, 1, false, [{ count: 1, panels: 11 }, { count: 1, panels: 12 }]],
+    [2, 3, true, [{ count: 2, panels: 11 }]],
+  ]);
+  assert.deepEqual(buildSizingInverterPlan(580, groups, totals.F13), {
+    ymp: 'pv-inverter-plan', v: 1, moduleWp: 580, inverters: [{ strings: [11, 12] }, { strings: [11, 11] }, { strings: [11, 11] }],
+  });
+  assert.equal(buildSizingInverterPlan(580, groups, 1), null);
+  assert.equal(buildSizingInverterPlan(2001, groups, totals.F13), null);
 });
 
 test('preserves workbook results for blank inputs', () => {

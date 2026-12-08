@@ -9,8 +9,11 @@
  * Theme, language, share link, print, toasts and the URL hash belong to the
  * shell. All DOM lookups stay inside `root`.
  */
-import { bestStringLayout, calculate, DEFAULTS, inverterRows, LIMITS, validate } from './calc.js?v=__BUILD__';
+import { buildSizingInverterPlan, calculate, DEFAULTS, LIMITS, sizingInverterGroups, validate } from './calc.js?v=__BUILD__';
 import { getLang, getLocale, t } from './i18n.js?v=__BUILD__';
+import {
+  MAX_PLAN_INVERTERS, MAX_PLAN_MODULES, MAX_PLAN_MODULE_WP, MIN_PLAN_MODULE_WP,
+} from '../inverter-plan.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:sizing:v1';
 const MAX_CHIPS = 14;   // string chips drawn per card before "+N"
@@ -27,6 +30,9 @@ export function createSizingTool({ root, toast, changed }) {
   const $ = selector => root.querySelector(selector);
   const form = $('#sz-form');
   const results = $('.results');
+  const exportButton = $('#sz-export-layout');
+  const exportStatus = $('#sz-export-status');
+  let exportData = null;
   // Only the fields that exist in the form (the workbook's Isc, Imp and
   // efficiency cells are not used by any formula and are not shown).
   const fields = Object.keys(DEFAULTS).filter(field => form.elements.namedItem(field));
@@ -161,34 +167,27 @@ export function createSizingTool({ root, toast, changed }) {
   }
 
   /* ── one card per inverter type ─────────────────────────────────────── */
-  function inverterGroups(result, H6) {
-    const rows = inverterRows(result, H6, 0, result.F7);
-    const groups = [];
-    for (const row of rows) {
-      const last = groups[groups.length - 1];
-      if (last && last.row.K === row.K) last.to = row.J;
-      else groups.push({ from: row.J, to: row.J, row });
-    }
-    return groups;
-  }
-
   function chip(text, className) {
     return el('span', `sz-chip${className ? ` ${className}` : ''}`, text);
   }
 
-  function stringChips(sizes, leftover) {
+  function stringChips(plan, leftover) {
     const box = el('div', 'sz-chips');
-    sizes.slice(0, MAX_CHIPS).forEach(size => box.append(chip(fmt.int(size))));
-    if (sizes.length > MAX_CHIPS) box.append(chip(`+${fmt.int(sizes.length - MAX_CHIPS)}`, 'more'));
+    let displayed = 0, total = 0;
+    for (const { count, panels } of plan) {
+      total += count;
+      const visible = Math.min(count, MAX_CHIPS - displayed);
+      for (let i = 0; i < visible; i++) box.append(chip(fmt.int(panels)));
+      displayed += visible;
+    }
+    if (total > displayed) box.append(chip(`+${fmt.int(total - displayed)}`, 'more'));
     if (leftover > 0) box.append(chip(`+${fmt.int(leftover)}`, 'left'));
     return box;
   }
 
-  function renderGroups(input, result, ready) {
+  function renderGroups(groups, H6, result) {
     const box = $('#sz-groups');
-    if (!ready) { box.replaceChildren(); return; }
-    const H6 = Number.isSafeInteger(input.H6) && input.H6 > 0 ? input.H6 : null;
-    const cards = inverterGroups(result, H6).map(({ from, to, row }) => {
+    const cards = groups.map(({ from, to, modules, strings, leftover, exact, selected }) => {
       const count = to - from + 1;
       const card = el('article', 'sz-group');
       const head = el('header', 'sz-group-head');
@@ -196,50 +195,57 @@ export function createSizingTool({ root, toast, changed }) {
         ? t('group.one', { n: fmt.int(from) })
         : t('group.many', { from: fmt.int(from), to: fmt.int(to) })));
       if (count > 1) head.append(el('span', 'sz-group-count', `× ${fmt.int(count)}`));
-      const modules = el('p', 'sz-group-modules');
-      modules.append(el('b', '', fmt.int(row.K)), ` ${t('group.modules')}`);
-      card.append(head, modules);
+      const moduleCount = el('p', 'sz-group-modules');
+      moduleCount.append(el('b', '', fmt.int(modules)), ` ${t('group.modules')}`);
+      card.append(head, moduleCount);
 
-      const strings = H6 !== null && Number.isFinite(row.L) ? row.L : 0;
-      const left = H6 !== null && Number.isFinite(row.M) ? row.M : 0;
       const words = {
-        s: fmt.int(strings), n: fmt.int(H6 ?? 0), left: fmt.int(left),
+        s: fmt.int(strings), n: fmt.int(H6 ?? 0), left: fmt.int(leftover),
         strings: t(strings === 1 ? 'group.string' : 'group.strings'),
-        verb: t(left === 1 ? 'group.left1' : 'group.leftN'),
+        verb: t(leftover === 1 ? 'group.left1' : 'group.leftN'),
       };
-      const inRange = H6 !== null && Number.isFinite(result.F8) && Number.isFinite(result.F9)
-        && H6 >= result.F8 && H6 <= result.F9;
-      let used = strings;
 
-      if (strings >= 1 && left === 0 && inRange) {
-        // The chosen modules per string divides this inverter exactly.
-        card.append(stringChips(Array(strings).fill(H6), 0));
-        card.append(el('p', 'sz-group-balance', t('group.layout', words)));
-      } else {
-        const best = bestStringLayout(row.K, H6, result);
-        if (best) {
-          used = best.strings;
-          card.append(stringChips(best.plan.flatMap(p => Array(p.count).fill(p.panels)), 0));
+      if (selected) {
+        card.append(stringChips(selected.plan, 0));
+        if (exact) {
+          card.append(el('p', 'sz-group-balance', t('group.layout', words)));
+        } else {
           card.append(el('p', 'sz-group-balance', t('group.recommended', {
-            plan: best.plan.map(p => `${fmt.int(p.count)} × ${fmt.int(p.panels)}`).join(' + '),
+            plan: selected.plan.map(p => `${fmt.int(p.count)} × ${fmt.int(p.panels)}`).join(' + '),
           })));
           if (H6 !== null) card.append(el('p', 'sz-group-line', t(strings === 0 ? 'group.tooLong' : 'group.withH6', words)));
-        } else {
-          if (H6 !== null) card.append(stringChips(Array(strings).fill(H6), left));
-          card.classList.add('is-warn');
-          card.append(el('p', 'sz-group-warn', t('group.none', {
-            min: display(result.F8), max: display(result.F9),
-          })));
         }
+      } else {
+        if (H6 !== null) card.append(stringChips([{ count: strings, panels: H6 }], leftover));
+        card.classList.add('is-warn');
+        card.append(el('p', 'sz-group-warn', t('group.none', {
+          min: display(result.F8), max: display(result.F9),
+        })));
       }
 
-      if (Number.isFinite(result.F13) && used > result.F13) {
+      if (Number.isFinite(result.F13) && (selected?.strings ?? strings) > result.F13) {
         card.classList.add('is-warn');
         card.append(el('p', 'sz-group-warn', t('group.overCapacity', { n: fmt.int(result.F13) })));
       }
       return card;
     });
     box.replaceChildren(...cards);
+  }
+
+  function renderExport(input, result, groups) {
+    const { F6, F7, F8, F9, F13 } = result;
+    const moduleWp = input.C7 * 1000;
+    const complete = groups.length > 0 && Object.values(STEPS).every(step => step.every(field => Number.isFinite(input[field])));
+    const valid = complete && [F6, F8, F9, F13].every(value => Number.isSafeInteger(value) && value > 0)
+      && F8 <= F9 && groups.every(({ modules, selected }) => selected && selected.strings <= F13
+        && selected.plan.reduce((sum, { count, panels }) => sum + count * panels, 0) === modules);
+    const supported = moduleWp >= MIN_PLAN_MODULE_WP && moduleWp <= MAX_PLAN_MODULE_WP
+      && F7 <= MAX_PLAN_INVERTERS && F6 <= MAX_PLAN_MODULES;
+    exportData = valid && supported ? { moduleWp, groups, stringCapacity: F13 } : null;
+    exportButton.disabled = !exportData;
+    exportStatus.textContent = !valid ? t('export.unavailable')
+      : !supported ? t('export.unsupported') : '';
+    exportStatus.hidden = !exportStatus.textContent;
   }
 
   function render() {
@@ -263,7 +269,10 @@ export function createSizingTool({ root, toast, changed }) {
     note.hidden = !note.textContent;
 
     renderRange(input, result);
-    renderGroups(input, result, !errors.length && !missingPower && !noInverters);
+    const H6 = Number.isSafeInteger(input.H6) && input.H6 > 0 ? input.H6 : null;
+    const groups = noInverters ? [] : sizingInverterGroups(result, H6);
+    renderGroups(groups, H6, result);
+    renderExport(input, result, groups);
     renderSteps(input, errors);
   }
 
@@ -331,6 +340,22 @@ export function createSizingTool({ root, toast, changed }) {
     persist();
   });
   form.addEventListener('submit', event => event.preventDefault());
+
+  exportButton.addEventListener('click', () => {
+    if (!exportData) return;
+    const { moduleWp, groups, stringCapacity } = exportData;
+    const plan = buildSizingInverterPlan(moduleWp, groups, stringCapacity);
+    if (!plan) { toast(t('export.failed')); return; }
+    const url = URL.createObjectURL(new Blob([JSON.stringify(plan, null, 2)], { type: 'application/json' }));
+    const link = el('a');
+    link.href = url;
+    link.download = 'pv-inverter-plan.json';
+    link.hidden = true;
+    root.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
 
   // − / + next to "modules per string"
   for (const button of root.querySelectorAll('[data-h6-step]')) {

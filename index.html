@@ -511,6 +511,10 @@
               </div>
 
               <div class="sz-groups" id="sz-groups" aria-live="polite"></div>
+              <div class="sz-export">
+                <button type="button" class="btn" id="sz-export-layout" data-i18n="sz.export.layout" aria-describedby="sz-export-status" disabled>Εξαγωγή για PV Layout</button>
+                <span id="sz-export-status" role="status"></span>
+              </div>
             </section>
           </section>
         </div>
@@ -760,6 +764,16 @@
             <button type="button" class="btn ly-fill" id="ly-fill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 12h18M9 5v14M15 5v14"/></svg><span data-i18n="ly.fill">Γέμισμα με πάνελ</span></button>
             <button type="button" class="btn icon" id="ly-unfill" hidden data-i18n-title="ly.unfill" data-i18n-aria="ly.unfill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
           </div>
+          <button type="button" class="btn ly-plan-import" id="ly-import-plan" data-i18n="ly.plan.import">Εισαγωγή από PV Sizing</button>
+          <section class="ly-inverter-plan" id="ly-inverter-plan" aria-labelledby="ly-plan-title" hidden>
+            <div class="ly-plan-heading">
+              <p class="ly-res-head" id="ly-plan-title" data-i18n="ly.plan.title">Κατανομή inverter</p>
+              <button type="button" class="link-btn" id="ly-remove-plan" data-i18n="ly.plan.remove">Αφαίρεση σχεδίου</button>
+            </div>
+            <p class="ly-plan-info" id="ly-plan-info"></p>
+            <p class="ly-msg" id="ly-plan-missing" hidden></p>
+            <ul class="ly-plan-list" id="ly-plan-list"></ul>
+          </section>
           <div class="ly-hero">
             <p class="eyebrow" data-i18n="ly.results">Αποτελέσματα</p>
             <p class="hero-label" data-i18n="ly.power">Εγκατεστημένη ισχύς</p>
