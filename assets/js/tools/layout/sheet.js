@@ -72,6 +72,7 @@ export function renderSheet(d) {
   const P = (mx, my) => [map.x + (mx - X0) / M, map.y + (Y0 - my) / M];
 
   o.push(`<defs><clipPath id="lyMapClip"><rect x="${r2(map.x)}" y="${r2(map.y)}" width="${r2(map.w)}" height="${r2(map.h)}"/></clipPath>`
+    + '<linearGradient id="lyPV" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a4a8c"/><stop offset=".5" stop-color="#1a3268"/><stop offset="1" stop-color="#122652"/></linearGradient>'
     + '<linearGradient id="lySheetSun" x1=".2" y1="0" x2=".5" y2="1"><stop offset=".42" stop-color="#c8f03c"/><stop offset="1" stop-color="#2a63d4"/></linearGradient>'
     + '<mask id="lySheetMask"><rect width="32" height="32" fill="#fff"/><g transform="rotate(-20 16 16)" fill="#000"><rect x="-6" y="16.4" width="44" height="1.5"/><rect x="-6" y="20" width="44" height="2"/><rect x="-6" y="24.1" width="44" height="2.6"/></g></mask></defs>');
   o.push(`<rect width="${W}" height="${H}" fill="#fff"/>`);
@@ -104,7 +105,7 @@ export function renderSheet(d) {
   const ringPath = (ring) => ring.map(([lon, lat], i) => { const [x, y] = P(...lonLatToMerc(lon, lat)); return `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`; }).join('') + 'Z';
   const quad = (q) => { let s = ''; for (let i = 0; i < 4; i++) { const [x, y] = P(q[i * 2], q[i * 2 + 1]); s += `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`; } return `${s}Z`; };
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="rgba(200,240,60,0.10)" stroke="none"/>`);
-  if (d.pv.length) o.push(`<path d="${d.pv.map(quad).join('')}" fill="#1e3a76"${d.pvEdges ? ' stroke="#9fc0ff" stroke-width="0.06"' : ''}/>`);
+  if (d.pv.length) o.push(`<path d="${d.pv.map(quad).join('')}" fill="url(#lyPV)" stroke="#cdd5df" stroke-width="${d.pvEdges ? 0.05 : 0.08}" stroke-linejoin="round"/>`);
   for (const z0 of d.zones) o.push(`<path d="${ringPath(z0)}" fill="rgba(255,90,75,0.25)" stroke="#e5483b" stroke-width="0.35" stroke-dasharray="1.6 1"/>`);
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="none" stroke="#0a0b0a" stroke-width="0.9" stroke-linejoin="round" opacity="0.55"/><path d="${ringPath(s)}" fill="none" stroke="${LIME}" stroke-width="0.5" stroke-linejoin="round"/>`);
   // edge lengths, outside the site, along the edge
@@ -179,7 +180,7 @@ export function renderSheet(d) {
     const items = [
       [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="rgba(200,240,60,0.15)" stroke="${GREEN}" stroke-width="0.45"/>`, d.tx.legend[0]],
       [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="rgba(255,90,75,0.25)" stroke="#e5483b" stroke-width="0.35" stroke-dasharray="1.2 0.8"/>`, d.tx.legend[1]],
-      [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="#1e3a76" stroke="#9fc0ff" stroke-width="0.1"/>`, d.tx.legend[2]],
+      [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="url(#lyPV)" stroke="#cdd5df" stroke-width="0.15"/>`, d.tx.legend[2]],
     ];
     for (const [sym, lbl] of items) {
       o.push(`<g transform="translate(${r2(c.x + pad)} ${r2(y + fs * 0.1)})">${sym}</g>`);
