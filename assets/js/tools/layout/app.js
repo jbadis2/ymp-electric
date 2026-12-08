@@ -715,13 +715,18 @@ export function createLayoutTool({ root, toast, changed }) {
       else {
         const zones = state.zones.map((r) => r.map(([lon, la]) => f.toLocal(lon, la)));
         const tables = [];
-        let geom = null;
+        let geom = null, frame = null;
         sites.forEach((site, si) => {
           const r = fill(site, zones, p);
-          geom = r.geom;
+          geom = r.geom; frame = r.frame;
           for (const tb of r.tables) tables.push({ ...tb, row: `${si}:${tb.row}` });
         });
-        const result = { tables, geom };
+        const result = { tables, geom, frame };
+        // each table as a box in row coordinates (u along the row, v towards its back), for the dimensions
+        const boxes = tables.map((tb) => {
+          const [u1, v1] = frame.toUV(tb.corners[0]), [u2, v2] = frame.toUV(tb.corners[2]);
+          return { u1, v1, u2, v2, row: tb.row };
+        });
         if (!tables.length) lastError = t('ly.err.none');
         const quad = (c) => {
           const q = new Float64Array(8);
@@ -733,7 +738,7 @@ export function createLayoutTool({ root, toast, changed }) {
           tabs.push(quad(tb.corners));
           for (const md of tb.modules) mods.push({ key: md.key, m: quad(md.corners) });
         }
-        layout = { result, mods, tabs, frame: f, params: p };
+        layout = { result, mods, tabs, boxes, frame: f, params: p };
         const keys = new Set(mods.map((m) => m.key));
         for (const k of [...state.removed]) if (!keys.has(k)) state.removed.delete(k);
         state.filled = true;
@@ -807,6 +812,63 @@ export function createLayoutTool({ root, toast, changed }) {
   }
 
   /* ── overlay drawing ─────────────────────────────────────────────── */
+  /*
+   * Dimensions, once the tables are big enough on screen, on the table
+   * nearest the centre of the view: table width and depth in plan (a), the
+   * gap to the next table in the row and the clear gap c to the next row
+   * (with the pitch d).
+   */
+  function drawDims(ctx, m) {
+    const g = layout.result.geom, fr = layout.result.frame, f = layout.frame;
+    if (!layout.boxes.length || g.a / m.metresPerPixel() < 22) return;
+    const [cu, cv] = fr.toUV(f.toLocal(...m.center()));
+    let T = null, best = Infinity;
+    for (const b of layout.boxes) {
+      const d = Math.hypot((b.u1 + b.u2) / 2 - cu, (b.v1 + b.v2) / 2 - cv);
+      if (d < best) { best = d; T = b; }
+    }
+    const S = (u, v) => scr(...f.toLonLat(...fr.toXY(u, v)));
+    const dim = (u1, v1, u2, v2, txt, ou = 0, ov = 0) => {
+      // ou / ov: offset of the dimension line, in pixels, along the u / v directions
+      const [ax0, ay0] = S(u1, v1), [bx0, by0] = S(u2, v2);
+      const [px, py] = S(u1 + 1, v1), [qx, qy] = S(u1, v1 + 1);
+      const lu = Math.hypot(px - ax0, py - ay0) || 1, lv = Math.hypot(qx - ax0, qy - ay0) || 1;
+      const ox = ((px - ax0) / lu) * ou + ((qx - ax0) / lv) * ov, oy = ((py - ay0) / lu) * ou + ((qy - ay0) / lv) * ov;
+      const ax = ax0 + ox, ay = ay0 + oy, bx = bx0 + ox, by = by0 + oy;
+      const L = Math.hypot(bx - ax, by - ay);
+      if (L < 6) return;
+      const nx = -(by - ay) / L, ny = (bx - ax) / L;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+      for (const [x, y] of [[ax, ay], [bx, by]]) { ctx.moveTo(x - nx * 5 - (bx - ax) / L * 3, y - ny * 5 - (by - ay) / L * 3); ctx.lineTo(x + nx * 5 + (bx - ax) / L * 3, y + ny * 5 + (by - ay) / L * 3); }
+      if (ou || ov) { ctx.moveTo(ax0, ay0); ctx.lineTo(ax, ay); ctx.moveTo(bx0, by0); ctx.lineTo(bx, by); }
+      ctx.lineWidth = 3; ctx.strokeStyle = C.halo; ctx.stroke();
+      ctx.lineWidth = 1.2; ctx.strokeStyle = C.sel; ctx.stroke();
+      label(ctx, txt, (ax + bx) / 2 + nx * 11, (ay + by) / 2 + ny * 11, { color: C.sel, bold: true });
+    };
+    const ovl = (b) => Math.min(T.u2, b.u2) - Math.max(T.u1, b.u1);
+    // next row (behind, else in front) over the same stretch
+    let R = null;
+    for (const b of layout.boxes) if (b.row !== T.row && ovl(b) > 0.5 && b.v1 >= T.v2 - 1e-6 && (!R || b.v1 < R.v1)) R = b;
+    let behind = !!R;
+    if (!R) for (const b of layout.boxes) if (b.row !== T.row && ovl(b) > 0.5 && b.v2 <= T.v1 + 1e-6 && (!R || b.v2 > R.v2)) R = b;
+    if (R) {
+      const um = (Math.max(T.u1, R.u1) + Math.min(T.u2, R.u2)) / 2;
+      const [va, vb] = behind ? [T.v2, R.v1] : [R.v2, T.v1];
+      dim(um, va, um, vb, `c ${fmtLen(vb - va)} · d ${fmtLen(Math.abs(R.v1 - T.v1))}`);
+    }
+    // next table in the same row (right, else left)
+    let N = null;
+    for (const b of layout.boxes) if (b.row === T.row && b !== T && b.u1 >= T.u2 - 1e-6 && (!N || b.u1 < N.u1)) N = b;
+    if (N) dim(T.u2, (T.v1 + T.v2) / 2, N.u1, (T.v1 + T.v2) / 2, fmtLen(N.u1 - T.u2));
+    else {
+      for (const b of layout.boxes) if (b.row === T.row && b !== T && b.u2 <= T.u1 + 1e-6 && (!N || b.u2 > N.u2)) N = b;
+      if (N) dim(N.u2, (T.v1 + T.v2) / 2, T.u1, (T.v1 + T.v2) / 2, fmtLen(T.u1 - N.u2));
+    }
+    // table width (front edge) and depth in plan (side edge)
+    dim(T.u1, T.v1, T.u2, T.v1, fmtLen(T.u2 - T.u1), 0, -16);
+    dim(T.u1, T.v1, T.u1, T.v2, `a ${fmtLen(T.v2 - T.v1)}`, -16, 0);
+  }
   function label(ctx, text, x, y, opt = {}) {
     ctx.font = `${opt.bold ? 700 : 600} ${opt.size || 11}px "JetBrains Mono", ui-monospace, monospace`;
     ctx.textAlign = opt.align || 'center';
@@ -869,6 +931,7 @@ export function createLayoutTool({ root, toast, changed }) {
         if (md) { ctx.beginPath(); quad(md.m); ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke(); }
       }
     }
+    if (layout && !stale) drawDims(ctx, m);
     // edge lengths of the sites
     for (const b of state.sites) {
       const lens = ringLengths(b);
@@ -1189,13 +1252,22 @@ export function createLayoutTool({ root, toast, changed }) {
     return p;
   }
   function applyHash(p) {
-    // a link carries the whole layout: start from the defaults, not the saved state
-    const prevSites = state.sites.map(ringStr).join('|');
+    const sites = (p.get('sites') || p.get('site') || '').split('|').map(parseRing).filter(Boolean);
+    const v = (p.get('v') || '').split(',').map(Number);
+    // The address bar often repeats this browser's own (older) state, or carries no layout:
+    // then the saved work is kept as it is. Only a link with other sites replaces it.
+    if (!sites.length || sites.map(ringStr).join('|') === state.sites.map(ringStr).join('|')) {
+      if (!state.sites.length && v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
+      map.setBasemap(state.basemap);
+      map.setView(state.view.lon, state.view.lat, state.view.z);
+      afterLoad();
+      return;
+    }
+    // a shared link carries the whole layout: start from the defaults, not the saved state
     state.inputs = defaultInputs();
     state.tableMode = DEFAULTS.tableMode; state.align = DEFAULTS.align; state.autoPitch = true;
     state.stack = DEFAULTS.stack; state.orient = DEFAULTS.orient;
     state.zones = [];
-    const v = (p.get('v') || '').split(',').map(Number);
     if (v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
     if (BASEMAPS[p.get('bm')]) state.basemap = p.get('bm');
     const cfg = p.get('cfg');
@@ -1207,9 +1279,9 @@ export function createLayoutTool({ root, toast, changed }) {
       const n = parseNum(p.get(key));
       if (p.has(key) && Number.isFinite(n)) state.inputs[f] = F.plain.format(n);
     }
-    const sites = (p.get('sites') || p.get('site') || '').split('|').map(parseRing).filter(Boolean);
     state.sites = sites;
-    if (sites.map(ringStr).join('|') !== prevSites) { state.origin = sites.length ? siteCentre(sites[0]) : null; state.removed.clear(); }
+    state.origin = siteCentre(sites[0]);
+    state.removed.clear();
     state.filled = p.get('f') === '1';
     if (p.has('zones')) state.zones = (p.get('zones') || '').split('|').map(parseRing).filter(Boolean);
     map.setBasemap(state.basemap);
