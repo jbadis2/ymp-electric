@@ -23,7 +23,6 @@ import {
 const { config: FIREBASE_CONFIG = {}, requireVerifiedEmail: REQUIRE_VERIFIED_EMAIL = true } = window.YMP_FIREBASE || {};
 
 export const HINT_KEY = 'ymp:auth';
-export const NEXT_KEY = 'ymp:next';
 export const KEY_USER = 'ymp:auth-user';
 
 /* Shared access key (access-key.js): one username + password for everyone who knows it. */

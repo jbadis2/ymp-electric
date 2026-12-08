@@ -80,11 +80,13 @@ function shareUrl() {
 }
 
 let hashTimer;
-function changed() {
+function changed({ immediate = false } = {}) {
   clearTimeout(hashTimer);
-  hashTimer = setTimeout(() => {
+  const updateHash = () => {
     try { history.replaceState(null, '', shareUrl()); } catch { /* ignore */ }
-  }, 250);
+  };
+  if (immediate) updateHash();
+  else hashTimer = setTimeout(updateHash, 250);
 }
 
 for (const sec of sections) {

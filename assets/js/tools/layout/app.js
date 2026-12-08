@@ -54,7 +54,7 @@ export function createLayoutTool({ root, toast, changed }) {
     for (const f of NUM_FIELDS) out[f] = F.plain.format(DEFAULTS[f]);
     return out;
   };
-  const state = {
+  const projectDefaults = () => ({
     view: { ...GREECE },
     basemap: 'esri',
     sites: [],               // boundaries (fields, roofs): [[[lon, lat]]]
@@ -63,12 +63,14 @@ export function createLayoutTool({ root, toast, changed }) {
     inputs: defaultInputs(),
     orient: DEFAULTS.orient, stack: DEFAULTS.stack, tableMode: DEFAULTS.tableMode, align: DEFAULTS.align,
     autoPitch: DEFAULTS.autoPitch,
+    filled: false,
     removed: new Set(),
     pin: null,
     aoi: null,               // work area [west, south, east, north] or null
     project: {},             // sheet title block: name, client, location, designer, model, dwg, rev, date
     sheet: { size: 'A3', orient: 'landscape' },
-  };
+  });
+  const state = projectDefaults();
   const PROJ_KEYS = ['name', 'client', 'location', 'designer', 'model', 'dwg', 'rev', 'date'];
 
   function loadState(s) {
@@ -90,7 +92,8 @@ export function createLayoutTool({ root, toast, changed }) {
     state.filled = s.filled === true;
     state.removed = new Set(Array.isArray(s.removed) ? s.removed.filter((k) => typeof k === 'string').slice(0, 200000) : []);
     state.pin = Array.isArray(s.pin) && s.pin.every(Number.isFinite) ? s.pin : null;
-    state.aoi = Array.isArray(s.aoi) && s.aoi.length === 4 && s.aoi.every(Number.isFinite) ? s.aoi.map(Number) : null;
+    state.aoi = Array.isArray(s.aoi) && s.aoi.length === 4 && s.aoi.every(Number.isFinite)
+      && s.aoi[0] < s.aoi[2] && s.aoi[1] < s.aoi[3] ? [...s.aoi] : null;
     state.project = {};
     for (const k of PROJ_KEYS) if (typeof s.project?.[k] === 'string') state.project[k] = s.project[k].slice(0, 120);
     if (s.sheet && ['A3', 'A4'].includes(s.sheet.size)) state.sheet.size = s.sheet.size;
@@ -105,11 +108,13 @@ export function createLayoutTool({ root, toast, changed }) {
   });
   try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }
   let saveTimer;
-  const save = () => {
+  const save = (immediate = false) => {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
+    const write = () => {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* full or blocked */ }
-    }, 300);
+    };
+    if (immediate) write();
+    else saveTimer = setTimeout(write, 300);
   };
 
   function siteCentre(ring) {
@@ -128,6 +133,9 @@ export function createLayoutTool({ root, toast, changed }) {
     removed: $('#ly-removed'), removedN: $('#ly-removed-n'), dims: $('#ly-table-dims'),
   };
   const mapEl = $('#ly-map');
+  const aoiTool = $('.ly-tool[data-mode="aoi"]');
+  const aoiActions = $('#ly-aoi-actions');
+  const aoiConfirm = $('#ly-aoi-confirm');
   const statusMsg = $('#ly-status-msg');
   const cursorEl = $('#ly-cursor');
   const tiltRange = $('#ly-tilt-range');
@@ -154,6 +162,7 @@ export function createLayoutTool({ root, toast, changed }) {
   let dragging = null;       // { kind: 'vertex', ring, index } | { kind: 'mid', ring, index }
   let eraseBox = null;       // { x0, y0, x1, y1, restore }
   let aoiBox = null;         // { x0, y0, x1, y1 } while dragging a work area
+  let aoiDraft = null;       // work area drawn on the map, awaiting confirmation
   let selectedZone = -1;
   let selectedVertex = null;  // { ring: 's<i>' (site) | zone index, index }
   let selectedSite = -1;
@@ -173,8 +182,6 @@ export function createLayoutTool({ root, toast, changed }) {
       leave: () => { hoverPt = null; cursorEl.textContent = ''; map.redraw(); },
     },
   });
-  map.setBasemap(state.basemap);
-  map.setView(state.view.lon, state.view.lat, state.view.z);
 
   /* ── undo / redo (geometry and removed modules) ──────────────────── */
   const undoStack = [], redoStack = [];
@@ -259,6 +266,7 @@ export function createLayoutTool({ root, toast, changed }) {
   /* ── pointer handling ────────────────────────────────────────────── */
   function onDown(pt) {
     mapEl.focus({ preventScroll: true });
+    if (!insideAoi(pt.lon, pt.lat)) return false;
     if (mode === 'erase') { eraseBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, restore: pt.e.shiftKey }; return true; }
     if (mode === 'aoi') { aoiBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy }; return true; }
     if (mode === 'pan') {
@@ -289,12 +297,13 @@ export function createLayoutTool({ root, toast, changed }) {
       const at = cos(nx - cx, ny - cy) >= cos(px - cx, py - cy) ? i + 1 : i;
       ring.splice(at, 0, [pt.lon, pt.lat]);
       dragging = { kind: 'vertex', ring: dragging.ring, index: at, pushed: true };
-    } else ring[dragging.index] = [pt.lon, pt.lat];
+    } else if (insideAoi(pt.lon, pt.lat)) ring[dragging.index] = [pt.lon, pt.lat];
     selectedVertex = { ring: dragging.ring, index: dragging.index };
     map.redraw();
   }
   function onCancel() {
     eraseBox = null;
+    aoiBox = null;
     if (dragging?.pushed) siteChanged();
     dragging = null;
     map.redraw();
@@ -310,15 +319,16 @@ export function createLayoutTool({ root, toast, changed }) {
   }
   function onUp(pt, moved) {
     if (aoiBox) {
-      const b = aoiBox;
+      const { x0, y0 } = aoiBox;
       aoiBox = null;
-      if (moved && Math.abs(b.x1 - b.x0) > 30 && Math.abs(b.y1 - b.y0) > 30) {
-        const [w, n] = map.screenToLonLat(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
-        const [e, s] = map.screenToLonLat(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
-        setAoi([w, s, e, n]);
-        setMode('pan');
-        map.fitLonLat([[w, s], [e, n]], 20);
-      } else map.redraw();
+      const x1 = Math.max(0, Math.min(map.width, pt.sx)), y1 = Math.max(0, Math.min(map.height, pt.sy));
+      if (moved && Math.abs(x1 - x0) > 30 && Math.abs(y1 - y0) > 30) {
+        const [w, n] = map.screenToLonLat(Math.min(x0, x1), Math.min(y0, y1));
+        const [e, s] = map.screenToLonLat(Math.max(x0, x1), Math.max(y0, y1));
+        aoiDraft = [w, s, e, n];
+        aoiConfirm.disabled = false;
+      }
+      map.redraw();
       return;
     }
     if (eraseBox) {
@@ -360,6 +370,7 @@ export function createLayoutTool({ root, toast, changed }) {
     return best ? { lon: best[0], lat: best[1], snapped: true } : { lon: pt.lon, lat: pt.lat, snapped: false };
   }
   function onClick(pt) {
+    if (mode === 'aoi' || !insideAoi(pt.lon, pt.lat)) return;
     if (mode === 'measure') {
       const s = snapPt(pt);
       if (!measure || measure.done) measure = { pts: [], done: false };
@@ -394,6 +405,7 @@ export function createLayoutTool({ root, toast, changed }) {
     map.redraw();
   }
   function onDblClick(pt) {
+    if (mode === 'aoi' || !insideAoi(pt.lon, pt.lat)) return true;
     if (mode === 'measure') { if (measure) measure.done = true; map.redraw(); return true; }
     if (mode === 'erase') { onClick(pt); return true; }   // a quick second click toggles, it does not zoom
     if ((mode === 'draw' || mode === 'zone') && drawing) {
@@ -407,7 +419,8 @@ export function createLayoutTool({ root, toast, changed }) {
     return false;
   }
   function onContext(pt) {
-    if (mode === 'aoi') { setAoi(null); setMode('pan'); return; }
+    if (mode === 'aoi') { setMode('pan'); return; }
+    if (!insideAoi(pt.lon, pt.lat)) return;
     if (mode === 'measure' && measure?.pts.length) { measure.pts.pop(); measure.done = false; if (!measure.pts.length) measure = null; map.redraw(); return; }
     if (drawing?.length) { drawing.pop(); map.redraw(); return; }
     const h = mode === 'pan' ? hitHandle(pt) : null;
@@ -449,15 +462,22 @@ export function createLayoutTool({ root, toast, changed }) {
 
   /* ── modes ───────────────────────────────────────────────────────── */
   function setMode(m) {
+    if (m === 'aoi' && state.aoi) m = 'pan';
     if (m !== 'draw' && m !== 'zone') drawing = null;
     if (mode !== m && (m === 'draw' || m === 'zone')) drawing = null;
     if (m !== 'measure') measure = null;
+    if (m !== 'aoi') { aoiDraft = null; aoiBox = null; }
     mode = m;
     for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
     $('#ly-btn-draw').classList.toggle('on', m === 'draw');
     $('#ly-btn-zone').classList.toggle('on', m === 'zone');
     mapEl.dataset.mode = m;
-    statusMsg.textContent = m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : m === 'aoi' ? t('ly.st.aoi') : '';
+    aoiActions.hidden = m !== 'aoi';
+    aoiConfirm.disabled = !aoiDraft;
+    aoiTool.disabled = !!state.aoi;
+    aoiTool.title = t(state.aoi ? 'ly.aoi.locked' : 'ly.t.aoi');
+    aoiTool.setAttribute('aria-label', aoiTool.title);
+    statusMsg.textContent = m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : m === 'aoi' ? t('ly.st.aoi') : state.aoi ? t('ly.aoi.locked') : '';
     map.redraw();
   }
   for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.addEventListener('click', () => { setMode(b.dataset.mode); mapEl.focus(); });
@@ -467,7 +487,7 @@ export function createLayoutTool({ root, toast, changed }) {
   $('#ly-zoom-out').addEventListener('click', () => map.zoomBy(-1));
   $('#ly-fit').addEventListener('click', () => {
     if (state.sites.length) map.fitLonLat(allPoints());
-    else if (state.aoi) map.fitLonLat([[state.aoi[0], state.aoi[1]], [state.aoi[2], state.aoi[3]]], 20);
+    else if (state.aoi) map.setClip(aoiMercator(), { fit: true });
     else if (state.pin) map.setView(state.pin[0], state.pin[1], 18, true);
   });
 
@@ -604,21 +624,29 @@ export function createLayoutTool({ root, toast, changed }) {
   });
 
   /* ── search ──────────────────────────────────────────────────────── */
-  /* ── work area: only this rectangle of the map is loaded ─────────── */
-  function setAoi(a) {
-    state.aoi = a;
-    map.setClip(a ? [...lonLatToMerc(a[0], a[1]), ...lonLatToMerc(a[2], a[3])] : null);
-    save();
-    map.redraw();
-  }
+  const insideAoi = (lon, lat) => !state.aoi
+    || (lon >= state.aoi[0] && lon <= state.aoi[2] && lat >= state.aoi[1] && lat <= state.aoi[3]);
+  const aoiMercator = () => state.aoi
+    ? [...lonLatToMerc(state.aoi[0], state.aoi[1]), ...lonLatToMerc(state.aoi[2], state.aoi[3])] : null;
+  $('#ly-aoi-cancel').addEventListener('click', () => { setMode('pan'); mapEl.focus(); });
+  aoiConfirm.addEventListener('click', () => {
+    if (!aoiDraft || state.aoi) return;
+    state.aoi = aoiDraft;
+    if (state.pin && !insideAoi(...state.pin)) state.pin = null;
+    $('#ly-search-err').textContent = '';
+    map.setClip(aoiMercator(), { fit: true });
+    setMode('pan');
+    save(true);
+    changed();
+    mapEl.focus();
+  });
   function goSearch() {
     const err = $('#ly-search-err');
     const p = parsePoint($('#ly-search').value, 'auto');
     if (!p) { err.textContent = t('ly.err.search'); return; }
+    if (!insideAoi(p.lon, p.lat)) { err.textContent = t('ly.aoi.outside'); return; }
     err.textContent = '';
     state.pin = [p.lon, p.lat];
-    const a = state.aoi;
-    if (a && (p.lon < a[0] || p.lon > a[2] || p.lat < a[1] || p.lat > a[3])) setAoi(null);   // elsewhere: lift the work area
     map.setView(p.lon, p.lat, Math.max(map.zoom, 18), true);
     save();
   }
@@ -658,22 +686,27 @@ export function createLayoutTool({ root, toast, changed }) {
   });
 
   const fileInput = $('#ly-file');
+  let fileRead = 0;
   $('#ly-btn-file').addEventListener('click', () => fileInput.click());
   $('#ly-x-open').addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
-    const text = await file.text();
+    const reading = ++fileRead;
+    const text = await file.text().catch(() => '');
+    if (reading !== fileRead) return;
     const errEl = $('#ly-site-err');
     errEl.textContent = '';
     // A project saved by this tool?
     try {
       const j = JSON.parse(text);
       if (j && j.ymp === 'layout') {
+        clearProjectSession();
+        Object.assign(state, projectDefaults());
         loadState(j);
         afterLoad();
-        if (state.sites.length) map.fitLonLat(allPoints());
+        if (state.sites.length && !state.aoi) map.fitLonLat(allPoints());
         toast(t('ly.toast.opened'));
         return;
       }
@@ -696,6 +729,21 @@ export function createLayoutTool({ root, toast, changed }) {
   });
   $('#ly-restore').addEventListener('click', () => { pushHistory(); state.removed.clear(); afterEdit(); });
 
+  const newDialog = $('#ly-new-dialog');
+  $('#ly-new').addEventListener('click', () => {
+    newDialog.returnValue = 'cancel';
+    newDialog.showModal();
+  });
+  newDialog.addEventListener('close', () => {
+    if (newDialog.returnValue !== 'new') return;
+    clearProjectSession();
+    Object.assign(state, projectDefaults());
+    afterLoad();
+    save(true);
+    changed({ immediate: true });
+    mapEl.focus();
+  });
+
   /* ── computation ─────────────────────────────────────────────────── */
   let calcTimer;
   function schedule(now = false) {
@@ -713,11 +761,28 @@ export function createLayoutTool({ root, toast, changed }) {
     save();
   }
   function afterLoad() {
+    const { lon, lat, z } = state.view;
     map.setBasemap(state.basemap);
-    setAoi(state.aoi);
+    map.setClip(aoiMercator());
+    map.setView(lon, lat, z);
+    setMode('pan');
     selectedZone = -1; selectedSite = -1; selectedVertex = null; layout = null;
     renderZones();
     recompute(state.filled);
+  }
+
+  function clearProjectSession() {
+    fileRead++;
+    clearTimeout(calcTimer);
+    undoStack.length = redoStack.length = 0;
+    syncHistory();
+    stale = false;
+    hoverPt = dragging = eraseBox = null;
+    mapEl.dataset.cursor = '';
+    cursorEl.textContent = '';
+    $('#ly-search').value = dlgText.value = '';
+    $('#ly-search-err').textContent = $('#ly-site-err').textContent = '';
+    closePreview();
   }
 
   let lastParams = null, lastSummary = null, lastError = '', siteLocal = null;
@@ -1102,14 +1167,15 @@ export function createLayoutTool({ root, toast, changed }) {
         }
       }
     }
-    // work area: everything outside it is masked
-    if (state.aoi && !forExport) {
-      const [x0, y0] = scr(state.aoi[0], state.aoi[3]), [x1, y1] = scr(state.aoi[2], state.aoi[1]);
+    // Work area preview and lock share the outline; the map clips tiles only after locking.
+    const aoi = state.aoi || (!aoiBox && aoiDraft);
+    if (aoi && !forExport) {
+      const [x0, y0] = scr(aoi[0], aoi[3]), [x1, y1] = scr(aoi[2], aoi[1]);
       ctx.beginPath(); ctx.rect(0, 0, m.width, m.height); ctx.rect(x0, y0, x1 - x0, y1 - y0);
       ctx.fillStyle = 'rgba(10, 11, 10, 0.86)'; ctx.fill('evenodd');
       ctx.setLineDash([8, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = C.site; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.setLineDash([]);
     }
-    if (aoiBox) {
+    if (aoiBox && !forExport) {
       ctx.setLineDash([8, 5]); ctx.lineWidth = 1.8; ctx.strokeStyle = C.site;
       ctx.strokeRect(Math.min(aoiBox.x0, aoiBox.x1), Math.min(aoiBox.y0, aoiBox.y1), Math.abs(aoiBox.x1 - aoiBox.x0), Math.abs(aoiBox.y1 - aoiBox.y0));
       ctx.setLineDash([]);
@@ -1290,7 +1356,7 @@ export function createLayoutTool({ root, toast, changed }) {
       edges = !!state.removed.size;
     }
     return {
-      size: state.sheet.size, orient: state.sheet.orient, basemap: state.basemap, lat,
+      size: state.sheet.size, orient: state.sheet.orient, basemap: state.basemap,
       fmtRatio: (v) => F.int.format(v),
       sites: state.sites, zones: state.zones, pv, pvEdges: edges,
       lens: siteLocal.sites.map((r) => edgeLengths(r).map(fmtLen)),
@@ -1307,13 +1373,10 @@ export function createLayoutTool({ root, toast, changed }) {
       },
     };
   }
-  let sheetUrls = [];
+  let sheetUrls = [], previewViewport = null, printRequest = 0, projTimer;
   function renderPreview() {
     const d = sheetData();
-    let r = renderSheet(d);
-    // the scale is known only after the first pass
-    d.tx.block.push([t('ly.p.scale'), `1:${F.int.format(r.ratio)} · ${state.sheet.size}`]);
-    r = renderSheet(d);
+    const r = renderSheet({ ...d, viewport: previewViewport, workArea: aoiMercator() });
     sheetEl.setAttribute('viewBox', `0 0 ${r.W} ${r.H}`);
     sheetEl.setAttribute('width', `${r.W}mm`);
     sheetEl.setAttribute('height', `${r.H}mm`);
@@ -1323,6 +1386,10 @@ export function createLayoutTool({ root, toast, changed }) {
   }
   function openPreview() {
     if (!state.sites.length) { toast(t('ly.err.export')); return false; }
+    if (!printEl.hidden) return true;
+    map.finishView();
+    const [west, north] = map.screenToMerc(0, 0), [east, south] = map.screenToMerc(map.width, map.height);
+    previewViewport = map.width > 1 && map.height > 1 ? [west, south, east, north] : null;
     for (const el of printEl.querySelectorAll('[data-proj]')) el.value = state.project[el.dataset.proj] || '';
     $('#ly-p-size').value = state.sheet.size;
     $('#ly-p-orient').value = state.sheet.orient;
@@ -1331,17 +1398,24 @@ export function createLayoutTool({ root, toast, changed }) {
     $('#ly-p-print').focus();
     return true;
   }
+  function closePreview() {
+    printRequest++;
+    clearTimeout(projTimer);
+    printEl.hidden = true;
+    previewViewport = null;
+  }
   const loadImages = (urls) => Promise.race([
     Promise.all(urls.map((u) => new Promise((ok) => { const im = new Image(); im.onload = im.onerror = ok; im.src = u; }))),
     new Promise((ok) => setTimeout(ok, 12000)),
   ]);
   async function printSheet() {
+    clearTimeout(projTimer);
+    const request = ++printRequest;
     renderPreview();
     toast(t('ly.p.loading'));
     await loadImages(sheetUrls);
-    window.print();
+    if (request === printRequest && !printEl.hidden) window.print();
   }
-  let projTimer;
   for (const el of printEl.querySelectorAll('[data-proj]')) {
     el.addEventListener('input', () => {
       state.project[el.dataset.proj] = el.value.slice(0, 120);
@@ -1351,10 +1425,10 @@ export function createLayoutTool({ root, toast, changed }) {
   }
   $('#ly-p-size').addEventListener('change', (e) => { state.sheet.size = e.target.value; save(); renderPreview(); });
   $('#ly-p-orient').addEventListener('change', (e) => { state.sheet.orient = e.target.value; save(); renderPreview(); });
-  $('#ly-p-close').addEventListener('click', () => { printEl.hidden = true; });
+  $('#ly-p-close').addEventListener('click', closePreview);
   $('#ly-p-print').addEventListener('click', printSheet);
   $('#ly-x-print').addEventListener('click', openPreview);
-  printEl.addEventListener('keydown', (e) => { if (e.key === 'Escape') printEl.hidden = true; });
+  printEl.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
 
   /* ── beta gate: the tool is still in progress ────────────────────── */
   // SHA-256 of "ympbeta:" + code; a light gate, not security.
@@ -1404,17 +1478,13 @@ export function createLayoutTool({ root, toast, changed }) {
     // The address bar often repeats this browser's own (older) state, or carries no layout:
     // then the saved work is kept as it is. Only a link with other sites replaces it.
     if (!sites.length || sites.map(ringStr).join('|') === state.sites.map(ringStr).join('|')) {
-      if (!state.sites.length && v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
-      map.setBasemap(state.basemap);
-      map.setView(state.view.lon, state.view.lat, state.view.z);
+      if (!state.sites.length && !state.aoi && v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
       afterLoad();
       return;
     }
     // a shared link carries the whole layout: start from the defaults, not the saved state
-    state.inputs = defaultInputs();
-    state.tableMode = DEFAULTS.tableMode; state.align = DEFAULTS.align; state.autoPitch = true;
-    state.stack = DEFAULTS.stack; state.orient = DEFAULTS.orient;
-    state.zones = [];
+    clearProjectSession();
+    Object.assign(state, projectDefaults());
     if (v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
     if (BASEMAPS[p.get('bm')]) state.basemap = p.get('bm');
     const cfg = p.get('cfg');
@@ -1427,23 +1497,15 @@ export function createLayoutTool({ root, toast, changed }) {
       if (p.has(key) && Number.isFinite(n)) state.inputs[f] = F.plain.format(n);
     }
     state.sites = sites;
-    state.aoi = null;
     state.origin = siteCentre(sites[0]);
-    state.removed.clear();
     state.filled = p.get('f') === '1';
     if (p.has('zones')) state.zones = (p.get('zones') || '').split('|').map(parseRing).filter(Boolean);
-    map.setBasemap(state.basemap);
-    map.setView(state.view.lon, state.view.lat, state.view.z);
     afterLoad();
   }
 
   /* ── boot ────────────────────────────────────────────────────────── */
-  renderZones();
-  syncControls();
-  setAoi(state.aoi);
-  recompute(state.filled);
+  afterLoad();
   syncHistory();
-  setMode('pan');
   updateScale();
 
   return {

@@ -5,14 +5,13 @@
  * that came in with the shared key (access-key.js) needs no Firebase account.
  */
 import {
-  isConfigured, signInOn, watchUser, needsVerification, setHint, getHint, signOutUser, NEXT_KEY, KEY_USER,
+  isConfigured, signInOn, watchUser, needsVerification, setHint, getHint, signOutUser, KEY_USER,
 } from './auth.js?v=__BUILD__';
 
 const $ = (sel) => document.querySelector(sel);
 
 function toLogin() {
   setHint(false);
-  try { sessionStorage.setItem(NEXT_KEY, location.hash); } catch { /* ignore */ }
   document.documentElement.classList.add('auth-leaving');
   location.replace('login.html');
 }

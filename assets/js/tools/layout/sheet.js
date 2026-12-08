@@ -4,7 +4,7 @@
  * arrow, a scale bar, the legend, the project data and a title block.
  * The basemap tiles are <image> elements, so the cadastre (no CORS) prints too.
  */
-import { lonLatToMerc, MERC_MAX } from './geo.js?v=__BUILD__';
+import { lonLatToMerc, mercToLonLat, MERC_MAX } from './geo.js?v=__BUILD__';
 import { BASEMAPS, nativeMax } from './map.js?v=__BUILD__';
 
 export const PAPER = { A4: [297, 210], A3: [420, 297] };
@@ -33,9 +33,36 @@ function niceLen(m) {
   return [5, 2, 1].map((k) => k * p).find((v) => v <= m) || p;
 }
 
+function mergeBounds(boxes) {
+  if (!boxes.length) return null;
+  const bounds = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [w, s, e, n] of boxes) {
+    bounds[0] = Math.min(bounds[0], w); bounds[1] = Math.min(bounds[1], s);
+    bounds[2] = Math.max(bounds[2], e); bounds[3] = Math.max(bounds[3], n);
+  }
+  return bounds;
+}
+
+function intersectBounds(a, b) {
+  const w = Math.max(a[0], b[0]), s = Math.max(a[1], b[1]);
+  const e = Math.min(a[2], b[2]), n = Math.min(a[3], b[3]);
+  return w < e && s < n ? [w, s, e, n] : null;
+}
+
+function projectBounds(sites, viewport, workArea) {
+  const boxes = sites.map((ring) => mergeBounds(ring.map(([lon, lat]) => {
+    const [x, y] = lonLatToMerc(lon, lat);
+    return [x, y, x, y];
+  })));
+  const sitesIn = (box) => box && mergeBounds(boxes.map((site) => intersectBounds(site, box)).filter(Boolean));
+  const visible = viewport && workArea ? intersectBounds(viewport, workArea) : viewport;
+  return sitesIn(visible) || sitesIn(workArea) || workArea || mergeBounds(boxes);
+}
+
 /**
  * @param {object} d
- *   size 'A4'|'A3', orient 'landscape'|'portrait', basemap, lat (centre)
+ *   size 'A4'|'A3', orient 'landscape'|'portrait', basemap
+ *   viewport and workArea (optional Mercator bounds: west, south, east, north)
  *   sites, zones [[[lon, lat]]]; pv [Float64Array(8) Mercator quads]; pvEdges (bool)
  *   lens [[edge length text]] per site
  *   tx { title, sub, legend: [site, zone, pv], dataHead, rows [[label, value]], block [[label, value]], scaleLbl, attribution }
@@ -61,17 +88,20 @@ export function renderSheet(d) {
   const o = [];
 
   /* ── scale and the map window ───────────────────────────────────────── */
-  const pts = [...d.sites.flat(), ...d.zones.flat()].map(([lon, lat]) => lonLatToMerc(lon, lat));
-  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  const k = Math.cos((d.lat * Math.PI) / 180);
+  const [minX, minY, maxX, maxY] = projectBounds(d.sites, d.viewport, d.workArea);
+  const centreX = (minX + maxX) / 2, centreY = (minY + maxY) / 2;
+  const [, lat] = mercToLonLat(centreX, centreY);
+  const k = Math.cos((lat * Math.PI) / 180);
   const need = Math.max(((maxX - minX) * k) / (map.w * 0.84), ((maxY - minY) * k) / (map.h * 0.84), 0.05) * 1000;
   const ratio = RATIOS.find((r) => r >= need) || Math.ceil(need / 10000) * 10000;
   const M = ratio / 1000 / k;                          // Mercator metres per paper millimetre
-  const X0 = (minX + maxX) / 2 - (map.w / 2) * M, Y0 = (minY + maxY) / 2 + (map.h / 2) * M;
+  const X0 = centreX - (map.w / 2) * M, Y0 = centreY + (map.h / 2) * M;
   const P = (mx, my) => [map.x + (mx - X0) / M, map.y + (Y0 - my) / M];
+  const pageBounds = [X0, Y0 - map.h * M, X0 + map.w * M, Y0];
+  const [tileWest, tileSouth, tileEast, tileNorth] = d.workArea ? intersectBounds(pageBounds, d.workArea) : pageBounds;
+  const [clipX, clipY] = P(tileWest, tileNorth), [clipRight, clipBottom] = P(tileEast, tileSouth);
 
-  o.push(`<defs><clipPath id="lyMapClip"><rect x="${r2(map.x)}" y="${r2(map.y)}" width="${r2(map.w)}" height="${r2(map.h)}"/></clipPath>`
+  o.push(`<defs><clipPath id="lyMapClip"><rect x="${r2(clipX)}" y="${r2(clipY)}" width="${r2(clipRight - clipX)}" height="${r2(clipBottom - clipY)}"/></clipPath>`
     + '<linearGradient id="lyPV" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a4a8c"/><stop offset=".5" stop-color="#1a3268"/><stop offset="1" stop-color="#122652"/></linearGradient>'
     + '<linearGradient id="lySheetSun" x1=".2" y1="0" x2=".5" y2="1"><stop offset=".42" stop-color="#c8f03c"/><stop offset="1" stop-color="#2a63d4"/></linearGradient>'
     + '<mask id="lySheetMask"><rect width="32" height="32" fill="#fff"/><g transform="rotate(-20 16 16)" fill="#000"><rect x="-6" y="16.4" width="44" height="1.5"/><rect x="-6" y="20" width="44" height="2"/><rect x="-6" y="24.1" width="44" height="2.6"/></g></mask></defs>');
@@ -80,17 +110,17 @@ export function renderSheet(d) {
   /* ── basemap tiles ──────────────────────────────────────────────────── */
   const bm = BASEMAPS[d.basemap] || BASEMAPS.esri;
   const px = bm.tileSize || 256, lz = Math.log2(px / 256);
-  let z = Math.max(lz + 1, Math.min(nativeMax(d.basemap, (minX + maxX) / 2, (minY + maxY) / 2), Math.round(Math.log2((WORLD * 7) / (256 * M)))));
+  let z = Math.max(lz + 1, Math.min(nativeMax(d.basemap, centreX, centreY), Math.round(Math.log2((WORLD * 7) / (256 * M)))));
   let tz, ts, tx0, tx1, ty0, ty1;
   for (;;) {
     tz = z - lz; ts = WORLD / 2 ** tz;
-    tx0 = Math.floor((X0 + MERC_MAX) / ts); tx1 = Math.floor((X0 + map.w * M + MERC_MAX) / ts);
-    ty0 = Math.floor((MERC_MAX - Y0) / ts); ty1 = Math.floor((MERC_MAX - Y0 + map.h * M) / ts);
+    tx0 = Math.floor((tileWest + MERC_MAX) / ts); tx1 = Math.ceil((tileEast + MERC_MAX) / ts) - 1;
+    ty0 = Math.floor((MERC_MAX - tileNorth) / ts); ty1 = Math.ceil((MERC_MAX - tileSouth) / ts) - 1;
     if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) <= 260 || z <= lz + 1) break;
     z--;
   }
   const urls = [];
-  o.push(`<g clip-path="url(#lyMapClip)"><rect x="${r2(map.x)}" y="${r2(map.y)}" width="${r2(map.w)}" height="${r2(map.h)}" fill="#dfe3dc"/>`);
+  o.push(`<rect x="${r2(map.x)}" y="${r2(map.y)}" width="${r2(map.w)}" height="${r2(map.h)}" fill="#dfe3dc"/><g clip-path="url(#lyMapClip)">`);
   const n = 2 ** tz, size = ts / M;
   for (let ty = Math.max(0, ty0); ty <= Math.min(n - 1, ty1); ty++) {
     for (let tx = tx0; tx <= tx1; tx++) {
@@ -144,7 +174,8 @@ export function renderSheet(d) {
   o.push(text(sb.x, sb.y - 2.4, '0', { fs: fs * 0.75, mono: true, anchor: 'middle' }));
   o.push(text(sb.x + Lmm / 2, sb.y - 2.4, lenTxt(Lm / 2), { fs: fs * 0.75, mono: true, anchor: 'middle' }));
   o.push(text(sb.x + Lmm, sb.y - 2.4, lenTxt(Lm), { fs: fs * 0.75, mono: true, anchor: 'middle' }));
-  o.push(text(sb.x - 1, sb.y - fs * 2.25, `${d.tx.scaleLbl} 1:${d.fmtRatio ? d.fmtRatio(ratio) : ratio}`, { fs: fs * 0.85, bold: true }));
+  const scale = `1:${d.fmtRatio ? d.fmtRatio(ratio) : ratio}`;
+  o.push(text(sb.x - 1, sb.y - fs * 2.25, `${d.tx.scaleLbl} ${scale}`, { fs: fs * 0.85, bold: true }));
   o.push(text(map.x + map.w - 1.5, map.y + map.h - 1.5, d.tx.attribution, { fs: fs * 0.6, anchor: 'end', halo: true }));
 
   /* ── panel: logo, data, legend, title block ─────────────────────────── */
@@ -190,7 +221,8 @@ export function renderSheet(d) {
     return y;
   };
   const block = (c, yBottom) => {
-    const list = d.tx.block, cw = c.w - 2 * pad, ch = fs * 2.75;
+    const list = [...d.tx.block, [d.tx.scaleLbl, `${scale} · ${big ? 'A3' : 'A4'}`]];
+    const cw = c.w - 2 * pad, ch = fs * 2.75;
     const first = list[0], rest = list.slice(1);
     const nRows = 1 + Math.ceil(rest.length / 2);
     const y0 = yBottom - nRows * ch;

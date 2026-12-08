@@ -107,18 +107,21 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     const tz = Math.max(lz, Math.min(nativeMax(basemap, view.cx, view.cy), Math.round(view.z))) - lz;   // zoom of the tile grid
     const n = 2 ** tz, ts = WORLD / n;
     const r = res();
-    const [x0m, y1m] = screenToMerc(0, 0);
-    const [x1m, y0m] = screenToMerc(W, H);
-    const tx0 = Math.max(0, Math.floor((x0m + MERC_MAX) / ts)), tx1 = Math.min(n - 1, Math.floor((x1m + MERC_MAX) / ts));
-    const ty0 = Math.max(0, Math.floor((MERC_MAX - y1m) / ts)), ty1 = Math.min(n - 1, Math.floor((MERC_MAX - y0m) / ts));
+    let [x0m, y1m] = screenToMerc(0, 0);
+    let [x1m, y0m] = screenToMerc(W, H);
+    if (clip) {
+      const [left, top] = mercToScreen(clip[0], clip[3]), [right, bottom] = mercToScreen(clip[2], clip[1]);
+      const insets = [top, W - right, H - bottom, left].map((v) => Math.max(0, v) + 'px');
+      tilesEl.style.clipPath = 'inset(' + insets.join(' ') + ')';
+      x0m = Math.max(x0m, clip[0]); y0m = Math.max(y0m, clip[1]);
+      x1m = Math.min(x1m, clip[2]); y1m = Math.min(y1m, clip[3]);
+    } else tilesEl.style.clipPath = '';
+    const tx0 = Math.max(0, Math.floor((x0m + MERC_MAX) / ts)), tx1 = Math.min(n - 1, Math.ceil((x1m + MERC_MAX) / ts) - 1);
+    const ty0 = Math.max(0, Math.floor((MERC_MAX - y1m) / ts)), ty1 = Math.min(n - 1, Math.ceil((MERC_MAX - y0m) / ts) - 1);
     const need = new Set();
     let allLoaded = true;
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
-        if (clip) {
-          const left = -MERC_MAX + tx * ts, top = MERC_MAX - ty * ts;
-          if (left + ts < clip[0] || left > clip[2] || top < clip[1] || top - ts > clip[3]) continue;
-        }
         const key = `${basemap}/${tz}/${tx}/${ty}`;
         need.add(key);
         let t = tiles.get(key);
@@ -172,6 +175,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     canvas.style.width = `${W}px`; canvas.style.height = `${H}px`;
+    if (clip && W > 1 && H > 1) setCenterZoom(view.cx, view.cy, view.z);
   }
   function frame() {
     raf = 0;
@@ -187,20 +191,32 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
   function viewChanged() { schedule(); onView(api); }
 
   /* ── view control ──────────────────────────────────────────────────── */
-  const clampZ = (z) => Math.max(Z_MIN, Math.min(Z_MAX, z));
-  // Work area: only its tiles are loaded and the view centre stays inside it.
   let clip = null;                               // [x0, y0, x1, y1] Mercator, or null
+  function fitZoom(x0, y0, x1, y1, pad) {
+    const w = Math.max(1, W - 2 * pad), h = Math.max(1, H - 2 * pad);
+    const span = Math.max((x1 - x0) / w, (y1 - y0) / h, 1e-9);
+    return Math.log2(WORLD / 256 / span);
+  }
+  const clipZoom = () => fitZoom(...clip, 20);
+  const clampZ = (z) => Math.min(Z_MAX, Math.max(Z_MIN, clip && W > 1 && H > 1 ? clipZoom() : Z_MIN, z));
+  const constrainAxis = (c, a, b, half) => 2 * half >= b - a ? (a + b) / 2 : Math.max(a + half, Math.min(b - half, c));
   function setCenterZoom(cx, cy, z) {
     view.z = clampZ(z);
-    view.cx = Math.max(clip ? clip[0] : -MERC_MAX, Math.min(clip ? clip[2] : MERC_MAX, cx));
-    view.cy = Math.max(clip ? clip[1] : -MERC_MAX, Math.min(clip ? clip[3] : MERC_MAX, cy));
+    const [x0, y0, x1, y1] = clip || [-MERC_MAX, -MERC_MAX, MERC_MAX, MERC_MAX];
+    view.cx = constrainAxis(cx, x0, x1, clip ? W * res() / 2 : 0);
+    view.cy = constrainAxis(cy, y0, y1, clip ? H * res() / 2 : 0);
     viewChanged();
   }
-  let anim = 0;
-  function animateTo(cx, cy, z, ms = 280) {
+  let anim = 0, targetView = null;
+  function stopAnimation() {
     cancelAnimationFrame(anim);
+    targetView = null;
+  }
+  function animateTo(cx, cy, z, ms = 280) {
+    stopAnimation();
     z = clampZ(z);
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { setCenterZoom(cx, cy, z); return; }
+    targetView = [cx, cy, z];
     const s = { cx: view.cx, cy: view.cy, z: view.z }, t0 = performance.now();
     // Interpolate in screen space so the motion looks even at every zoom.
     const step = (now) => {
@@ -208,6 +224,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
       const zz = s.z + (z - s.z) * e;
       setCenterZoom(s.cx + (cx - s.cx) * e, s.cy + (cy - s.cy) * e, zz);
       if (k < 1) anim = requestAnimationFrame(step);
+      else targetView = null;
     };
     anim = requestAnimationFrame(step);
   }
@@ -216,16 +233,15 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     const z = clampZ(view.z + dz);
     const k = 2 ** (view.z - z);
     const cx = mx - (mx - view.cx) * k, cy = my - (my - view.cy) * k;
-    if (animated) animateTo(cx, cy, z, 220); else setCenterZoom(cx, cy, z);
+    if (animated) animateTo(cx, cy, z, 220);
+    else { stopAnimation(); setCenterZoom(cx, cy, z); }
   }
   function fitLonLat(points, pad = 60, maxZ = 19) {
     if (!points.length) return;
     const ms = points.map(([lon, lat]) => lonLatToMerc(lon, lat));
     const xs = ms.map((p) => p[0]), ys = ms.map((p) => p[1]);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    const w = Math.max(1, W - 2 * pad), h = Math.max(1, H - 2 * pad);
-    const span = Math.max((x1 - x0) / w, (y1 - y0) / h, 1e-9);
-    const z = Math.min(maxZ, Math.log2(WORLD / 256 / span));
+    const z = Math.min(maxZ, fitZoom(x0, y0, x1, y1, pad));
     animateTo((x0 + x1) / 2, (y0 + y1) / 2, z, 420);
   }
 
@@ -244,7 +260,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    cancelAnimationFrame(anim);
+    stopAnimation();
     if (pointers.size === 2) {
       if (drag?.kind === 'handler') handler.cancel?.();
       container.classList.remove('panning');
@@ -284,6 +300,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     if (d.kind === 'pinch') { if (!pointers.size) drag = null; return; }
     drag = null;
     container.classList.remove('panning');
+    if (e.type === 'pointercancel') { if (d.kind === 'handler') handler.cancel?.(); return; }
     const pt = evPoint(e);
     if (d.kind === 'handler') handler.up?.(pt, d.moved);
     if (!d.moved && e.type === 'pointerup') {
@@ -318,7 +335,14 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     mercToScreen, screenToMerc, lonLatToScreen, screenToLonLat, metresPerPixel,
     setView(lon, lat, z = view.z, animated = false) {
       const [x, y] = lonLatToMerc(lon, lat);
-      if (animated) animateTo(x, y, z, 520); else setCenterZoom(x, y, z);
+      if (animated) animateTo(x, y, z, 520);
+      else { stopAnimation(); setCenterZoom(x, y, z); }
+    },
+    finishView() {
+      if (!targetView) return;
+      const finalView = targetView;
+      stopAnimation();
+      setCenterZoom(...finalView);
     },
     zoomBy(dz) { zoomAround(W / 2, H / 2, dz, true); },
     panBy(dx, dy) { setCenterZoom(view.cx + dx * res(), view.cy - dy * res(), view.z); },
@@ -330,7 +354,13 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     },
     redraw: schedule,
     /** Limit the map to a work area (Mercator box) or lift the limit (null). */
-    setClip(box) { clip = box; if (box) setCenterZoom(view.cx, view.cy, view.z); else schedule(); },
+    setClip(box, { fit = false } = {}) {
+      stopAnimation();
+      clip = box;
+      if (box && fit) setCenterZoom((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, clipZoom());
+      else if (box) setCenterZoom(view.cx, view.cy, view.z);
+      else schedule();
+    },
     /** Loaded tiles of the current layer (for the PNG export). */
     visibleTiles() {
       const out = [];

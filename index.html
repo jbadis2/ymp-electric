@@ -594,6 +594,7 @@
     <section class="tool" data-tool="layout" id="tool-layout" role="tabpanel" hidden>
       <div class="card ly-app">
         <aside class="ly-side">
+          <button type="button" class="btn ly-new" id="ly-new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7zM14 3v5h5M9.5 14h6m-3-3v6"/></svg><span data-i18n="ly.new">Νέο έργο</span></button>
           <form id="ly-form" novalidate autocomplete="off">
             <fieldset class="group">
               <legend data-i18n="ly.grp.place">Θέση</legend>
@@ -617,6 +618,7 @@
                 <button type="button" class="btn icon ly-danger" id="ly-btn-clear" data-i18n-title="ly.clear" data-i18n-aria="ly.clear"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
                 <input type="file" id="ly-file" accept=".kml,.geojson,.json,application/vnd.google-earth.kml+xml,application/geo+json,application/json" hidden>
               </div>
+              <span class="err" id="ly-site-err" aria-live="polite"></span>
               <span class="lbl ly-list-lbl" data-i18n="ly.sites">Οικόπεδα / στέγες</span>
               <ul class="ly-zones" id="ly-sites"></ul>
               <div class="ly-zones-head">
@@ -735,6 +737,10 @@
               <button type="button" class="ly-tool" id="ly-undo" data-i18n-title="ly.t.undo" data-i18n-aria="ly.t.undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
               <button type="button" class="ly-tool" id="ly-redo" data-i18n-title="ly.t.redo" data-i18n-aria="ly.t.redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
             </div>
+            <div class="ly-aoi-actions" id="ly-aoi-actions" hidden>
+              <button type="button" class="btn" id="ly-aoi-cancel" data-i18n="ly.dlg.cancel">Άκυρο</button>
+              <button type="button" class="btn ly-aoi-ok" id="ly-aoi-confirm" data-i18n="ly.aoi.confirm" disabled>Κλείδωμα περιοχής</button>
+            </div>
             <div class="ly-zoom">
               <button type="button" class="ly-tool" id="ly-zoom-in" data-i18n-title="ly.t.zoomin" data-i18n-aria="ly.t.zoomin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
               <button type="button" class="ly-tool" id="ly-zoom-out" data-i18n-title="ly.t.zoomout" data-i18n-aria="ly.t.zoomout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
@@ -817,6 +823,15 @@
         </div>
         <div class="ly-print-stage"><svg id="ly-sheet" xmlns="http://www.w3.org/2000/svg"></svg></div>
       </div>
+      <dialog class="ly-dlg" id="ly-new-dialog" aria-labelledby="ly-new-title">
+        <form method="dialog" class="ly-dlg-body">
+          <h3 id="ly-new-title" data-i18n="ly.new.confirm">Να διαγραφεί το τρέχον έργο;</h3>
+          <div class="ly-dlg-actions">
+            <button type="submit" class="btn" value="cancel" data-i18n="ly.dlg.cancel" autofocus>Άκυρο</button>
+            <button type="submit" class="btn ly-aoi-ok" value="new" data-i18n="ly.new">Νέο έργο</button>
+          </div>
+        </form>
+      </dialog>
       <dialog class="ly-dlg" id="ly-dlg">
         <div class="ly-dlg-body">
           <h3 data-i18n="ly.dlg.title">Συντεταγμένες κορυφών</h3>

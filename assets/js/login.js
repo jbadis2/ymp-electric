@@ -4,13 +4,13 @@
  * e-mail" step. Opens dark unless the visitor chose otherwise (login-theme.js);
  * the switch at the top changes it and remembers the choice.
  * The Google and Facebook icons are shown but do nothing yet: Google starts
- * working once the Firebase project is set up; Facebook is a placeholder. Once signed in, the visitor goes back to the tools (to the
- * address they first asked for, kept in sessionStorage "ymp:next").
+ * working once the Firebase project is set up; Facebook is a placeholder.
+ * After signing in, the visitor chooses a tool from the main menu.
  */
 import { LANGS, setLang, getLang, t, applyStatic } from './i18n.js?v=__BUILD__';
 import { errorKey } from './auth-strings.js?v=__BUILD__';
 import {
-  isConfigured, keyEnabled, signInOn, checkAccessKey, KEY_USER, watchUser, needsVerification, setHint, setAuthLang, NEXT_KEY,
+  isConfigured, keyEnabled, signInOn, checkAccessKey, KEY_USER, watchUser, needsVerification, setHint, setAuthLang,
   signIn, signUp, signInGoogle, resetPassword, sendVerification, signOutUser,
 } from './auth.js?v=__BUILD__';
 
@@ -121,16 +121,10 @@ function busy(container, on) {
   for (const b of container.querySelectorAll('button')) b.disabled = on;
 }
 
-/* ── after sign-in: back to the tools ──────────────────────────────────── */
+/* ── after sign-in: open the main menu ─────────────────────────────────── */
 function goToApp(kind = true) {
   setHint(kind);
-  let next = '';
-  try {
-    next = sessionStorage.getItem(NEXT_KEY) || '';
-    sessionStorage.removeItem(NEXT_KEY);
-  } catch { /* ignore */ }
-  if (next && !next.startsWith('#')) next = '';
-  location.replace(`./${next}`);
+  location.replace('./');
 }
 
 /* ── sign in / create account ──────────────────────────────────────────── */

@@ -3,9 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   egsaToWgs, wgsToEgsa, tmForward, tmInverse, GRS80, EGSA87, localFrame,
-  lonLatToMerc, mercToLonLat, parsePoint, parsePointList, parseKml, parseGeoJson, parseAngle,
+  lonLatToMerc, mercToLonLat, MERC_MAX, parsePoint, parsePointList, parseKml, parseGeoJson, parseAngle,
 } from '../assets/js/tools/layout/geo.js';
 import { fill, summary, tableGeom, autoPitch, area, selfIntersects, validate, DEFAULTS } from '../assets/js/tools/layout/fill.js';
+import { renderSheet } from '../assets/js/tools/layout/sheet.js';
 
 const near = (a, b, tol, label) => assert.ok(Math.abs(a - b) <= tol, `${label}: ${a} vs ${b} (±${tol})`);
 
@@ -198,15 +199,45 @@ test('coordinate lines: name / height columns, decimal commas, KML lon,lat,alt',
   assert.equal(rings[0].length, 3);
 });
 
-test('project sheet: standard scale, tiles and title block', async () => {
-  const { renderSheet } = await import('../assets/js/tools/layout/sheet.js');
-  const site = [[22.4183, 39.6207], [22.4197, 39.6207], [22.4197, 39.6195], [22.4183, 39.6195]];
-  const r = renderSheet({
-    size: 'A4', orient: 'landscape', basemap: 'esri', lat: 39.62, sites: [site], zones: [], pv: [], lens: [['1 m', '2 m', '3 m', '4 m']],
-    tx: { sub: 's', dataHead: 'd', legendHead: 'l', legend: ['a', 'b', 'c'], rows: [['k', 'v']], block: [['Project', 'X & Y']], scaleLbl: 'Scale', attribution: 'Esri', stamp: 'st' },
-  });
+const sheetSite = [[22.4183, 39.6207], [22.4197, 39.6207], [22.4197, 39.6195], [22.4183, 39.6195]];
+const sheetData = {
+  size: 'A4', orient: 'landscape', basemap: 'esri', sites: [sheetSite], zones: [], pv: [], lens: [['1 m', '2 m', '3 m', '4 m']],
+  tx: { sub: 's', dataHead: 'd', legendHead: 'l', legend: ['a', 'b', 'c'], rows: [['k', 'v']], block: [['Project', 'X & Y']], scaleLbl: 'Scale', attribution: 'Esri', stamp: 'st' },
+};
+
+test('project sheet: standard scale, tiles and title block', () => {
+  const r = renderSheet(sheetData);
   assert.equal(r.W, 297); assert.equal(r.H, 210);
   assert.ok([500, 750, 1000, 1250, 1500].includes(r.ratio), String(r.ratio));
   assert.ok(r.urls.length > 0 && r.urls.length <= 260);
   assert.ok(r.svg.includes('X &amp; Y'));
+});
+
+test('project sheet: a distant zone or site does not zoom out the focused map', () => {
+  const distant = sheetSite.map(([lon, lat]) => [lon + 0.1, lat + 0.1]);
+  const viewport = [...lonLatToMerc(22.418, 39.619), ...lonLatToMerc(22.420, 39.621)];
+  const reference = renderSheet(sheetData);
+  const withZone = renderSheet({ ...sheetData, zones: [distant] });
+  const withViewport = renderSheet({ ...sheetData, sites: [sheetSite, distant], zones: [distant], viewport });
+  assert.equal(withZone.ratio, reference.ratio);
+  assert.deepEqual(withViewport.urls, reference.urls);
+  assert.equal(withViewport.ratio, reference.ratio);
+  assert.ok(renderSheet({ ...sheetData, sites: [sheetSite, distant] }).ratio > reference.ratio);
+});
+
+test('project sheet: zoomed-in framing stays inside the locked work area in both orientations', () => {
+  const workArea = [...lonLatToMerc(22.4188, 39.6199), ...lonLatToMerc(22.4192, 39.6203)];
+  const viewport = [...lonLatToMerc(22.41885, 39.62004), ...lonLatToMerc(22.4191, 39.62017)];
+  const [west, south, east, north] = workArea;
+  for (const orient of ['landscape', 'portrait']) {
+    const r = renderSheet({ ...sheetData, orient, workArea, viewport });
+    assert.ok(r.ratio < renderSheet({ ...sheetData, orient }).ratio);
+    assert.ok(r.urls.length > 0);
+    for (const url of r.urls) {
+      const [z, y, x] = url.split('/').slice(-3).map(Number);
+      const span = 2 * MERC_MAX / 2 ** z;
+      const left = -MERC_MAX + x * span, top = MERC_MAX - y * span;
+      assert.ok(left < east && left + span > west && top > south && top - span < north, url);
+    }
+  }
 });

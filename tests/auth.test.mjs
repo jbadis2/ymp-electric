@@ -42,6 +42,14 @@ test('the sign-in gate runs after its settings and before the intro', () => {
   assert.ok(html.indexOf('auth-gate.js') < html.indexOf('intro-gate.js'));
 });
 
+test('sign-in opens the main menu even when the visitor came from a tool link', () => {
+  const login = read('assets/js/login.js');
+  assert.match(login, /function goToApp\(kind = true\) \{\s*setHint\(kind\);\s*location\.replace\('\.\/'\);\s*\}/);
+  for (const file of ['auth-gate.js', 'auth-guard.js', 'login.js']) {
+    assert.doesNotMatch(read(`assets/js/${file}`), /ymp:next|NEXT_KEY/, file);
+  }
+});
+
 test('the deploy ships login.html', () => {
   assert.match(read('.github/workflows/deploy.yml'), /cp -r [^\n]*login\.html/);
 });

@@ -1150,6 +1150,7 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-side .field { margin-bottom: 10px; }
 .ly-side input[type="text"] { height: 38px; }
 .ly-lbl { display: block; margin-bottom: 6px; }
+.btn.ly-new { width: 100%; justify-content: center; margin-bottom: 14px; }
 
 .ly-search { display: flex; gap: 6px; }
 .ly-search input { font-family: var(--font-num); font-size: 13.5px; }
@@ -1233,6 +1234,9 @@ html[data-tool="layout"] .footer { display: none; }
 }
 .ly-tools { top: 12px; left: 12px; }
 .ly-zoom { top: 12px; right: 12px; flex-direction: column; }
+.ly-aoi-actions { position: absolute; z-index: 5; top: 62px; left: 12px; display: flex; gap: 6px; }
+.btn.ly-aoi-ok { background: var(--brand-lime); border-color: var(--brand-lime); color: var(--brand-black); }
+.btn.ly-aoi-ok:disabled { opacity: .6; cursor: default; }
 .ly-tool {
   width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 9px; background: transparent; cursor: pointer; color: #edf0e9;
 }
