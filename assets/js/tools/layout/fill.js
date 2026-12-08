@@ -8,7 +8,7 @@
  * repeat every pitch d (front edge to front edge, horizontal).
  *
  * For every strip the engine finds the stretches where a table fits with the
- * required clearance from the boundary (setback) and from every keep-out zone,
+ * required clearance from the boundary (setback), keep-out zones and roads,
  * then places whole tables along it. Every table is finally checked exactly
  * (all corners inside, distance to every edge), so a table never crosses a
  * boundary or a setback line. The row and column offsets are chosen to fit the
@@ -257,7 +257,7 @@ function segBoxDist(A, B, x1, y1, x2, y2) {
   return d;
 }
 
-function boxFits(box, outer, setback, zones, keepout) {
+function boxFits(box, outer, setback, zones, keepout, roads) {
   const [x1, y1, x2, y2] = box;
   for (const [x, y] of [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]) if (!pointInPolygon(x, y, outer)) return false;
   for (let i = 0, n = outer.length; i < n; i++) {
@@ -274,7 +274,37 @@ function boxFits(box, outer, setback, zones, keepout) {
       if (keepout > 0 && segBoxDist(A, B, x1, y1, x2, y2) < keepout - 1e-6) return false;
     }
   }
+  for (const { a, b, r, minU, maxU, minV, maxV } of roads) {
+    if (x2 <= minU || x1 >= maxU || y2 <= minV || y1 >= maxV) continue;
+    if (segBoxDist(a, b, x1, y1, x2, y2) < r - 1e-6) return false;
+  }
   return true;
+}
+
+/** Horizontal extent of the part of each road capsule inside the row strip. */
+function subtractRoads(free, va, vb, roads) {
+  for (const { a, b, r, minU, maxU, minV, maxV } of roads) {
+    if (vb <= minV || va >= maxV) continue;
+    if (va <= Math.min(a[1], b[1]) && vb >= Math.max(a[1], b[1])) {
+      free = subtractInterval(free, minU, maxU);
+    } else {
+      let left = Infinity, right = -Infinity;
+      for (const point of [a, b]) {
+        if (point[1] < va || point[1] > vb) continue;
+        left = Math.min(left, point[0] - r);
+        right = Math.max(right, point[0] + r);
+      }
+      for (const v of [va, vb]) {
+        const section = capsuleSection(a, b, r, v);
+        if (!section) continue;
+        left = Math.min(left, section[0]);
+        right = Math.max(right, section[1]);
+      }
+      free = subtractInterval(free, left, right);
+    }
+    if (!free.length) break;
+  }
+  return free;
 }
 
 /* ── one strip: where can a table stand? ─────────────────────────────── */
@@ -363,10 +393,11 @@ function bestColumnOffset(rows, W, step) {
  * @param {number[][]} boundary  local metres [[x, y], …]
  * @param {number[][][]} zones   keep-out polygons, local metres
  * @param {object} p             inputs (see DEFAULTS); p.pitch must be final
+ * @param {{points:number[][],width:number,offset:number}[]} roads  centerlines in local metres, one offset per side
  * @returns {{ tables, frame, geom, rows }}
  *   tables: [{ row, corners: [[x,y]×4], modules: [{ key, corners }] }]
  */
-export function fill(boundary, zones, p) {
+export function fill(boundary, zones, p, roads = []) {
   const g = tableGeom(p);
   const A = p.azimuth * D2R;
   const r = [Math.cos(A), -Math.sin(A)];          // along the row
@@ -379,6 +410,19 @@ export function fill(boundary, zones, p) {
 
   const outer = boundary.map(toUV);
   const zs = (zones || []).filter((z) => z && z.length >= 3).map((z) => z.map(toUV));
+  const roadSegments = [];
+  for (const road of roads) {
+    const radius = road.width / 2 + road.offset;
+    const points = road.points.map(toUV);
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i];
+      roadSegments.push({
+        a, b, r: radius,
+        minU: Math.min(a[0], b[0]) - radius, maxU: Math.max(a[0], b[0]) + radius,
+        minV: Math.min(a[1], b[1]) - radius, maxV: Math.max(a[1], b[1]) + radius,
+      });
+    }
+  }
   const vMin = Math.min(...outer.map((q) => q[1])) + p.setback;
   const vMax = Math.max(...outer.map((q) => q[1])) - p.setback;
   if (vMax - vMin < g.a) return empty;
@@ -392,7 +436,8 @@ export function fill(boundary, zones, p) {
     const v0 = vMin + (p.pitch * k) / phases;
     const rows = [];
     for (let v = v0; v + g.a <= vMax + 1e-9; v += p.pitch) {
-      const free = stripFree(v, v + g.a, outer, p.setback, zs, p.keepout);
+      const open = stripFree(v, v + g.a, outer, p.setback, zs, p.keepout);
+      const free = roadSegments.length && open.length ? subtractRoads(open, v, v + g.a, roadSegments) : open;
       if (free.length) rows.push({ v, free });
     }
     const u0 = p.align === 'free' ? 0 : bestColumnOffset(rows, g.W, g.step);
@@ -411,7 +456,7 @@ export function fill(boundary, zones, p) {
     if (best && c.rough <= best.count) break;
     let count = 0;
     const placed = c.placed.map((row) => {
-      const us = row.us.filter((u) => boxFits([u, row.v, u + g.W, row.v + g.a], outer, p.setback, zs, p.keepout));
+      const us = row.us.filter((u) => boxFits([u, row.v, u + g.W, row.v + g.a], outer, p.setback, zs, p.keepout, roadSegments));
       count += us.length;
       return { v: row.v, us };
     });

@@ -16,6 +16,7 @@ import {
 } from './fill.js?v=__BUILD__';
 import { buildLayoutDXF, buildLayoutKML } from './export.js?v=__BUILD__';
 import { renderSheet } from './sheet.js?v=__BUILD__';
+import { parseRoad } from './roads.js?v=__BUILD__';
 import { assignInverterPlan, inverterColor, inverterPlanPanelCount, parseInverterPlan } from '../inverter-plan.js?v=__BUILD__';
 import { t, numberFormat, parseNum } from '../../i18n.js?v=__BUILD__';
 import './strings.js?v=__BUILD__';
@@ -25,10 +26,12 @@ const NUM_FIELDS = ['setback', 'keepout', 'modLen', 'modWid', 'wp', 'cols', 'gap
 const CONFIGS = ['1P', '2P', '3P', '4P', '1L', '2L', '3L', '4L'];
 const URL_KEYS = { setback: 'sb', keepout: 'ko', modLen: 'ml', modWid: 'mw', wp: 'wp', cols: 'nc', gapTable: 'gt', tilt: 'b', azimuth: 'az', gapMod: 'gm', pitch: 'd' };
 const GREECE = { lon: 23.9, lat: 38.4, z: 6.6 };
+const DEFAULT_ROAD = { width: 4, offset: 0 };
 
 // Map overlay colours: the map is always a dark photo, so these do not follow the theme.
 const C = {
   site: '#c8f03c', siteFill: 'rgba(200, 240, 60, 0.07)', zone: '#ff6b5e', zoneFill: 'rgba(255, 90, 75, 0.2)',
+  road: '#cbd4ce', roadBand: 'rgba(200, 240, 60, 0.24)',
   mod: '#244579', modEdge: '#a9bfdc', removed: 'rgba(255, 255, 255, 0.55)',
   halo: 'rgba(10, 11, 10, 0.78)', text: '#ffffff', sel: '#ffe14a',
 };
@@ -60,6 +63,7 @@ export function createLayoutTool({ root, toast, changed }) {
     basemap: 'esri',
     sites: [],               // boundaries (fields, roofs): [[[lon, lat]]]
     zones: [],               // [[[lon, lat]]]
+    roads: [],               // [{ points: [[lon, lat]], width, offset }]
     origin: null,            // [lon, lat] of the local plane (fixed while the boundary is edited)
     inputs: defaultInputs(),
     orient: DEFAULTS.orient, stack: DEFAULTS.stack, tableMode: DEFAULTS.tableMode, align: DEFAULTS.align,
@@ -92,7 +96,9 @@ export function createLayoutTool({ root, toast, changed }) {
     if (s.align === 'grid' || s.align === 'free') state.align = s.align;
     if (typeof s.autoPitch === 'boolean') state.autoPitch = s.autoPitch;
     state.inverterPlan = parseInverterPlan(s.inverterPlan);
-    state.filled = s.filled === true;
+    const roads = Array.isArray(s.roads) ? s.roads.map(parseRoad) : [];
+    state.roads = roads.filter(Boolean);
+    state.filled = s.filled === true && state.roads.length === roads.length;
     state.removed = new Set(Array.isArray(s.removed) ? s.removed.filter((k) => typeof k === 'string').slice(0, 200000) : []);
     state.pin = Array.isArray(s.pin) && s.pin.every(Number.isFinite) ? s.pin : null;
     state.aoi = Array.isArray(s.aoi) && s.aoi.length === 4 && s.aoi.every(Number.isFinite)
@@ -104,7 +110,7 @@ export function createLayoutTool({ root, toast, changed }) {
   }
   const snapshot = () => ({
     ymp: 'layout', v: 1,
-    view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, origin: state.origin,
+    view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
     inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
     autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], pin: state.pin,
     inverterPlan: state.inverterPlan,
@@ -145,6 +151,12 @@ export function createLayoutTool({ root, toast, changed }) {
   const aoiTool = $('.ly-tool[data-mode="aoi"]');
   const aoiActions = $('#ly-aoi-actions');
   const aoiConfirm = $('#ly-aoi-confirm');
+  const roadPanel = $('#ly-road-panel');
+  const roadWidth = $('#ly-road-width');
+  const roadOffset = $('#ly-road-offset');
+  const roadFinish = $('#ly-road-finish');
+  const roadErr = $('#ly-road-err');
+  const roadButton = $('#ly-btn-road');
   const statusMsg = $('#ly-status-msg');
   const cursorEl = $('#ly-cursor');
   const tiltRange = $('#ly-tilt-range');
@@ -165,7 +177,8 @@ export function createLayoutTool({ root, toast, changed }) {
 
   /* ── map ─────────────────────────────────────────────────────────── */
   let mode = 'pan';
-  let drawing = null;        // [[lon, lat]] while drawing a boundary / zone
+  let drawing = null;        // [[lon, lat]] while drawing a boundary, zone or road
+  let roadEdit = -1;
   let measure = null;        // { pts: [[lon, lat]], done } — the ruler
   let hoverPt = null;
   let dragging = null;       // { kind: 'vertex', ring, index } | { kind: 'mid', ring, index }
@@ -194,7 +207,7 @@ export function createLayoutTool({ root, toast, changed }) {
 
   /* ── undo / redo (geometry and removed modules) ──────────────────── */
   const undoStack = [], redoStack = [];
-  const geomState = () => JSON.stringify({ b: state.sites, z: state.zones, o: state.origin, r: [...state.removed] });
+  const geomState = () => JSON.stringify({ b: state.sites, z: state.zones, roads: state.roads, o: state.origin, r: [...state.removed] });
   function pushHistory() {
     undoStack.push(geomState());
     if (undoStack.length > 100) undoStack.shift();
@@ -206,9 +219,11 @@ export function createLayoutTool({ root, toast, changed }) {
     const before = JSON.parse(geomState());
     to.push(geomState());
     const g = JSON.parse(from.pop());
-    state.sites = g.b; state.zones = g.z; state.origin = g.o; state.removed = new Set(g.r);
+    state.sites = g.b; state.zones = g.z; state.roads = g.roads; state.origin = g.o; state.removed = new Set(g.r);
     selectedVertex = null; selectedZone = -1; selectedSite = -1; drawing = null;
-    if (JSON.stringify(before.b) === JSON.stringify(g.b) && JSON.stringify(before.z) === JSON.stringify(g.z)) afterEdit();
+    if (mode === 'road') setMode('pan');
+    if (JSON.stringify(before.roads) !== JSON.stringify(g.roads)) roadsChanged();
+    else if (JSON.stringify(before.b) === JSON.stringify(g.b) && JSON.stringify(before.z) === JSON.stringify(g.z)) afterEdit();
     else siteChanged();
     syncHistory();
   }
@@ -366,7 +381,9 @@ export function createLayoutTool({ root, toast, changed }) {
   function snapPt(pt) {
     let best = null, bd = 9;
     const tryLL = (lon, lat) => { const [x, y] = scr(lon, lat); const d = Math.hypot(x - pt.sx, y - pt.sy); if (d < bd) { bd = d; best = [lon, lat]; } };
-    for (const r of [...state.sites, ...state.zones]) for (const [lon, lat] of r) tryLL(lon, lat);
+    for (const r of [...state.sites, ...state.zones, ...state.roads.map(({ points }) => points)]) {
+      for (const [lon, lat] of r) tryLL(lon, lat);
+    }
     if (layout && Math.min(layout.result.geom.mw, layout.result.geom.ml) / map.metresPerPixel() > 4) {
       for (const q of (state.removed.size ? layout.mods.map((md) => md.m) : layout.tabs)) {
         for (let i = 0; i < 4; i++) {
@@ -380,6 +397,16 @@ export function createLayoutTool({ root, toast, changed }) {
   }
   function onClick(pt) {
     if (mode === 'aoi' || !insideAoi(pt.lon, pt.lat)) return;
+    if (mode === 'road') {
+      if (roadEdit < 0) {
+        const last = drawing[drawing.length - 1];
+        if (last?.[0] === pt.lon && last[1] === pt.lat) return;
+        drawing.push([pt.lon, pt.lat]);
+        syncRoadPanel();
+        map.redraw();
+      }
+      return;
+    }
     if (mode === 'measure') {
       const s = snapPt(pt);
       if (!measure || measure.done) measure = { pts: [], done: false };
@@ -415,6 +442,7 @@ export function createLayoutTool({ root, toast, changed }) {
   }
   function onDblClick(pt) {
     if (mode === 'aoi' || !insideAoi(pt.lon, pt.lat)) return true;
+    if (mode === 'road') { if (roadEdit < 0) finishRoad(); return true; }
     if (mode === 'measure') { if (measure) measure.done = true; map.redraw(); return true; }
     if (mode === 'erase') { onClick(pt); return true; }   // a quick second click toggles, it does not zoom
     if ((mode === 'draw' || mode === 'zone') && drawing) {
@@ -430,6 +458,10 @@ export function createLayoutTool({ root, toast, changed }) {
   function onContext(pt) {
     if (mode === 'aoi') { setMode('pan'); return; }
     if (!insideAoi(pt.lon, pt.lat)) return;
+    if (mode === 'road') {
+      if (roadEdit < 0) { drawing.pop(); syncRoadPanel(); map.redraw(); }
+      return;
+    }
     if (mode === 'measure' && measure?.pts.length) { measure.pts.pop(); measure.done = false; if (!measure.pts.length) measure = null; map.redraw(); return; }
     if (drawing?.length) { drawing.pop(); map.redraw(); return; }
     const h = mode === 'pan' ? hitHandle(pt) : null;
@@ -444,7 +476,7 @@ export function createLayoutTool({ root, toast, changed }) {
     else if (mode === 'erase') cur = moduleAt(pt) ? 'pointer' : 'crosshair';
     else cur = 'crosshair';
     mapEl.dataset.cursor = cur;
-    if (mode === 'draw' || mode === 'zone' || mode === 'erase' || mode === 'measure') map.redraw();
+    if (mode === 'draw' || mode === 'zone' || mode === 'road' || mode === 'erase' || mode === 'measure') map.redraw();
   }
 
   function finishDrawing() {
@@ -467,35 +499,40 @@ export function createLayoutTool({ root, toast, changed }) {
     const f = localFrame(...state.origin);
     toast(t('ly.toast.site', { a: fmtArea(area(r.map(([lon, lat]) => f.toLocal(lon, lat)))) }));
   }
-  const allPoints = () => [...state.sites.flat(), ...state.zones.flat()];
+  const allPoints = () => [...state.sites.flat(), ...state.zones.flat(), ...state.roads.flatMap(({ points }) => points)];
 
   /* ── modes ───────────────────────────────────────────────────────── */
   function setMode(m) {
     if (m === 'aoi' && state.aoi) m = 'pan';
-    if (m !== 'draw' && m !== 'zone') drawing = null;
-    if (mode !== m && (m === 'draw' || m === 'zone')) drawing = null;
+    if (mode !== m || !['draw', 'zone', 'road'].includes(m)) drawing = null;
+    if (m !== 'road') roadEdit = -1;
     if (m !== 'measure') measure = null;
     if (m !== 'aoi') { aoiDraft = null; aoiBox = null; }
     mode = m;
     for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
     $('#ly-btn-draw').classList.toggle('on', m === 'draw');
     $('#ly-btn-zone').classList.toggle('on', m === 'zone');
+    roadButton.classList.toggle('on', m === 'road');
+    roadButton.setAttribute('aria-pressed', String(m === 'road'));
+    roadPanel.hidden = m !== 'road';
+    if (m === 'road') syncRoadPanel();
     mapEl.dataset.mode = m;
     aoiActions.hidden = m !== 'aoi';
     aoiConfirm.disabled = !aoiDraft;
     aoiTool.disabled = !!state.aoi;
     aoiTool.title = t(state.aoi ? 'ly.aoi.locked' : 'ly.t.aoi');
     aoiTool.setAttribute('aria-label', aoiTool.title);
-    statusMsg.textContent = m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : m === 'aoi' ? t('ly.st.aoi') : state.aoi ? t('ly.aoi.locked') : '';
+    statusMsg.textContent = m === 'road' && roadEdit < 0 ? t('ly.st.road') : m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : m === 'aoi' ? t('ly.st.aoi') : state.aoi ? t('ly.aoi.locked') : '';
     map.redraw();
   }
   for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.addEventListener('click', () => { setMode(b.dataset.mode); mapEl.focus(); });
   $('#ly-btn-draw').addEventListener('click', () => { setMode(mode === 'draw' ? 'pan' : 'draw'); mapEl.focus(); });
   $('#ly-btn-zone').addEventListener('click', () => { setMode(mode === 'zone' ? 'pan' : 'zone'); mapEl.focus(); });
+  roadButton.addEventListener('click', () => { if (mode === 'road') cancelRoad(); else beginRoad(); });
   $('#ly-zoom-in').addEventListener('click', () => map.zoomBy(1));
   $('#ly-zoom-out').addEventListener('click', () => map.zoomBy(-1));
   $('#ly-fit').addEventListener('click', () => {
-    if (state.sites.length) map.fitLonLat(allPoints());
+    if (state.sites.length || state.roads.length) map.fitLonLat(allPoints());
     else if (state.aoi) map.setClip(aoiMercator(), { fit: true });
     else if (state.pin) map.setView(state.pin[0], state.pin[1], 18, true);
   });
@@ -505,6 +542,11 @@ export function createLayoutTool({ root, toast, changed }) {
     const k = e.key;
     if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z')) { if (e.shiftKey) redo(); else undo(); }
     else if ((e.ctrlKey || e.metaKey) && (k === 'y' || k === 'Y')) redo();
+    else if (k === 'Escape' && mode === 'road') cancelRoad();
+    else if (k === 'Enter' && mode === 'road') finishRoad();
+    else if ((k === 'Backspace' || k === 'Delete') && mode === 'road') {
+      if (k === 'Backspace' && roadEdit < 0) { drawing.pop(); syncRoadPanel(); map.redraw(); }
+    }
     else if (k === 'Escape' && measure) { measure = null; map.redraw(); }
     else if (k === 'Escape') { if (drawing) { drawing = null; map.redraw(); } else { selectedVertex = null; setMode('pan'); } }
     else if (k === 'Enter' && drawing && drawing.length >= 3) finishDrawing();
@@ -520,6 +562,58 @@ export function createLayoutTool({ root, toast, changed }) {
     else if (k === 'ArrowDown') map.panBy(0, 80);
     else return;
     e.preventDefault();
+  });
+
+  /* ── roads ───────────────────────────────────────────────────────── */
+  const roadDimensions = () => ({ width: parseNum(roadWidth.value), offset: parseNum(roadOffset.value) });
+  function syncRoadPanel() {
+    const { width, offset } = roadDimensions();
+    const valid = width > 0 && offset >= 0 && Number.isFinite(width + 2 * offset);
+    roadErr.hidden = valid;
+    roadErr.textContent = valid ? '' : t('ly.road.invalid');
+    roadFinish.textContent = t(roadEdit < 0 ? 'ly.road.finish' : 'ly.save');
+    roadFinish.disabled = !valid || (drawing?.length || 0) < 2;
+  }
+  function beginRoad(index = -1) {
+    const { points = [], width, offset } = state.roads[index] || DEFAULT_ROAD;
+    roadWidth.value = F.plain.format(width);
+    roadOffset.value = F.plain.format(offset);
+    roadEdit = index;
+    setMode('road');
+    drawing = [...points];
+    hoverPt = null;
+    syncRoadPanel();
+    mapEl.focus();
+    if (points.length) map.fitLonLat(points, 100, 20);
+  }
+  function cancelRoad() {
+    setMode('pan');
+    mapEl.focus();
+  }
+  function finishRoad() {
+    if (mode !== 'road' || roadFinish.disabled) return;
+    const road = parseRoad({ points: drawing, ...roadDimensions() });
+    if (!road) return;
+    const previous = state.roads[roadEdit];
+    if (previous?.width === road.width && previous.offset === road.offset) { cancelRoad(); return; }
+    pushHistory();
+    if (roadEdit < 0) state.roads.push(road);
+    else state.roads[roadEdit] = road;
+    cancelRoad();
+    roadsChanged();
+  }
+  function roadsChanged() {
+    state.filled = false;
+    layout = null;
+    stale = false;
+    siteChanged();
+  }
+  for (const input of [roadWidth, roadOffset]) input.addEventListener('input', () => { syncRoadPanel(); map.redraw(); });
+  $('#ly-road-cancel').addEventListener('click', cancelRoad);
+  roadFinish.addEventListener('click', finishRoad);
+  roadPanel.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); cancelRoad(); }
+    if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); finishRoad(); }
   });
 
   /* ── zones list ──────────────────────────────────────────────────── */
@@ -565,6 +659,34 @@ export function createLayoutTool({ root, toast, changed }) {
     };
     fill1($('#ly-sites'), state.sites, selectedSite, (n) => t('ly.site.n', { n }), (i) => { selectedSite = i; selectedZone = -1; }, deleteSite);
     fill1($('#ly-zones'), state.zones, selectedZone, (n) => t('ly.zone.n', { n }), (i) => { selectedZone = i; selectedSite = -1; }, deleteZone);
+    const roads = document.createDocumentFragment();
+    state.roads.forEach(({ width, offset }, i) => {
+      const li = document.createElement('li');
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'ly-zone-name';
+      const name = document.createElement('b');
+      name.textContent = t('ly.road.n', { n: i + 1 });
+      const size = document.createElement('span');
+      size.textContent = t('ly.road.dimensions', { width: fmtLen(width), offset: fmtLen(offset) });
+      edit.append(name, size);
+      edit.addEventListener('click', () => beginRoad(i));
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'ly-zone-del';
+      del.title = t('ly.del');
+      del.setAttribute('aria-label', `${t('ly.del')} ${name.textContent}`);
+      del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+      del.addEventListener('click', () => {
+        pushHistory();
+        if (mode === 'road') setMode('pan');
+        state.roads.splice(i, 1);
+        roadsChanged();
+      });
+      li.append(edit, del);
+      roads.append(li);
+    });
+    $('#ly-roads').replaceChildren(roads);
   }
 
   /* ── inputs ──────────────────────────────────────────────────────── */
@@ -746,10 +868,11 @@ export function createLayoutTool({ root, toast, changed }) {
   });
   $('#ly-remove-plan').addEventListener('click', () => setInverterPlan(null));
   $('#ly-btn-clear').addEventListener('click', () => {
-    if (!state.sites.length && !state.zones.length) return;
+    if (!state.sites.length && !state.zones.length && !state.roads.length) return;
     pushHistory();
     layout = null; state.filled = false;
-    state.sites = []; state.zones = []; state.origin = null; state.removed.clear();
+    state.sites = []; state.zones = []; state.roads = []; state.origin = null; state.removed.clear();
+    if (mode === 'road') setMode('pan');
     drawing = null; selectedZone = -1; selectedSite = -1; selectedVertex = null;
     renderZones();
     siteChanged();
@@ -872,10 +995,13 @@ export function createLayoutTool({ root, toast, changed }) {
       else if (ov) lastError = t('ly.err.overlap', { a: ov[0], b: ov[1] });
       else {
         const zones = state.zones.map((r) => r.map(([lon, la]) => f.toLocal(lon, la)));
+        const roads = state.roads.map(({ points, width, offset }) => ({
+          points: points.map(([lon, la]) => f.toLocal(lon, la)), width, offset,
+        }));
         const candidates = [];
         let geom = null;
         sites.forEach((site, si) => {
-          const r = fill(site, zones, p);
+          const r = fill(site, zones, p, roads);
           geom = r.geom;
           for (const tb of r.tables) candidates.push({ ...tb, row: `${si}:${tb.row}` });
         });
@@ -1041,6 +1167,28 @@ export function createLayoutTool({ root, toast, changed }) {
     ctx.closePath();
   };
 
+  function drawRoad(ctx, m, { points, width, offset }) {
+    if (points.length < 2) return;
+    const scale = m.metresPerPixel();
+    ctx.save();
+    ctx.beginPath();
+    points.forEach(([lon, lat], i) => {
+      const [x, y] = m.lonLatToScreen(lon, lat);
+      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    });
+    ctx.lineJoin = ctx.lineCap = 'round';
+    const band = width + 2 * offset;
+    if (offset > 0 && width > 0 && Number.isFinite(band)) {
+      ctx.lineWidth = Math.max(1, band / scale);
+      ctx.strokeStyle = C.roadBand;
+      ctx.stroke();
+    }
+    ctx.lineWidth = width > 0 && Number.isFinite(width) ? Math.max(1, width / scale) : 1;
+    ctx.strokeStyle = C.road;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function drawOverlay(ctx, m, forExport) {
     const showHandles = !forExport && mode === 'pan';
     // keep-out zones
@@ -1057,6 +1205,17 @@ export function createLayoutTool({ root, toast, changed }) {
       ctx.fillStyle = C.siteFill; ctx.fill();
       ctx.lineWidth = sel ? 3 : 2.2; ctx.strokeStyle = sel ? C.sel : C.site; ctx.stroke();
     });
+    state.roads.forEach((road, i) => { if (forExport || i !== roadEdit) drawRoad(ctx, m, road); });
+    if (!forExport && mode === 'road' && drawing?.length) {
+      const points = roadEdit < 0 && hoverPt && insideAoi(hoverPt.lon, hoverPt.lat)
+        ? [...drawing, [hoverPt.lon, hoverPt.lat]] : drawing;
+      drawRoad(ctx, m, { points, ...roadDimensions() });
+      ctx.fillStyle = C.road;
+      for (const [lon, lat] of drawing) {
+        const [x, y] = m.lonLatToScreen(lon, lat);
+        ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
     // modules
     if (layout) {
       const g = layout.result.geom;
@@ -1123,7 +1282,7 @@ export function createLayoutTool({ root, toast, changed }) {
       }
     }
     // drawing in progress
-    if (!forExport && drawing && drawing.length) {
+    if (!forExport && mode !== 'road' && drawing && drawing.length) {
       const col = mode === 'zone' ? C.zone : C.site;
       const pts = drawing.map(([lon, lat]) => scr(lon, lat));
       const live = hoverPt ? [hoverPt.sx, hoverPt.sy] : null;
@@ -1242,15 +1401,22 @@ export function createLayoutTool({ root, toast, changed }) {
     if (!state.sites.length) { toast(t('ly.err.export')); return; }
     const mods = liveModules();
     const tables = layout ? layout.result.tables.filter((tb) => tb.modules.some((md) => !state.removed.has(md.key))).map((tb) => toLL(tb.corners)) : [];
-    const dxf = buildLayoutDXF({ sites: state.sites, zones: state.zones, tables, modules: mods.map((md) => toLL(md.corners)), lines: [] });
+    const dxf = buildLayoutDXF({
+      sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
+      tables, modules: mods.map((md) => toLL(md.corners)), lines: [],
+    });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
   });
   $('#ly-x-kml').addEventListener('click', () => {
     if (!state.sites.length) { toast(t('ly.err.export')); return; }
     const kml = buildLayoutKML({
       title: t('ly.x.title'), lines: summaryLines(), sites: state.sites, zones: state.zones,
+      roads: state.roads, origin: state.origin,
       modules: liveModules().map((md) => toLL(md.corners)),
-      names: { site: (n) => t('ly.site.n', { n }), zone: (n) => t('ly.zone.n', { n }), modules: t('ly.x.modules') },
+      names: {
+        site: (n) => t('ly.site.n', { n }), zone: (n) => t('ly.zone.n', { n }), modules: t('ly.x.modules'),
+        road: (n) => t('ly.x.roadName', { n }), roadMargin: (n) => t('ly.x.roadMarginName', { n }),
+      },
     });
     download(`pv-layout-${stamp()}.kml`, kml, 'application/vnd.google-earth.kml+xml');
   });
@@ -1299,6 +1465,7 @@ export function createLayoutTool({ root, toast, changed }) {
     ];
     if (state.sites.length > 1) rows.push([t('ly.p.sites'), F.int.format(state.sites.length)]);
     if (state.zones.length) rows.push([t('ly.x.zones'), F.int.format(state.zones.length)]);
+    if (state.roads.length) rows.push([t('ly.p.roads'), F.int.format(state.roads.length)]);
     rows.push([t('ly.power'), s ? `${F.kwp.format(s.kwp)} kWp` : dash]);
     rows.push([t('ly.m.modules'), s && p ? `${F.int.format(s.modules)} × ${F.m0.format(p.wp)} Wp` : dash]);
     if (stale && layout) rows.push([t('ly.p.layoutStatus'), t('ly.p.layoutStale')]);
@@ -1323,10 +1490,11 @@ export function createLayoutTool({ root, toast, changed }) {
     return {
       size: state.sheet.size, orient: state.sheet.orient,
       fmtRatio: (v) => F.int.format(v),
-      sites: state.sites, zones: state.zones, pv, pvGroups,
+      sites: state.sites, zones: state.zones, roads: state.roads, pv, pvGroups,
       tx: {
         sub: t('ly.p.drawing'), dataHead: t('ly.p.data'), legendHead: t('ly.p.legend'),
         legend: [t('ly.p.site'), t('ly.zones'), t('ly.p.pv')],
+        road: t('ly.p.road'), roadMargin: t('ly.p.roadMargin'),
         rows, sources, sourcesHead: t('ly.p.sources'), sourceNote: t('ly.p.sourceNote'),
         scaleLbl: t('ly.p.scale'), stamp: t('ly.p.stamp'),
         block: [
@@ -1424,6 +1592,17 @@ export function createLayoutTool({ root, toast, changed }) {
     const r = String(s || '').split(';').map((p) => p.split(',').map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
     return r.length >= 3 ? r : null;
   };
+  const roadStr = ({ points, width, offset }) => `${width},${offset}~${ringStr(points)}`;
+  const parseSharedRoad = (s) => {
+    const [size, line, extra] = s.split('~');
+    const dims = size.split(',');
+    if (dims.length !== 2 || dims.some((v) => !v.trim()) || !line || extra !== undefined) return null;
+    const [width, offset] = dims.map(Number);
+    const coords = line.split(';').map((p) => p.split(','));
+    if (coords.some((p) => p.length !== 2 || p.some((v) => !v.trim()))) return null;
+    const points = coords.map((p) => p.map(Number));
+    return parseRoad({ points, width, offset });
+  };
   function hashParams() {
     const p = new URLSearchParams();
     p.set('v', `${state.view.lat.toFixed(6)},${state.view.lon.toFixed(6)},${state.view.z.toFixed(2)}`);
@@ -1440,6 +1619,7 @@ export function createLayoutTool({ root, toast, changed }) {
     if (state.sites.length) p.set('sites', state.sites.map(ringStr).join('|'));
     if (state.filled && !state.inverterPlan) p.set('f', '1');
     if (state.zones.length) p.set('zones', state.zones.map(ringStr).join('|'));
+    if (state.roads.length) p.set('roads', state.roads.map(roadStr).join('|'));
     return p;
   }
   function applyHash(p) {
@@ -1449,6 +1629,9 @@ export function createLayoutTool({ root, toast, changed }) {
     // then the saved work is kept as it is. Only a link with other sites replaces it.
     if (!sites.length || sites.map(ringStr).join('|') === state.sites.map(ringStr).join('|')) {
       if (!state.sites.length && !state.aoi && v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
+      if (!sites.length && !state.sites.length && !state.zones.length && !state.roads.length && p.has('roads')) {
+        state.roads = p.get('roads').split('|').map(parseSharedRoad).filter(Boolean);
+      }
       afterLoad();
       return;
     }
@@ -1468,7 +1651,9 @@ export function createLayoutTool({ root, toast, changed }) {
     }
     state.sites = sites;
     state.origin = siteCentre(sites[0]);
-    state.filled = p.get('f') === '1';
+    const roads = p.has('roads') ? p.get('roads').split('|').map(parseSharedRoad) : [];
+    state.roads = roads.filter(Boolean);
+    state.filled = p.get('f') === '1' && state.roads.length === roads.length;
     if (p.has('zones')) state.zones = (p.get('zones') || '').split('|').map(parseRing).filter(Boolean);
     afterLoad();
   }

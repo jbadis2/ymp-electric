@@ -111,7 +111,7 @@ function showTool(id, { fromUser = false } = {}) {
   $('#brand-tag').textContent = toolTitle(id);
   document.title = pageTitle(id);
   tools[id]?.onShow?.();
-  if (id === HOME) { requestAnimationFrame(lampRest); pitchSvg?.reset(); }
+  if (id === HOME) pitchSvg?.reset();
   if (fromUser) { changed(); window.scrollTo(0, 0); }
 }
 
@@ -126,20 +126,6 @@ function goTo(id) {
 const homeCards = [...document.querySelectorAll('[data-home-tool]')];
 for (const card of homeCards) {
   card.addEventListener('click', () => goTo(card.dataset.homeTool));
-  // Spotlight follows the cursor; the photo drifts a little the other way.
-  card.addEventListener('pointermove', (e) => {
-    const r = card.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width;
-    const y = (e.clientY - r.top) / r.height;
-    card.style.setProperty('--mx', `${(x * 100).toFixed(1)}%`);
-    card.style.setProperty('--my', `${(y * 100).toFixed(1)}%`);
-    card.style.setProperty('--px', `${((0.5 - x) * 14).toFixed(1)}px`);
-    card.style.setProperty('--py', `${((0.5 - y) * 10).toFixed(1)}px`);
-  });
-  card.addEventListener('pointerleave', () => {
-    card.style.setProperty('--px', '0px');
-    card.style.setProperty('--py', '0px');
-  });
 }
 // Card illustrations are still pictures; they play only while the card is hovered or
 // focused. Staggered delays (data-n, in ms) go in through the CSSOM: the CSP forbids
@@ -199,41 +185,6 @@ const pitchSvg = (() => {
   draw();
   return { reset() { hovered = false; deg = AREST; draw(); } };
 })();
-
-// Blueprint lamp (home only): the lit patch of grid trails the cursor with a soft ease.
-// No cursor (touch) or cursor out of the window → it rests, dimmed, by the title.
-const lamp = $('#home-blueprint');
-const lampPos = { x: 0, y: 0, tx: 0, ty: 0, raf: 0, placed: false };
-function lampRest() {
-  const h = $('.home-title')?.getBoundingClientRect();
-  if (!h || !h.width) return;
-  lampPos.tx = h.left + window.scrollX + Math.min(h.width, 360) * 0.55;
-  lampPos.ty = h.top + window.scrollY + h.height / 2;
-  if (!lampPos.placed) { lampPos.x = lampPos.tx; lampPos.y = lampPos.ty; lampPos.placed = true; }
-  lampMove();
-}
-function lampFrame() {
-  const ease = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0.14;
-  lampPos.x += (lampPos.tx - lampPos.x) * ease;
-  lampPos.y += (lampPos.ty - lampPos.y) * ease;
-  lamp.style.setProperty('--cx', `${lampPos.x.toFixed(1)}px`);
-  lamp.style.setProperty('--cy', `${lampPos.y.toFixed(1)}px`);
-  const far = Math.abs(lampPos.tx - lampPos.x) + Math.abs(lampPos.ty - lampPos.y) > 0.5;
-  lampPos.raf = far ? requestAnimationFrame(lampFrame) : 0;
-}
-function lampMove() { if (!lampPos.raf) lampPos.raf = requestAnimationFrame(lampFrame); }
-document.addEventListener('pointermove', (e) => {
-  if (active !== HOME || e.pointerType === 'touch') return;
-  lampPos.tx = e.pageX; lampPos.ty = e.pageY;
-  lamp.classList.add('on');
-  lampMove();
-});
-document.addEventListener('pointerout', (e) => {
-  if (e.relatedTarget) return;                    // still inside the page
-  lamp.classList.remove('on');
-  lampRest();
-});
-window.addEventListener('resize', () => { if (!lamp.classList.contains('on')) lampRest(); });
 
 // On the home page the keys 1, 2, 3 … open the tools in card order.
 document.addEventListener('keydown', (e) => {

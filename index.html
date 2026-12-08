@@ -65,9 +65,6 @@
     </div>
   </div>
 
-  <!-- Home only: the page grid lights up in lime around the cursor, like a lamp over a drawing (shell.js) -->
-  <div class="home-blueprint" id="home-blueprint" aria-hidden="true"></div>
-
   <a class="skip-link" href="#main" data-i18n="skip">Μετάβαση στο περιεχόμενο</a>
 
   <!-- ═══ Shell: main menu (tools only) · brand (→ home) · language · link · print · theme ═══ -->
@@ -148,7 +145,6 @@
             <line id="p-ray" class="ill-acc" stroke-dasharray="3 3"/>
             <g id="p-sun-g"><circle r="26" fill="url(#p-sun)"/><circle r="6" fill="#ffe14a"/></g>
           </svg></span>
-          <span class="home-glow" aria-hidden="true"></span>
           <span class="home-num" aria-hidden="true">01</span>
           <span class="home-body"><b data-i18n="tool.pitch">Pitch Calculator</b><small data-i18n="tool.pitch.sub">Απόσταση σειρών</small></span>
           <span class="home-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
@@ -172,7 +168,6 @@
             <path d="M247 66h13M247 71h13M274 112q4-5 8 0t8 0" class="z-inv"/>
             <circle cx="236" cy="66" r="2.6" class="z-term"/><circle cx="236" cy="114" r="2.6" class="z-term"/>
           </svg></span>
-          <span class="home-glow" aria-hidden="true"></span>
           <span class="home-num" aria-hidden="true">02</span>
           <span class="home-body"><b data-i18n="tool.sizing">PV Sizing</b><small data-i18n="tool.sizing.sub">Πλαίσια, inverters, strings</small></span>
           <span class="home-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
@@ -205,7 +200,6 @@
               <g class="d-tags"><text x="92" y="33">PV1</text><text x="140" y="33">PV2</text><text x="78" y="64">Q1</text><text x="154" y="64">Q2</text><text x="141" y="88">INV1</text><text x="130" y="108">Q3</text><text x="130" y="125">P1</text><text x="136" y="142">NET</text></g>
             </g>
           </svg></span>
-          <span class="home-glow" aria-hidden="true"></span>
           <span class="home-num" aria-hidden="true">03</span>
           <span class="home-body"><b data-i18n="tool.sld">SLD Editor</b><small data-i18n="tool.sld.sub">Μονογραμμικό, PDF, DXF</small></span>
           <span class="home-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
@@ -231,7 +225,6 @@
             <g class="l-north"><path d="M300 12l5.5 14-5.5-3.4-5.5 3.4z"/><text x="300" y="38">N</text></g>
             <path d="M14 168h36M14 165v6M50 165v6" class="ill-ink"/><text x="55" y="171" class="ill-t">20 m</text>
           </svg></span>
-          <span class="home-glow" aria-hidden="true"></span>
           <span class="home-num" aria-hidden="true">04</span>
           <span class="home-body"><b data-i18n="tool.layout">PV Layout</b><small data-i18n="tool.layout.sub">Χωροθέτηση σε χάρτη</small></span>
           <span class="home-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
@@ -629,6 +622,11 @@
                 <button type="button" class="btn ly-mini" id="ly-btn-zone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="ly.zone.add">Ζώνη</span></button>
               </div>
               <ul class="ly-zones" id="ly-zones"></ul>
+              <div class="ly-zones-head">
+                <span class="lbl" data-i18n="ly.roads">Δρόμοι</span>
+                <button type="button" class="btn ly-mini" id="ly-btn-road" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="ly.road.add">Προσθήκη δρόμου</span></button>
+              </div>
+              <ul class="ly-zones" id="ly-roads"></ul>
               <div class="row-2">
                 <label class="field" data-field="setback">
                   <span class="lbl" data-i18n="ly.setback">Απόσταση από όρια</span>
@@ -743,6 +741,17 @@
             <div class="ly-aoi-actions" id="ly-aoi-actions" hidden>
               <button type="button" class="btn" id="ly-aoi-cancel" data-i18n="ly.dlg.cancel">Άκυρο</button>
               <button type="button" class="btn ly-aoi-ok" id="ly-aoi-confirm" data-i18n="ly.aoi.confirm" disabled>Κλείδωμα περιοχής</button>
+            </div>
+            <div class="ly-road-panel" id="ly-road-panel" role="group" data-i18n-aria="ly.roads" hidden>
+              <div class="ly-road-fields">
+                <label><span data-i18n="ly.road.width">Πλάτος δρόμου</span><span class="input-unit"><input id="ly-road-width" type="text" inputmode="decimal" autocomplete="off"><i>m</i></span></label>
+                <label><span data-i18n="ly.road.offset">Απόσταση ανά πλευρά</span><span class="input-unit"><input id="ly-road-offset" type="text" inputmode="decimal" autocomplete="off"><i>m</i></span></label>
+              </div>
+              <span class="err" id="ly-road-err" aria-live="polite" hidden></span>
+              <div class="ly-road-actions">
+                <button type="button" class="btn" id="ly-road-cancel" data-i18n="ly.dlg.cancel">Άκυρο</button>
+                <button type="button" class="btn ly-aoi-ok" id="ly-road-finish" disabled>Ολοκλήρωση δρόμου</button>
+              </div>
             </div>
             <div class="ly-zoom">
               <button type="button" class="ly-tool" id="ly-zoom-in" data-i18n-title="ly.t.zoomin" data-i18n-aria="ly.t.zoomin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>

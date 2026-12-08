@@ -754,40 +754,9 @@ html.auth-leaving body { visibility: hidden; }        /* on the way to login.htm
   html[data-tool="home"] .wordmark { font-size: 24px; }
 }
 
-/* blueprint lamp: around the cursor the page grid lights up in lime, with a node at
-   every crossing; the light trails the cursor a little (shell.js sets --cx / --cy) */
-html[data-tool="home"] body { position: relative; }
-.home-blueprint { display: none; }
-html[data-tool="home"] .home-blueprint {
-  --cx: 30%; --cy: 160px; --lamp: rgba(200, 240, 60, .5); --lamp-node: #c8f03c; --lamp-glow: rgba(200, 240, 60, .07);
-  display: block; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  opacity: .5; transition: opacity .6s ease;
-}
-html[data-tool="home"] .home-blueprint.on { opacity: 1; }
-.home-blueprint::before, .home-blueprint::after { content: ''; position: absolute; inset: 0; }
-.home-blueprint::before {
-  background-image:
-    radial-gradient(circle at .5px .5px, var(--lamp-node) 1.4px, transparent 2px),
-    linear-gradient(var(--lamp) 1px, transparent 1px),
-    linear-gradient(90deg, var(--lamp) 1px, transparent 1px);
-  background-size: 28px 28px;
-  -webkit-mask-image: radial-gradient(circle 230px at var(--cx) var(--cy), #000 0%, rgba(0, 0, 0, .45) 40%, transparent 72%);
-          mask-image: radial-gradient(circle 230px at var(--cx) var(--cy), #000 0%, rgba(0, 0, 0, .45) 40%, transparent 72%);
-}
-.home-blueprint::after {
-  background: radial-gradient(circle 420px at var(--cx) var(--cy), var(--lamp-glow), transparent 70%);
-}
-:root:not([data-theme="dark"]) .home-blueprint { --lamp: rgba(32, 88, 196, .35); --lamp-node: #2058c4; --lamp-glow: rgba(47, 111, 224, .08); }
-:root[data-theme="dark"] .home-glow { --glow-a: .22; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .home-glow { --glow-a: .22; }
-  :root:not([data-theme="light"]) .home-blueprint { --lamp: rgba(200, 240, 60, .5); --lamp-node: #c8f03c; --lamp-glow: rgba(200, 240, 60, .07); }
-}
-
 /* tool cards: an animated 16:9 illustration on top, name + play button in a strip below */
 .home-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; }
 .home-card {
-  --mx: 50%; --my: 50%; --px: 0px; --py: 0px;
   position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
   column-gap: 12px; width: 100%; padding: 0;
   border-radius: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
@@ -859,11 +828,6 @@ html.intro-play .home-card { animation-play-state: paused; }
 .d-sym { transition: stroke .35s; }
 .home-card:is(:hover, :focus-visible) .d-sym { stroke: var(--sun); transition-delay: calc(150ms + var(--n, 0) * 1ms); }
 
-.home-glow {
-  --glow-a: .14;
-  position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity .3s;
-  background: radial-gradient(260px circle at var(--mx) var(--my), rgba(var(--pop-rgb), var(--glow-a, .22)), rgba(var(--pop-rgb), .05) 45%, transparent 70%);
-}
 .home-num {
   position: absolute; z-index: 2; top: 12px; left: 12px; font-family: var(--font-num); font-size: 12px; font-weight: 600;
   letter-spacing: .08em; color: rgba(255, 255, 255, .85);
@@ -893,8 +857,7 @@ html.intro-play .home-card { animation-play-state: paused; }
 .home-card:hover, .home-card:focus-visible { transform: translateY(-4px); border-color: color-mix(in srgb, var(--sun) 55%, transparent); box-shadow: 0 22px 44px -22px rgba(10, 11, 10, .55); }
 .home-card:focus-visible { outline: 2px solid var(--sun); outline-offset: 3px; }
 /* a gentle zoom on hover only; at rest the whole photo shows */
-.home-card:hover .ill, .home-card:focus-visible .ill { transform: scale(1.04) translate(var(--px), var(--py)); }
-.home-card:hover .home-glow { opacity: 1; }
+.home-card:hover .ill, .home-card:focus-visible .ill { transform: scale(1.04); }
 .home-card:hover .home-play, .home-card:focus-visible .home-play {
   background: var(--pop); border-color: var(--pop); transform: scale(1.08);
   box-shadow: 0 0 0 6px rgba(var(--pop-rgb), .18), 0 0 22px rgba(var(--pop-rgb), .4);
@@ -1228,7 +1191,7 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-canvas { position: absolute; inset: 0; z-index: 3; cursor: grab; }
 .ly-map.panning .ly-canvas { cursor: grabbing; }
 .ly-map[data-cursor="move"] .ly-canvas { cursor: move; }
-.ly-map[data-cursor="crosshair"] .ly-canvas { cursor: crosshair; }
+.ly-map:is([data-cursor="crosshair"], [data-mode="road"]) .ly-canvas { cursor: crosshair; }
 .ly-map[data-cursor="pointer"] .ly-canvas { cursor: pointer; }
 
 .ly-tools, .ly-zoom {
@@ -1246,6 +1209,19 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-tool svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ly-tool:hover { background: rgba(255, 255, 255, .1); }
 .ly-tool[aria-pressed="true"] { background: var(--brand-lime); color: var(--brand-black); }
+.ly-road-panel {
+  position: absolute; z-index: 6; left: 12px; bottom: 42px; display: grid; gap: 8px;
+  width: min(300px, calc(100% - 24px)); padding: 10px 12px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+}
+.ly-road-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ly-road-fields label { display: grid; gap: 3px; align-content: end; min-width: 0; font-size: 11.5px; }
+.ly-road-fields input { min-width: 0; font-size: 13px; }
+.ly-road-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.ly-road-actions .btn { height: 32px; padding: 0 9px; font-size: 12px; }
+.ly-road-panel .err { margin: 0; }
+#ly-roads .ly-zone-name { align-items: baseline; flex-wrap: wrap; }
+#ly-roads .ly-zone-name span { font-size: 11px; }
 .ly-north { position: absolute; z-index: 4; top: 140px; right: 19px; width: 24px; pointer-events: none; }
 .ly-north svg { width: 24px; height: 32px; fill: #fff; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
 .ly-north text { font: 700 9px var(--font-num); text-anchor: middle; }
@@ -1256,7 +1232,8 @@ html[data-tool="layout"] .footer { display: none; }
   display: flex; justify-content: space-between; gap: 16px; padding: 6px 12px; min-height: 30px;
   border-top: 1px solid var(--line); background: var(--surface); font-size: 12px; color: var(--ink-2);
 }
-.ly-status-right { font-family: var(--font-num); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ly-status-msg, .ly-status-right { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ly-status-right { font-family: var(--font-num); color: var(--ink-3); }
 
 .ly-tool:disabled { opacity: .35; cursor: default; background: none; }
 .ly-tool-sep { width: 1px; margin: 6px 3px; background: rgba(255, 255, 255, .18); }

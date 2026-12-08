@@ -8,6 +8,7 @@ export const PAPER = { A4: [297, 210], A3: [420, 297] };
 const RATIOS = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 25000, 50000, 100000];
 const INK = '#151815', GREY = '#5d655d', LINE = '#9aa39a', LIME = '#c8f03c', GREEN = '#4d7c0f';
 const PV = '#244579';
+const ROAD = '#77828b', ROAD_MARGIN = '#e1e9c2';
 const SANS = 'Commissioner, Arial, sans-serif', MONO = "'JetBrains Mono', Consolas, monospace";
 
 const esc = (s) => String(s ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
@@ -79,7 +80,8 @@ function projectBounds(sites, viewport, workArea) {
  * @param {object} d
  *   size 'A4'|'A3', orient 'landscape'|'portrait'
  *   viewport and workArea (optional Mercator bounds: west, south, east, north)
- *   sites, zones [[[lon, lat]]]; pv [Float64Array(8) Mercator module quads]
+ *   sites, zones [[[lon, lat]]]; roads [{ points: [[lon, lat]], width, offset }]
+ *   pv [Float64Array(8) Mercator module quads]
  *   pvGroups [{ color, modules: [Mercator module quads] }] (optional inverter colors)
  *   tx { sub, legend, legendHead, dataHead, rows, sourcesHead, sources, sourceNote, block, scaleLbl, stamp }
  * @returns {{ svg: string, W: number, H: number, ratio: number }}
@@ -124,13 +126,23 @@ export function renderSheet(d) {
 
   /* ── layout drawing ────────────────────────────────────────────────── */
   o.push('<g clip-path="url(#lyMapClip)">');
-  const ringPath = (ring) => ring.map(([lon, lat], i) => { const [x, y] = P(...lonLatToMerc(lon, lat)); return `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`; }).join('') + 'Z';
+  const linePath = (points) => points.map(([lon, lat], i) => {
+    const [x, y] = P(...lonLatToMerc(lon, lat));
+    return `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`;
+  }).join('');
+  const ringPath = (ring) => linePath(ring) + 'Z';
   const visible = (q) => Math.min(q[0], q[2], q[4], q[6]) < clipEast && Math.max(q[0], q[2], q[4], q[6]) > clipWest
     && Math.min(q[1], q[3], q[5], q[7]) < clipNorth && Math.max(q[1], q[3], q[5], q[7]) > clipSouth;
   const coord = ([x, y]) => `${r2(x)} ${r2(y)}`;
   const mid = (a, b) => coord([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
   const edge = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="rgba(200,240,60,0.10)" stroke="none"/>`);
+  const roads = (d.roads || []).map(({ points, width, offset }) => ({ path: linePath(points), width, offset }));
+  const roadStroke = (path, width, color) => {
+    o.push(`<path d="${path}" fill="none" stroke="${color}" stroke-width="${r2(width * 1000 / ratio)}" stroke-linecap="round" stroke-linejoin="round"/>`);
+  };
+  for (const { path, width, offset } of roads) if (offset > 0) roadStroke(path, width + 2 * offset, ROAD_MARGIN);
+  for (const { path, width } of roads) roadStroke(path, width, ROAD);
   for (const { color, modules } of d.pvGroups || [{ color: PV, modules: d.pv }]) {
     const bodies = [], seams = [];
     for (const q of modules) {
@@ -205,6 +217,8 @@ export function renderSheet(d) {
       [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="rgba(255,90,75,0.25)" stroke="#e5483b" stroke-width="0.35" stroke-dasharray="1.2 0.8"/>`, d.tx.legend[1]],
       [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="${PV}" stroke="#cdd5df" stroke-width="0.15"/>`, d.tx.legend[2]],
     ];
+    if (roads.length) items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ROAD}"/>`, d.tx.road]);
+    if (roads.some(({ offset }) => offset > 0)) items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ROAD_MARGIN}" stroke="${GREEN}" stroke-width="0.15"/>`, d.tx.roadMargin]);
     for (const [sym, lbl] of items) {
       o.push(`<g transform="translate(${r2(c.x + pad)} ${r2(y + fs * 0.1)})">${sym}</g>`);
       o.push(text(c.x + pad + sw + 2, y + fs, lbl, { fs: fs * 0.9 }));
