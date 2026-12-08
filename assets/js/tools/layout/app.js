@@ -28,7 +28,7 @@ const GREECE = { lon: 23.9, lat: 38.4, z: 6.6 };
 // Map overlay colours: the map is always a dark photo, so these do not follow the theme.
 const C = {
   site: '#c8f03c', siteFill: 'rgba(200, 240, 60, 0.07)', zone: '#ff6b5e', zoneFill: 'rgba(255, 90, 75, 0.2)',
-  mod: 'rgba(30, 58, 118, 0.92)', modEdge: 'rgba(159, 192, 255, 0.85)', removed: 'rgba(255, 255, 255, 0.55)',
+  mod: '#244579', modEdge: '#a9bfdc', removed: 'rgba(255, 255, 255, 0.55)',
   halo: 'rgba(10, 11, 10, 0.78)', text: '#ffffff', sel: '#ffe14a',
 };
 
@@ -1042,63 +1042,23 @@ export function createLayoutTool({ root, toast, changed }) {
         ctx.closePath();
       };
       ctx.globalAlpha = stale && !forExport ? 0.45 : 1;
-      const VW = m.width, VH = m.height, mg = Math.max(200, px * 4);
-      const vis = (q) => { const [x, y] = m.mercToScreen(q[0], q[1]); return x > -mg && y > -mg && x < VW + mg && y < VH + mg; };
-      const pathPV = () => {
-        ctx.beginPath();
-        if (px < 2.5 && !state.removed.size) for (const q of layout.tabs) quad(q);
-        else for (const md of layout.mods) if (!state.removed.has(md.key) && (px < 8 || vis(md.m))) quad(md.m);
-      };
-      // soft shadow on the ground, behind each table
-      const t0 = layout.boxes?.[0];
-      if (t0 && px >= 2.5) {
-        const fr = layout.result.frame, lf = layout.frame;
-        const toS = (u, v) => scr(...lf.toLonLat(...fr.toXY(u, v)));
-        const [ax, ay] = toS(t0.u1, t0.v2), [bx, by] = toS(t0.u1, t0.v2 + g.h * 0.5);
-        ctx.save(); ctx.translate(bx - ax, by - ay);
-        pathPV(); ctx.fillStyle = 'rgba(0, 0, 0, 0.34)'; ctx.fill();
-        ctx.restore();
+      const [west, north] = m.screenToMerc(-2, -2), [east, south] = m.screenToMerc(m.width + 2, m.height + 2);
+      const visible = (q) => Math.min(q[0], q[2], q[4], q[6]) < east && Math.max(q[0], q[2], q[4], q[6]) > west
+        && Math.min(q[1], q[3], q[5], q[7]) < north && Math.max(q[1], q[3], q[5], q[7]) > south;
+      ctx.beginPath();
+      if (px < 2.5 && !state.removed.size) {
+        for (const q of layout.tabs) if (visible(q)) quad(q);
+      } else {
+        for (const md of layout.mods) if (!state.removed.has(md.key) && visible(md.m)) quad(md.m);
       }
-      // glass: one soft diagonal gradient over the view
-      const glass = ctx.createLinearGradient(0, 0, VW, VH);
-      glass.addColorStop(0, '#2a4a8c'); glass.addColorStop(0.5, '#1a3268'); glass.addColorStop(1, '#122652');
-      pathPV();
-      ctx.fillStyle = glass; ctx.fill();
-      if (px >= 6) {                                     // sky reflection: soft light bands across the glass
-        ctx.save(); ctx.clip();
-        const sh = ctx.createLinearGradient(0, 0, VW * 0.6, VH);
-        for (let k = 0; k <= 10; k++) sh.addColorStop(k / 10, k % 3 === 1 ? 'rgba(190, 215, 255, 0.13)' : 'rgba(190, 215, 255, 0)');
-        ctx.fillStyle = sh; ctx.fillRect(0, 0, VW, VH);
-        ctx.restore();
-        pathPV();
-      }
-      if (px >= 2.5) {                                   // aluminium frame
-        ctx.lineWidth = px > 30 ? 2 : px > 8 ? 1.2 : 0.6;
-        ctx.strokeStyle = px > 8 ? '#cdd5df' : C.modEdge; ctx.stroke();
-      }
-      if (px >= 14) {                                    // cells and the half-cut line
-        const P = layout.params.orient === 'P';
-        const nu = P ? 6 : 12, nv = P ? 12 : 6;          // cells along the row (u) and across it (v)
-        const cells = new Path2D(), split = new Path2D();
-        const lerp = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
-        for (const md of layout.mods) {
-          if (state.removed.has(md.key) || !vis(md.m)) continue;
-          const q = md.m, c = [0, 1, 2, 3].map((i) => m.mercToScreen(q[i * 2], q[i * 2 + 1]));
-          for (let i = 1; i < nu; i++) {
-            const pth = P || i !== nu / 2 ? cells : split, a = lerp(c[0], c[1], i / nu), b = lerp(c[3], c[2], i / nu);
-            pth.moveTo(a[0], a[1]); pth.lineTo(b[0], b[1]);
-          }
-          for (let j = 1; j < nv; j++) {
-            const pth = !P || j !== nv / 2 ? cells : split, a = lerp(c[0], c[3], j / nv), b = lerp(c[1], c[2], j / nv);
-            pth.moveTo(a[0], a[1]); pth.lineTo(b[0], b[1]);
-          }
-        }
-        ctx.lineWidth = px > 40 ? 1 : 0.6; ctx.strokeStyle = 'rgba(140, 175, 230, 0.30)'; ctx.stroke(cells);
-        ctx.lineWidth = px > 40 ? 1.6 : 1; ctx.strokeStyle = 'rgba(215, 225, 240, 0.55)'; ctx.stroke(split);
+      ctx.fillStyle = C.mod; ctx.fill();
+      if (px >= 2.5) {
+        ctx.lineWidth = px >= 8 ? 1 : 0.6;
+        ctx.strokeStyle = C.modEdge; ctx.stroke();
       }
       if (state.removed.size && px >= 1.5) {
         ctx.beginPath();
-        for (const md of layout.mods) if (state.removed.has(md.key)) quad(md.m);
+        for (const md of layout.mods) if (state.removed.has(md.key) && visible(md.m)) quad(md.m);
         ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.strokeStyle = C.removed; ctx.stroke(); ctx.setLineDash([]);
       }
       ctx.globalAlpha = 1;
