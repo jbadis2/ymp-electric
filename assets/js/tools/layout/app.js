@@ -9,7 +9,7 @@
  */
 import { createMap, BASEMAPS } from './map.js?v=__BUILD__';
 import {
-  localFrame, lonLatToMerc, parsePoint, parsePointList, parseKmlRings, parseGeoJson, wgsToEgsa,
+  localFrame, lonLatToMerc, mercToLonLat, parsePoint, parsePointList, parseKmlRings, parseGeoJson, wgsToEgsa,
 } from './geo.js?v=__BUILD__';
 import {
   fill, summary, tableGeom, autoPitch, area, centroid, pointInPolygon, selfIntersects, edgeLengths, validate, DEFAULTS,
@@ -147,6 +147,7 @@ export function createLayoutTool({ root, toast, changed }) {
   /* ── map ─────────────────────────────────────────────────────────── */
   let mode = 'pan';
   let drawing = null;        // [[lon, lat]] while drawing a boundary / zone
+  let measure = null;        // { pts: [[lon, lat]], done } — the ruler
   let hoverPt = null;
   let dragging = null;       // { kind: 'vertex', ring, index } | { kind: 'mid', ring, index }
   let eraseBox = null;       // { x0, y0, x1, y1, restore }
@@ -325,7 +326,30 @@ export function createLayoutTool({ root, toast, changed }) {
       if (moved) siteChanged();
     }
   }
+  /* Ruler: snaps to site / zone corners and table corners within 9 px. */
+  function snapPt(pt) {
+    let best = null, bd = 9;
+    const tryLL = (lon, lat) => { const [x, y] = scr(lon, lat); const d = Math.hypot(x - pt.sx, y - pt.sy); if (d < bd) { bd = d; best = [lon, lat]; } };
+    for (const r of [...state.sites, ...state.zones]) for (const [lon, lat] of r) tryLL(lon, lat);
+    if (layout && Math.min(layout.result.geom.mw, layout.result.geom.ml) / map.metresPerPixel() > 4) {
+      for (const q of (state.removed.size ? layout.mods.map((md) => md.m) : layout.tabs)) {
+        for (let i = 0; i < 4; i++) {
+          const [x, y] = map.mercToScreen(q[i * 2], q[i * 2 + 1]);
+          const d = Math.hypot(x - pt.sx, y - pt.sy);
+          if (d < bd) { bd = d; best = mercToLonLat(q[i * 2], q[i * 2 + 1]); }
+        }
+      }
+    }
+    return best ? { lon: best[0], lat: best[1], snapped: true } : { lon: pt.lon, lat: pt.lat, snapped: false };
+  }
   function onClick(pt) {
+    if (mode === 'measure') {
+      const s = snapPt(pt);
+      if (!measure || measure.done) measure = { pts: [], done: false };
+      measure.pts.push([s.lon, s.lat]);
+      map.redraw();
+      return;
+    }
     if (mode === 'draw' || mode === 'zone') {
       if (!drawing) drawing = [];
       if (drawing.length >= 3) {
@@ -353,6 +377,7 @@ export function createLayoutTool({ root, toast, changed }) {
     map.redraw();
   }
   function onDblClick(pt) {
+    if (mode === 'measure') { if (measure) measure.done = true; map.redraw(); return true; }
     if (mode === 'erase') { onClick(pt); return true; }   // a quick second click toggles, it does not zoom
     if ((mode === 'draw' || mode === 'zone') && drawing) {
       if (drawing.length >= 3) finishDrawing();
@@ -365,6 +390,7 @@ export function createLayoutTool({ root, toast, changed }) {
     return false;
   }
   function onContext(pt) {
+    if (mode === 'measure' && measure?.pts.length) { measure.pts.pop(); measure.done = false; if (!measure.pts.length) measure = null; map.redraw(); return; }
     if (drawing?.length) { drawing.pop(); map.redraw(); return; }
     const h = mode === 'pan' ? hitHandle(pt) : null;
     if (h?.kind === 'vertex') deleteVertex(h);
@@ -378,7 +404,7 @@ export function createLayoutTool({ root, toast, changed }) {
     else if (mode === 'erase') cur = moduleAt(pt) ? 'pointer' : 'crosshair';
     else cur = 'crosshair';
     mapEl.dataset.cursor = cur;
-    if (mode === 'draw' || mode === 'zone' || mode === 'erase') map.redraw();
+    if (mode === 'draw' || mode === 'zone' || mode === 'erase' || mode === 'measure') map.redraw();
   }
 
   function finishDrawing() {
@@ -407,12 +433,13 @@ export function createLayoutTool({ root, toast, changed }) {
   function setMode(m) {
     if (m !== 'draw' && m !== 'zone') drawing = null;
     if (mode !== m && (m === 'draw' || m === 'zone')) drawing = null;
+    if (m !== 'measure') measure = null;
     mode = m;
     for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
     $('#ly-btn-draw').classList.toggle('on', m === 'draw');
     $('#ly-btn-zone').classList.toggle('on', m === 'zone');
     mapEl.dataset.mode = m;
-    statusMsg.textContent = m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : '';
+    statusMsg.textContent = m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : '';
     map.redraw();
   }
   for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.addEventListener('click', () => { setMode(b.dataset.mode); mapEl.focus(); });
@@ -430,6 +457,7 @@ export function createLayoutTool({ root, toast, changed }) {
     const k = e.key;
     if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z')) { if (e.shiftKey) redo(); else undo(); }
     else if ((e.ctrlKey || e.metaKey) && (k === 'y' || k === 'Y')) redo();
+    else if (k === 'Escape' && measure) { measure = null; map.redraw(); }
     else if (k === 'Escape') { if (drawing) { drawing = null; map.redraw(); } else { selectedVertex = null; setMode('pan'); } }
     else if (k === 'Enter' && drawing && drawing.length >= 3) finishDrawing();
     else if (k === 'Backspace' && drawing?.length) { drawing.pop(); map.redraw(); }
@@ -994,6 +1022,35 @@ export function createLayoutTool({ root, toast, changed }) {
           const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
           if (Math.hypot(x2 - x1, y2 - y1) > 70) label(ctx, fmtLen(Math.hypot(p2[0] - p1[0], p2[1] - p1[1])), (x1 + x2) / 2, (y1 + y2) / 2 - 12, { color: col });
         }
+      }
+    }
+    // ruler
+    if (!forExport && mode === 'measure') {
+      const live = measure && !measure.done && hoverPt ? snapPt(hoverPt) : (!measure && hoverPt ? snapPt(hoverPt) : null);
+      const ll = measure ? [...measure.pts, ...(live && !measure.done ? [[live.lon, live.lat]] : [])] : [];
+      if (ll.length) {
+        const f = localFrame(...ll[0]);
+        const loc = ll.map((q) => f.toLocal(...q)), pts = ll.map((q) => scr(...q));
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.lineWidth = 4; ctx.strokeStyle = C.halo; ctx.stroke();
+        ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke();
+        let tot = 0;
+        for (let i = 1; i < pts.length; i++) {
+          const d = Math.hypot(loc[i][0] - loc[i - 1][0], loc[i][1] - loc[i - 1][1]);
+          tot += d;
+          const [x1, y1] = pts[i - 1], [x2, y2] = pts[i];
+          if (Math.hypot(x2 - x1, y2 - y1) > 46) label(ctx, fmtLen(d), (x1 + x2) / 2, (y1 + y2) / 2 - 12, { color: C.sel, bold: true });
+        }
+        pts.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fillStyle = '#0a0b0a'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke(); });
+        if (pts.length > 1) {
+          const [lx, ly] = pts[pts.length - 1];
+          label(ctx, pts.length > 2 ? `Σ ${fmtLen(tot)}` : fmtLen(tot), lx + 12, ly + 16, { align: 'left', color: C.sel, bold: true, size: 13 });
+        }
+      }
+      if (live?.snapped) {
+        const [x, y] = scr(live.lon, live.lat);
+        ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.strokeRect(x - 6, y - 6, 12, 12);
       }
     }
     // erase box

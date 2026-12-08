@@ -109,6 +109,7 @@ registerStrings({
     'ly.t.draw': 'Σχεδίαση περιγράμματος',
     'ly.t.zone': 'Ζώνη αποκλεισμού',
     'ly.t.erase': 'Αφαίρεση πάνελ',
+    'ly.t.measure': 'Μέτρηση αποστάσεων',
     'ly.t.undo': 'Αναίρεση (Ctrl+Z)',
     'ly.t.redo': 'Επανάληψη (Ctrl+Y)',
     'ly.fill': 'Γέμισμα με πάνελ',
@@ -121,6 +122,7 @@ registerStrings({
 
     'ly.st.draw': 'Κλικ: κορυφή · Κλικ στην πρώτη κορυφή ή διπλό κλικ: κλείσιμο · Esc: ακύρωση',
     'ly.st.erase': 'Κλικ ή σύρσιμο: αφαίρεση πάνελ · Shift + σύρσιμο: επαναφορά',
+    'ly.st.measure': 'Κλικ: σημείο · Διπλό κλικ: τέλος · Δεξί κλικ: αναίρεση σημείου · Esc: καθαρισμός',
 
     'ly.dlg.title': 'Συντεταγμένες κορυφών',
     'ly.dlg.apply': 'Εφαρμογή',
@@ -254,6 +256,7 @@ registerStrings({
     'ly.t.draw': 'Draw boundary',
     'ly.t.zone': 'Keep-out zone',
     'ly.t.erase': 'Remove modules',
+    'ly.t.measure': 'Measure distance',
     'ly.t.undo': 'Undo (Ctrl+Z)',
     'ly.t.redo': 'Redo (Ctrl+Y)',
     'ly.fill': 'Fill with modules',
@@ -266,6 +269,7 @@ registerStrings({
 
     'ly.st.draw': 'Click: add a corner · Click the first corner or double-click: close · Esc: cancel',
     'ly.st.erase': 'Click or drag: remove modules · Shift + drag: restore',
+    'ly.st.measure': 'Click: point · Double-click: finish · Right-click: undo point · Esc: clear',
 
     'ly.dlg.title': 'Corner coordinates',
     'ly.dlg.apply': 'Apply',
