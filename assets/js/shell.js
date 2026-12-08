@@ -238,6 +238,8 @@ document.addEventListener('keydown', (e) => {
   if (card) { e.preventDefault(); goTo(card.dataset.homeTool); }
 });
 document.querySelector('.brand').addEventListener('click', () => goTo(HOME));
+// "Main menu" (tools only): back to the home page, without the brand intro.
+$('#btn-home').addEventListener('click', () => goTo(HOME));
 window.addEventListener('popstate', () => showTool(applyHash() || HOME));
 
 for (const b of toolBtns) b.disabled = !(b.dataset.toolBtn in tools);   // tool not integrated yet
