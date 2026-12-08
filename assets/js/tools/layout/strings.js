@@ -36,7 +36,7 @@ registerStrings({
     'ly.road.dimensions': 'Πλάτος {width} · Απόσταση {offset}',
     'ly.road.finish': 'Ολοκλήρωση δρόμου',
     'ly.road.invalid': 'Όρισε θετικό πλάτος και απόσταση 0 ή μεγαλύτερη.',
-    'ly.st.road': 'Κλικ στον άξονα του δρόμου · Enter ή διπλό κλικ για ολοκλήρωση',
+    'ly.st.road': 'Κλικ στον άξονα · Κούμπωμα στο όριο · Enter ή διπλό κλικ για τέλος',
     'ly.setback': 'Απόσταση από όρια',
     'ly.keepout': 'Απόσταση από ζώνες',
 
@@ -221,7 +221,7 @@ registerStrings({
     'ly.road.dimensions': 'Width {width} · Clearance {offset}',
     'ly.road.finish': 'Finish road',
     'ly.road.invalid': 'Enter a positive width and a clearance of zero or more.',
-    'ly.st.road': 'Click along the road centreline · Enter or double-click to finish',
+    'ly.st.road': 'Click along the centreline · Snap to site edge · Enter or double-click to finish',
     'ly.setback': 'Boundary setback',
     'ly.keepout': 'Zone clearance',
 

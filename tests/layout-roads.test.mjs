@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULTS, fill } from '../assets/js/tools/layout/fill.js';
-import { parseRoad, roadFootprints } from '../assets/js/tools/layout/roads.js';
+import { nearestRoadEdge, parseRoad, prepareRoad, roadFootprints } from '../assets/js/tools/layout/roads.js';
 
 const rect = (w, h) => [[0, 0], [w, 0], [w, h], [0, h]];
 const params = {
@@ -26,23 +26,24 @@ test('tables respect the exclusion around a bent road with rotated rows', () => 
   const radius = road.width / 2 + road.offset;
   const result = fill(rect(40, 45), [], { ...params, azimuth: 31, align: 'grid' }, [road]);
   assert.ok(result.tables.length > 100);
-  const samples = [];
-  for (let i = 1; i < road.points.length; i++) {
-    const [a, b] = [road.points[i - 1], road.points[i]];
-    for (let j = 0; j <= 200; j++) {
-      samples.push(result.frame.toUV([a[0] + (b[0] - a[0]) * j / 200, a[1] + (b[1] - a[1]) * j / 200]));
-    }
+  const corridor = roadFootprints(prepareRoad(road.points, road.width), radius);
+  function hasGap(a, b) {
+    return [...a, ...b].some((point, i, points) => {
+      const next = points[i === a.length - 1 ? 0 : i === points.length - 1 ? a.length : i + 1];
+      const nx = point[1] - next[1], ny = next[0] - point[0];
+      if (Math.hypot(nx, ny) < 1e-8) return false;
+      const pa = a.map(([x, y]) => x * nx + y * ny), pb = b.map(([x, y]) => x * nx + y * ny);
+      return Math.max(...pa) <= Math.min(...pb) + 1e-7 || Math.max(...pb) <= Math.min(...pa) + 1e-7;
+    });
   }
   for (const { corners } of result.tables) {
-    const [u0, v0] = result.frame.toUV(corners[0]), [u1, v1] = result.frame.toUV(corners[2]);
-    for (const [u, v] of samples) {
-      const distance = Math.hypot(Math.max(u0 - u, 0, u - u1), Math.max(v0 - v, 0, v - v1));
-      assert.ok(distance >= radius - 1e-6, 'table enters the road corridor');
+    for (const ring of corridor) {
+      assert.ok(hasGap(corners, ring), 'table enters the road corridor');
     }
   }
 });
 
-test('road file geometry and rounded export footprints', () => {
+test('road file geometry and exact free-end cuts', () => {
   const points = [[23, 38], [23, 38], [23.0001, 38]];
   assert.deepEqual(parseRoad({ points, width: 4 }), { points: [points[0], points[2]], width: 4, offset: 0 });
   assert.equal(parseRoad({ points, width: 4, offset: -1 }), null);
@@ -50,10 +51,44 @@ test('road file geometry and rounded export footprints', () => {
   assert.equal(parseRoad({ points: [points[0], points[0]], width: 4, offset: 0 }), null);
   assert.equal(parseRoad({ points: [[181, 38], points[0]], width: 4, offset: 0 }), null);
 
-  const [ring] = roadFootprints([[0, 0], [10, 0]], 2);
+  const [ring] = roadFootprints(prepareRoad([[0, 0], [10, 0]], 4), 2);
   const xs = ring.map((point) => point[0]), ys = ring.map((point) => point[1]);
-  assert.equal(Math.min(...xs), -2);
-  assert.equal(Math.max(...xs), 12);
+  assert.equal(Math.min(...xs), 0);
+  assert.equal(Math.max(...xs), 10);
   assert.equal(Math.min(...ys), -2);
   assert.equal(Math.max(...ys), 2);
+});
+
+test('snap projects to the closest point on an edge within the cursor tolerance', () => {
+  const boundaries = [rect(40, 30)];
+  assert.deepEqual(nearestRoadEdge([1, 17], boundaries, 2).point, [0, 17]);
+  assert.deepEqual(nearestRoadEdge([41, 12], boundaries, 2).point, [40, 12]);
+  assert.deepEqual(nearestRoadEdge([-1, -1], boundaries, 2).point, [0, 0]);
+  assert.equal(nearestRoadEdge([3, 17], boundaries, 2), null);
+});
+
+test('an oblique road has smooth bends and both its pavement and offset finish flush', () => {
+  const points = [[0, 8], [16, 20], [40, 10]];
+  const geometry = prepareRoad(points, 6, [rect(40, 30)]);
+  assert.deepEqual(geometry.axis[0], points[0]);
+  assert.deepEqual(geometry.axis.at(-1), points[2]);
+  assert.ok(geometry.axis.length > points.length);
+  assert.ok(Math.max(...geometry.axis.map(([, y]) => y)) < points[1][1]);
+  for (const radius of [3, 5]) {
+    const footprint = roadFootprints(geometry, radius).flat();
+    assert.ok(footprint.every(([x]) => x >= -1e-8 && x <= 40 + 1e-8));
+    for (const x of [0, 40]) {
+      const cap = footprint.filter(([u]) => Math.abs(x - u) < 1e-8);
+      assert.ok(cap.length >= 2);
+      const ys = cap.map(([, y]) => y);
+      assert.ok(Math.max(...ys) - Math.min(...ys) > radius * 2);
+    }
+  }
+});
+
+test('a road along a parcel edge is cut at the clicks and does not spill over the edge', () => {
+  const geometry = prepareRoad([[3, 0], [17, 0]], 4, [rect(20, 12)]);
+  const footprint = roadFootprints(geometry, 2).flat();
+  assert.ok(footprint.some(([, y]) => y === 2));
+  assert.ok(footprint.every(([x, y]) => x >= 3 && x <= 17 && y >= 0));
 });

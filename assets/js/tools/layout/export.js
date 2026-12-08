@@ -7,8 +7,8 @@
  * Greek text as \U+XXXX escapes.
  * KML: WGS84, for Google Earth.
  */
-import { localFrame, wgsToEgsa } from './geo.js?v=__BUILD__';
-import { roadFootprints } from './roads.js?v=__BUILD__';
+import { wgsToEgsa } from './geo.js?v=__BUILD__';
+import { geographicRoads } from './roads.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 
 export const DXF_LAYERS = {
@@ -41,16 +41,6 @@ function polyline(w, layer, pts) {
   w.g(0, 'SEQEND').g(8, layer);
 }
 
-function roadAreas(d) {
-  if (!d.roads?.length) return [];
-  const frame = localFrame(...(d.origin || d.sites?.[0]?.[0] || d.roads[0].points[0]));
-  return d.roads.map(({ points, width, offset }) => {
-    const local = points.map((point) => frame.toLocal(...point));
-    const atRadius = (radius) => roadFootprints(local, radius).map((ring) => ring.map((point) => frame.toLonLat(...point)));
-    return { body: atRadius(width / 2), margin: offset > 0 ? atRadius(width / 2 + offset) : [] };
-  });
-}
-
 /**
  * @param {object} d
  *   sites     [[[lon, lat]]]      zones  [[[lon, lat]]]
@@ -64,7 +54,8 @@ export function buildLayoutDXF(d) {
   const zones = (d.zones || []).map(E);
   const tables = (d.tables || []).map(E);
   const modules = (d.modules || []).map(E);
-  const roads = roadAreas(d).map(({ body, margin }) => ({ body: body.map(E), margin: margin.map(E) }));
+  const roads = geographicRoads(d.roads, d.sites, d.origin)
+    .map(({ body, margin }) => ({ body: body.map(E), margin: margin.map(E) }));
   const boundsRings = [...sites, ...zones, ...roads.flatMap(({ body, margin }) => [...body, ...margin])];
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const ring of boundsRings) {
@@ -134,7 +125,7 @@ export function buildLayoutKML(d) {
   parts.push(`<name>${esc(d.title)}</name><description>${esc(d.lines.join('\n'))}</description>`);
   parts.push('<Style id="site"><LineStyle><color>ff3cf0c8</color><width>2.5</width></LineStyle><PolyStyle><fill>0</fill></PolyStyle></Style>');
   parts.push('<Style id="zone"><LineStyle><color>ff4f5aff</color><width>2</width></LineStyle><PolyStyle><color>404f5aff</color></PolyStyle></Style>');
-  const roads = roadAreas(d);
+  const roads = geographicRoads(d.roads, d.sites, d.origin);
   if (roads.length) {
     parts.push('<Style id="road"><PolyStyle><color>ff8b8277</color><outline>0</outline></PolyStyle></Style>');
     parts.push('<Style id="roadMargin"><PolyStyle><color>ffc2e9e1</color><outline>0</outline></PolyStyle></Style>');

@@ -3,12 +3,13 @@
  * standard scale, a north arrow, a scale bar, geometry sources and project data.
  */
 import { lonLatToMerc, mercToLonLat } from './geo.js?v=__BUILD__';
+import { geographicRoads } from './roads.js?v=__BUILD__';
 
 export const PAPER = { A4: [297, 210], A3: [420, 297] };
 const RATIOS = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 25000, 50000, 100000];
 const INK = '#151815', GREY = '#5d655d', LINE = '#9aa39a', LIME = '#c8f03c', GREEN = '#4d7c0f';
 const PV = '#244579';
-const ROAD = '#77828b', ROAD_MARGIN = '#e1e9c2';
+const ROAD = '#536069', ROAD_EDGE = '#cbd4ce', ROAD_DASH = '#edf2ea', ROAD_MARGIN = '#e1e9c2';
 const SANS = 'Commissioner, Arial, sans-serif', MONO = "'JetBrains Mono', Consolas, monospace";
 
 const esc = (s) => String(s ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
@@ -137,12 +138,20 @@ export function renderSheet(d) {
   const mid = (a, b) => coord([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
   const edge = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="rgba(200,240,60,0.10)" stroke="none"/>`);
-  const roads = (d.roads || []).map(({ points, width, offset }) => ({ path: linePath(points), width, offset }));
-  const roadStroke = (path, width, color) => {
-    o.push(`<path d="${path}" fill="none" stroke="${color}" stroke-width="${r2(width * 1000 / ratio)}" stroke-linecap="round" stroke-linejoin="round"/>`);
-  };
-  for (const { path, width, offset } of roads) if (offset > 0) roadStroke(path, width + 2 * offset, ROAD_MARGIN);
-  for (const { path, width } of roads) roadStroke(path, width, ROAD);
+  const roads = geographicRoads(d.roads, d.sites, d.origin);
+  for (const { margin } of roads) {
+    if (margin.length) o.push(`<path d="${margin.map(ringPath).join('')}" fill="${ROAD_MARGIN}"/>`);
+  }
+  roads.forEach(({ axis, width, body, pavement }, i) => {
+    if (!body.length) return;
+    const path = body.map(ringPath).join(''), mm = width * 1000 / ratio;
+    o.push(`<path d="${path}" fill="${mm >= 1.6 ? ROAD_EDGE : ROAD}"/>`);
+    if (mm < 1.6) return;
+    const id = `lyRoadPrint${i}`;
+    o.push(`<path d="${pavement.map(ringPath).join('')}" fill="${ROAD}"/>`,
+      `<defs><clipPath id="${id}"><path d="${path}"/></clipPath></defs>`,
+      `<path d="${linePath(axis)}" clip-path="url(#${id})" fill="none" stroke="${ROAD_DASH}" stroke-width="${r2(Math.min(0.35, Math.max(0.16, mm * 0.045)))}" stroke-dasharray="${r2(Math.max(0.75, 2500 / ratio))} ${r2(Math.max(0.55, 1800 / ratio))}" stroke-linejoin="round"/>`);
+  });
   for (const { color, modules } of d.pvGroups || [{ color: PV, modules: d.pv }]) {
     const bodies = [], seams = [];
     for (const q of modules) {
@@ -218,7 +227,7 @@ export function renderSheet(d) {
       [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="${PV}" stroke="#cdd5df" stroke-width="0.15"/>`, d.tx.legend[2]],
     ];
     if (roads.length) items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ROAD}"/>`, d.tx.road]);
-    if (roads.some(({ offset }) => offset > 0)) items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ROAD_MARGIN}" stroke="${GREEN}" stroke-width="0.15"/>`, d.tx.roadMargin]);
+    if (roads.some(({ margin }) => margin.length)) items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ROAD_MARGIN}" stroke="${GREEN}" stroke-width="0.15"/>`, d.tx.roadMargin]);
     for (const [sym, lbl] of items) {
       o.push(`<g transform="translate(${r2(c.x + pad)} ${r2(y + fs * 0.1)})">${sym}</g>`);
       o.push(text(c.x + pad + sw + 2, y + fs, lbl, { fs: fs * 0.9 }));

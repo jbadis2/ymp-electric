@@ -16,7 +16,7 @@ import {
 } from './fill.js?v=__BUILD__';
 import { buildLayoutDXF, buildLayoutKML } from './export.js?v=__BUILD__';
 import { renderSheet } from './sheet.js?v=__BUILD__';
-import { parseRoad } from './roads.js?v=__BUILD__';
+import { geographicRoads, nearestRoadEdge, parseRoad } from './roads.js?v=__BUILD__';
 import { assignInverterPlan, inverterColor, inverterPlanPanelCount, parseInverterPlan } from '../inverter-plan.js?v=__BUILD__';
 import { t, numberFormat, parseNum } from '../../i18n.js?v=__BUILD__';
 import './strings.js?v=__BUILD__';
@@ -31,7 +31,7 @@ const DEFAULT_ROAD = { width: 4, offset: 0 };
 // Map overlay colours: the map is always a dark photo, so these do not follow the theme.
 const C = {
   site: '#c8f03c', siteFill: 'rgba(200, 240, 60, 0.07)', zone: '#ff6b5e', zoneFill: 'rgba(255, 90, 75, 0.2)',
-  road: '#cbd4ce', roadBand: 'rgba(200, 240, 60, 0.24)',
+  road: '#536069', roadEdge: '#cbd4ce', roadDash: '#edf2ea', roadBand: 'rgba(200, 240, 60, 0.24)',
   mod: '#244579', modEdge: '#a9bfdc', removed: 'rgba(255, 255, 255, 0.55)',
   halo: 'rgba(10, 11, 10, 0.78)', text: '#ffffff', sel: '#ffe14a',
 };
@@ -395,18 +395,28 @@ export function createLayoutTool({ root, toast, changed }) {
     }
     return best ? { lon: best[0], lat: best[1], snapped: true } : { lon: pt.lon, lat: pt.lat, snapped: false };
   }
+  function snapRoadPoint(pt) {
+    const [x, y] = map.screenToMerc(pt.sx, pt.sy);
+    const [nearX] = map.screenToMerc(pt.sx + 12, pt.sy);
+    const hit = nearestRoadEdge([x, y], roadSnapSites, nearX - x);
+    if (!hit) return null;
+    const point = mercToLonLat(...hit.point);
+    return insideAoi(...point) ? point : null;
+  }
   function onClick(pt) {
-    if (mode === 'aoi' || !insideAoi(pt.lon, pt.lat)) return;
     if (mode === 'road') {
       if (roadEdit < 0) {
+        const point = snapRoadPoint(pt) || [pt.lon, pt.lat];
+        if (!insideAoi(...point)) return;
         const last = drawing[drawing.length - 1];
-        if (last?.[0] === pt.lon && last[1] === pt.lat) return;
-        drawing.push([pt.lon, pt.lat]);
+        if (last?.[0] === point[0] && last[1] === point[1]) return;
+        drawing.push(point);
         syncRoadPanel();
         map.redraw();
       }
       return;
     }
+    if (mode === 'aoi' || !insideAoi(pt.lon, pt.lat)) return;
     if (mode === 'measure') {
       const s = snapPt(pt);
       if (!measure || measure.done) measure = { pts: [], done: false };
@@ -441,8 +451,8 @@ export function createLayoutTool({ root, toast, changed }) {
     map.redraw();
   }
   function onDblClick(pt) {
-    if (mode === 'aoi' || !insideAoi(pt.lon, pt.lat)) return true;
     if (mode === 'road') { if (roadEdit < 0) finishRoad(); return true; }
+    if (mode === 'aoi' || !insideAoi(pt.lon, pt.lat)) return true;
     if (mode === 'measure') { if (measure) measure.done = true; map.redraw(); return true; }
     if (mode === 'erase') { onClick(pt); return true; }   // a quick second click toggles, it does not zoom
     if ((mode === 'draw' || mode === 'zone') && drawing) {
@@ -945,6 +955,7 @@ export function createLayoutTool({ root, toast, changed }) {
   }
 
   let lastParams = null, lastSummary = null, lastError = '', siteLocal = null;
+  let roadShapes = [], roadSnapSites = [];
   /**
    * Inputs → derived values and checks. The modules are placed only by fill()
    * (the "Fill" button); after any change an existing layout stays on the map,
@@ -985,6 +996,8 @@ export function createLayoutTool({ root, toast, changed }) {
       const sites = state.sites.map((r) => r.map(([lon, la]) => f.toLocal(lon, la)));
       siteLocal = { f, sites, area: sites.reduce((sum, r) => sum + area(r), 0) };
     } else { layout = null; state.filled = false; }
+    roadShapes = geographicRoads(state.roads, state.sites, state.origin);
+    roadSnapSites = state.sites.map((ring) => ring.map(([lon, lat]) => lonLatToMerc(lon, lat)));
 
     if (doFill && lastParams && siteLocal && !lastError) {
       const { f, sites } = siteLocal;
@@ -1001,7 +1014,7 @@ export function createLayoutTool({ root, toast, changed }) {
         const candidates = [];
         let geom = null;
         sites.forEach((site, si) => {
-          const r = fill(site, zones, p, roads);
+          const r = fill(site, zones, p, roads, sites);
           geom = r.geom;
           for (const tb of r.tables) candidates.push({ ...tb, row: `${si}:${tb.row}` });
         });
@@ -1167,25 +1180,41 @@ export function createLayoutTool({ root, toast, changed }) {
     ctx.closePath();
   };
 
-  function drawRoad(ctx, m, { points, width, offset }) {
-    if (points.length < 2) return;
-    const scale = m.metresPerPixel();
+  function drawRoad(ctx, m, { axis, body, margin, pavement, width }) {
+    if (axis.length < 2) return;
+    const path = (rings) => {
+      ctx.beginPath();
+      for (const ring of rings) pathRing(ctx, ring);
+    };
     ctx.save();
-    ctx.beginPath();
-    points.forEach(([lon, lat], i) => {
-      const [x, y] = m.lonLatToScreen(lon, lat);
-      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-    });
-    ctx.lineJoin = ctx.lineCap = 'round';
-    const band = width + 2 * offset;
-    if (offset > 0 && width > 0 && Number.isFinite(band)) {
-      ctx.lineWidth = Math.max(1, band / scale);
-      ctx.strokeStyle = C.roadBand;
+    if (margin.length) {
+      path(margin);
+      ctx.fillStyle = C.roadBand;
+      ctx.fill();
+    }
+    const metresPerPixel = m.metresPerPixel();
+    const pixels = width / metresPerPixel;
+    path(body);
+    ctx.fillStyle = pixels < 5 ? C.road : C.roadEdge;
+    ctx.fill();
+    if (pixels >= 5 || !body.length) {
+      if (body.length) {
+        ctx.clip();
+        path(pavement);
+        ctx.fillStyle = C.road;
+        ctx.fill();
+      }
+      ctx.beginPath();
+      axis.forEach(([lon, lat], i) => {
+        const [x, y] = m.lonLatToScreen(lon, lat);
+        if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      });
+      ctx.setLineDash([Math.max(3, 2.5 / metresPerPixel), Math.max(2, 1.8 / metresPerPixel)]);
+      ctx.lineWidth = Math.min(1.6, Math.max(0.75, pixels * 0.045));
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = C.roadDash;
       ctx.stroke();
     }
-    ctx.lineWidth = width > 0 && Number.isFinite(width) ? Math.max(1, width / scale) : 1;
-    ctx.strokeStyle = C.road;
-    ctx.stroke();
     ctx.restore();
   }
 
@@ -1205,16 +1234,30 @@ export function createLayoutTool({ root, toast, changed }) {
       ctx.fillStyle = C.siteFill; ctx.fill();
       ctx.lineWidth = sel ? 3 : 2.2; ctx.strokeStyle = sel ? C.sel : C.site; ctx.stroke();
     });
-    state.roads.forEach((road, i) => { if (forExport || i !== roadEdit) drawRoad(ctx, m, road); });
+    roadShapes.forEach((road, i) => { if (forExport || i !== roadEdit) drawRoad(ctx, m, road); });
+    const roadSnap = !forExport && mode === 'road' && roadEdit < 0 && hoverPt ? snapRoadPoint(hoverPt) : null;
     if (!forExport && mode === 'road' && drawing?.length) {
-      const points = roadEdit < 0 && hoverPt && insideAoi(hoverPt.lon, hoverPt.lat)
-        ? [...drawing, [hoverPt.lon, hoverPt.lat]] : drawing;
-      drawRoad(ctx, m, { points, ...roadDimensions() });
-      ctx.fillStyle = C.road;
+      const target = roadSnap || (roadEdit < 0 && hoverPt && insideAoi(hoverPt.lon, hoverPt.lat)
+        ? [hoverPt.lon, hoverPt.lat] : null);
+      const points = target ? [...drawing, target] : drawing;
+      const { width, offset } = roadDimensions();
+      const size = width > 0 && offset >= 0 && Number.isFinite(width + 2 * offset) ? { width, offset } : { width: 0, offset: 0 };
+      if (points.length > 1) drawRoad(ctx, m, geographicRoads([{ points, ...size }], state.sites, state.origin)[0]);
+      ctx.fillStyle = C.roadEdge;
       for (const [lon, lat] of drawing) {
         const [x, y] = m.lonLatToScreen(lon, lat);
         ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill();
       }
+    }
+    if (roadSnap) {
+      const [x, y] = m.lonLatToScreen(...roadSnap);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = C.site; ctx.strokeStyle = C.halo; ctx.lineWidth = 2;
+      ctx.fillRect(-5, -5, 10, 10);
+      ctx.strokeRect(-5, -5, 10, 10);
+      ctx.restore();
     }
     // modules
     if (layout) {
@@ -1490,7 +1533,7 @@ export function createLayoutTool({ root, toast, changed }) {
     return {
       size: state.sheet.size, orient: state.sheet.orient,
       fmtRatio: (v) => F.int.format(v),
-      sites: state.sites, zones: state.zones, roads: state.roads, pv, pvGroups,
+      sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin, pv, pvGroups,
       tx: {
         sub: t('ly.p.drawing'), dataHead: t('ly.p.data'), legendHead: t('ly.p.legend'),
         legend: [t('ly.p.site'), t('ly.zones'), t('ly.p.pv')],

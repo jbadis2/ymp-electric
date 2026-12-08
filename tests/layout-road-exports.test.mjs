@@ -28,16 +28,30 @@ test('CAD and KML exports preserve the road and its separately defined clearance
 
 test('PDF prints 6 m of road and the full 10 m exclusion band at its drawing scale', () => {
   const result = renderSheet({
-    size: 'A4', orient: 'landscape', sites, zones: [], roads, pv: [],
+    size: 'A4', orient: 'landscape', sites, zones: [], roads, origin, pv: [],
     tx: {
       sub: 'PV layout', legend: ['Site', 'Zone', 'Panels'], road: 'Road', roadMargin: 'Road clearance',
       dataHead: 'Data', rows: [], legendHead: 'Legend', sourcesHead: 'Sources', sources: [],
       sourceNote: '', block: [['Project', 'Road test']], scaleLbl: 'Scale', stamp: 'Signature',
     },
   });
-  const road = Number(/stroke="#77828b" stroke-width="([^"]+)"/.exec(result.svg)?.[1]);
-  const band = Number(/stroke="#e1e9c2" stroke-width="([^"]+)"/.exec(result.svg)?.[1]);
-  assert.ok(Math.abs(road - 6000 / result.ratio) <= 0.005);
-  assert.ok(Math.abs(band - 10000 / result.ratio) <= 0.005);
+  function dimensions(color) {
+    const path = result.svg.match(new RegExp(`<path d="([^"]+)" fill="${color}"`))[1];
+    const points = [...path.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)];
+    const extent = (coordinate) => Math.max(...points.map((point) => point[coordinate]))
+      - Math.min(...points.map((point) => point[coordinate]));
+    return [extent(1), extent(2)];
+  }
+  const [roadWidth, roadLength] = dimensions('#cbd4ce');
+  const [bandWidth, bandLength] = dimensions('#e1e9c2');
+  const closeAtScale = (actual, metres) => {
+    const mm = metres * 1000 / result.ratio;
+    // The print sheet uses a spherical map scale, the road uses ellipsoidal metres.
+    assert.ok(Math.abs(actual - mm) <= mm * 0.003 + 0.011, `${actual} mm vs ${mm} mm`);
+  };
+  closeAtScale(roadWidth, 6);
+  closeAtScale(bandWidth, 10);
+  for (const length of [roadLength, bandLength]) closeAtScale(length, 40);
+  assert.match(result.svg, /stroke="#edf2ea"[^>]+stroke-dasharray=/);
   assert.match(result.svg, />Road clearance<\/text>/);
 });
