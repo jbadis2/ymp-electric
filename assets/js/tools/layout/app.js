@@ -65,6 +65,7 @@ export function createLayoutTool({ root, toast, changed }) {
     autoPitch: DEFAULTS.autoPitch,
     removed: new Set(),
     pin: null,
+    aoi: null,               // work area [west, south, east, north] or null
     project: {},             // sheet title block: name, client, location, designer, model, dwg, rev, date
     sheet: { size: 'A3', orient: 'landscape' },
   };
@@ -89,6 +90,7 @@ export function createLayoutTool({ root, toast, changed }) {
     state.filled = s.filled === true;
     state.removed = new Set(Array.isArray(s.removed) ? s.removed.filter((k) => typeof k === 'string').slice(0, 200000) : []);
     state.pin = Array.isArray(s.pin) && s.pin.every(Number.isFinite) ? s.pin : null;
+    state.aoi = Array.isArray(s.aoi) && s.aoi.length === 4 && s.aoi.every(Number.isFinite) ? s.aoi.map(Number) : null;
     state.project = {};
     for (const k of PROJ_KEYS) if (typeof s.project?.[k] === 'string') state.project[k] = s.project[k].slice(0, 120);
     if (s.sheet && ['A3', 'A4'].includes(s.sheet.size)) state.sheet.size = s.sheet.size;
@@ -99,7 +101,7 @@ export function createLayoutTool({ root, toast, changed }) {
     view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, origin: state.origin,
     inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
     autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], pin: state.pin,
-    project: state.project, sheet: state.sheet,
+    project: state.project, sheet: state.sheet, aoi: state.aoi,
   });
   try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }
   let saveTimer;
@@ -151,6 +153,7 @@ export function createLayoutTool({ root, toast, changed }) {
   let hoverPt = null;
   let dragging = null;       // { kind: 'vertex', ring, index } | { kind: 'mid', ring, index }
   let eraseBox = null;       // { x0, y0, x1, y1, restore }
+  let aoiBox = null;         // { x0, y0, x1, y1 } while dragging a work area
   let selectedZone = -1;
   let selectedVertex = null;  // { ring: 's<i>' (site) | zone index, index }
   let selectedSite = -1;
@@ -257,6 +260,7 @@ export function createLayoutTool({ root, toast, changed }) {
   function onDown(pt) {
     mapEl.focus({ preventScroll: true });
     if (mode === 'erase') { eraseBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, restore: pt.e.shiftKey }; return true; }
+    if (mode === 'aoi') { aoiBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy }; return true; }
     if (mode === 'pan') {
       const h = hitHandle(pt);
       if (h) {
@@ -269,6 +273,7 @@ export function createLayoutTool({ root, toast, changed }) {
   }
   function onDrag(pt) {
     if (eraseBox) { eraseBox.x1 = pt.sx; eraseBox.y1 = pt.sy; map.redraw(); return; }
+    if (aoiBox) { aoiBox.x1 = pt.sx; aoiBox.y1 = pt.sy; map.redraw(); return; }
     if (!dragging) return;
     const ring = ringRef(dragging.ring);
     if (!dragging.pushed) { pushHistory(); dragging.pushed = true; }
@@ -304,6 +309,18 @@ export function createLayoutTool({ root, toast, changed }) {
     return true;
   }
   function onUp(pt, moved) {
+    if (aoiBox) {
+      const b = aoiBox;
+      aoiBox = null;
+      if (moved && Math.abs(b.x1 - b.x0) > 30 && Math.abs(b.y1 - b.y0) > 30) {
+        const [w, n] = map.screenToLonLat(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
+        const [e, s] = map.screenToLonLat(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
+        setAoi([w, s, e, n]);
+        setMode('pan');
+        map.fitLonLat([[w, s], [e, n]], 20);
+      } else map.redraw();
+      return;
+    }
     if (eraseBox) {
       if (moved && layout) {
         pushHistory();
@@ -390,6 +407,7 @@ export function createLayoutTool({ root, toast, changed }) {
     return false;
   }
   function onContext(pt) {
+    if (mode === 'aoi') { setAoi(null); setMode('pan'); return; }
     if (mode === 'measure' && measure?.pts.length) { measure.pts.pop(); measure.done = false; if (!measure.pts.length) measure = null; map.redraw(); return; }
     if (drawing?.length) { drawing.pop(); map.redraw(); return; }
     const h = mode === 'pan' ? hitHandle(pt) : null;
@@ -439,7 +457,7 @@ export function createLayoutTool({ root, toast, changed }) {
     $('#ly-btn-draw').classList.toggle('on', m === 'draw');
     $('#ly-btn-zone').classList.toggle('on', m === 'zone');
     mapEl.dataset.mode = m;
-    statusMsg.textContent = m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : '';
+    statusMsg.textContent = m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : m === 'aoi' ? t('ly.st.aoi') : '';
     map.redraw();
   }
   for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.addEventListener('click', () => { setMode(b.dataset.mode); mapEl.focus(); });
@@ -449,6 +467,7 @@ export function createLayoutTool({ root, toast, changed }) {
   $('#ly-zoom-out').addEventListener('click', () => map.zoomBy(-1));
   $('#ly-fit').addEventListener('click', () => {
     if (state.sites.length) map.fitLonLat(allPoints());
+    else if (state.aoi) map.fitLonLat([[state.aoi[0], state.aoi[1]], [state.aoi[2], state.aoi[3]]], 20);
     else if (state.pin) map.setView(state.pin[0], state.pin[1], 18, true);
   });
 
@@ -585,12 +604,21 @@ export function createLayoutTool({ root, toast, changed }) {
   });
 
   /* ── search ──────────────────────────────────────────────────────── */
+  /* ── work area: only this rectangle of the map is loaded ─────────── */
+  function setAoi(a) {
+    state.aoi = a;
+    map.setClip(a ? [...lonLatToMerc(a[0], a[1]), ...lonLatToMerc(a[2], a[3])] : null);
+    save();
+    map.redraw();
+  }
   function goSearch() {
     const err = $('#ly-search-err');
     const p = parsePoint($('#ly-search').value, 'auto');
     if (!p) { err.textContent = t('ly.err.search'); return; }
     err.textContent = '';
     state.pin = [p.lon, p.lat];
+    const a = state.aoi;
+    if (a && (p.lon < a[0] || p.lon > a[2] || p.lat < a[1] || p.lat > a[3])) setAoi(null);   // elsewhere: lift the work area
     map.setView(p.lon, p.lat, Math.max(map.zoom, 18), true);
     save();
   }
@@ -686,6 +714,7 @@ export function createLayoutTool({ root, toast, changed }) {
   }
   function afterLoad() {
     map.setBasemap(state.basemap);
+    setAoi(state.aoi);
     selectedZone = -1; selectedSite = -1; selectedVertex = null; layout = null;
     renderZones();
     recompute(state.filled);
@@ -1073,6 +1102,18 @@ export function createLayoutTool({ root, toast, changed }) {
         }
       }
     }
+    // work area: everything outside it is masked
+    if (state.aoi && !forExport) {
+      const [x0, y0] = scr(state.aoi[0], state.aoi[3]), [x1, y1] = scr(state.aoi[2], state.aoi[1]);
+      ctx.beginPath(); ctx.rect(0, 0, m.width, m.height); ctx.rect(x0, y0, x1 - x0, y1 - y0);
+      ctx.fillStyle = 'rgba(10, 11, 10, 0.86)'; ctx.fill('evenodd');
+      ctx.setLineDash([8, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = C.site; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.setLineDash([]);
+    }
+    if (aoiBox) {
+      ctx.setLineDash([8, 5]); ctx.lineWidth = 1.8; ctx.strokeStyle = C.site;
+      ctx.strokeRect(Math.min(aoiBox.x0, aoiBox.x1), Math.min(aoiBox.y0, aoiBox.y1), Math.abs(aoiBox.x1 - aoiBox.x0), Math.abs(aoiBox.y1 - aoiBox.y0));
+      ctx.setLineDash([]);
+    }
     // ruler
     if (!forExport && mode === 'measure') {
       const live = measure && !measure.done && hoverPt ? snapPt(hoverPt) : (!measure && hoverPt ? snapPt(hoverPt) : null);
@@ -1386,6 +1427,7 @@ export function createLayoutTool({ root, toast, changed }) {
       if (p.has(key) && Number.isFinite(n)) state.inputs[f] = F.plain.format(n);
     }
     state.sites = sites;
+    state.aoi = null;
     state.origin = siteCentre(sites[0]);
     state.removed.clear();
     state.filled = p.get('f') === '1';
@@ -1398,6 +1440,7 @@ export function createLayoutTool({ root, toast, changed }) {
   /* ── boot ────────────────────────────────────────────────────────── */
   renderZones();
   syncControls();
+  setAoi(state.aoi);
   recompute(state.filled);
   syncHistory();
   setMode('pan');

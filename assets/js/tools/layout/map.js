@@ -115,6 +115,10 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     let allLoaded = true;
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
+        if (clip) {
+          const left = -MERC_MAX + tx * ts, top = MERC_MAX - ty * ts;
+          if (left + ts < clip[0] || left > clip[2] || top < clip[1] || top - ts > clip[3]) continue;
+        }
         const key = `${basemap}/${tz}/${tx}/${ty}`;
         need.add(key);
         let t = tiles.get(key);
@@ -184,10 +188,12 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
 
   /* ── view control ──────────────────────────────────────────────────── */
   const clampZ = (z) => Math.max(Z_MIN, Math.min(Z_MAX, z));
+  // Work area: only its tiles are loaded and the view centre stays inside it.
+  let clip = null;                               // [x0, y0, x1, y1] Mercator, or null
   function setCenterZoom(cx, cy, z) {
     view.z = clampZ(z);
-    view.cx = Math.max(-MERC_MAX, Math.min(MERC_MAX, cx));
-    view.cy = Math.max(-MERC_MAX, Math.min(MERC_MAX, cy));
+    view.cx = Math.max(clip ? clip[0] : -MERC_MAX, Math.min(clip ? clip[2] : MERC_MAX, cx));
+    view.cy = Math.max(clip ? clip[1] : -MERC_MAX, Math.min(clip ? clip[3] : MERC_MAX, cy));
     viewChanged();
   }
   let anim = 0;
@@ -323,6 +329,8 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
       schedule();
     },
     redraw: schedule,
+    /** Limit the map to a work area (Mercator box) or lift the limit (null). */
+    setClip(box) { clip = box; if (box) setCenterZoom(view.cx, view.cy, view.z); else schedule(); },
     /** Loaded tiles of the current layer (for the PNG export). */
     visibleTiles() {
       const out = [];
