@@ -13,6 +13,7 @@ import { LANGS, setLang, getLang, t, applyStatic } from './i18n.js?v=__BUILD__';
 import { createPitchTool } from './tools/pitch/app.js?v=__BUILD__';
 import { createSizingTool } from './tools/sizing/app.js?v=__BUILD__';
 import { createSldTool } from './tools/sld/app.js?v=__BUILD__';
+import { createLayoutTool } from './tools/layout/app.js?v=__BUILD__';
 
 const LANG_KEY = 'ymp:lang';
 const THEME_KEY = 'ymp:theme';
@@ -22,6 +23,7 @@ const FACTORIES = {
   pitch: createPitchTool,
   sizing: createSizingTool,
   sld: createSldTool,
+  layout: createLayoutTool,
 };
 
 const $ = (sel) => document.querySelector(sel);

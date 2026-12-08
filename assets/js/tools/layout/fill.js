@@ -1,0 +1,468 @@
+/**
+ * PV Layout — autofill engine.
+ *
+ * Works in a local plane in metres (x east, y true north; see geo.js). Rows run
+ * across the facing direction (azimuth: 0° south, +90° west, −90° east, as in
+ * PVGIS). Each row is a strip of depth a = D·cos β, where D is the depth of the
+ * table along the slope (e.g. 2P = two module lengths plus one gap); rows
+ * repeat every pitch d (front edge to front edge, horizontal).
+ *
+ * For every strip the engine finds the stretches where a table fits with the
+ * required clearance from the boundary (setback) and from every keep-out zone,
+ * then places whole tables along it. Every table is finally checked exactly
+ * (all corners inside, distance to every edge), so a table never crosses a
+ * boundary or a setback line. The row and column offsets are chosen to fit the
+ * most modules. Pure functions, no DOM.
+ */
+
+const D2R = Math.PI / 180;
+const EPS = 1e-7;
+
+/* ── defaults and limits ─────────────────────────────────────────────── */
+export const DEFAULTS = {
+  modLen: 2.278,     // m, long side of the module
+  modWid: 1.134,     // m, short side
+  wp: 580,           // W per module
+  orient: 'P',       // 'P' portrait (long side up the slope) | 'L' landscape
+  stack: 2,          // modules in the depth of a table (1P, 2P …)
+  tableMode: 'table',// 'table' fixed tables | 'row' continuous rows
+  cols: 14,          // modules along a table
+  tilt: 20,          // β, degrees
+  azimuth: 0,        // degrees, 0 = south
+  pitch: 8,          // d, metres
+  autoPitch: true,   // d from the winter-solstice rule of the Pitch Calculator
+  gapMod: 0.02,      // m between modules
+  gapTable: 0.5,     // m between tables along a row
+  setback: 3,        // m from the boundary
+  keepout: 1,        // m from keep-out zones
+  align: 'grid',     // 'grid' columns aligned across rows | 'free' most tables per row
+};
+
+export const LIMITS = {
+  modLen: { min: 0.3, max: 4 },
+  modWid: { min: 0.3, max: 3 },
+  wp: { min: 10, max: 2000 },
+  stack: { min: 1, max: 6, integer: true },
+  cols: { min: 1, max: 200, integer: true },
+  tilt: { min: 0, max: 60 },
+  azimuth: { min: -180, max: 180 },
+  pitch: { min: 0.3, max: 100 },
+  gapMod: { min: 0, max: 1 },
+  gapTable: { min: 0, max: 50 },
+  setback: { min: 0, max: 100 },
+  keepout: { min: 0, max: 100 },
+};
+
+export const NUMERIC = Object.keys(LIMITS);
+
+/** Problems in the numeric inputs: [{ field, code, params }] (empty = ok). */
+export function validate(p) {
+  const errors = [];
+  for (const f of NUMERIC) {
+    if (f === 'pitch' && p.autoPitch) continue;
+    if (f === 'cols' && p.tableMode === 'row') continue;
+    if (f === 'gapTable' && p.tableMode === 'row') continue;
+    const v = p[f], lim = LIMITS[f];
+    if (typeof v !== 'number' || !Number.isFinite(v)) errors.push({ field: f, code: 'required' });
+    else if (v < lim.min || v > lim.max) errors.push({ field: f, code: 'range', params: { min: lim.min, max: lim.max } });
+    else if (lim.integer && !Number.isInteger(v)) errors.push({ field: f, code: 'integer' });
+  }
+  return errors;
+}
+
+/* ── table geometry ──────────────────────────────────────────────────── */
+/**
+ * Dimensions of one table.
+ *  ml  module size up the slope     mw  module size along the row
+ *  D   table depth along the slope  W   table width along the row
+ *  a   horizontal depth of a row (D·cos β)   h  height of the top edge (D·sin β)
+ */
+export function tableGeom(p) {
+  const ml = p.orient === 'L' ? p.modWid : p.modLen;
+  const mw = p.orient === 'L' ? p.modLen : p.modWid;
+  const cols = p.tableMode === 'row' ? 1 : p.cols;
+  const D = p.stack * ml + (p.stack - 1) * p.gapMod;
+  const W = cols * mw + (cols - 1) * p.gapMod;
+  const b = p.tilt * D2R;
+  return { ml, mw, cols, D, W, a: D * Math.cos(b), h: D * Math.sin(b), step: W + (p.tableMode === 'row' ? p.gapMod : p.gapTable) };
+}
+
+/**
+ * Shade-free pitch at solar noon on 21 December (same rule as the Pitch
+ * Calculator, flat ground): α = 90° − φ − 23.5°, d = a + h / tan α.
+ */
+export function autoPitch(p, latitude) {
+  const g = tableGeom(p);
+  const alpha = 90 - Math.abs(latitude) - 23.5;
+  if (alpha <= 1) return NaN;
+  return g.a + g.h / Math.tan(alpha * D2R);
+}
+
+/* ── polygon helpers ─────────────────────────────────────────────────── */
+export function area(poly) {
+  let s = 0;
+  for (let i = 0, n = poly.length; i < n; i++) {
+    const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % n];
+    s += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(s) / 2;
+}
+
+export function centroid(poly) {
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0, n = poly.length; i < n; i++) {
+    const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % n];
+    const c = x1 * y2 - x2 * y1;
+    a += c; cx += (x1 + x2) * c; cy += (y1 + y2) * c;
+  }
+  if (Math.abs(a) < 1e-12) {
+    const n = poly.length;
+    return [poly.reduce((s, p) => s + p[0], 0) / n, poly.reduce((s, p) => s + p[1], 0) / n];
+  }
+  return [cx / (3 * a), cy / (3 * a)];
+}
+
+export function pointInPolygon(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function segsCross(a, b, c, d) {
+  const o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const d1 = o(c, d, a), d2 = o(c, d, b), d3 = o(a, b, c), d4 = o(a, b, d);
+  return ((d1 > EPS && d2 < -EPS) || (d1 < -EPS && d2 > EPS)) && ((d3 > EPS && d4 < -EPS) || (d3 < -EPS && d4 > EPS));
+}
+
+/** True when two non-adjacent edges of the polygon cross. */
+export function selfIntersects(poly) {
+  const n = poly.length;
+  if (n < 4) return false;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      if (segsCross(poly[i], poly[(i + 1) % n], poly[j], poly[(j + 1) % n])) return true;
+    }
+  }
+  return false;
+}
+
+/** Length of each edge i → i+1. */
+export const edgeLengths = (poly) => poly.map((p, i) => {
+  const q = poly[(i + 1) % poly.length];
+  return Math.hypot(q[0] - p[0], q[1] - p[1]);
+});
+
+/* ── interval sets (sorted, disjoint [a, b] pairs) ──────────────────── */
+function intersectSets(A, B) {
+  const out = [];
+  let i = 0, j = 0;
+  while (i < A.length && j < B.length) {
+    const lo = Math.max(A[i][0], B[j][0]), hi = Math.min(A[i][1], B[j][1]);
+    if (hi > lo) out.push([lo, hi]);
+    if (A[i][1] < B[j][1]) i++; else j++;
+  }
+  return out;
+}
+function subtractInterval(A, lo, hi) {
+  if (!(hi > lo)) return A;
+  const out = [];
+  for (const [a, b] of A) {
+    if (hi <= a || lo >= b) { out.push([a, b]); continue; }
+    if (lo > a) out.push([a, lo]);
+    if (hi < b) out.push([hi, b]);
+  }
+  return out;
+}
+
+/** Cross-section of a polygon with the line v = const (uv frame) → interval set. */
+function section(poly, v) {
+  const xs = [];
+  for (let i = 0, n = poly.length; i < n; i++) {
+    const [u1, v1] = poly[i], [u2, v2] = poly[(i + 1) % n];
+    if ((v1 > v) !== (v2 > v)) xs.push(u1 + ((v - v1) * (u2 - u1)) / (v2 - v1));
+  }
+  xs.sort((p, q) => p - q);
+  const out = [];
+  for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] > xs[i]) out.push([xs[i], xs[i + 1]]);
+  return out;
+}
+
+/** Section of the convex polygon `pts` at line v → [lo, hi] or null. */
+function convexSection(pts, v) {
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0, n = pts.length; i < n; i++) {
+    const [u1, v1] = pts[i], [u2, v2] = pts[(i + 1) % n];
+    if ((v1 - v) * (v2 - v) <= 0 && v1 !== v2) {
+      const u = u1 + ((v - v1) * (u2 - u1)) / (v2 - v1);
+      if (u < lo) lo = u; if (u > hi) hi = u;
+    } else if (v1 === v && v2 === v) {
+      lo = Math.min(lo, u1, u2); hi = Math.max(hi, u1, u2);
+    }
+  }
+  return lo <= hi ? [lo, hi] : null;
+}
+
+/**
+ * Points closer than r to the segment AB, on the line v → [lo, hi] or null.
+ * The capsule is the band around AB plus two disks at the ends.
+ */
+function capsuleSection(A, B, r, v) {
+  let lo = Infinity, hi = -Infinity;
+  for (const P of [A, B]) {
+    const dv = v - P[1];
+    if (Math.abs(dv) < r) {
+      const w = Math.sqrt(r * r - dv * dv);
+      lo = Math.min(lo, P[0] - w); hi = Math.max(hi, P[0] + w);
+    }
+  }
+  const du = B[0] - A[0], dv = B[1] - A[1], L = Math.hypot(du, dv);
+  if (L > EPS) {
+    const nu = (-dv / L) * r, nv = (du / L) * r;
+    const s = convexSection([[A[0] + nu, A[1] + nv], [B[0] + nu, B[1] + nv], [B[0] - nu, B[1] - nv], [A[0] - nu, A[1] - nv]], v);
+    if (s) { lo = Math.min(lo, s[0]); hi = Math.max(hi, s[1]); }
+  }
+  return lo < hi ? [lo, hi] : null;
+}
+
+/* ── exact checks for one table (axis-aligned box in the uv frame) ──── */
+function segBoxCross(A, B, x1, y1, x2, y2) {
+  // Liang–Barsky against the open box (shrunk by a hair)
+  const e = 1e-6;
+  x1 += e; y1 += e; x2 -= e; y2 -= e;
+  let t0 = 0, t1 = 1;
+  const dx = B[0] - A[0], dy = B[1] - A[1];
+  const clip = (p, q) => {
+    if (Math.abs(p) < 1e-15) return q >= 0;
+    const r = q / p;
+    if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; }
+    return true;
+  };
+  return clip(-dx, A[0] - x1) && clip(dx, x2 - A[0]) && clip(-dy, A[1] - y1) && clip(dy, y2 - A[1]) && t0 <= t1;
+}
+const ptSegDist = (P, A, B) => {
+  const du = B[0] - A[0], dv = B[1] - A[1], L2 = du * du + dv * dv;
+  let t = L2 ? ((P[0] - A[0]) * du + (P[1] - A[1]) * dv) / L2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(P[0] - A[0] - t * du, P[1] - A[1] - t * dv);
+};
+const ptBoxDist = (P, x1, y1, x2, y2) => Math.hypot(Math.max(x1 - P[0], 0, P[0] - x2), Math.max(y1 - P[1], 0, P[1] - y2));
+function segBoxDist(A, B, x1, y1, x2, y2) {
+  if (segBoxCross(A, B, x1, y1, x2, y2)) return 0;
+  let d = Math.min(ptBoxDist(A, x1, y1, x2, y2), ptBoxDist(B, x1, y1, x2, y2));
+  for (const C of [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]) d = Math.min(d, ptSegDist(C, A, B));
+  return d;
+}
+
+function boxFits(box, outer, setback, zones, keepout) {
+  const [x1, y1, x2, y2] = box;
+  for (const [x, y] of [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]) if (!pointInPolygon(x, y, outer)) return false;
+  for (let i = 0, n = outer.length; i < n; i++) {
+    const A = outer[i], B = outer[(i + 1) % n];
+    if (segBoxCross(A, B, x1, y1, x2, y2)) return false;
+    if (setback > 0 && segBoxDist(A, B, x1, y1, x2, y2) < setback - 1e-6) return false;
+  }
+  for (const z of zones) {
+    if (pointInPolygon((x1 + x2) / 2, (y1 + y2) / 2, z)) return false;
+    for (const [x, y] of z) if (x > x1 + 1e-6 && x < x2 - 1e-6 && y > y1 + 1e-6 && y < y2 - 1e-6) return false;
+    for (let i = 0, n = z.length; i < n; i++) {
+      const A = z[i], B = z[(i + 1) % n];
+      if (segBoxCross(A, B, x1, y1, x2, y2)) return false;
+      if (keepout > 0 && segBoxDist(A, B, x1, y1, x2, y2) < keepout - 1e-6) return false;
+    }
+  }
+  return true;
+}
+
+/* ── one strip: where can a table stand? ─────────────────────────────── */
+function stripFree(va, vb, outer, setback, zones, keepout) {
+  const lo = va + 1e-6, hi = vb - 1e-6;
+  const vs = new Set([lo, hi]);
+  const n = Math.max(1, Math.ceil((hi - lo) / 0.25));
+  for (let i = 1; i < n; i++) vs.add(lo + ((hi - lo) * i) / n);
+  const addBreaks = (poly, r) => {
+    for (let i = 0, m = poly.length; i < m; i++) {
+      const A = poly[i], B = poly[(i + 1) % m];
+      const cand = [A[1]];
+      if (r > 0) {
+        const du = B[0] - A[0], dv = B[1] - A[1], L = Math.hypot(du, dv) || 1;
+        const off = (du / L) * r;
+        cand.push(A[1] + off, A[1] - off, A[1] + r, A[1] - r);
+      }
+      for (const v of cand) vs.add(Math.min(hi, Math.max(lo, v)));
+    }
+  };
+  addBreaks(outer, setback);
+  for (const z of zones) addBreaks(z, keepout);
+
+  let free = null;
+  for (const v of vs) {
+    let s = section(outer, v);
+    for (let i = 0, m = outer.length; i < m && s.length; i++) {
+      if (setback > 0) {
+        const c = capsuleSection(outer[i], outer[(i + 1) % m], setback, v);
+        if (c) s = subtractInterval(s, c[0], c[1]);
+      }
+    }
+    for (const z of zones) {
+      for (const [a, b] of section(z, v)) s = subtractInterval(s, a, b);
+      if (keepout > 0) {
+        for (let i = 0, m = z.length; i < m && s.length; i++) {
+          const c = capsuleSection(z[i], z[(i + 1) % m], keepout, v);
+          if (c) s = subtractInterval(s, c[0], c[1]);
+        }
+      }
+    }
+    free = free ? intersectSets(free, s) : s;
+    if (!free.length) break;
+  }
+  return free || [];
+}
+
+/* ── placement of tables along the free stretches ───────────────────── */
+function placeRow(free, W, step, align, u0) {
+  const out = [];
+  for (const [a, b] of free) {
+    if (b - a < W - 1e-9) continue;
+    if (align === 'free') {
+      const k = Math.floor((b - a - W) / step + 1e-9) + 1;
+      const start = a + (b - a - (W + (k - 1) * step)) / 2;     // centred in the stretch
+      for (let j = 0; j < k; j++) out.push(start + j * step);
+    } else {
+      let j = Math.ceil((a - u0) / step - 1e-9);
+      for (let u = u0 + j * step; u + W <= b + 1e-9; u = u0 + (++j) * step) out.push(u);
+    }
+  }
+  return out;
+}
+
+/** Best common column offset for aligned tables (one table starts at a stretch start). */
+function bestColumnOffset(rows, W, step) {
+  const cands = new Set([0]);
+  for (const r of rows) for (const [a] of r.free) cands.add(((a % step) + step) % step);
+  let best = 0, bestN = -1;
+  for (const u0 of cands) {
+    let n = 0;
+    for (const r of rows) {
+      for (const [a, b] of r.free) {
+        if (b - a < W) continue;
+        const j0 = Math.ceil((a - u0) / step - 1e-9), j1 = Math.floor((b - W - u0) / step + 1e-9);
+        if (j1 >= j0) n += j1 - j0 + 1;
+      }
+    }
+    if (n > bestN) { bestN = n; best = u0; }
+  }
+  return best;
+}
+
+/**
+ * Fill the boundary with tables.
+ * @param {number[][]} boundary  local metres [[x, y], …]
+ * @param {number[][][]} zones   keep-out polygons, local metres
+ * @param {object} p             inputs (see DEFAULTS); p.pitch must be final
+ * @returns {{ tables, frame, geom, rows }}
+ *   tables: [{ row, corners: [[x,y]×4], modules: [{ key, corners }] }]
+ */
+export function fill(boundary, zones, p) {
+  const g = tableGeom(p);
+  const A = p.azimuth * D2R;
+  const r = [Math.cos(A), -Math.sin(A)];          // along the row
+  const b = [Math.sin(A), Math.cos(A)];           // towards the back of the row (away from the sun)
+  const toUV = ([x, y]) => [x * r[0] + y * r[1], x * b[0] + y * b[1]];
+  const toXY = (u, v) => [u * r[0] + v * b[0], u * r[1] + v * b[1]];
+  const frame = { r, b, toUV, toXY };
+  const empty = { tables: [], frame, geom: g, rows: 0 };
+  if (!boundary || boundary.length < 3 || !(p.pitch >= g.a - 1e-9) || !(g.a > 0) || !(g.W > 0)) return empty;
+
+  const outer = boundary.map(toUV);
+  const zs = (zones || []).filter((z) => z && z.length >= 3).map((z) => z.map(toUV));
+  const vMin = Math.min(...outer.map((q) => q[1])) + p.setback;
+  const vMax = Math.max(...outer.map((q) => q[1])) - p.setback;
+  if (vMax - vMin < g.a) return empty;
+
+  // Row offset: try evenly spaced starts within one pitch, keep the one with most tables.
+  const phases = Math.min(24, Math.max(1, Math.ceil(p.pitch / 0.25)));
+  // The free stretches are ranked first (cheap, ~99.9 % exact); the exact
+  // per-table check then runs only on the three best phases.
+  const cands = [];
+  for (let k = 0; k < phases; k++) {
+    const v0 = vMin + (p.pitch * k) / phases;
+    const rows = [];
+    for (let v = v0; v + g.a <= vMax + 1e-9; v += p.pitch) {
+      const free = stripFree(v, v + g.a, outer, p.setback, zs, p.keepout);
+      if (free.length) rows.push({ v, free });
+    }
+    const u0 = p.align === 'free' ? 0 : bestColumnOffset(rows, g.W, g.step);
+    let rough = 0;
+    const placed = rows.map((row) => {
+      const us = placeRow(row.free, g.W, g.step, p.align, u0);
+      rough += us.length;
+      return { v: row.v, us };
+    });
+    cands.push({ rough, placed });
+    if (p.pitch / phases < 1e-9) break;
+  }
+  cands.sort((x, y) => y.rough - x.rough);
+  let best = null;
+  for (const c of cands.slice(0, 3)) {
+    if (best && c.rough <= best.count) break;
+    let count = 0;
+    const placed = c.placed.map((row) => {
+      const us = row.us.filter((u) => boxFits([u, row.v, u + g.W, row.v + g.a], outer, p.setback, zs, p.keepout));
+      count += us.length;
+      return { v: row.v, us };
+    });
+    if (!best || count > best.count) best = { count, placed };
+  }
+
+  // Tables and modules in local x, y.
+  const tables = [];
+  const cb = Math.cos(p.tilt * D2R);
+  let rowIdx = 0;
+  for (const row of best.placed) {
+    if (!row.us.length) continue;
+    for (const u of row.us) {
+      const box = (u1, v1, u2, v2) => [toXY(u1, v1), toXY(u2, v1), toXY(u2, v2), toXY(u1, v2)];
+      const modules = [];
+      for (let s = 0; s < p.stack; s++) {
+        const v1 = row.v + s * (g.ml + p.gapMod) * cb, v2 = v1 + g.ml * cb;
+        for (let c = 0; c < g.cols; c++) {
+          const u1 = u + c * (g.mw + p.gapMod), u2 = u1 + g.mw;
+          const corners = box(u1, v1, u2, v2);
+          const cx = (corners[0][0] + corners[2][0]) / 2, cy = (corners[0][1] + corners[2][1]) / 2;
+          modules.push({ key: `${Math.round(cx * 20)}:${Math.round(cy * 20)}`, corners });
+        }
+      }
+      tables.push({ row: rowIdx, corners: box(u, row.v, u + g.W, row.v + g.a), modules });
+    }
+    rowIdx++;
+  }
+  return { tables, frame, geom: g, rows: rowIdx };
+}
+
+/** Totals for a filled layout, skipping removed modules. */
+export function summary(result, p, removed = new Set(), boundary = null) {
+  let modules = 0, tables = 0;
+  const rows = new Set();
+  for (const t of result.tables) {
+    let n = 0;
+    for (const m of t.modules) if (!removed.has(m.key)) n++;
+    if (n) { tables++; rows.add(t.row); }
+    modules += n;
+  }
+  const g = result.geom;
+  const site = boundary && boundary.length >= 3 ? area(boundary) : 0;
+  return {
+    modules,
+    tables,
+    rows: rows.size,
+    kwp: (modules * p.wp) / 1000,
+    siteArea: site,
+    gcr: p.pitch > 0 ? g.D / p.pitch : NaN,
+    rowGap: p.pitch - g.a,
+    moduleArea: modules * p.modLen * p.modWid,
+  };
+}

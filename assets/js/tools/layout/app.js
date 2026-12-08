@@ -1,0 +1,1246 @@
+/**
+ * PV Layout — tool module for the YMP Electric shell (contract: see tools/pitch/app.js).
+ *
+ * A satellite map (Esri World Imagery or the Greek cadastre orthophotos) where
+ * the user sets a boundary (drawn, typed in WGS84 / ΕΓΣΑ87, or from a KML /
+ * GeoJSON file), adds keep-out zones, and the engine in fill.js fills it with
+ * tables of modules. Modules can be removed one by one or with a box.
+ * Exports: PNG, DXF in ΕΓΣΑ87, KML, project file (JSON).
+ */
+import { createMap, BASEMAPS } from './map.js?v=__BUILD__';
+import {
+  localFrame, lonLatToMerc, parsePoint, parsePointList, parseKmlRings, parseGeoJson, wgsToEgsa,
+} from './geo.js?v=__BUILD__';
+import {
+  fill, summary, tableGeom, autoPitch, area, centroid, pointInPolygon, selfIntersects, edgeLengths, validate, DEFAULTS,
+} from './fill.js?v=__BUILD__';
+import { buildLayoutDXF, buildLayoutKML } from './export.js?v=__BUILD__';
+import { renderSheet } from './sheet.js?v=__BUILD__';
+import { t, numberFormat, parseNum } from '../../i18n.js?v=__BUILD__';
+import './strings.js?v=__BUILD__';
+
+const STORAGE_KEY = 'ymp:layout:v1';
+const NUM_FIELDS = ['setback', 'keepout', 'modLen', 'modWid', 'wp', 'cols', 'gapTable', 'tilt', 'azimuth', 'gapMod', 'pitch'];
+const CONFIGS = ['1P', '2P', '3P', '4P', '1L', '2L', '3L', '4L'];
+const URL_KEYS = { setback: 'sb', keepout: 'ko', modLen: 'ml', modWid: 'mw', wp: 'wp', cols: 'nc', gapTable: 'gt', tilt: 'b', azimuth: 'az', gapMod: 'gm', pitch: 'd' };
+const GREECE = { lon: 23.9, lat: 38.4, z: 6.6 };
+
+// Map overlay colours: the map is always a dark photo, so these do not follow the theme.
+const C = {
+  site: '#c8f03c', siteFill: 'rgba(200, 240, 60, 0.07)', zone: '#ff6b5e', zoneFill: 'rgba(255, 90, 75, 0.2)',
+  mod: 'rgba(30, 58, 118, 0.92)', modEdge: 'rgba(159, 192, 255, 0.85)', removed: 'rgba(255, 255, 255, 0.55)',
+  halo: 'rgba(10, 11, 10, 0.78)', text: '#ffffff', sel: '#ffe14a',
+};
+
+export function createLayoutTool({ root, toast, changed }) {
+  const $ = (s) => root.querySelector(s);
+
+  /* ── formatting ──────────────────────────────────────────────────── */
+  let F;
+  const buildFormatters = () => {
+    F = {
+      plain: numberFormat(0, 4), m1: numberFormat(1, 1), m2: numberFormat(2, 2), m0: numberFormat(0, 0),
+      kwp: numberFormat(2, 2), int: new Intl.NumberFormat(numberFormat(0, 0).resolvedOptions().locale, { maximumFractionDigits: 0 }),
+      deg: numberFormat(5, 5), egsa: numberFormat(2, 2), pct: numberFormat(0, 0),
+    };
+  };
+  buildFormatters();
+  const fmtLen = (m) => (m >= 100 ? `${F.m1.format(m)} m` : `${F.m2.format(m)} m`);
+  const fmtArea = (a) => `${F.int.format(Math.round(a))} m² · ${F.m2.format(a / 1000)} ${t('ly.stremma')}`;
+
+  /* ── state ───────────────────────────────────────────────────────── */
+  const defaultInputs = () => {
+    const out = {};
+    for (const f of NUM_FIELDS) out[f] = F.plain.format(DEFAULTS[f]);
+    return out;
+  };
+  const state = {
+    view: { ...GREECE },
+    basemap: 'esri',
+    sites: [],               // boundaries (fields, roofs): [[[lon, lat]]]
+    zones: [],               // [[[lon, lat]]]
+    origin: null,            // [lon, lat] of the local plane (fixed while the boundary is edited)
+    inputs: defaultInputs(),
+    orient: DEFAULTS.orient, stack: DEFAULTS.stack, tableMode: DEFAULTS.tableMode, align: DEFAULTS.align,
+    autoPitch: DEFAULTS.autoPitch,
+    removed: new Set(),
+    pin: null,
+    project: {},             // sheet title block: name, client, location, designer, model, dwg, rev, date
+    sheet: { size: 'A3', orient: 'landscape' },
+  };
+  const PROJ_KEYS = ['name', 'client', 'location', 'designer', 'model', 'dwg', 'rev', 'date'];
+
+  function loadState(s) {
+    if (!s || typeof s !== 'object') return;
+    const ring = (r) => Array.isArray(r) && r.length >= 3 && r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+      ? r.map((p) => [Number(p[0]), Number(p[1])]) : null;
+    if (s.view && Number.isFinite(s.view.lon) && Number.isFinite(s.view.lat) && Number.isFinite(s.view.z)) state.view = { lon: s.view.lon, lat: s.view.lat, z: s.view.z };
+    if (BASEMAPS[s.basemap]) state.basemap = s.basemap;
+    state.sites = Array.isArray(s.sites) ? s.sites.map(ring).filter(Boolean) : (ring(s.boundary) ? [ring(s.boundary)] : []);
+    state.zones = Array.isArray(s.zones) ? s.zones.map(ring).filter(Boolean) : [];
+    state.origin = Array.isArray(s.origin) && s.origin.every(Number.isFinite) ? [s.origin[0], s.origin[1]] : null;
+    if (state.sites.length && !state.origin) state.origin = siteCentre(state.sites[0]);
+    for (const f of NUM_FIELDS) if (typeof s.inputs?.[f] === 'string') state.inputs[f] = s.inputs[f].slice(0, 20);
+    if (s.orient === 'P' || s.orient === 'L') state.orient = s.orient;
+    if (Number.isInteger(s.stack) && s.stack >= 1 && s.stack <= 4) state.stack = s.stack;
+    if (s.tableMode === 'table' || s.tableMode === 'row') state.tableMode = s.tableMode;
+    if (s.align === 'grid' || s.align === 'free') state.align = s.align;
+    if (typeof s.autoPitch === 'boolean') state.autoPitch = s.autoPitch;
+    state.filled = s.filled === true;
+    state.removed = new Set(Array.isArray(s.removed) ? s.removed.filter((k) => typeof k === 'string').slice(0, 200000) : []);
+    state.pin = Array.isArray(s.pin) && s.pin.every(Number.isFinite) ? s.pin : null;
+    state.project = {};
+    for (const k of PROJ_KEYS) if (typeof s.project?.[k] === 'string') state.project[k] = s.project[k].slice(0, 120);
+    if (s.sheet && ['A3', 'A4'].includes(s.sheet.size)) state.sheet.size = s.sheet.size;
+    if (s.sheet && ['landscape', 'portrait'].includes(s.sheet.orient)) state.sheet.orient = s.sheet.orient;
+  }
+  const snapshot = () => ({
+    ymp: 'layout', v: 1,
+    view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, origin: state.origin,
+    inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
+    autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], pin: state.pin,
+    project: state.project, sheet: state.sheet,
+  });
+  try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }
+  let saveTimer;
+  const save = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* full or blocked */ }
+    }, 300);
+  };
+
+  function siteCentre(ring) {
+    const lon0 = ring.reduce((s, p) => s + p[0], 0) / ring.length, lat0 = ring.reduce((s, p) => s + p[1], 0) / ring.length;
+    const f = localFrame(lon0, lat0);
+    const [cx, cy] = centroid(ring.map(([lon, lat]) => f.toLocal(lon, lat)));
+    return f.toLonLat(cx, cy);
+  }
+
+  /* ── DOM ─────────────────────────────────────────────────────────── */
+  const form = $('#ly-form');
+  const inputs = Object.fromEntries(NUM_FIELDS.map((f) => [f, form.elements[f]]));
+  const out = {
+    kwp: $('#ly-out-kwp'), modules: $('#ly-out-modules'), tables: $('#ly-out-tables'), rows: $('#ly-out-rows'),
+    gcr: $('#ly-out-gcr'), gap: $('#ly-out-gap'), area: $('#ly-out-area'), msg: $('#ly-msg'),
+    removed: $('#ly-removed'), removedN: $('#ly-removed-n'), dims: $('#ly-table-dims'),
+  };
+  const mapEl = $('#ly-map');
+  const statusMsg = $('#ly-status-msg');
+  const cursorEl = $('#ly-cursor');
+  const tiltRange = $('#ly-tilt-range');
+  const configsEl = $('#ly-configs');
+
+  // Table configuration buttons, each with a small drawing of the table cross-section.
+  for (const cfg of CONFIGS) {
+    const n = Number(cfg[0]), land = cfg[1] === 'L';
+    const w = land ? 12 : 7, h = land ? 7 : 12, gap = 1.5;
+    const H = n * h + (n - 1) * gap;
+    const rects = Array.from({ length: n }, (_, i) => `<rect x="${(16 - w) / 2}" y="${(H - (i + 1) * h - i * gap).toFixed(1)}" width="${w}" height="${h}" rx="1"/>`).join('');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.config = cfg;
+    b.innerHTML = `<svg viewBox="0 0 16 ${H.toFixed(1)}" aria-hidden="true">${rects}</svg><b>${cfg}</b>`;
+    configsEl.append(b);
+  }
+
+  /* ── map ─────────────────────────────────────────────────────────── */
+  let mode = 'pan';
+  let drawing = null;        // [[lon, lat]] while drawing a boundary / zone
+  let hoverPt = null;
+  let dragging = null;       // { kind: 'vertex', ring, index } | { kind: 'mid', ring, index }
+  let eraseBox = null;       // { x0, y0, x1, y1, restore }
+  let selectedZone = -1;
+  let selectedVertex = null;  // { ring: 's<i>' (site) | zone index, index }
+  let selectedSite = -1;
+  let stale = false;         // inputs changed since the last fill
+  let layout = null;         // { result, mods: [{ key, m: Float64Array(8) }], tabs: [Float64Array(8)], frame }
+
+  const map = createMap(mapEl, {
+    onRender: (ctx, m) => drawOverlay(ctx, m, false),
+    onView: (m) => {
+      const [lon, lat] = m.center();
+      state.view = { lon, lat, z: m.zoom };
+      updateScale();
+      save();
+    },
+    handler: {
+      down: onDown, drag: onDrag, up: onUp, cancel: onCancel, click: onClick, dblclick: onDblClick, hover: onHover, context: onContext,
+      leave: () => { hoverPt = null; cursorEl.textContent = ''; map.redraw(); },
+    },
+  });
+  map.setBasemap(state.basemap);
+  map.setView(state.view.lon, state.view.lat, state.view.z);
+
+  /* ── undo / redo (geometry and removed modules) ──────────────────── */
+  const undoStack = [], redoStack = [];
+  const geomState = () => JSON.stringify({ b: state.sites, z: state.zones, o: state.origin, r: [...state.removed] });
+  function pushHistory() {
+    undoStack.push(geomState());
+    if (undoStack.length > 100) undoStack.shift();
+    redoStack.length = 0;
+    syncHistory();
+  }
+  function restoreGeom(from, to) {
+    if (!from.length) return;
+    const before = JSON.parse(geomState());
+    to.push(geomState());
+    const g = JSON.parse(from.pop());
+    state.sites = g.b; state.zones = g.z; state.origin = g.o; state.removed = new Set(g.r);
+    selectedVertex = null; selectedZone = -1; selectedSite = -1; drawing = null;
+    if (JSON.stringify(before.b) === JSON.stringify(g.b) && JSON.stringify(before.z) === JSON.stringify(g.z)) afterEdit();
+    else siteChanged();
+    syncHistory();
+  }
+  const undo = () => restoreGeom(undoStack, redoStack);
+  const redo = () => restoreGeom(redoStack, undoStack);
+  function syncHistory() {
+    $('#ly-undo').disabled = !undoStack.length;
+    $('#ly-redo').disabled = !redoStack.length;
+  }
+  $('#ly-undo').addEventListener('click', undo);
+  $('#ly-redo').addEventListener('click', redo);
+
+  /* ── geometry helpers ────────────────────────────────────────────── */
+  const ringRef = (r) => (typeof r === 'string' ? state.sites[Number(r.slice(1))] : state.zones[r]);
+  const scr = (lon, lat) => map.lonLatToScreen(lon, lat);
+  function hitHandle(pt) {
+    const rings = [];
+    state.sites.forEach((b, i) => rings.push([`s${i}`, b]));
+    state.zones.forEach((z, i) => rings.push([i, z]));
+    for (const [r, ring] of rings) {
+      for (let i = 0; i < ring.length; i++) {
+        const [x, y] = scr(...ring[i]);
+        if (Math.hypot(x - pt.sx, y - pt.sy) < 9) return { kind: 'vertex', ring: r, index: i };
+      }
+    }
+    for (const [r, ring] of rings) {
+      for (let i = 0; i < ring.length; i++) {
+        const [x1, y1] = scr(...ring[i]), [x2, y2] = scr(...ring[(i + 1) % ring.length]);
+        if (Math.hypot(x2 - x1, y2 - y1) < 40) continue;
+        if (Math.hypot((x1 + x2) / 2 - pt.sx, (y1 + y2) / 2 - pt.sy) < 8) return { kind: 'mid', ring: r, index: i };
+      }
+    }
+    return null;
+  }
+  const inQuad = (mx, my, q) => {
+    let c = false;
+    for (let i = 0, j = 3; i < 4; j = i++) {
+      const xi = q[i * 2], yi = q[i * 2 + 1], xj = q[j * 2], yj = q[j * 2 + 1];
+      if ((yi > my) !== (yj > my) && mx < ((xj - xi) * (my - yi)) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  };
+  function moduleAt(pt) {
+    if (!layout) return null;
+    const [mx, my] = map.screenToMerc(pt.sx, pt.sy);
+    for (const md of layout.mods) if (inQuad(mx, my, md.m)) return md;
+    return null;
+  }
+  const zoneAt = (pt) => ringAt(pt, state.zones);
+  const siteAt = (pt) => ringAt(pt, state.sites);
+  function ringAt(pt, list) {
+    const [mx, my] = map.screenToMerc(pt.sx, pt.sy);
+    for (let i = list.length - 1; i >= 0; i--) {
+      const q = list[i].map(([lon, lat]) => lonLatToMerc(lon, lat));
+      let c = false;
+      for (let a = 0, b = q.length - 1; a < q.length; b = a++) {
+        if ((q[a][1] > my) !== (q[b][1] > my) && mx < ((q[b][0] - q[a][0]) * (my - q[a][1])) / (q[b][1] - q[a][1]) + q[a][0]) c = !c;
+      }
+      if (c) return i;
+    }
+    return -1;
+  }
+
+  /* ── pointer handling ────────────────────────────────────────────── */
+  function onDown(pt) {
+    mapEl.focus({ preventScroll: true });
+    if (mode === 'erase') { eraseBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, restore: pt.e.shiftKey }; return true; }
+    if (mode === 'pan') {
+      const h = hitHandle(pt);
+      if (h) {
+        // Ctrl (⌘) + drag on a corner: a new corner comes out of it
+        dragging = h.kind === 'vertex' && (pt.e.ctrlKey || pt.e.metaKey) ? { ...h, kind: 'dup', sx: pt.sx, sy: pt.sy } : h;
+        return true;
+      }
+    }
+    return false;
+  }
+  function onDrag(pt) {
+    if (eraseBox) { eraseBox.x1 = pt.sx; eraseBox.y1 = pt.sy; map.redraw(); return; }
+    if (!dragging) return;
+    const ring = ringRef(dragging.ring);
+    if (!dragging.pushed) { pushHistory(); dragging.pushed = true; }
+    if (dragging.kind === 'mid') {
+      ring.splice(dragging.index + 1, 0, [pt.lon, pt.lat]);
+      dragging = { kind: 'vertex', ring: dragging.ring, index: dragging.index + 1, pushed: true };
+    } else if (dragging.kind === 'dup') {
+      // insert on the side the drag heads to: towards the next or the previous corner
+      const i = dragging.index, n = ring.length;
+      const [cx, cy] = scr(...ring[i]), [nx, ny] = scr(...ring[(i + 1) % n]), [px, py] = scr(...ring[(i - 1 + n) % n]);
+      const dx = pt.sx - dragging.sx, dy = pt.sy - dragging.sy;
+      const cos = (ax, ay) => (ax * dx + ay * dy) / (Math.hypot(ax, ay) * Math.hypot(dx, dy) || 1);
+      const at = cos(nx - cx, ny - cy) >= cos(px - cx, py - cy) ? i + 1 : i;
+      ring.splice(at, 0, [pt.lon, pt.lat]);
+      dragging = { kind: 'vertex', ring: dragging.ring, index: at, pushed: true };
+    } else ring[dragging.index] = [pt.lon, pt.lat];
+    selectedVertex = { ring: dragging.ring, index: dragging.index };
+    map.redraw();
+  }
+  function onCancel() {
+    eraseBox = null;
+    if (dragging?.pushed) siteChanged();
+    dragging = null;
+    map.redraw();
+  }
+  function deleteVertex(v) {
+    const ring = v && ringRef(v.ring);
+    if (!ring || ring.length <= 3) return false;
+    pushHistory();
+    ring.splice(v.index, 1);
+    selectedVertex = null;
+    siteChanged();
+    return true;
+  }
+  function onUp(pt, moved) {
+    if (eraseBox) {
+      if (moved && layout) {
+        pushHistory();
+        const x0 = Math.min(eraseBox.x0, eraseBox.x1), x1 = Math.max(eraseBox.x0, eraseBox.x1);
+        const y0 = Math.min(eraseBox.y0, eraseBox.y1), y1 = Math.max(eraseBox.y0, eraseBox.y1);
+        for (const md of layout.mods) {
+          const [sx, sy] = map.mercToScreen((md.m[0] + md.m[4]) / 2, (md.m[1] + md.m[5]) / 2);
+          if (sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) {
+            if (eraseBox.restore) state.removed.delete(md.key); else state.removed.add(md.key);
+          }
+        }
+        afterEdit();
+      }
+      eraseBox = null;
+      map.redraw();
+      return;
+    }
+    if (dragging) {
+      dragging = null;
+      if (moved) siteChanged();
+    }
+  }
+  function onClick(pt) {
+    if (mode === 'draw' || mode === 'zone') {
+      if (!drawing) drawing = [];
+      if (drawing.length >= 3) {
+        const [fx, fy] = scr(...drawing[0]);
+        if (Math.hypot(fx - pt.sx, fy - pt.sy) < 10) { finishDrawing(); return; }
+      }
+      drawing.push([pt.lon, pt.lat]);
+      map.redraw();
+      return;
+    }
+    if (mode === 'erase') {
+      const md = moduleAt(pt);
+      if (md) {
+        pushHistory();
+        if (state.removed.has(md.key)) state.removed.delete(md.key); else state.removed.add(md.key);
+        afterEdit();
+      }
+      return;
+    }
+    const h = hitHandle(pt);
+    selectedVertex = h?.kind === 'vertex' ? { ring: h.ring, index: h.index } : null;
+    const z = selectedVertex ? (typeof selectedVertex.ring === 'number' ? selectedVertex.ring : -1) : zoneAt(pt);
+    const st = selectedVertex ? (typeof selectedVertex.ring === 'string' ? Number(selectedVertex.ring.slice(1)) : -1) : (z < 0 ? siteAt(pt) : -1);
+    if (z !== selectedZone || st !== selectedSite) { selectedZone = z; selectedSite = st; renderZones(); }
+    map.redraw();
+  }
+  function onDblClick(pt) {
+    if (mode === 'erase') { onClick(pt); return true; }   // a quick second click toggles, it does not zoom
+    if ((mode === 'draw' || mode === 'zone') && drawing) {
+      if (drawing.length >= 3) finishDrawing();
+      return true;
+    }
+    if (mode === 'pan') {
+      const h = hitHandle(pt);
+      if (h?.kind === 'vertex') { deleteVertex(h); return true; }
+    }
+    return false;
+  }
+  function onContext(pt) {
+    if (drawing?.length) { drawing.pop(); map.redraw(); return; }
+    const h = mode === 'pan' ? hitHandle(pt) : null;
+    if (h?.kind === 'vertex') deleteVertex(h);
+  }
+  function onHover(pt) {
+    hoverPt = pt;
+    const [E, N] = wgsToEgsa(pt.lon, pt.lat);
+    cursorEl.textContent = `${F.deg.format(pt.lat)}, ${F.deg.format(pt.lon)}  ·  ΕΓΣΑ87 ${F.egsa.format(E)} ${F.egsa.format(N)}`;
+    let cur = '';
+    if (mode === 'pan') cur = hitHandle(pt) ? 'move' : '';
+    else if (mode === 'erase') cur = moduleAt(pt) ? 'pointer' : 'crosshair';
+    else cur = 'crosshair';
+    mapEl.dataset.cursor = cur;
+    if (mode === 'draw' || mode === 'zone' || mode === 'erase') map.redraw();
+  }
+
+  function finishDrawing() {
+    const ring = drawing;
+    drawing = null;
+    if (!ring || ring.length < 3) { map.redraw(); return; }
+    pushHistory();
+    if (mode === 'draw') addSite(ring);
+    else { state.zones.push(ring); selectedZone = state.zones.length - 1; renderZones(); siteChanged(); }
+    setMode('pan');
+  }
+
+  function addSite(ring, { fit = false } = {}) {
+    const r = ring.map((p) => [p[0], p[1]]);
+    state.sites.push(r);
+    if (!state.origin) state.origin = siteCentre(r);
+    selectedSite = state.sites.length - 1; selectedZone = -1;
+    siteChanged();
+    if (fit) map.fitLonLat(r);
+    const f = localFrame(...state.origin);
+    toast(t('ly.toast.site', { a: fmtArea(area(r.map(([lon, lat]) => f.toLocal(lon, lat)))) }));
+  }
+  const allPoints = () => [...state.sites.flat(), ...state.zones.flat()];
+
+  /* ── modes ───────────────────────────────────────────────────────── */
+  function setMode(m) {
+    if (m !== 'draw' && m !== 'zone') drawing = null;
+    if (mode !== m && (m === 'draw' || m === 'zone')) drawing = null;
+    mode = m;
+    for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
+    $('#ly-btn-draw').classList.toggle('on', m === 'draw');
+    $('#ly-btn-zone').classList.toggle('on', m === 'zone');
+    mapEl.dataset.mode = m;
+    statusMsg.textContent = m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : '';
+    map.redraw();
+  }
+  for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.addEventListener('click', () => { setMode(b.dataset.mode); mapEl.focus(); });
+  $('#ly-btn-draw').addEventListener('click', () => { setMode(mode === 'draw' ? 'pan' : 'draw'); mapEl.focus(); });
+  $('#ly-btn-zone').addEventListener('click', () => { setMode(mode === 'zone' ? 'pan' : 'zone'); mapEl.focus(); });
+  $('#ly-zoom-in').addEventListener('click', () => map.zoomBy(1));
+  $('#ly-zoom-out').addEventListener('click', () => map.zoomBy(-1));
+  $('#ly-fit').addEventListener('click', () => {
+    if (state.sites.length) map.fitLonLat(allPoints());
+    else if (state.pin) map.setView(state.pin[0], state.pin[1], 18, true);
+  });
+
+  mapEl.addEventListener('keydown', (e) => {
+    if (e.target !== mapEl) return;
+    const k = e.key;
+    if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z')) { if (e.shiftKey) redo(); else undo(); }
+    else if ((e.ctrlKey || e.metaKey) && (k === 'y' || k === 'Y')) redo();
+    else if (k === 'Escape') { if (drawing) { drawing = null; map.redraw(); } else { selectedVertex = null; setMode('pan'); } }
+    else if (k === 'Enter' && drawing && drawing.length >= 3) finishDrawing();
+    else if (k === 'Backspace' && drawing?.length) { drawing.pop(); map.redraw(); }
+    else if ((k === 'Delete' || k === 'Backspace') && selectedVertex) deleteVertex(selectedVertex);
+    else if ((k === 'Delete' || k === 'Backspace') && selectedZone >= 0) deleteZone(selectedZone);
+    else if ((k === 'Delete' || k === 'Backspace') && selectedSite >= 0) deleteSite(selectedSite);
+    else if (k === '+' || k === '=') map.zoomBy(1);
+    else if (k === '-') map.zoomBy(-1);
+    else if (k === 'ArrowLeft') map.panBy(-80, 0);
+    else if (k === 'ArrowRight') map.panBy(80, 0);
+    else if (k === 'ArrowUp') map.panBy(0, -80);
+    else if (k === 'ArrowDown') map.panBy(0, 80);
+    else return;
+    e.preventDefault();
+  });
+
+  /* ── zones list ──────────────────────────────────────────────────── */
+  function deleteSite(i) {
+    pushHistory();
+    state.sites.splice(i, 1);
+    if (!state.sites.length) { state.origin = null; layout = null; state.filled = false; state.removed.clear(); }
+    selectedSite = -1; selectedVertex = null;
+    siteChanged();
+  }
+  function deleteZone(i) {
+    pushHistory();
+    state.zones.splice(i, 1);
+    selectedZone = -1;
+    renderZones();
+    siteChanged();
+  }
+  function renderZones() {
+    const f = state.origin ? localFrame(...state.origin) : null;
+    const fill1 = (ul, list, sel, name, onSel, onDel) => {
+      ul.textContent = '';
+      list.forEach((z, i) => {
+        const li = document.createElement('li');
+        li.className = i === sel ? 'sel' : '';
+        const nm = document.createElement('button');
+        nm.type = 'button';
+        nm.className = 'ly-zone-name';
+        const a = f ? area(z.map(([lon, lat]) => f.toLocal(lon, lat))) : 0;
+        nm.innerHTML = '<b></b><span></span>';
+        nm.querySelector('b').textContent = name(i + 1);
+        nm.querySelector('span').textContent = `${F.int.format(Math.round(a))} m²`;
+        nm.addEventListener('click', () => { onSel(i); renderZones(); map.redraw(); map.fitLonLat(z, 120, 20); });
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'ly-zone-del';
+        del.title = t('ly.del');
+        del.setAttribute('aria-label', `${t('ly.del')} ${name(i + 1)}`);
+        del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+        del.addEventListener('click', () => onDel(i));
+        li.append(nm, del);
+        ul.append(li);
+      });
+    };
+    fill1($('#ly-sites'), state.sites, selectedSite, (n) => t('ly.site.n', { n }), (i) => { selectedSite = i; selectedZone = -1; }, deleteSite);
+    fill1($('#ly-zones'), state.zones, selectedZone, (n) => t('ly.zone.n', { n }), (i) => { selectedZone = i; selectedSite = -1; }, deleteZone);
+  }
+
+  /* ── inputs ──────────────────────────────────────────────────────── */
+  const readParams = () => {
+    const p = { ...DEFAULTS };
+    for (const f of NUM_FIELDS) p[f] = parseNum(state.inputs[f]);
+    p.orient = state.orient; p.stack = state.stack; p.tableMode = state.tableMode; p.align = state.align; p.autoPitch = state.autoPitch;
+    return p;
+  };
+  const errText = (e) => (e.code === 'range' ? t('err.range', { min: F.plain.format(e.params.min), max: F.plain.format(e.params.max) }) : t(`err.${e.code}`));
+
+  function syncControls() {
+    for (const f of NUM_FIELDS) if (document.activeElement !== inputs[f]) inputs[f].value = state.inputs[f];
+    const tilt = parseNum(state.inputs.tilt);
+    if (Number.isFinite(tilt)) tiltRange.value = String(Math.round(tilt));
+    for (const b of configsEl.children) b.setAttribute('aria-pressed', String(b.dataset.config === `${state.stack}${state.orient}`));
+    for (const b of root.querySelectorAll('[data-table-mode]')) b.setAttribute('aria-pressed', String(b.dataset.tableMode === state.tableMode));
+    for (const b of root.querySelectorAll('[data-align]')) b.setAttribute('aria-pressed', String(b.dataset.align === state.align));
+    for (const b of root.querySelectorAll('[data-basemap]')) b.setAttribute('aria-pressed', String(b.dataset.basemap === state.basemap));
+    root.querySelector('.ly-only-tables').hidden = state.tableMode === 'row';
+    $('#ly-auto-pitch').setAttribute('aria-pressed', String(state.autoPitch));
+    inputs.pitch.readOnly = state.autoPitch;
+    const az = parseNum(state.inputs.azimuth);
+    $('#ly-compass').querySelector('.ly-compass-arrow').style.transform = `rotate(${Number.isFinite(az) ? az : 0}deg)`;
+    $('#ly-attr').textContent = BASEMAPS[state.basemap].attribution;
+  }
+
+  form.addEventListener('input', (e) => {
+    const name = e.target.name;
+    if (!NUM_FIELDS.includes(name)) return;
+    if (name === 'pitch' && state.autoPitch) return;
+    state.inputs[name] = e.target.value.slice(0, 20);
+    if (name === 'tilt') { const v = parseNum(e.target.value); if (Number.isFinite(v)) tiltRange.value = String(Math.round(v)); }
+    schedule();
+  });
+  form.addEventListener('focusout', (e) => {
+    const name = e.target.name;
+    if (!NUM_FIELDS.includes(name)) return;
+    const v = parseNum(state.inputs[name]);
+    if (Number.isFinite(v)) { state.inputs[name] = F.plain.format(v); e.target.value = state.inputs[name]; }
+  });
+  form.addEventListener('submit', (e) => e.preventDefault());
+  tiltRange.addEventListener('input', () => {
+    state.inputs.tilt = F.plain.format(Number(tiltRange.value));
+    inputs.tilt.value = state.inputs.tilt;
+    schedule();
+  });
+  configsEl.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-config]');
+    if (!b) return;
+    state.stack = Number(b.dataset.config[0]);
+    state.orient = b.dataset.config[1];
+    schedule(true);
+  });
+  root.addEventListener('click', (e) => {
+    const tm = e.target.closest('[data-table-mode]');
+    if (tm) { state.tableMode = tm.dataset.tableMode; schedule(true); return; }
+    const al = e.target.closest('[data-align]');
+    if (al) { state.align = al.dataset.align; schedule(true); return; }
+    const bm = e.target.closest('[data-basemap]');
+    if (bm) { state.basemap = bm.dataset.basemap; map.setBasemap(state.basemap); syncControls(); save(); changed(); }
+  });
+  $('#ly-auto-pitch').addEventListener('click', () => {
+    state.autoPitch = !state.autoPitch;
+    schedule(true);
+  });
+
+  /* ── search ──────────────────────────────────────────────────────── */
+  function goSearch() {
+    const err = $('#ly-search-err');
+    const p = parsePoint($('#ly-search').value, 'auto');
+    if (!p) { err.textContent = t('ly.err.search'); return; }
+    err.textContent = '';
+    state.pin = [p.lon, p.lat];
+    map.setView(p.lon, p.lat, Math.max(map.zoom, 18), true);
+    save();
+  }
+  $('#ly-go').addEventListener('click', goSearch);
+  $('#ly-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); goSearch(); } });
+  $('#ly-search').addEventListener('input', () => { $('#ly-search-err').textContent = ''; });
+
+  /* ── boundary: coordinates dialog, file, delete ──────────────────── */
+  const dlg = $('#ly-dlg');
+  const dlgText = $('#ly-dlg-text');
+  const dlgInfo = $('#ly-dlg-info');
+  const dlgParse = () => {
+    const r = parsePointList(dlgText.value, 'auto');
+    const parts = [];
+    if (r.points.length) parts.push(t('ly.dlg.count', { n: r.points.length, sys: r.sys === 'egsa' ? 'ΕΓΣΑ87' : 'WGS84' }));
+    if (r.bad) parts.push(t('ly.dlg.bad', { n: r.bad }));
+    dlgInfo.textContent = parts.join(' · ');
+    dlgInfo.classList.toggle('bad', r.bad > 0);
+    $('#ly-dlg-apply').disabled = r.points.length < 3;
+    return r;
+  };
+  $('#ly-btn-coords').addEventListener('click', () => {
+    dlgParse();
+    dlg.showModal();
+    dlgText.focus();
+  });
+  dlgText.addEventListener('input', dlgParse);
+  $('#ly-dlg-cancel').addEventListener('click', () => dlg.close());
+  $('#ly-dlg-apply').addEventListener('click', () => {
+    const r = dlgParse();
+    if (r.points.length < 3) return;
+    dlg.close();
+    setMode('pan');
+    pushHistory();
+    addSite(r.points.map((p) => [p.lon, p.lat]), { fit: true });
+    dlgText.value = '';
+  });
+
+  const fileInput = $('#ly-file');
+  $('#ly-btn-file').addEventListener('click', () => fileInput.click());
+  $('#ly-x-open').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file) return;
+    const text = await file.text();
+    const errEl = $('#ly-site-err');
+    errEl.textContent = '';
+    // A project saved by this tool?
+    try {
+      const j = JSON.parse(text);
+      if (j && j.ymp === 'layout') {
+        loadState(j);
+        afterLoad();
+        if (state.sites.length) map.fitLonLat(allPoints());
+        toast(t('ly.toast.opened'));
+        return;
+      }
+    } catch { /* not JSON */ }
+    const rings = /<kml|<coordinates/i.test(text) ? parseKmlRings(text) : [parseGeoJson(text)].filter(Boolean);
+    if (!rings.length) { errEl.textContent = t('ly.err.file'); return; }
+    setMode('pan');
+    pushHistory();
+    for (const r of rings) addSite(r);
+    map.fitLonLat(rings.flat());
+  });
+  $('#ly-btn-clear').addEventListener('click', () => {
+    if (!state.sites.length && !state.zones.length) return;
+    pushHistory();
+    layout = null; state.filled = false;
+    state.sites = []; state.zones = []; state.origin = null; state.removed.clear();
+    drawing = null; selectedZone = -1; selectedSite = -1; selectedVertex = null;
+    renderZones();
+    siteChanged();
+  });
+  $('#ly-restore').addEventListener('click', () => { pushHistory(); state.removed.clear(); afterEdit(); });
+
+  /* ── computation ─────────────────────────────────────────────────── */
+  let calcTimer;
+  function schedule(now = false) {
+    syncControls();
+    clearTimeout(calcTimer);
+    if (now) recompute(); else calcTimer = setTimeout(recompute, 120);
+  }
+  function siteChanged() {
+    renderZones();
+    recompute();
+  }
+  function afterEdit() {
+    renderResults();
+    map.redraw();
+    save();
+  }
+  function afterLoad() {
+    map.setBasemap(state.basemap);
+    selectedZone = -1; selectedSite = -1; selectedVertex = null; layout = null;
+    renderZones();
+    recompute(state.filled);
+  }
+
+  let lastParams = null, lastSummary = null, lastError = '', siteLocal = null;
+  /**
+   * Inputs → derived values and checks. The modules are placed only by fill()
+   * (the "Fill" button); after any change an existing layout stays on the map,
+   * marked as out of date, until the next fill.
+   */
+  function recompute(doFill = false) {
+    const p = readParams();
+    const lat = state.origin ? state.origin[1] : state.view.lat;
+    if (state.autoPitch) {
+      const ap = autoPitch({ ...p, pitch: 1 }, lat);
+      if (Number.isFinite(ap)) {
+        p.pitch = Math.ceil(ap * 100) / 100;            // rounded up to the centimetre
+        state.inputs.pitch = F.plain.format(p.pitch);
+      }
+    }
+    const errors = validate(p);
+    for (const lbl of form.querySelectorAll('[data-field]')) {
+      const e = errors.find((x) => x.field === lbl.dataset.field);
+      lbl.classList.toggle('invalid', !!e);
+      const el = lbl.querySelector('.err');
+      if (el) el.textContent = e ? errText(e) : '';
+    }
+    syncControls();
+    lastParams = errors.length ? null : p;
+    lastError = '';
+
+    if (lastParams) {
+      const g = tableGeom(p);
+      out.dims.textContent = state.tableMode === 'row'
+        ? `${state.stack}${state.orient} · ${fmtLen(g.a)}`
+        : `${state.stack}${state.orient} · ${g.cols * state.stack} × ${F.m0.format(p.wp)} Wp · ${F.m2.format(g.W)} × ${F.m2.format(g.a)} m`;
+      if (p.pitch < g.a - 1e-9) lastError = t('ly.err.pitch', { a: fmtLen(g.a) });
+    } else out.dims.textContent = '—';
+
+    siteLocal = null;
+    if (state.sites.length) {
+      const f = localFrame(...state.origin);
+      const sites = state.sites.map((r) => r.map(([lon, la]) => f.toLocal(lon, la)));
+      siteLocal = { f, sites, area: sites.reduce((sum, r) => sum + area(r), 0) };
+    } else { layout = null; state.filled = false; }
+
+    if (doFill && lastParams && siteLocal && !lastError) {
+      const { f, sites } = siteLocal;
+      const bad = sites.findIndex((r) => selfIntersects(r));
+      let ov = null;
+      for (let i = 0; i < sites.length && !ov; i++) for (let j = i + 1; j < sites.length && !ov; j++) if (polysOverlap(sites[i], sites[j])) ov = [i + 1, j + 1];
+      if (bad >= 0) lastError = t('ly.err.self', { n: bad + 1 });
+      else if (ov) lastError = t('ly.err.overlap', { a: ov[0], b: ov[1] });
+      else {
+        const zones = state.zones.map((r) => r.map(([lon, la]) => f.toLocal(lon, la)));
+        const tables = [];
+        let geom = null;
+        sites.forEach((site, si) => {
+          const r = fill(site, zones, p);
+          geom = r.geom;
+          for (const tb of r.tables) tables.push({ ...tb, row: `${si}:${tb.row}` });
+        });
+        const result = { tables, geom };
+        if (!tables.length) lastError = t('ly.err.none');
+        const quad = (c) => {
+          const q = new Float64Array(8);
+          c.forEach((pt, i) => { const [mx, my] = lonLatToMerc(...f.toLonLat(...pt)); q[i * 2] = mx; q[i * 2 + 1] = my; });
+          return q;
+        };
+        const mods = [], tabs = [];
+        for (const tb of tables) {
+          tabs.push(quad(tb.corners));
+          for (const md of tb.modules) mods.push({ key: md.key, m: quad(md.corners) });
+        }
+        layout = { result, mods, tabs, frame: f, params: p };
+        const keys = new Set(mods.map((m) => m.key));
+        for (const k of [...state.removed]) if (!keys.has(k)) state.removed.delete(k);
+        state.filled = true;
+        stale = false;
+      }
+    } else if (layout) stale = true;
+    if (doFill && lastError && layout) stale = true;
+
+    const canFill = !!(lastParams && siteLocal);
+    const fb = $('#ly-fill');
+    fb.disabled = !canFill;
+    fb.classList.toggle('pulse', canFill && (!layout || stale));
+    fb.querySelector('span').textContent = t(layout ? 'ly.refill' : 'ly.fill');
+    $('#ly-unfill').hidden = !layout;
+    renderResults();
+    map.redraw();
+    save();
+    changed();
+  }
+  /* Two sites overlap when their interiors meet; a shared edge or corner is fine. */
+  function polysOverlap(a, b) {
+    const E = 0.01;
+    const cr = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    const proper = (p1, p2, q1, q2) => {
+      const la = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) || 1, lb = Math.hypot(q2[0] - q1[0], q2[1] - q1[1]) || 1;
+      const d1 = cr(q1, q2, p1) / lb, d2 = cr(q1, q2, p2) / lb, d3 = cr(p1, p2, q1) / la, d4 = cr(p1, p2, q2) / la;
+      return ((d1 > E && d2 < -E) || (d1 < -E && d2 > E)) && ((d3 > E && d4 < -E) || (d3 < -E && d4 > E));
+    };
+    for (let i = 0; i < a.length; i++) for (let j = 0; j < b.length; j++) {
+      if (proper(a[i], a[(i + 1) % a.length], b[j], b[(j + 1) % b.length])) return true;
+    }
+    const segD = (pt, p, q) => {
+      const dx = q[0] - p[0], dy = q[1] - p[1], L = dx * dx + dy * dy;
+      const u = L ? Math.max(0, Math.min(1, ((pt[0] - p[0]) * dx + (pt[1] - p[1]) * dy) / L)) : 0;
+      return Math.hypot(pt[0] - p[0] - u * dx, pt[1] - p[1] - u * dy);
+    };
+    const strictlyIn = (pt, poly) => pointInPolygon(pt[0], pt[1], poly) && poly.every((q, i) => segD(pt, q, poly[(i + 1) % poly.length]) > E);
+    const probes = (poly) => {
+      const out = poly.map((q, i) => { const r = poly[(i + 1) % poly.length]; return [(q[0] + r[0]) / 2, (q[1] + r[1]) / 2]; });
+      const c = centroid(poly);
+      if (pointInPolygon(c[0], c[1], poly)) out.push(c);
+      return [...poly, ...out];
+    };
+    return probes(a).some((pt) => strictlyIn(pt, b)) || probes(b).some((pt) => strictlyIn(pt, a));
+  }
+  function runFill() {
+    recompute(true);
+    if (lastError) toast(lastError);
+  }
+  $('#ly-fill').addEventListener('click', runFill);
+  $('#ly-unfill').addEventListener('click', () => { pushHistory(); layout = null; state.filled = false; state.removed.clear(); recompute(); });
+
+  function renderResults() {
+    const p = lastParams;
+    const s = layout ? summary(layout.result, layout.params, state.removed) : null;
+    lastSummary = s;
+    const dash = '—';
+    out.kwp.textContent = s ? F.kwp.format(s.kwp) : dash;
+    out.modules.textContent = s ? F.int.format(s.modules) : dash;
+    out.tables.textContent = s && layout.params.tableMode !== 'row' ? F.int.format(s.tables) : dash;
+    out.rows.textContent = s ? F.int.format(s.rows) : dash;
+    out.gcr.textContent = p ? `${F.pct.format((tableGeom(p).D / p.pitch) * 100)}%` : dash;
+    out.gap.textContent = p ? fmtLen(Math.max(0, p.pitch - tableGeom(p).a)) : dash;
+    out.area.textContent = siteLocal ? fmtArea(siteLocal.area) : dash;
+    out.msg.hidden = !lastError;
+    out.msg.textContent = lastError;
+    out.removed.hidden = !state.removed.size;
+    out.removedN.textContent = t('ly.removed', { n: F.int.format(state.removed.size) });
+    const res = root.querySelector('.ly-res');
+    res.classList.toggle('stale', !s || stale);
+  }
+
+  /* ── overlay drawing ─────────────────────────────────────────────── */
+  function label(ctx, text, x, y, opt = {}) {
+    ctx.font = `${opt.bold ? 700 : 600} ${opt.size || 11}px "JetBrains Mono", ui-monospace, monospace`;
+    ctx.textAlign = opt.align || 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = C.halo;
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = opt.color || C.text;
+    ctx.fillText(text, x, y);
+  }
+  const pathRing = (ctx, ring) => {
+    ring.forEach(([lon, lat], i) => { const [x, y] = scr(lon, lat); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    ctx.closePath();
+  };
+  const ringLengths = (ring) => {
+    const f = state.origin ? localFrame(...state.origin) : localFrame(...ring[0]);
+    return edgeLengths(ring.map(([lon, lat]) => f.toLocal(lon, lat)));
+  };
+
+  function drawOverlay(ctx, m, forExport) {
+    const showHandles = !forExport && mode === 'pan';
+    // keep-out zones
+    state.zones.forEach((z, i) => {
+      ctx.beginPath(); pathRing(ctx, z);
+      ctx.fillStyle = C.zoneFill; ctx.fill();
+      ctx.setLineDash([6, 4]); ctx.lineWidth = i === selectedZone && !forExport ? 2.6 : 1.8;
+      ctx.strokeStyle = i === selectedZone && !forExport ? C.sel : C.zone; ctx.stroke(); ctx.setLineDash([]);
+    });
+    // sites
+    state.sites.forEach((b, i) => {
+      const sel = i === selectedSite && !forExport;
+      ctx.beginPath(); pathRing(ctx, b);
+      ctx.fillStyle = C.siteFill; ctx.fill();
+      ctx.lineWidth = sel ? 3 : 2.2; ctx.strokeStyle = sel ? C.sel : C.site; ctx.stroke();
+    });
+    // modules
+    if (layout) {
+      const g = layout.result.geom;
+      const px = Math.min(g.mw, g.ml) / m.metresPerPixel();
+      const quad = (q) => {
+        const [x0, y0] = m.mercToScreen(q[0], q[1]); ctx.moveTo(x0, y0);
+        for (let i = 1; i < 4; i++) { const [x, y] = m.mercToScreen(q[i * 2], q[i * 2 + 1]); ctx.lineTo(x, y); }
+        ctx.closePath();
+      };
+      ctx.globalAlpha = stale && !forExport ? 0.45 : 1;
+      ctx.beginPath();
+      if (px < 2.5 && !state.removed.size) for (const q of layout.tabs) quad(q);
+      else for (const md of layout.mods) if (!state.removed.has(md.key)) quad(md.m);
+      ctx.fillStyle = C.mod; ctx.fill();
+      if (px >= 2.5) { ctx.lineWidth = px > 8 ? 1 : 0.6; ctx.strokeStyle = C.modEdge; ctx.stroke(); }
+      if (state.removed.size && px >= 1.5) {
+        ctx.beginPath();
+        for (const md of layout.mods) if (state.removed.has(md.key)) quad(md.m);
+        ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.strokeStyle = C.removed; ctx.stroke(); ctx.setLineDash([]);
+      }
+      ctx.globalAlpha = 1;
+      if (!forExport && mode === 'erase' && hoverPt && !eraseBox) {
+        const md = moduleAt(hoverPt);
+        if (md) { ctx.beginPath(); quad(md.m); ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke(); }
+      }
+    }
+    // edge lengths of the sites
+    for (const b of state.sites) {
+      const lens = ringLengths(b);
+      const pts = b.map(([lon, lat]) => scr(lon, lat));
+      // signed area decides which side is outside
+      let s2 = 0;
+      pts.forEach(([x1, y1], i) => { const [x2, y2] = pts[(i + 1) % pts.length]; s2 += x1 * y2 - x2 * y1; });
+      const side = s2 > 0 ? -1 : 1;
+      pts.forEach(([x1, y1], i) => {
+        const [x2, y2] = pts[(i + 1) % pts.length];
+        const L = Math.hypot(x2 - x1, y2 - y1);
+        if (L < 70) return;
+        const nx = (-(y2 - y1) / L) * side, ny = ((x2 - x1) / L) * side;
+        label(ctx, fmtLen(lens[i]), (x1 + x2) / 2 + nx * 13, (y1 + y2) / 2 + ny * 13, { color: C.site });
+      });
+    }
+    // handles
+    if (showHandles) {
+      const rings = [];
+      state.sites.forEach((b, i) => rings.push([b, i === selectedSite ? C.sel : C.site]));
+      state.zones.forEach((z, i) => rings.push([z, i === selectedZone ? C.sel : C.zone]));
+      for (const [ring, col] of rings) {
+        ring.forEach(([lon, lat], i) => {
+          const [x, y] = scr(lon, lat);
+          const sel = selectedVertex && ringRef(selectedVertex.ring) === ring && selectedVertex.index === i;
+          ctx.beginPath(); ctx.arc(x, y, sel ? 7 : 5, 0, Math.PI * 2);
+          ctx.fillStyle = sel ? C.sel : '#0a0b0a'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = sel ? '#0a0b0a' : col; ctx.stroke();
+          const [x2, y2] = scr(...ring[(i + 1) % ring.length]);
+          if (Math.hypot(x2 - x, y2 - y) >= 40) {
+            ctx.beginPath(); ctx.arc((x + x2) / 2, (y + y2) / 2, 3.2, 0, Math.PI * 2);
+            ctx.fillStyle = col; ctx.globalAlpha = 0.75; ctx.fill(); ctx.globalAlpha = 1;
+          }
+        });
+      }
+    }
+    // drawing in progress
+    if (!forExport && drawing && drawing.length) {
+      const col = mode === 'zone' ? C.zone : C.site;
+      const pts = drawing.map(([lon, lat]) => scr(lon, lat));
+      const live = hoverPt ? [hoverPt.sx, hoverPt.sy] : null;
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      if (live) ctx.lineTo(...live);
+      ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.stroke();
+      if (live && pts.length >= 2) {
+        ctx.beginPath(); ctx.moveTo(...live); ctx.lineTo(...pts[0]);
+        ctx.setLineDash([4, 4]); ctx.lineWidth = 1.2; ctx.stroke(); ctx.setLineDash([]);
+      }
+      pts.forEach(([x, y], i) => {
+        ctx.beginPath(); ctx.arc(x, y, i === 0 && pts.length >= 3 ? 6.5 : 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#0a0b0a'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.stroke();
+      });
+      if (hoverPt) {
+        const f = localFrame(...drawing[0]);
+        const a = f.toLocal(...drawing[drawing.length - 1]), b = f.toLocal(hoverPt.lon, hoverPt.lat);
+        label(ctx, fmtLen(Math.hypot(b[0] - a[0], b[1] - a[1])), hoverPt.sx + 14, hoverPt.sy - 14, { align: 'left', color: col });
+        // finished segments
+        for (let i = 0; i + 1 < drawing.length; i++) {
+          const p1 = f.toLocal(...drawing[i]), p2 = f.toLocal(...drawing[i + 1]);
+          const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+          if (Math.hypot(x2 - x1, y2 - y1) > 70) label(ctx, fmtLen(Math.hypot(p2[0] - p1[0], p2[1] - p1[1])), (x1 + x2) / 2, (y1 + y2) / 2 - 12, { color: col });
+        }
+      }
+    }
+    // erase box
+    if (!forExport && eraseBox) {
+      ctx.beginPath();
+      ctx.rect(Math.min(eraseBox.x0, eraseBox.x1), Math.min(eraseBox.y0, eraseBox.y1), Math.abs(eraseBox.x1 - eraseBox.x0), Math.abs(eraseBox.y1 - eraseBox.y0));
+      ctx.fillStyle = eraseBox.restore ? 'rgba(159, 192, 255, 0.15)' : 'rgba(255, 90, 75, 0.15)'; ctx.fill();
+      ctx.setLineDash([5, 4]); ctx.lineWidth = 1.4; ctx.strokeStyle = eraseBox.restore ? C.modEdge : C.zone; ctx.stroke(); ctx.setLineDash([]);
+    }
+    // search pin
+    if (state.pin && !forExport) {
+      const [x, y] = scr(...state.pin);
+      ctx.beginPath();
+      ctx.moveTo(x, y); ctx.bezierCurveTo(x - 9, y - 12, x - 9, y - 24, x, y - 24); ctx.bezierCurveTo(x + 9, y - 24, x + 9, y - 12, x, y);
+      ctx.fillStyle = C.site; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#0a0b0a'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y - 16, 3, 0, Math.PI * 2); ctx.fillStyle = '#0a0b0a'; ctx.fill();
+    }
+  }
+
+  /* ── scale bar ───────────────────────────────────────────────────── */
+  function niceScale(mpp, maxPx = 110) {
+    const raw = mpp * maxPx;
+    const p = 10 ** Math.floor(Math.log10(raw));
+    const n = [5, 2, 1].map((k) => k * p).find((v) => v <= raw) || p;
+    return { m: n, px: n / mpp };
+  }
+  function updateScale() {
+    const s = niceScale(map.metresPerPixel());
+    $('#ly-scale-bar').style.width = `${s.px.toFixed(1)}px`;
+    $('#ly-scale-txt').textContent = s.m >= 1000 ? `${F.plain.format(s.m / 1000)} km` : `${F.plain.format(s.m)} m`;
+  }
+
+  /* ── exports ─────────────────────────────────────────────────────── */
+  const stamp = () => new Date().toISOString().slice(0, 10);
+  function download(name, data, type) {
+    const blob = data instanceof Blob ? data : new Blob([data], { type });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+  function summaryLines() {
+    const p = layout?.params || lastParams, s = lastSummary;
+    if (!p || !s) return [t('ly.x.title')];
+    return [
+      t('ly.x.title'),
+      `${F.kwp.format(s.kwp)} kWp · ${F.int.format(s.modules)} × ${F.m0.format(p.wp)} Wp`,
+      `${t('ly.x.layout')}: ${p.stack}${p.orient} · ${p.tableMode === 'row' ? t('ly.rows') : `${F.int.format(s.tables)} ${t('ly.x.tables').toLowerCase()} × ${tableGeom(p).cols * p.stack}`} · β ${F.plain.format(p.tilt)}° · ${t('ly.azimuth')} ${F.plain.format(p.azimuth)}°`,
+      `${t('ly.x.pitch')} ${fmtLen(p.pitch)} · GCR ${F.pct.format((tableGeom(p).D / p.pitch) * 100)}% · ${t('ly.x.site')} ${siteLocal ? fmtArea(siteLocal.area) : '—'}`,
+      stamp(),
+    ];
+  }
+  const liveModules = () => (layout ? layout.result.tables.flatMap((tb) => tb.modules.filter((md) => !state.removed.has(md.key))) : []);
+  const toLL = (c) => c.map(([x, y]) => layout.frame.toLonLat(x, y));
+
+  $('#ly-x-dxf').addEventListener('click', () => {
+    if (!state.sites.length) { toast(t('ly.err.export')); return; }
+    const mods = liveModules();
+    const tables = layout ? layout.result.tables.filter((tb) => tb.modules.some((md) => !state.removed.has(md.key))).map((tb) => toLL(tb.corners)) : [];
+    const dxf = buildLayoutDXF({ sites: state.sites, zones: state.zones, tables, modules: mods.map((md) => toLL(md.corners)), lines: summaryLines() });
+    download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
+  });
+  $('#ly-x-kml').addEventListener('click', () => {
+    if (!state.sites.length) { toast(t('ly.err.export')); return; }
+    const kml = buildLayoutKML({
+      title: t('ly.x.title'), lines: summaryLines(), sites: state.sites, zones: state.zones,
+      modules: liveModules().map((md) => toLL(md.corners)),
+      names: { site: (n) => t('ly.site.n', { n }), zone: (n) => t('ly.zone.n', { n }), modules: t('ly.x.modules') },
+    });
+    download(`pv-layout-${stamp()}.kml`, kml, 'application/vnd.google-earth.kml+xml');
+  });
+  $('#ly-x-save').addEventListener('click', () => {
+    download(`pv-layout-${stamp()}.json`, JSON.stringify(snapshot(), null, 1), 'application/json');
+    toast(t('ly.toast.saved'));
+  });
+  $('#ly-x-png').addEventListener('click', async () => {
+    if (!state.sites.length) { toast(t('ly.err.export')); return; }
+    const W = map.width, H = map.height, k = 2;
+    const cv = document.createElement('canvas');
+    cv.width = W * k; cv.height = H * k;
+    const c = cv.getContext('2d');
+    c.scale(k, k);
+    c.fillStyle = '#1a1d1a'; c.fillRect(0, 0, W, H);
+    if (BASEMAPS[state.basemap].cors) for (const tl of map.visibleTiles()) { try { c.drawImage(tl.img, tl.x, tl.y, tl.size + 0.5, tl.size + 0.5); } catch { /* skip */ } }
+    drawOverlay(c, map, true);
+    // legend
+    const lines = summaryLines();
+    c.font = '600 12px "JetBrains Mono", ui-monospace, monospace';
+    const lw = Math.max(...lines.map((l) => c.measureText(l).width)) + 28;
+    const lh = 19 * lines.length + 18;
+    c.fillStyle = 'rgba(10, 11, 10, 0.82)';
+    c.beginPath(); c.roundRect(12, H - lh - 12, lw, lh, 10); c.fill();
+    lines.forEach((l, i) => {
+      c.font = `${i ? 500 : 700} ${i ? 12 : 14}px ${i ? '"JetBrains Mono", ui-monospace, monospace' : 'Commissioner, system-ui, sans-serif'}`;
+      c.fillStyle = i ? '#edf0e9' : C.site; c.textAlign = 'left'; c.textBaseline = 'middle';
+      c.fillText(l, 26, H - lh - 12 + 18 + i * 19);
+    });
+    // scale bar + north arrow
+    const sc = niceScale(map.metresPerPixel(), 140);
+    const sx = W - sc.px - 24, sy = H - 26;
+    c.fillStyle = 'rgba(10, 11, 10, 0.7)'; c.beginPath(); c.roundRect(sx - 10, sy - 22, sc.px + 20, 34, 8); c.fill();
+    c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.moveTo(sx, sy - 4); c.lineTo(sx, sy); c.lineTo(sx + sc.px, sy); c.lineTo(sx + sc.px, sy - 4); c.stroke();
+    label(c, sc.m >= 1000 ? `${F.plain.format(sc.m / 1000)} km` : `${F.plain.format(sc.m)} m`, sx + sc.px / 2, sy - 11);
+    c.fillStyle = '#fff'; c.beginPath(); c.moveTo(W - 34, 16); c.lineTo(W - 26, 38); c.lineTo(W - 34, 33); c.lineTo(W - 42, 38); c.closePath(); c.fill();
+    label(c, 'N', W - 34, 50, { bold: true });
+    c.font = '500 10px system-ui, sans-serif'; c.fillStyle = 'rgba(255,255,255,.75)'; c.textAlign = 'right';
+    c.fillText(BASEMAPS[state.basemap].cors ? BASEMAPS[state.basemap].attribution : '', W - 10, H - 6);
+    cv.toBlob((b) => { if (b) download(`pv-layout-${stamp()}.png`, b, 'image/png'); }, 'image/png');
+  });
+
+  /* ── project sheet (print / PDF) ─────────────────────────────────── */
+  const printEl = $('#ly-print'), sheetEl = $('#ly-sheet');
+  function sheetData() {
+    const p = layout?.params || lastParams, s = lastSummary;
+    const f = siteLocal.f;
+    const all = state.sites.flat();
+    const lons = all.map((q) => q[0]), lats = all.map((q) => q[1]);
+    const lon = (Math.min(...lons) + Math.max(...lons)) / 2, lat = (Math.min(...lats) + Math.max(...lats)) / 2;
+    const [E, N] = wgsToEgsa(lon, lat);
+    const perim = siteLocal.sites.reduce((sum, r) => sum + edgeLengths(r).reduce((a, b) => a + b, 0), 0);
+    const pr = state.project, dash = '—';
+    const g = p ? tableGeom(p) : null;
+    const rows = [
+      [t('ly.p.wgs'), `${lat.toFixed(6)}, ${lon.toFixed(6)}`],
+      [t('ly.p.egsa'), `${E.toFixed(2)}, ${N.toFixed(2)}`],
+      [t('ly.m.area'), fmtArea(siteLocal.area)],
+      [t('ly.p.perim'), fmtLen(perim)],
+    ];
+    if (state.sites.length > 1) rows.push([t('ly.p.sites'), F.int.format(state.sites.length)]);
+    if (state.zones.length) rows.push([t('ly.x.zones'), F.int.format(state.zones.length)]);
+    rows.push([t('ly.power'), s ? `${F.kwp.format(s.kwp)} kWp` : dash]);
+    rows.push([t('ly.m.modules'), s && p ? `${F.int.format(s.modules)} × ${F.m0.format(p.wp)} Wp` : dash]);
+    if (pr.model) rows.push([t('ly.p.model'), pr.model]);
+    if (p) {
+      rows.push([t('ly.x.layout'), p.tableMode === 'row' ? `${p.stack}${p.orient} · ${t('ly.rows')}` : `${p.stack}${p.orient} · ${s ? F.int.format(s.tables) : dash} × ${g.cols * p.stack}`]);
+      rows.push([t('ly.p.tiltaz'), `${F.plain.format(p.tilt)}° / ${F.plain.format(p.azimuth)}°`]);
+      rows.push([t('ly.p.pitchgap'), `${fmtLen(p.pitch)} / ${fmtLen(Math.max(0, p.pitch - g.a))}`]);
+      rows.push([t('ly.m.gcr'), `${F.pct.format((g.D / p.pitch) * 100)}%`]);
+      rows.push([t('ly.p.setbacks'), `${fmtLen(p.setback)} / ${fmtLen(p.keepout)}`]);
+    }
+    rows.push([t('ly.p.basemap'), t(state.basemap === 'esri' ? 'ly.map.esri' : 'ly.map.ktima')]);
+    // modules: whole tables when they are tiny on paper and none was removed
+    let pv = [], edges = false;
+    if (layout) {
+      pv = state.removed.size ? layout.mods.filter((md) => !state.removed.has(md.key)).map((md) => md.m) : layout.tabs;
+      edges = !!state.removed.size;
+    }
+    return {
+      size: state.sheet.size, orient: state.sheet.orient, basemap: state.basemap, lat,
+      fmtRatio: (v) => F.int.format(v),
+      sites: state.sites, zones: state.zones, pv, pvEdges: edges,
+      lens: siteLocal.sites.map((r) => edgeLengths(r).map(fmtLen)),
+      tx: {
+        sub: t('ly.x.title'), dataHead: t('ly.p.data'), legendHead: t('ly.p.legend'),
+        legend: [t('ly.p.site'), t('ly.zones'), t('ly.p.pv')],
+        rows, scaleLbl: t('ly.p.scale'), stamp: t('ly.p.stamp'), attribution: BASEMAPS[state.basemap].attribution,
+        block: [
+          [t('ly.p.name'), pr.name || t('ly.x.title')],
+          [t('ly.p.client'), pr.client || ''], [t('ly.p.location'), pr.location || ''],
+          [t('ly.p.designer'), pr.designer || ''], [t('ly.p.date'), pr.date || stamp()],
+          [t('ly.p.dwg'), pr.dwg || ''], [t('ly.p.rev'), pr.rev || ''],
+        ],
+      },
+    };
+  }
+  let sheetUrls = [];
+  function renderPreview() {
+    const d = sheetData();
+    let r = renderSheet(d);
+    // the scale is known only after the first pass
+    d.tx.block.push([t('ly.p.scale'), `1:${F.int.format(r.ratio)} · ${state.sheet.size}`]);
+    r = renderSheet(d);
+    sheetEl.setAttribute('viewBox', `0 0 ${r.W} ${r.H}`);
+    sheetEl.setAttribute('width', `${r.W}mm`);
+    sheetEl.setAttribute('height', `${r.H}mm`);
+    sheetEl.innerHTML = r.svg;
+    sheetEl.dataset.page = state.sheet.size.toLowerCase() + (state.sheet.orient === 'portrait' ? 'p' : 'l');
+    sheetUrls = r.urls;
+  }
+  function openPreview() {
+    if (!state.sites.length) { toast(t('ly.err.export')); return false; }
+    for (const el of printEl.querySelectorAll('[data-proj]')) el.value = state.project[el.dataset.proj] || '';
+    $('#ly-p-size').value = state.sheet.size;
+    $('#ly-p-orient').value = state.sheet.orient;
+    renderPreview();
+    printEl.hidden = false;
+    $('#ly-p-print').focus();
+    return true;
+  }
+  const loadImages = (urls) => Promise.race([
+    Promise.all(urls.map((u) => new Promise((ok) => { const im = new Image(); im.onload = im.onerror = ok; im.src = u; }))),
+    new Promise((ok) => setTimeout(ok, 12000)),
+  ]);
+  async function printSheet() {
+    renderPreview();
+    toast(t('ly.p.loading'));
+    await loadImages(sheetUrls);
+    window.print();
+  }
+  let projTimer;
+  for (const el of printEl.querySelectorAll('[data-proj]')) {
+    el.addEventListener('input', () => {
+      state.project[el.dataset.proj] = el.value.slice(0, 120);
+      save();
+      clearTimeout(projTimer); projTimer = setTimeout(renderPreview, 250);
+    });
+  }
+  $('#ly-p-size').addEventListener('change', (e) => { state.sheet.size = e.target.value; save(); renderPreview(); });
+  $('#ly-p-orient').addEventListener('change', (e) => { state.sheet.orient = e.target.value; save(); renderPreview(); });
+  $('#ly-p-close').addEventListener('click', () => { printEl.hidden = true; });
+  $('#ly-p-print').addEventListener('click', printSheet);
+  $('#ly-x-print').addEventListener('click', openPreview);
+  printEl.addEventListener('keydown', (e) => { if (e.key === 'Escape') printEl.hidden = true; });
+
+  /* ── beta gate: the tool is still in progress ────────────────────── */
+  // SHA-256 of "ympbeta:" + code; a light gate, not security.
+  const BETA_HASH = 'fe9478bef2a13f845d190dcb35081ceea622a32a3aaa91e74c344aa69aae7bc3';
+  const betaEl = $('#ly-beta');
+  const betaOk = () => { try { return localStorage.getItem('ymp:beta') === BETA_HASH; } catch { return false; } };
+  const betaGate = () => { betaEl.hidden = betaOk(); if (!betaEl.hidden) setTimeout(() => $('#ly-beta-code').focus(), 50); };
+  async function betaTry() {
+    const code = $('#ly-beta-code').value.trim().toLowerCase();
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`ympbeta:${code}`));
+    const hex = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    if (hex !== BETA_HASH) { $('#ly-beta-err').textContent = t('ly.beta.bad'); return; }
+    try { localStorage.setItem('ymp:beta', BETA_HASH); } catch { /* session only */ }
+    betaEl.hidden = true;
+    map.redraw();
+  }
+  $('#ly-beta-go').addEventListener('click', betaTry);
+  $('#ly-beta-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') betaTry(); });
+
+  /* ── share link ──────────────────────────────────────────────────── */
+  const ringStr = (r) => r.map(([lon, lat]) => `${lon.toFixed(7)},${lat.toFixed(7)}`).join(';');
+  const parseRing = (s) => {
+    const r = String(s || '').split(';').map((p) => p.split(',').map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
+    return r.length >= 3 ? r : null;
+  };
+  function hashParams() {
+    const p = new URLSearchParams();
+    p.set('v', `${state.view.lat.toFixed(6)},${state.view.lon.toFixed(6)},${state.view.z.toFixed(2)}`);
+    if (state.basemap !== 'esri') p.set('bm', state.basemap);
+    p.set('cfg', `${state.stack}${state.orient}`);
+    if (state.tableMode === 'row') p.set('tm', 'row');
+    if (state.align === 'free') p.set('al', 'free');
+    if (!state.autoPitch) p.set('ap', '0');
+    for (const [f, key] of Object.entries(URL_KEYS)) {
+      if (f === 'pitch' && state.autoPitch) continue;
+      const v = parseNum(state.inputs[f]);
+      if (Number.isFinite(v) && v !== DEFAULTS[f]) p.set(key, String(v));
+    }
+    if (state.sites.length) p.set('sites', state.sites.map(ringStr).join('|'));
+    if (state.filled) p.set('f', '1');
+    if (state.zones.length) p.set('zones', state.zones.map(ringStr).join('|'));
+    return p;
+  }
+  function applyHash(p) {
+    // a link carries the whole layout: start from the defaults, not the saved state
+    const prevSites = state.sites.map(ringStr).join('|');
+    state.inputs = defaultInputs();
+    state.tableMode = DEFAULTS.tableMode; state.align = DEFAULTS.align; state.autoPitch = true;
+    state.stack = DEFAULTS.stack; state.orient = DEFAULTS.orient;
+    state.zones = [];
+    const v = (p.get('v') || '').split(',').map(Number);
+    if (v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
+    if (BASEMAPS[p.get('bm')]) state.basemap = p.get('bm');
+    const cfg = p.get('cfg');
+    if (cfg && CONFIGS.includes(cfg)) { state.stack = Number(cfg[0]); state.orient = cfg[1]; }
+    if (p.has('tm')) state.tableMode = p.get('tm') === 'row' ? 'row' : 'table';
+    if (p.has('al')) state.align = p.get('al') === 'free' ? 'free' : 'grid';
+    if (p.has('ap')) state.autoPitch = p.get('ap') !== '0';
+    for (const [f, key] of Object.entries(URL_KEYS)) {
+      const n = parseNum(p.get(key));
+      if (p.has(key) && Number.isFinite(n)) state.inputs[f] = F.plain.format(n);
+    }
+    const sites = (p.get('sites') || p.get('site') || '').split('|').map(parseRing).filter(Boolean);
+    state.sites = sites;
+    if (sites.map(ringStr).join('|') !== prevSites) { state.origin = sites.length ? siteCentre(sites[0]) : null; state.removed.clear(); }
+    state.filled = p.get('f') === '1';
+    if (p.has('zones')) state.zones = (p.get('zones') || '').split('|').map(parseRing).filter(Boolean);
+    map.setBasemap(state.basemap);
+    map.setView(state.view.lon, state.view.lat, state.view.z);
+    afterLoad();
+  }
+
+  /* ── boot ────────────────────────────────────────────────────────── */
+  renderZones();
+  syncControls();
+  recompute(state.filled);
+  syncHistory();
+  setMode('pan');
+  updateScale();
+
+  return {
+    id: 'layout',
+    onShow() { betaGate(); map.redraw(); updateScale(); },
+    onLangChange() {
+      const vals = {};
+      for (const f of NUM_FIELDS) vals[f] = parseNum(state.inputs[f]);
+      buildFormatters();
+      for (const f of NUM_FIELDS) if (Number.isFinite(vals[f])) state.inputs[f] = F.plain.format(vals[f]);
+      setMode(mode);
+      renderZones();
+      recompute();
+      updateScale();
+      if (!printEl.hidden) renderPreview();
+    },
+    hashParams,
+    applyHash,
+    print() { if (!betaEl.hidden) return; if (openPreview()) printSheet(); },
+  };
+}

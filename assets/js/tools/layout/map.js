@@ -1,0 +1,295 @@
+/**
+ * PV Layout — a small slippy map: satellite tiles underneath, one canvas on top.
+ *
+ * View = centre in Web Mercator metres + fractional zoom. Tiles are <img>
+ * elements placed with CSS transforms (allowed by the page CSP); tiles of the
+ * previous zoom stay underneath until the new ones have loaded, so zooming
+ * never shows blank gaps. Beyond a layer's native zoom the last level is
+ * enlarged.
+ *
+ * Pointer input goes first to `handler` (the tool decides: draw, drag a
+ * vertex …); what it does not take pans and zooms the map.
+ */
+import { lonLatToMerc, mercToLonLat, MERC_MAX } from './geo.js?v=__BUILD__';
+
+const WORLD = 2 * MERC_MAX;
+const Z_MIN = 3, Z_MAX = 22;
+
+export const BASEMAPS = {
+  esri: {
+    maxNative: 19,
+    cors: true,
+    attribution: 'Esri, Maxar, Earthstar Geographics',
+    url: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
+  },
+  ktimatologio: {
+    maxNative: 19,
+    tileSize: 1024,      // one image per 4 × 4 tiles: the service stamps its logo once per image
+    cors: false,
+    attribution: '© Ελληνικό Κτηματολόγιο',
+    // The open WMS answers in EPSG:4326 / 2100 only (its EPSG:900913 output is blank).
+    // Over one tile the difference between a lat/lon and a Mercator image is far below a pixel.
+    url: (z, x, y, px) => {
+      const n = 2 ** z, ts = WORLD / n;
+      const [w, s] = mercToLonLat(-MERC_MAX + x * ts, MERC_MAX - (y + 1) * ts);
+      const [e, nn] = mercToLonLat(-MERC_MAX + (x + 1) * ts, MERC_MAX - y * ts);
+      return 'https://gis.ktimanet.gr/wms/wmsopen/wmsserver.aspx?SERVICE=WMS&VERSION=1.1.0&REQUEST=GetMap'
+        + `&LAYERS=BASEMAP&STYLES=&SRS=EPSG:4326&FORMAT=image/jpeg&WIDTH=${px}&HEIGHT=${px}`
+        + `&BBOX=${w.toFixed(8)},${s.toFixed(8)},${e.toFixed(8)},${nn.toFixed(8)}`;
+    },
+  },
+};
+
+export function createMap(container, { handler = {}, onRender = () => {}, onView = () => {} } = {}) {
+  const tilesEl = document.createElement('div');
+  tilesEl.className = 'ly-tiles';
+  const canvas = document.createElement('canvas');
+  canvas.className = 'ly-canvas';
+  container.prepend(tilesEl, canvas);
+  const ctx = canvas.getContext('2d');
+
+  const view = { cx: 0, cy: 0, z: 6 };
+  let W = 0, H = 0, dpr = 1;
+  let basemap = 'esri';
+  const tiles = new Map();          // key → { img, z, x, y, loaded, layer }
+  let raf = 0;
+
+  const res = (z = view.z) => WORLD / 256 / 2 ** z;   // Mercator metres per CSS pixel
+
+  /* ── coordinates ───────────────────────────────────────────────────── */
+  const mercToScreen = (mx, my) => [(mx - view.cx) / res() + W / 2, (view.cy - my) / res() + H / 2];
+  const screenToMerc = (sx, sy) => [view.cx + (sx - W / 2) * res(), view.cy - (sy - H / 2) * res()];
+  const lonLatToScreen = (lon, lat) => { const [x, y] = lonLatToMerc(lon, lat); return mercToScreen(x, y); };
+  const screenToLonLat = (sx, sy) => { const [x, y] = screenToMerc(sx, sy); return mercToLonLat(x, y); };
+  /** Ground metres per screen pixel at the centre of the view. */
+  const metresPerPixel = () => {
+    const [, lat] = mercToLonLat(view.cx, view.cy);
+    return res() * Math.cos((lat * Math.PI) / 180);
+  };
+
+  /* ── tiles ─────────────────────────────────────────────────────────── */
+  function renderTiles() {
+    const bm = BASEMAPS[basemap];
+    const px = bm.tileSize || 256, lz = Math.log2(px / 256);
+    const tz = Math.max(lz, Math.min(bm.maxNative, Math.round(view.z))) - lz;   // zoom of the tile grid
+    const n = 2 ** tz, ts = WORLD / n;
+    const r = res();
+    const [x0m, y1m] = screenToMerc(0, 0);
+    const [x1m, y0m] = screenToMerc(W, H);
+    const tx0 = Math.max(0, Math.floor((x0m + MERC_MAX) / ts)), tx1 = Math.min(n - 1, Math.floor((x1m + MERC_MAX) / ts));
+    const ty0 = Math.max(0, Math.floor((MERC_MAX - y1m) / ts)), ty1 = Math.min(n - 1, Math.floor((MERC_MAX - y0m) / ts));
+    const need = new Set();
+    let allLoaded = true;
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const key = `${basemap}/${tz}/${tx}/${ty}`;
+        need.add(key);
+        let t = tiles.get(key);
+        if (!t) {
+          const img = new Image();
+          img.alt = '';
+          img.decoding = 'async';
+          img.draggable = false;
+          if (bm.cors) img.crossOrigin = 'anonymous';
+          t = { img, z: tz, x: tx, y: ty, loaded: false, layer: basemap };
+          img.addEventListener('load', () => { t.loaded = true; img.classList.add('in'); schedule(); });
+          img.addEventListener('error', () => { t.loaded = true; t.failed = true; schedule(); });
+          img.src = bm.url(tz, tx, ty, px);
+          tilesEl.append(img);
+          tiles.set(key, t);
+        }
+        if (!t.loaded) allLoaded = false;
+      }
+    }
+    for (const [key, t] of tiles) {
+      const current = need.has(key);
+      // Old tiles stay under the new ones until those have loaded, then go.
+      if (!current && (allLoaded || t.layer !== basemap || !t.loaded || Math.abs(t.z - tz) > 3)) {
+        t.img.remove(); tiles.delete(key); continue;
+      }
+      const tsz = WORLD / 2 ** t.z;
+      const left = (-MERC_MAX + t.x * tsz - view.cx) / r + W / 2;
+      const top = (view.cy - (MERC_MAX - t.y * tsz)) / r + H / 2;
+      const size = tsz / r;
+      t.img.style.transform = `translate(${left.toFixed(2)}px, ${top.toFixed(2)}px)`;
+      t.img.style.width = t.img.style.height = `${(size + 0.6).toFixed(2)}px`;
+      t.img.style.zIndex = current ? 2 : 1;
+    }
+  }
+
+  /* ── drawing loop ──────────────────────────────────────────────────── */
+  function resize() {
+    const r = container.getBoundingClientRect();
+    W = Math.max(1, Math.round(r.width)); H = Math.max(1, Math.round(r.height));
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    canvas.style.width = `${W}px`; canvas.style.height = `${H}px`;
+  }
+  function frame() {
+    raf = 0;
+    if (!container.isConnected || container.offsetParent === null) return;
+    const r = container.getBoundingClientRect();
+    if (Math.round(r.width) !== W || Math.round(r.height) !== H) resize();
+    renderTiles();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    onRender(ctx, api);
+  }
+  function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
+  function viewChanged() { schedule(); onView(api); }
+
+  /* ── view control ──────────────────────────────────────────────────── */
+  const clampZ = (z) => Math.max(Z_MIN, Math.min(Z_MAX, z));
+  function setCenterZoom(cx, cy, z) {
+    view.z = clampZ(z);
+    view.cx = Math.max(-MERC_MAX, Math.min(MERC_MAX, cx));
+    view.cy = Math.max(-MERC_MAX, Math.min(MERC_MAX, cy));
+    viewChanged();
+  }
+  let anim = 0;
+  function animateTo(cx, cy, z, ms = 280) {
+    cancelAnimationFrame(anim);
+    z = clampZ(z);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { setCenterZoom(cx, cy, z); return; }
+    const s = { cx: view.cx, cy: view.cy, z: view.z }, t0 = performance.now();
+    // Interpolate in screen space so the motion looks even at every zoom.
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / ms), e = 1 - (1 - k) ** 3;
+      const zz = s.z + (z - s.z) * e;
+      setCenterZoom(s.cx + (cx - s.cx) * e, s.cy + (cy - s.cy) * e, zz);
+      if (k < 1) anim = requestAnimationFrame(step);
+    };
+    anim = requestAnimationFrame(step);
+  }
+  function zoomAround(sx, sy, dz, animated = false) {
+    const [mx, my] = screenToMerc(sx, sy);
+    const z = clampZ(view.z + dz);
+    const k = 2 ** (view.z - z);
+    const cx = mx - (mx - view.cx) * k, cy = my - (my - view.cy) * k;
+    if (animated) animateTo(cx, cy, z, 220); else setCenterZoom(cx, cy, z);
+  }
+  function fitLonLat(points, pad = 60, maxZ = 19) {
+    if (!points.length) return;
+    const ms = points.map(([lon, lat]) => lonLatToMerc(lon, lat));
+    const xs = ms.map((p) => p[0]), ys = ms.map((p) => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const w = Math.max(1, W - 2 * pad), h = Math.max(1, H - 2 * pad);
+    const span = Math.max((x1 - x0) / w, (y1 - y0) / h, 1e-9);
+    const z = Math.min(maxZ, Math.log2(WORLD / 256 / span));
+    animateTo((x0 + x1) / 2, (y0 + y1) / 2, z, 420);
+  }
+
+  /* ── pointer input ─────────────────────────────────────────────────── */
+  const pointers = new Map();
+  let drag = null;          // { kind: 'pan' | 'handler' | 'pinch', … }
+  let lastClick = { t: 0, x: 0, y: 0 };
+  const evPoint = (e) => {
+    const r = container.getBoundingClientRect();
+    const sx = e.clientX - r.left, sy = e.clientY - r.top;
+    const [lon, lat] = screenToLonLat(sx, sy);
+    return { sx, sy, lon, lat, e };
+  };
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    cancelAnimationFrame(anim);
+    if (pointers.size === 2) {
+      if (drag?.kind === 'handler') handler.cancel?.();
+      container.classList.remove('panning');
+      const [a, b] = [...pointers.values()];
+      drag = { kind: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), z: view.z };
+      return;
+    }
+    const pt = evPoint(e);
+    const taken = handler.down?.(pt) === true;
+    drag = { kind: taken ? 'handler' : 'pan', x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, pt };
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const p = pointers.get(e.pointerId);
+    if (p) { p.x = e.clientX; p.y = e.clientY; }
+    if (drag?.kind === 'pinch' && pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const r = container.getBoundingClientRect();
+      zoomAround((a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top, Math.log2(d / drag.d) - (view.z - drag.z));
+      return;
+    }
+    const pt = evPoint(e);
+    if (!drag) { handler.hover?.(pt); return; }
+    if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 4) drag.moved = true;
+    if (drag.kind === 'handler') { if (drag.moved) handler.drag?.(pt); return; }
+    if (drag.moved) {
+      container.classList.add('panning');
+      const dx = e.clientX - drag.lx, dy = e.clientY - drag.ly;
+      drag.lx = e.clientX; drag.ly = e.clientY;
+      setCenterZoom(view.cx - dx * res(), view.cy + dy * res(), view.z);
+    }
+  });
+  const end = (e) => {
+    pointers.delete(e.pointerId);
+    if (!drag) return;
+    const d = drag;
+    if (d.kind === 'pinch') { if (!pointers.size) drag = null; return; }
+    drag = null;
+    container.classList.remove('panning');
+    const pt = evPoint(e);
+    if (d.kind === 'handler') handler.up?.(pt, d.moved);
+    if (!d.moved && e.type === 'pointerup') {
+      const now = performance.now();
+      const dbl = now - lastClick.t < 350 && Math.hypot(pt.sx - lastClick.x, pt.sy - lastClick.y) < 8;
+      lastClick = dbl ? { t: 0, x: 0, y: 0 } : { t: now, x: pt.sx, y: pt.sy };
+      if (dbl) { if (handler.dblclick?.(pt) !== true) zoomAround(pt.sx, pt.sy, 1, true); }
+      else handler.click?.(pt);
+    }
+  };
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', end);
+  canvas.addEventListener('pointerleave', () => { if (!drag) handler.leave?.(); });
+  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); handler.context?.(evPoint(e)); });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = container.getBoundingClientRect();
+    const px = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * 800 : e.deltaY;
+    zoomAround(e.clientX - r.left, e.clientY - r.top, Math.max(-1, Math.min(1, -px / 300)));
+  }, { passive: false });
+
+  new ResizeObserver(() => { resize(); schedule(); }).observe(container);
+  resize();
+
+  const api = {
+    canvas, ctx,
+    get width() { return W; },
+    get height() { return H; },
+    get zoom() { return view.z; },
+    get basemap() { return basemap; },
+    center: () => mercToLonLat(view.cx, view.cy),
+    mercToScreen, screenToMerc, lonLatToScreen, screenToLonLat, metresPerPixel,
+    setView(lon, lat, z = view.z, animated = false) {
+      const [x, y] = lonLatToMerc(lon, lat);
+      if (animated) animateTo(x, y, z, 520); else setCenterZoom(x, y, z);
+    },
+    zoomBy(dz) { zoomAround(W / 2, H / 2, dz, true); },
+    panBy(dx, dy) { setCenterZoom(view.cx + dx * res(), view.cy - dy * res(), view.z); },
+    fitLonLat,
+    setBasemap(id) {
+      if (!BASEMAPS[id] || id === basemap) return;
+      basemap = id;
+      schedule();
+    },
+    redraw: schedule,
+    /** Loaded tiles of the current layer (for the PNG export). */
+    visibleTiles() {
+      const out = [];
+      const r = res();
+      for (const t of tiles.values()) {
+        if (t.layer !== basemap || !t.loaded || t.failed) continue;
+        const tsz = WORLD / 2 ** t.z;
+        out.push({ img: t.img, z: t.z, x: (-MERC_MAX + t.x * tsz - view.cx) / r + W / 2, y: (view.cy - (MERC_MAX - t.y * tsz)) / r + H / 2, size: tsz / r });
+      }
+      return out.sort((a, b) => a.z - b.z);
+    },
+  };
+  return api;
+}

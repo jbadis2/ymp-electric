@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>YMP Electric</title>
   <meta name="description" content="Εργαλεία μελέτης φωτοβολταϊκών της YMP Electric: απόσταση σειρών χωρίς σκίαση (pitch) και διαστασιολόγηση πλαισίων, inverters και strings.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; base-uri 'self'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://server.arcgisonline.com https://gis.ktimanet.gr; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f4f5f2" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0a0b0a" media="(prefers-color-scheme: dark)">
@@ -209,6 +209,32 @@
           <span class="home-glow" aria-hidden="true"></span>
           <span class="home-num" aria-hidden="true">03</span>
           <span class="home-body"><b data-i18n="tool.sld">SLD Editor</b><small data-i18n="tool.sld.sub">Μονογραμμικό, PDF, DXF</small></span>
+          <span class="home-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
+        </button>
+        <button type="button" class="home-card" data-home-tool="layout">
+          <span class="home-media"><svg class="ill ill-layout" viewBox="0 0 320 180" aria-hidden="true">
+            <defs>
+              <pattern id="l-grid" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" class="ill-grid"/></pattern>
+              <linearGradient id="l-mod" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34569a"/><stop offset="1" stop-color="#1a2b4f"/></linearGradient>
+              <rect id="l-m" width="8" height="9" rx=".8" fill="url(#l-mod)" stroke="#9fc0ff" stroke-opacity=".4" stroke-width=".5"/>
+            </defs>
+            <rect width="320" height="180" fill="url(#l-grid)"/>
+            <polygon points="38,44 246,30 284,138 122,156 50,130" class="l-site"/>
+            <g class="l-row" data-n="0"><use href="#l-m" x="51.1" y="52"/><use href="#l-m" x="60.3" y="52"/><use href="#l-m" x="69.5" y="52"/><use href="#l-m" x="78.7" y="52"/><use href="#l-m" x="87.9" y="52"/><use href="#l-m" x="97.1" y="52"/><use href="#l-m" x="106.3" y="52"/><use href="#l-m" x="115.5" y="52"/><use href="#l-m" x="124.7" y="52"/><use href="#l-m" x="133.9" y="52"/><use href="#l-m" x="143.1" y="52"/><use href="#l-m" x="152.3" y="52"/><use href="#l-m" x="161.5" y="52"/><use href="#l-m" x="170.7" y="52"/><use href="#l-m" x="179.9" y="52"/><use href="#l-m" x="189.1" y="52"/><use href="#l-m" x="198.3" y="52"/><use href="#l-m" x="207.5" y="52"/><use href="#l-m" x="216.7" y="52"/><use href="#l-m" x="225.9" y="52"/><use href="#l-m" x="235.1" y="52"/></g>
+            <g class="l-row" data-n="110"><use href="#l-m" x="50.4" y="68"/><use href="#l-m" x="59.6" y="68"/><use href="#l-m" x="68.8" y="68"/><use href="#l-m" x="78" y="68"/><use href="#l-m" x="87.2" y="68"/><use href="#l-m" x="96.4" y="68"/><use href="#l-m" x="105.6" y="68"/><use href="#l-m" x="114.8" y="68"/><use href="#l-m" x="124" y="68"/><use href="#l-m" x="133.2" y="68"/><use href="#l-m" x="142.4" y="68"/><use href="#l-m" x="151.6" y="68"/><use href="#l-m" x="160.8" y="68"/><use href="#l-m" x="170" y="68"/><use href="#l-m" x="179.2" y="68"/><use href="#l-m" x="188.4" y="68"/><use href="#l-m" x="197.6" y="68"/><use href="#l-m" x="206.8" y="68"/><use href="#l-m" x="216" y="68"/><use href="#l-m" x="225.2" y="68"/><use href="#l-m" x="234.4" y="68"/><use href="#l-m" x="243.6" y="68"/></g>
+            <g class="l-row" data-n="220"><use href="#l-m" x="54.3" y="84"/><use href="#l-m" x="63.5" y="84"/><use href="#l-m" x="72.7" y="84"/><use href="#l-m" x="81.9" y="84"/><use href="#l-m" x="91.1" y="84"/><use href="#l-m" x="100.3" y="84"/><use href="#l-m" x="109.5" y="84"/><use href="#l-m" x="118.7" y="84"/><use href="#l-m" x="127.9" y="84"/><use href="#l-m" x="137.1" y="84"/><use href="#l-m" x="146.3" y="84"/><use href="#l-m" x="155.5" y="84"/><use href="#l-m" x="164.7" y="84"/><use href="#l-m" x="173.9" y="84"/><use href="#l-m" x="183.1" y="84"/><use href="#l-m" x="192.3" y="84"/><use href="#l-m" x="201.5" y="84"/><use href="#l-m" x="210.7" y="84"/><use href="#l-m" x="219.9" y="84"/><use href="#l-m" x="229.1" y="84"/><use href="#l-m" x="238.3" y="84"/><use href="#l-m" x="247.5" y="84"/></g>
+            <g class="l-row" data-n="330"><use href="#l-m" x="58.2" y="100"/><use href="#l-m" x="67.4" y="100"/><use href="#l-m" x="76.6" y="100"/><use href="#l-m" x="85.8" y="100"/><use href="#l-m" x="95" y="100"/><use href="#l-m" x="104.2" y="100"/><use href="#l-m" x="113.4" y="100"/><use href="#l-m" x="122.6" y="100"/><use href="#l-m" x="131.8" y="100"/><use href="#l-m" x="141" y="100"/><use href="#l-m" x="150.2" y="100"/><use href="#l-m" x="159.4" y="100"/><use href="#l-m" x="168.6" y="100"/><use href="#l-m" x="177.8" y="100"/><use href="#l-m" x="187" y="100"/><use href="#l-m" x="196.2" y="100"/><use href="#l-m" x="205.4" y="100"/><use href="#l-m" x="214.6" y="100"/><use href="#l-m" x="223.8" y="100"/><use href="#l-m" x="233" y="100"/><use href="#l-m" x="242.2" y="100"/><use href="#l-m" x="251.4" y="100"/></g>
+            <g class="l-row" data-n="440"><use href="#l-m" x="57.6" y="116"/><use href="#l-m" x="66.8" y="116"/><use href="#l-m" x="76" y="116"/><use href="#l-m" x="85.2" y="116"/><use href="#l-m" x="94.4" y="116"/><use href="#l-m" x="103.6" y="116"/><use href="#l-m" x="112.8" y="116"/><use href="#l-m" x="122" y="116"/><use href="#l-m" x="131.2" y="116"/><use href="#l-m" x="140.4" y="116"/><use href="#l-m" x="149.6" y="116"/><use href="#l-m" x="158.8" y="116"/><use href="#l-m" x="168" y="116"/><use href="#l-m" x="177.2" y="116"/><use href="#l-m" x="186.4" y="116"/><use href="#l-m" x="195.6" y="116"/><use href="#l-m" x="204.8" y="116"/><use href="#l-m" x="214" y="116"/><use href="#l-m" x="223.2" y="116"/><use href="#l-m" x="232.4" y="116"/><use href="#l-m" x="241.6" y="116"/><use href="#l-m" x="250.8" y="116"/><use href="#l-m" x="260" y="116"/></g>
+            <g class="l-row" data-n="550"><use href="#l-m" x="91.1" y="132"/><use href="#l-m" x="100.3" y="132"/><use href="#l-m" x="109.5" y="132"/><use href="#l-m" x="118.7" y="132"/><use href="#l-m" x="127.9" y="132"/><use href="#l-m" x="137.1" y="132"/><use href="#l-m" x="146.3" y="132"/><use href="#l-m" x="155.5" y="132"/><use href="#l-m" x="164.7" y="132"/><use href="#l-m" x="173.9" y="132"/><use href="#l-m" x="183.1" y="132"/><use href="#l-m" x="192.3" y="132"/><use href="#l-m" x="201.5" y="132"/><use href="#l-m" x="210.7" y="132"/><use href="#l-m" x="219.9" y="132"/><use href="#l-m" x="229.1" y="132"/><use href="#l-m" x="238.3" y="132"/></g>
+            <g class="l-nodes"><circle cx="38" cy="44" r="2.6"/><circle cx="246" cy="30" r="2.6"/><circle cx="284" cy="138" r="2.6"/><circle cx="122" cy="156" r="2.6"/><circle cx="50" cy="130" r="2.6"/></g>
+            <path d="M38 36.5L246 22.5M38 33.5v6M246 19.5v6" class="ill-mute"/>
+            <text x="142" y="25" class="ill-t l-dimt" transform="rotate(-3.85 142 25)">208,4 m</text>
+            <g class="l-north"><path d="M300 12l5.5 14-5.5-3.4-5.5 3.4z"/><text x="300" y="38">N</text></g>
+            <path d="M14 168h36M14 165v6M50 165v6" class="ill-ink"/><text x="55" y="171" class="ill-t">20 m</text>
+          </svg></span>
+          <span class="home-glow" aria-hidden="true"></span>
+          <span class="home-num" aria-hidden="true">04</span>
+          <span class="home-body"><b data-i18n="tool.layout">PV Layout</b><small data-i18n="tool.layout.sub">Χωροθέτηση σε χάρτη</small></span>
           <span class="home-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
         </button>
       </nav>
@@ -562,6 +588,244 @@
         </div>
         <p class="sld-pv-hint" data-i18n="sld.pv.hint">Στο παράθυρο εκτύπωσης διάλεξε «Αποθήκευση ως PDF». Το μέγεθος χαρτιού ορίζεται αυτόματα.</p>
       </div>
+    </section>
+
+    <!-- ═══ Tool: PV Layout on the map (ids prefixed ly-) ═══ -->
+    <section class="tool" data-tool="layout" id="tool-layout" role="tabpanel" hidden>
+      <div class="card ly-app">
+        <aside class="ly-side">
+          <form id="ly-form" novalidate autocomplete="off">
+            <fieldset class="group">
+              <legend data-i18n="ly.grp.place">Θέση</legend>
+              <div class="ly-search">
+                <input type="text" id="ly-search" spellcheck="false" placeholder="39.62000, 22.42000" data-i18n-aria="ly.search.aria">
+                <button type="button" class="btn icon" id="ly-go" data-i18n-title="ly.go" data-i18n-aria="ly.go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+              </div>
+              <span class="err" id="ly-search-err" aria-live="polite"></span>
+              <div class="ly-seg" role="group" data-i18n-aria="ly.map">
+                <button type="button" data-basemap="esri" data-i18n="ly.map.esri">Δορυφόρος</button>
+                <button type="button" data-basemap="ktimatologio" data-i18n="ly.map.ktima">Κτηματολόγιο</button>
+              </div>
+            </fieldset>
+
+            <fieldset class="group">
+              <legend data-i18n="ly.grp.site">Περίγραμμα</legend>
+              <div class="ly-btns">
+                <button type="button" class="btn" id="ly-btn-draw"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l9-3 7 9-6 7-9-2z"/><circle cx="4" cy="7" r="1.6"/><circle cx="13" cy="4" r="1.6"/><circle cx="20" cy="13" r="1.6"/><circle cx="14" cy="20" r="1.6"/><circle cx="5" cy="18" r="1.6"/></svg><span data-i18n="ly.draw">Σχεδίαση</span></button>
+                <button type="button" class="btn" id="ly-btn-coords"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg><span data-i18n="ly.coords">Συντεταγμένες</span></button>
+                <button type="button" class="btn" id="ly-btn-file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zM14 2v6h6"/></svg><span data-i18n="ly.file">Αρχείο</span></button>
+                <button type="button" class="btn icon ly-danger" id="ly-btn-clear" data-i18n-title="ly.clear" data-i18n-aria="ly.clear"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+                <input type="file" id="ly-file" accept=".kml,.geojson,.json,application/vnd.google-earth.kml+xml,application/geo+json,application/json" hidden>
+              </div>
+              <span class="lbl ly-list-lbl" data-i18n="ly.sites">Οικόπεδα / στέγες</span>
+              <ul class="ly-zones" id="ly-sites"></ul>
+              <div class="ly-zones-head">
+                <span class="lbl" data-i18n="ly.zones">Ζώνες αποκλεισμού</span>
+                <button type="button" class="btn ly-mini" id="ly-btn-zone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="ly.zone.add">Ζώνη</span></button>
+              </div>
+              <ul class="ly-zones" id="ly-zones"></ul>
+              <div class="row-2">
+                <label class="field" data-field="setback">
+                  <span class="lbl" data-i18n="ly.setback">Απόσταση από όρια</span>
+                  <span class="input-unit"><input type="text" inputmode="decimal" name="setback"><i>m</i></span>
+                  <span class="err" aria-live="polite"></span>
+                </label>
+                <label class="field" data-field="keepout">
+                  <span class="lbl" data-i18n="ly.keepout">Απόσταση από ζώνες</span>
+                  <span class="input-unit"><input type="text" inputmode="decimal" name="keepout"><i>m</i></span>
+                  <span class="err" aria-live="polite"></span>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="group">
+              <legend data-i18n="ly.grp.module">Πάνελ</legend>
+              <div class="row-2">
+                <label class="field" data-field="modLen">
+                  <span class="lbl" data-i18n="ly.modLen">Μήκος</span>
+                  <span class="input-unit"><input type="text" inputmode="decimal" name="modLen"><i>m</i></span>
+                  <span class="err" aria-live="polite"></span>
+                </label>
+                <label class="field" data-field="modWid">
+                  <span class="lbl" data-i18n="ly.modWid">Πλάτος</span>
+                  <span class="input-unit"><input type="text" inputmode="decimal" name="modWid"><i>m</i></span>
+                  <span class="err" aria-live="polite"></span>
+                </label>
+              </div>
+              <label class="field" data-field="wp">
+                <span class="lbl" data-i18n="ly.wp">Ισχύς</span>
+                <span class="input-unit"><input type="text" inputmode="decimal" name="wp"><i>Wp</i></span>
+                <span class="err" aria-live="polite"></span>
+              </label>
+            </fieldset>
+
+            <fieldset class="group">
+              <legend data-i18n="ly.grp.layout">Διάταξη</legend>
+              <span class="lbl ly-lbl" data-i18n="ly.config">Διάταξη τραπεζιού</span>
+              <div class="ly-configs" id="ly-configs" role="group" data-i18n-aria="ly.config"></div>
+
+              <div class="ly-seg" role="group">
+                <button type="button" data-table-mode="table" data-i18n="ly.tables">Τραπέζια</button>
+                <button type="button" data-table-mode="row" data-i18n="ly.rows">Συνεχείς σειρές</button>
+              </div>
+              <div class="row-2 ly-only-tables">
+                <label class="field" data-field="cols">
+                  <span class="lbl" data-i18n="ly.cols">Πάνελ ανά τραπέζι</span>
+                  <span class="input-unit"><input type="text" inputmode="numeric" name="cols"><i>×</i></span>
+                  <span class="err" aria-live="polite"></span>
+                </label>
+                <label class="field" data-field="gapTable">
+                  <span class="lbl" data-i18n="ly.gapTable">Κενό τραπεζιών</span>
+                  <span class="input-unit"><input type="text" inputmode="decimal" name="gapTable"><i>m</i></span>
+                  <span class="err" aria-live="polite"></span>
+                </label>
+              </div>
+              <p class="derived" id="ly-table-dims">—</p>
+
+              <div class="field" data-field="tilt">
+                <label class="lbl" for="ly-tilt" data-i18n-html="ly.tilt">Κλίση <em>β</em></label>
+                <div class="slider-row">
+                  <input type="range" id="ly-tilt-range" min="0" max="60" step="1" data-i18n-aria="ly.tilt.range">
+                  <span class="input-unit compact"><input type="text" inputmode="decimal" name="tilt" id="ly-tilt"><i>°</i></span>
+                </div>
+                <span class="err" aria-live="polite"></span>
+              </div>
+
+              <div class="row-2">
+                <label class="field" data-field="azimuth">
+                  <span class="lbl" data-i18n="ly.azimuth">Αζιμούθιο</span>
+                  <span class="input-unit ly-azi"><input type="text" inputmode="decimal" name="azimuth"><i>°</i><svg class="ly-compass" id="ly-compass" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path class="ly-compass-n" d="M12 2.5v3"/><path class="ly-compass-arrow" d="M12 6.5v11M8.5 14l3.5 3.5 3.5-3.5"/></svg></span>
+                  <span class="err" aria-live="polite"></span>
+                </label>
+                <label class="field" data-field="gapMod">
+                  <span class="lbl" data-i18n="ly.gapMod">Κενό πάνελ</span>
+                  <span class="input-unit"><input type="text" inputmode="decimal" name="gapMod"><i>m</i></span>
+                  <span class="err" aria-live="polite"></span>
+                </label>
+              </div>
+
+              <div class="field" data-field="pitch">
+                <span class="lbl" data-i18n-html="ly.pitch">Pitch <em>d</em></span>
+                <div class="ly-pitch-row">
+                  <span class="input-unit"><input type="text" inputmode="decimal" name="pitch" data-i18n-aria="ly.pitch"><i>m</i></span>
+                  <button type="button" class="ly-toggle" id="ly-auto-pitch" aria-pressed="true" data-i18n-title="ly.auto.title"><span data-i18n="ly.auto">Αυτόματο</span></button>
+                </div>
+                <span class="err" aria-live="polite"></span>
+              </div>
+
+              <span class="lbl ly-lbl" data-i18n="ly.align">Ευθυγράμμιση</span>
+              <div class="ly-seg" role="group" data-i18n-aria="ly.align">
+                <button type="button" data-align="grid" data-i18n="ly.align.grid">Σε στήλες</button>
+                <button type="button" data-align="free" data-i18n="ly.align.free">Μέγιστη κάλυψη</button>
+              </div>
+            </fieldset>
+          </form>
+        </aside>
+
+        <div class="ly-main">
+          <div class="ly-map" id="ly-map" tabindex="0" role="application" data-i18n-aria="ly.map.aria">
+            <div class="ly-tools" role="toolbar">
+              <button type="button" class="ly-tool" data-mode="pan" data-i18n-title="ly.t.pan" data-i18n-aria="ly.t.pan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg></button>
+              <button type="button" class="ly-tool" data-mode="draw" data-i18n-title="ly.t.draw" data-i18n-aria="ly.t.draw"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l9-3 7 9-6 7-9-2z"/><circle cx="4" cy="7" r="1.6"/><circle cx="13" cy="4" r="1.6"/><circle cx="20" cy="13" r="1.6"/><circle cx="14" cy="20" r="1.6"/><circle cx="5" cy="18" r="1.6"/></svg></button>
+              <button type="button" class="ly-tool" data-mode="zone" data-i18n-title="ly.t.zone" data-i18n-aria="ly.t.zone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5zM5 11l6-6M5 17L17 5M11 19l8-8"/></svg></button>
+              <button type="button" class="ly-tool" data-mode="erase" data-i18n-title="ly.t.erase" data-i18n-aria="ly.t.erase"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM9.5 9.5l5 5M14.5 9.5l-5 5"/></svg></button>
+              <span class="ly-tool-sep"></span>
+              <button type="button" class="ly-tool" id="ly-undo" data-i18n-title="ly.t.undo" data-i18n-aria="ly.t.undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+              <button type="button" class="ly-tool" id="ly-redo" data-i18n-title="ly.t.redo" data-i18n-aria="ly.t.redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+            </div>
+            <div class="ly-zoom">
+              <button type="button" class="ly-tool" id="ly-zoom-in" data-i18n-title="ly.t.zoomin" data-i18n-aria="ly.t.zoomin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+              <button type="button" class="ly-tool" id="ly-zoom-out" data-i18n-title="ly.t.zoomout" data-i18n-aria="ly.t.zoomout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+              <button type="button" class="ly-tool" id="ly-fit" data-i18n-title="ly.t.fit" data-i18n-aria="ly.t.fit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+            </div>
+            <div class="ly-north" aria-hidden="true"><svg viewBox="0 0 24 32"><path d="M12 2l7 18-7-4.5L5 20z"/><text x="12" y="31">N</text></svg></div>
+            <div class="ly-scale" aria-hidden="true"><span class="ly-scale-bar" id="ly-scale-bar"></span><b id="ly-scale-txt"></b></div>
+            <div class="ly-attr" id="ly-attr"></div>
+          </div>
+          <div class="ly-status">
+            <span id="ly-status-msg"></span>
+            <span class="ly-status-right" id="ly-cursor"></span>
+          </div>
+        </div>
+
+        <aside class="ly-res" aria-live="polite">
+          <div class="ly-fill-row">
+            <button type="button" class="btn ly-fill" id="ly-fill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 12h18M9 5v14M15 5v14"/></svg><span data-i18n="ly.fill">Γέμισμα με πάνελ</span></button>
+            <button type="button" class="btn icon" id="ly-unfill" hidden data-i18n-title="ly.unfill" data-i18n-aria="ly.unfill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+          </div>
+          <div class="ly-hero">
+            <p class="eyebrow" data-i18n="ly.results">Αποτελέσματα</p>
+            <p class="hero-label" data-i18n="ly.power">Εγκατεστημένη ισχύς</p>
+            <p class="ly-kwp"><output id="ly-out-kwp">—</output><span class="unit">kWp</span></p>
+            <p class="ly-msg" id="ly-msg" hidden></p>
+          </div>
+          <dl class="metrics">
+            <div><dt data-i18n="ly.m.modules">Πάνελ</dt><dd id="ly-out-modules">—</dd></div>
+            <div><dt data-i18n="ly.m.tables">Τραπέζια</dt><dd id="ly-out-tables">—</dd></div>
+            <div><dt data-i18n="ly.m.rows">Σειρές</dt><dd id="ly-out-rows">—</dd></div>
+            <div><dt data-i18n="ly.m.gcr">GCR</dt><dd id="ly-out-gcr">—</dd></div>
+            <div class="wide"><dt data-i18n-html="ly.m.gap">Κενό σειρών <em>c</em></dt><dd id="ly-out-gap">—</dd></div>
+            <div class="wide accent"><dt data-i18n="ly.m.area">Εμβαδόν</dt><dd id="ly-out-area">—</dd></div>
+          </dl>
+          <div class="ly-removed" id="ly-removed" hidden>
+            <span id="ly-removed-n"></span>
+            <button type="button" class="link-btn" id="ly-restore" data-i18n="ly.restore">Επαναφορά</button>
+          </div>
+          <p class="ly-res-head" data-i18n="ly.grp.export">Εξαγωγή</p>
+          <div class="ly-export">
+            <button type="button" class="btn ly-x-sheet" id="ly-x-print"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 17H4v-8h16v8h-3M7 14h10v7H7z"/></svg><span data-i18n="ly.print">Φύλλο έργου (PDF)</span></button>
+            <button type="button" class="btn" id="ly-x-png"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4"/><circle cx="15.5" cy="9" r="1.3"/></svg><span data-i18n="ly.png">Εικόνα PNG</span></button>
+            <button type="button" class="btn" id="ly-x-dxf"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h6M9 17h6"/></svg><span data-i18n="ly.dxf">DXF (ΕΓΣΑ87)</span></button>
+            <button type="button" class="btn" id="ly-x-kml"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.2 3.2 3.2 14.8 0 18M12 3c-3.2 3.2-3.2 14.8 0 18"/></svg><span data-i18n="ly.kml">KML</span></button>
+            <div class="ly-export-pair">
+              <button type="button" class="btn" id="ly-x-save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span data-i18n="ly.save">Αποθήκευση</span></button>
+              <button type="button" class="btn" id="ly-x-open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"/></svg><span data-i18n="ly.open">Άνοιγμα</span></button>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <div class="ly-beta" id="ly-beta" hidden>
+        <div class="ly-beta-card">
+          <span class="ly-beta-tag">BETA</span>
+          <b data-i18n="ly.beta.title">Δοκιμαστική έκδοση</b>
+          <label><span data-i18n="ly.beta.code">Κωδικός πρόσβασης</span><input type="password" id="ly-beta-code" autocomplete="off"></label>
+          <span class="err" id="ly-beta-err" aria-live="polite"></span>
+          <button type="button" class="btn ly-x-sheet" id="ly-beta-go" data-i18n="ly.beta.go">Είσοδος</button>
+        </div>
+      </div>
+      <div class="ly-print" id="ly-print" hidden role="dialog" aria-modal="true" data-i18n-aria="ly.print">
+        <div class="ly-print-bar">
+          <div class="ly-print-fields">
+            <label><span data-i18n="ly.p.name">Έργο</span><input type="text" data-proj="name"></label>
+            <label><span data-i18n="ly.p.client">Πελάτης</span><input type="text" data-proj="client"></label>
+            <label><span data-i18n="ly.p.location">Τοποθεσία</span><input type="text" data-proj="location"></label>
+            <label><span data-i18n="ly.p.designer">Μελετητής</span><input type="text" data-proj="designer"></label>
+            <label><span data-i18n="ly.p.model">Μοντέλο πάνελ</span><input type="text" data-proj="model"></label>
+            <label class="ly-p-sm"><span data-i18n="ly.p.dwg">Αρ. σχεδίου</span><input type="text" data-proj="dwg"></label>
+            <label class="ly-p-sm"><span data-i18n="ly.p.rev">Αναθ.</span><input type="text" data-proj="rev"></label>
+            <label class="ly-p-sm"><span data-i18n="ly.p.date">Ημερομηνία</span><input type="text" data-proj="date"></label>
+            <label class="ly-p-sm"><span data-i18n="ly.p.size">Χαρτί</span><select id="ly-p-size"><option>A3</option><option>A4</option></select></label>
+            <label class="ly-p-sm"><span data-i18n="ly.p.orient">Προσανατολισμός</span><select id="ly-p-orient"><option value="landscape" data-i18n="ly.p.land">Οριζόντιο</option><option value="portrait" data-i18n="ly.p.port">Κάθετο</option></select></label>
+          </div>
+          <div class="ly-print-actions">
+            <button type="button" class="btn" id="ly-p-close" data-i18n="ly.p.close">Κλείσιμο</button>
+            <button type="button" class="btn ly-x-sheet" id="ly-p-print"><span data-i18n="ly.p.print">Εκτύπωση / PDF</span></button>
+          </div>
+        </div>
+        <div class="ly-print-stage"><svg id="ly-sheet" xmlns="http://www.w3.org/2000/svg"></svg></div>
+      </div>
+      <dialog class="ly-dlg" id="ly-dlg">
+        <div class="ly-dlg-body">
+          <h3 data-i18n="ly.dlg.title">Συντεταγμένες κορυφών</h3>
+          <textarea id="ly-dlg-text" rows="10" spellcheck="false" data-i18n-aria="ly.dlg.title"></textarea>
+          <p class="ly-dlg-info" id="ly-dlg-info"></p>
+          <div class="ly-dlg-actions">
+            <button type="button" class="btn" id="ly-dlg-cancel" data-i18n="ly.dlg.cancel">Άκυρο</button>
+            <button type="button" class="btn sld-primary" id="ly-dlg-apply" data-i18n="ly.dlg.apply">Εφαρμογή</button>
+          </div>
+        </div>
+      </dialog>
     </section>
 
   </main>
