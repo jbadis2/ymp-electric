@@ -9,6 +9,9 @@ const unit = ([x, y]) => {
   const len = Math.hypot(x, y);
   return len > EPS ? [x / len, y / len] : null;
 };
+// Shared links round the coordinates to seven decimals.
+const EDGE_TOLERANCE = 0.025;
+const ringSide = (ring) => Math.sign(ring.reduce((area, a, i) => area + dot(normal(a), ring[(i + 1) % ring.length]), 0));
 
 /** Validate a saved road centerline in WGS84 and remove consecutive duplicate points. */
 export function parseRoad(value) {
@@ -39,7 +42,7 @@ export function nearestRoadEdge(point, rings, tolerance) {
     const t = Math.max(0, Math.min(1, dot(sub(point, a), ab) / lengthSq));
     const target = add(a, ab, t);
     const d = Math.hypot(...sub(point, target));
-    if (d <= distance) { distance = d; best = { point: target, edge: ab, ring }; }
+    if (d <= distance) { distance = d; best = { point: target, edge: ab, ring, index: i }; }
   }
   return best;
 }
@@ -66,25 +69,39 @@ function smoothCentreline(points, width) {
   return result;
 }
 
+function adjoiningCut({ point, ring, index, edge }, n, dir) {
+  const first = ring[index], last = ring[(index + 1) % ring.length];
+  const atFirst = Math.hypot(...sub(point, first)) <= EDGE_TOLERANCE;
+  const atLast = Math.hypot(...sub(point, last)) <= EDGE_TOLERANCE;
+  if (!atFirst && !atLast) return null;
+  const other = atFirst ? sub(first, ring[(index + ring.length - 1) % ring.length])
+    : sub(ring[(index + 2) % ring.length], last);
+  const otherDir = unit(other);
+  if (!otherDir) return null;
+  const side = ringSide(ring);
+  const turn = atFirst ? dot(normal(other), edge) : dot(n, other);
+  const inward = normal([otherDir[0] * side, otherDir[1] * side]);
+  return turn * side > 0 && dot(dir, inward) > 0 ? { end: atFirst ? first : last, inward } : null;
+}
+
 /** Geometry shared by fill, drawing and exports. Site edges set oblique flush cuts. */
 export function prepareRoad(points, width, boundaries = []) {
   const axis = smoothCentreline(points, width);
   if (axis.length < 2) return { axis, segments: [] };
   const cap = (end, next) => {
     const dir = unit(sub(next, end));
-    // Shared links round the coordinates to seven decimals.
-    const snap = nearestRoadEdge(end, boundaries, 0.025);
+    const snap = nearestRoadEdge(end, boundaries, EDGE_TOLERANCE);
     if (!snap) return { end, inward: dir, extension: 0 };
     const n = normal(unit(snap.edge));
     const toward = dot(dir, n);
+    const adjoining = adjoiningCut(snap, n, dir);
     if (Math.abs(toward) < 0.08) {
-      const { ring } = snap;
-      const area = ring.reduce((sum, a, i) => sum + dot(normal(a), ring[(i + 1) % ring.length]), 0);
-      return { end, inward: dir, extension: 0, edge: { end: snap.point, inward: area >= 0 ? n : [-n[0], -n[1]] } };
+      return { end, inward: dir, extension: 0,
+        edge: { end: snap.point, inward: ringSide(snap.ring) >= 0 ? n : [-n[0], -n[1]], edge: adjoining } };
     }
     return {
       end: snap.point, inward: toward > 0 ? n : [-n[0], -n[1]],
-      extension: Math.abs(dot(normal(dir), n) / toward),
+      extension: Math.abs(dot(normal(dir), n) / toward), edge: adjoining,
     };
   };
   const start = cap(axis[0], axis[1]), finish = cap(axis.at(-1), axis.at(-2));

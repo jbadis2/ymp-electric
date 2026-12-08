@@ -92,3 +92,12 @@ test('a road along a parcel edge is cut at the clicks and does not spill over th
   assert.ok(footprint.some(([, y]) => y === 2));
   assert.ok(footprint.every(([x, y]) => x >= 3 && x <= 17 && y >= 0));
 });
+
+test('a road snapped to a parcel corner respects both adjoining edges', () => {
+  const site = rect(20, 12);
+  for (const boundary of [site, [...site].reverse()]) {
+    const geometry = prepareRoad([[0, 0], [20, 12]], 4, [boundary]);
+    const footprint = roadFootprints(geometry, 2).flat();
+    assert.ok(footprint.every(([x, y]) => x >= -1e-8 && x <= 20 + 1e-8 && y >= -1e-8 && y <= 12 + 1e-8));
+  }
+});
