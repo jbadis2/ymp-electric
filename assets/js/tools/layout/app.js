@@ -666,13 +666,18 @@ export function createLayoutTool({ root, toast, changed }) {
       if (moved) siteChanged();
     }
   }
-  /* Ruler: snaps to site / zone corners and table corners within 9 px. */
+  /*
+   * Snap for every drawing tool: corners first (sites, zones, roads, trenches,
+   * inverter line, AC panel, the line being drawn and, zoomed in, table corners)
+   * within 12 px, then the nearest point on a site / zone edge or trench within 9 px.
+   */
   function snapPt(pt) {
-    let best = null, bd = 9;
+    let best = null, bd = 12;
     const tryLL = (lon, lat) => { const [x, y] = scr(lon, lat); const d = Math.hypot(x - pt.sx, y - pt.sy); if (d < bd) { bd = d; best = [lon, lat]; } };
-    for (const r of [...state.sites, ...state.zones, ...state.roads.map(({ points }) => points)]) {
-      for (const [lon, lat] of r) tryLL(lon, lat);
-    }
+    const el = state.electrical || {};
+    const lines = [...state.sites, ...state.zones, ...state.roads.map(({ points }) => points), ...(el.trenches || []),
+      ...(el.axis ? [el.axis] : []), ...(el.acPoint ? [[el.acPoint]] : []), ...(drawing?.length ? [drawing] : [])];
+    for (const r of lines) for (const [lon, lat] of r) tryLL(lon, lat);
     if (layout && Math.min(layout.result.geom.mw, layout.result.geom.ml) / map.metresPerPixel() > 4) {
       for (const q of (state.removed.size ? layout.mods.filter((md) => !state.removed.has(md.key)).map((md) => md.m) : layout.tabs)) {
         for (let i = 0; i < 4; i++) {
@@ -682,8 +687,39 @@ export function createLayoutTool({ root, toast, changed }) {
         }
       }
     }
-    return best ? { lon: best[0], lat: best[1], snapped: true } : { lon: pt.lon, lat: pt.lat, snapped: false };
+    if (!best) {
+      let ed = 9;
+      const edges = (r, closed) => {
+        const q = r.map(([lon, lat]) => scr(lon, lat));
+        for (let i = 0; i + (closed ? 0 : 1) < q.length; i++) {
+          const [ax, ay] = q[i], [bx, by] = q[(i + 1) % q.length], vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
+          if (!l2) continue;
+          const k = Math.max(0, Math.min(1, ((pt.sx - ax) * vx + (pt.sy - ay) * vy) / l2));
+          const x = ax + k * vx, y = ay + k * vy, d = Math.hypot(x - pt.sx, y - pt.sy);
+          if (d < ed) { ed = d; best = [x, y]; }
+        }
+      };
+      for (const r of [...state.sites, ...state.zones]) if (r.length > 2) edges(r, true);
+      for (const r of el.trenches || []) edges(r, false);
+      if (best) return { ...mercToLL(map.screenToMerc(...best)), sx: best[0], sy: best[1], snapped: true, edge: true };
+    }
+    if (!best) return { lon: pt.lon, lat: pt.lat, sx: pt.sx, sy: pt.sy, snapped: false };
+    const [sx, sy] = scr(...best);
+    return { lon: best[0], lat: best[1], sx, sy, snapped: true };
   }
+  const mercToLL = ([x, y]) => { const [lon, lat] = mercToLonLat(x, y); return { lon, lat }; };
+  /** Snap marker: a square on a corner, a diamond on an edge. */
+  function drawSnap(ctx, s) {
+    if (!s?.snapped) return;
+    ctx.save();
+    ctx.translate(s.sx, s.sy);
+    if (s.edge) ctx.rotate(Math.PI / 4);
+    ctx.lineWidth = 3.5; ctx.strokeStyle = C.halo; ctx.strokeRect(-6, -6, 12, 12);
+    ctx.lineWidth = 2; ctx.strokeStyle = C.site; ctx.strokeRect(-6, -6, 12, 12);
+    ctx.restore();
+  }
+  /** The hover / click point after snapping, for the drawing tools. */
+  const snapDraw = (pt) => (pt ? { ...pt, ...snapPt(pt) } : pt);
   function snapRoadPoint(pt) {
     const [x, y] = map.screenToMerc(pt.sx, pt.sy);
     const [nearX] = map.screenToMerc(pt.sx + 12, pt.sy);
@@ -693,10 +729,11 @@ export function createLayoutTool({ root, toast, changed }) {
     return insideAoi(...point) ? point : null;
   }
   function onClick(pt) {
-    if (mode === 'electrical') { electricalControls.click(pt, insideAoi); return; }
+    if (mode === 'electrical') { electricalControls.click(snapDraw(pt), insideAoi); return; }
     if (mode === 'road') {
       if (roadEdit < 0) {
-        const point = snapRoadPoint(pt) || [pt.lon, pt.lat];
+        const s = snapPt(pt);
+        const point = (!s.snapped || s.edge) && snapRoadPoint(pt) || [s.lon, s.lat];
         if (!insideAoi(...point)) return;
         const last = drawing[drawing.length - 1];
         if (last?.[0] === point[0] && last[1] === point[1]) return;
@@ -725,7 +762,8 @@ export function createLayoutTool({ root, toast, changed }) {
         const [fx, fy] = scr(...drawing[0]);
         if (Math.hypot(fx - pt.sx, fy - pt.sy) < 10) { finishDrawing(); return; }
       }
-      drawing.push([pt.lon, pt.lat]);
+      const s = snapPt(pt);
+      drawing.push([s.lon, s.lat]);
       map.redraw();
       return;
     }
@@ -1883,9 +1921,12 @@ export function createLayoutTool({ root, toast, changed }) {
       ctx.lineWidth = sel ? 3 : 2.2; ctx.strokeStyle = sel ? C.sel : C.site; ctx.stroke();
     });
     roadShapes.forEach((road, i) => { if (forExport || i !== roadEdit) drawRoad(ctx, m, road); });
-    const roadSnap = !forExport && mode === 'road' && roadEdit < 0 && hoverPt ? snapRoadPoint(hoverPt) : null;
+    const roadHover = !forExport && mode === 'road' && roadEdit < 0 && hoverPt ? snapPt(hoverPt) : null;
+    const roadSnap = roadHover && (!roadHover.snapped || roadHover.edge) ? snapRoadPoint(hoverPt) : null;
+    if (roadHover?.snapped && !roadSnap) drawSnap(ctx, roadHover);
+    const roadTarget = roadSnap || (roadHover?.snapped ? [roadHover.lon, roadHover.lat] : null);
     if (!forExport && mode === 'road' && drawing?.length) {
-      const target = roadSnap || (roadEdit < 0 && hoverPt && insideAoi(hoverPt.lon, hoverPt.lat)
+      const target = roadTarget || (roadEdit < 0 && hoverPt && insideAoi(hoverPt.lon, hoverPt.lat)
         ? [hoverPt.lon, hoverPt.lat] : null);
       const points = target ? [...drawing, target] : drawing;
       const { width, offset } = roadDimensions();
@@ -1937,7 +1978,9 @@ export function createLayoutTool({ root, toast, changed }) {
         }
         ctx.lineWidth = 1.1; ctx.strokeStyle = C.sel; ctx.stroke();
       }
-      const draft = forExport ? null : mode === 'electrical' ? electricalControls.draft(hoverPt, insideAoi)
+      const elHover = !forExport && mode === 'electrical' && hoverPt ? snapDraw(hoverPt) : null;
+      if (elHover) drawSnap(ctx, elHover);
+      const draft = forExport ? null : mode === 'electrical' ? electricalControls.draft(elHover, insideAoi)
         : electricalDrag && { action: 'move', points: [], point: electricalDrag.point };
       drawElectricalOverlay(ctx, m, {
         data: electricalDrawing, focus,
@@ -1964,10 +2007,13 @@ export function createLayoutTool({ root, toast, changed }) {
       }
     }
     // drawing in progress
+    if (!forExport && (mode === 'draw' || mode === 'zone') && !drawing?.length && hoverPt) drawSnap(ctx, snapPt(hoverPt));
     if (!forExport && mode !== 'road' && drawing && drawing.length) {
       const col = mode === 'zone' ? C.zone : C.site;
       const pts = drawing.map(([lon, lat]) => scr(lon, lat));
-      const live = hoverPt ? [hoverPt.sx, hoverPt.sy] : null;
+      const hs = hoverPt ? snapPt(hoverPt) : null;
+      const live = hs ? [hs.sx, hs.sy] : null;
+      drawSnap(ctx, hs);
       ctx.beginPath();
       pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       if (live) ctx.lineTo(...live);
