@@ -25,6 +25,8 @@ export const DXF_LAYERS = {
 export const DXF_ELECTRICAL_LAYERS = {
   INVERTERS: 'PV-INVERTERS', OUTLET: 'PV-AC-PANEL', TRENCHES: 'PV-TRENCHES', DC: 'PV-DC', AC: 'PV-AC',
 };
+const acLayer = (inverter) => Number.isInteger(inverter) && inverter >= 0
+  ? `${DXF_ELECTRICAL_LAYERS.AC}-INV-${inverter + 1}` : DXF_ELECTRICAL_LAYERS.AC;
 // AutoCAD colour index: dark blue glass, light blue module frames, a quiet
 // half-cut line (a shade of the glass), the table outlines in blue on top.
 const LAYER_COLOR = {
@@ -121,7 +123,10 @@ function writeTables(w, ext, layers) {
   w.g(0, 'ENDTAB');
   const names = ['0', ...layers];
   w.g(0, 'TABLE').g(2, 'LAYER').g(70, names.length);
-  for (const n of names) w.g(0, 'LAYER').g(2, n).g(70, 0).g(62, LAYER_COLOR[n] || 7).g(6, 'CONTINUOUS');
+  for (const n of names) {
+    const color = LAYER_COLOR[n] || (n.startsWith('PV-AC-INV-') ? LAYER_COLOR['PV-AC'] : 7);
+    w.g(0, 'LAYER').g(2, n).g(70, 0).g(62, color).g(6, 'CONTINUOUS');
+  }
   w.g(0, 'ENDTAB');
   w.g(0, 'TABLE').g(2, 'STYLE').g(70, 2);
   w.g(0, 'STYLE').g(2, 'STANDARD').g(70, 0).g(40, 0).g(41, 1).g(50, 0).g(71, 0).g(42, 2.5).g(3, 'txt').g(4, '');
@@ -156,7 +161,7 @@ export function buildLayoutDXF(d) {
   const cableLayers = [
     [e.TRENCHES, trenches],
     [e.DC, dc.map(({ points }) => points)],
-    [e.AC, ac.map(({ points }) => points)],
+    ...ac.map(({ inverter, points }) => [acLayer(inverter), [points]]),
   ].map(([layer, paths]) => [layer, paths.filter((points) => points?.length >= 2).map(E)]);
   const equipment = inverters.filter(({ point }) => point).map(({ inverter, point }) =>
     ({ layer: e.INVERTERS, point: project(point), label: `INV-${inverter + 1}` }));
@@ -202,7 +207,7 @@ export function buildLayoutDXF(d) {
   const layers = [DXF_LAYERS.BOUNDARY, DXF_LAYERS.ZONES];
   if (roads.length) layers.push(DXF_LAYERS.ROADS, DXF_LAYERS.ROAD_MARGIN);
   layers.push(DXF_LAYERS.TABLES, DXF_LAYERS.MODULES, DXF_LAYERS.MODULES_FILL, DXF_LAYERS.MODULES_SPLIT, DXF_LAYERS.TEXT);
-  for (const [layer, paths] of cableLayers) if (paths.length) layers.push(layer);
+  layers.push(...new Set(cableLayers.filter(([, paths]) => paths.length).map(([layer]) => layer)));
   layers.push(...new Set(markers.map(({ layer }) => layer)));
 
   const w = new Writer();

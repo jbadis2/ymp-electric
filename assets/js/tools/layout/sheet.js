@@ -4,6 +4,7 @@
  */
 import { lonLatToMerc, mercToLonLat } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
+import { acCableShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
 
 export const PAPER = { A4: [297, 210], A3: [420, 297] };
 const RATIOS = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 25000, 50000, 100000];
@@ -12,9 +13,7 @@ const PV = '#21427b', PV_FRAME = '#d0d8e4', PV_CELL = '#96b8ec';   // the map's 
 const ROAD = '#536069', ROAD_EDGE = '#cbd4ce', ROAD_DASH = '#edf2ea', ROAD_MARGIN = '#e1e9c2';
 const CABLE = {
   trenches: { colour: '#993f16', width: 0.75, dash: '1.8 0.95' },
-  dc: { colour: '#167467', width: 0.33 },
-  positive: { colour: '#b4551c', width: 0.36 },
-  negative: { colour: '#147ca8', width: 0.36, dash: '1.15 0.8' },
+  dc: { colour: '#865b15', width: 0.33 },
   ac: { colour: '#7545aa', width: 0.38 },
 };
 const SANS = 'Commissioner, Arial, sans-serif', MONO = "'JetBrains Mono', Consolas, monospace";
@@ -28,8 +27,7 @@ const cableStroke = (path, { colour, width, dash }) =>
   `<path d="${path}" fill="none" stroke="${colour}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
 const inverterMark = (x, y, colour) =>
   `<rect x="${r2(x - 1.25)}" y="${r2(y - 0.9)}" width="2.5" height="1.8" rx="0.22" fill="#fff" stroke="${esc(colour)}" stroke-width="0.42"/>`;
-const outletMark = (x, y) => `<path d="M${r2(x - 1.3)} ${r2(y)}L${r2(x)} ${r2(y - 1.3)}`
-  + `L${r2(x + 1.3)} ${r2(y)}L${r2(x)} ${r2(y + 1.3)}Z" fill="#fff" stroke="${CABLE.ac.colour}" stroke-width="0.42"/>`;
+const outletMark = (x, y) => `<rect x="${r2(x - 1.65)}" y="${r2(y - 1.5)}" width="3.3" height="3" rx="0.25" fill="#fff" stroke="${CABLE.ac.colour}" stroke-width="0.42"/>`;
 
 /** Shorten a string to fit about `mm` millimetres at font size fs. */
 const fit = (s, mm, fs, mono) => {
@@ -141,10 +139,9 @@ export function renderSheet(d) {
 
   /* ── layout drawing ────────────────────────────────────────────────── */
   o.push('<g clip-path="url(#lyMapClip)">');
-  const linePath = (points) => points.map(([lon, lat], i) => {
-    const [x, y] = P(...lonLatToMerc(lon, lat));
-    return `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`;
-  }).join('');
+  const project = ([lon, lat]) => P(...lonLatToMerc(lon, lat));
+  const paperPath = (points) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`).join('');
+  const linePath = (points) => paperPath(points.map(project));
   const { inverters = [], outlet, trenches = [], dc = [], ac = [] } = d.electrical || {};
   const equipment = inverters.filter(({ point }) => point);
   const cableLayers = [
@@ -206,11 +203,12 @@ export function renderSheet(d) {
     const path = paths.filter((points) => points?.length >= 2).map(linePath).join('');
     o.push(`<g data-layer="electrical-${key}">`);
     if (key === 'dc') {
-      o.push(cableStroke(path, { colour: '#fff', width: 0.61 }));
-      for (const kind of ['links', 'positive', 'negative']) {
-        const segment = dc.filter((route) => (route.kind || 'links') === kind && route.points?.length >= 2)
-          .map(({ points }) => linePath(points)).join('');
-        if (segment) o.push(cableStroke(segment, CABLE[kind === 'links' ? 'dc' : kind]));
+      o.push(cableStroke(path, { colour: '#fff', width: 0.55 }), cableStroke(path, CABLE.dc));
+    } else if (key === 'ac') {
+      for (const { inverter, points, lanes } of trenchCableLanes(ac.filter(({ points }) => points?.length >= 2))) {
+        const segment = paperPath(acCableShape(points.map(project), lanes, 0.65, 2.5));
+        o.push(`<g data-inverter="INV-${inverter + 1}">`, cableStroke(segment, { colour: '#fff', width: 0.55 }),
+          cableStroke(segment, CABLE.ac), '</g>');
       }
     } else o.push(cableStroke(path, CABLE[key]));
     o.push('</g>');
@@ -288,10 +286,7 @@ export function renderSheet(d) {
     if (outlet && d.tx.outlet) items.push([outletMark(sw / 2, h / 2), d.tx.outlet]);
     for (const [key, label] of cableLayers) {
       if (!d.tx[label]) continue;
-      const sample = key === 'dc'
-        ? cableStroke(`M0 ${r2(h / 3)}L${r2(sw)} ${r2(h / 3)}`, CABLE.positive)
-          + cableStroke(`M0 ${r2(h * 2 / 3)}L${r2(sw)} ${r2(h * 2 / 3)}`, CABLE.negative)
-        : cableStroke(`M0 ${r2(h / 2)}L${r2(sw)} ${r2(h / 2)}`, CABLE[key]);
+      const sample = cableStroke(`M0 ${r2(h / 2)}L${r2(sw)} ${r2(h / 2)}`, CABLE[key]);
       items.push([sample, d.tx[label]]);
     }
     for (const [sym, lbl] of items) {

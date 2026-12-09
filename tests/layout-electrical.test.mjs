@@ -14,13 +14,13 @@ test('electrical data round-trips with independent coordinates and validates ind
   const data = parseElectrical({
     axis: points, spacing: 3, placements: { 0: ll(2), bad: ll(1), 10000: ll(4) },
     trenches: [[points[0], points[0], points[1]], [[0, 100], points[0]], [points[0]]],
-    acPoint: points[0], dcModes: { '0:2': 'leapfrog', '1:0': 'chain', '1:2': 'invalid', '1:2:3': 'chain' },
+    acPoint: points[0], acTrenches: { 0: 0, 1: 1 }, dcModes: { '0:2': 'leapfrog', '1:0': 'chain', '1:2': 'invalid', '1:2:3': 'chain' },
     moduleLead: 1.1, visible: { dc: false },
   });
   assert.deepEqual(data, {
     axis: points, spacing: 3, placements: { 0: ll(2) }, trenches: [points],
-    acPoint: points[0], dcModes: { '0:2': 'leapfrog', '1:0': 'chain' }, moduleLead: 1.1,
-    visible: { inverters: true, dc: false, ac: true, trenches: true },
+    acPoint: points[0], acTrenches: { 0: 0 }, dcModes: { '0:2': 'leapfrog', '1:0': 'chain' }, moduleLead: 1.1,
+    visible: { inverters: true, dc: false, ac: true },
   });
   assert.deepEqual(parseElectrical(JSON.parse(JSON.stringify(data))), data);
   assert.notStrictEqual(data.axis[0], points[0]);
@@ -38,16 +38,16 @@ test('automatic inverters are centered in local metres and respect capacity', ()
   assert.equal(placeInverters(1, null, 2, {}, frame)[0].reason, 'axis');
 });
 
-test('manual positions reserve spacing between both placed and automatic inverters', () => {
+test('manual positions are kept and automatic positions respect spacing around them', () => {
   const locked = { 1: ll(7), 3: ll(9), 4: ll(13) };
   const layout = placeInverters(5, axis(16), 3, locked, frame);
-  assert.deepEqual(layout.map(({ point }) => station(point)), [2, 7, 10, null, 13]);
-  assert.equal(layout[3].reason, 'spacing');
-  const spaced = layout.map(({ point }) => station(point)).filter((x) => x !== null).sort((a, b) => a - b);
-  assert.ok(spaced.slice(1).every((x, i) => x - spaced[i] >= 3));
+  assert.deepEqual(layout.map(({ point }) => station(point)), [2, 7, 16, 9, 13]);
+  const offAxis = ll(6, 8);
+  assert.deepEqual(placeInverters(1, null, 2, { 0: offAxis }, frame)[0].point, offAxis);
+  assert.deepEqual(placeInverters(1, axis(9), 2, { 0: offAxis }, frame)[0].point, offAxis);
 });
 
-test('manual placement projects clicks in the local plane and clamps along the axis', () => {
+test('trench snapping projects clicks in the local plane and clamps along a segment', () => {
   const line = [ll(0), ll(10, 10)];
   const projected = frame.toLocal(...snapInverterToAxis(ll(2, 6), line, frame));
   assert.ok(Math.abs(projected[0] - 4) < 1e-5);
@@ -72,16 +72,19 @@ test('the print sheet draws electrical layers as vector geometry and keeps the s
   const electrical = {
     inverters: [{ inverter: 0, point: arc[0], color: '#3878dc' }], outlet: arc.at(-1),
     trenches: [arc], dc: [{ inverter: 0, string: 0, kind: 'links', points: [ll(14, 17), ll(15, 17)] }],
-    ac: [{ inverter: 0, points: arc }],
+    ac: [{ inverter: 0, points: arc }, { inverter: 1, points: [ll(10, 12), ...arc] }],
   };
   const sheet = renderSheet({ ...data, electrical });
   assert.equal(sheet.ratio, renderSheet(data).ratio);
   assert.doesNotMatch(sheet.svg, /<(?:image|canvas)\b/);
-  for (const [layer, color] of [['trenches', '#993f16'], ['dc', '#167467'], ['ac', '#7545aa']]) {
+  for (const [layer, color] of [['trenches', '#993f16'], ['dc', '#865b15'], ['ac', '#7545aa']]) {
     const svg = sheet.svg.match(new RegExp(`<g data-layer="electrical-${layer}">(.+?)</g>`))?.[1];
     assert.ok(svg?.includes(`stroke="${color}"`));
     assert.match(svg, /<path d="M[^"]+L[^"]+" fill="none"/);
   }
+  const circuits = [...sheet.svg.matchAll(/<g data-inverter="INV-([12])"><path d="([^"]+)"/g)];
+  assert.deepEqual(circuits.map((match) => match[1]), ['1', '2']);
+  assert.notEqual(circuits[0][2], circuits[1][2]);
   for (const text of ['INV-1', 'AC', 'Inverters', 'AC collector', 'Trenches', 'DC cable', 'AC cable']) {
     assert.ok(sheet.svg.includes(`>${text}</text>`), text);
   }

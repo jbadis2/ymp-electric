@@ -206,12 +206,12 @@ test('electrical DXF exports equipment and open conductor paths on separate laye
   const electrical = {
     inverters: [{ inverter: 2, point, color: '#dc4d58' }], outlet,
     trenches: [tail], dc: [{ inverter: 2, string: 0, kind: 'positive', points: dcPath }],
-    ac: [{ inverter: 2, points: tail }],
+    ac: [{ inverter: 2, points: tail }, { inverter: 7, points: tail }],
   };
   const entries = parse(buildLayoutDXF(project({ electrical })));
   const namedLayers = entries.tables.filter((record) => record.type === 'LAYER').map((record) => record.g[2][0]);
-  for (const layer of Object.values(DXF_ELECTRICAL_LAYERS)) assert.ok(namedLayers.includes(layer));
-  for (const layer of [DC, AC, TRENCHES]) {
+  for (const layer of [INVERTERS, OUTLET, TRENCHES, DC, `${AC}-INV-3`, `${AC}-INV-8`]) assert.ok(namedLayers.includes(layer));
+  for (const layer of [DC, `${AC}-INV-3`, `${AC}-INV-8`, TRENCHES]) {
     const records = entries.entities.filter((record) => record.g[8]?.[0] === layer);
     assert.deepEqual(records.map(({ type }) => type), ['POLYLINE', 'VERTEX', 'VERTEX', 'VERTEX', 'SEQEND']);
     assert.equal(records[0].g[70][0], '0', 'conductor is an open polyline');

@@ -1,5 +1,5 @@
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
-import { placeInverters, snapInverterToAxis } from './electrical.js?v=__BUILD__';
+import { snapInverterToAxis } from './electrical.js?v=__BUILD__';
 
 const samePoint = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
 const stringKey = (inverter, string) => `${inverter}:${string}`;
@@ -10,7 +10,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
   const panel = root.querySelector('#ly-electrical');
   const fields = {
     inverter: $('inverter'), string: $('string'), method: $('method'), pin: $('pin'), move: $('move'),
-    spacing: $('spacing'), lead: $('lead'), trenches: $('trench-list'), remove: $('remove-trench'),
+    spacing: $('spacing'), lead: $('lead'), trenches: $('trench-list'), remove: $('remove-trench'), entry: $('ac-entry'),
     finish: $('finish'), cancel: $('cancel'), issue: $('issue'), result: $('result'), csv: $('csv'), coverage: $('coverage'),
   };
   const layers = [...panel.querySelectorAll('[data-electrical-layer]')];
@@ -56,7 +56,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     fields.method.disabled = !active || string < 0;
     fields.coverage.hidden = !dcRoutes.length;
     fields.coverage.textContent = dcRoutes.map(({ string, expected }) => stringLabel(string, expected)).join('  ·  ');
-    fields.move.disabled = !active || !project.axis;
+    fields.move.disabled = !active;
     fields.pin.disabled = !active || (!located && !pinned);
     fields.pin.textContent = t(pinned ? 'ly.el.unpin' : 'ly.el.pin');
     fields.pin.setAttribute('aria-pressed', String(pinned));
@@ -64,7 +64,10 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     if (document.activeElement !== fields.lead) fields.lead.value = project.moduleLead == null ? '' : format(project.moduleLead);
     fields.trenches.hidden = fields.remove.hidden = !project.trenches.length;
     const trench = Math.min(Number(fields.trenches.value), project.trenches.length - 1);
-    setOptions(fields.trenches, project.trenches.map((_, i) => [i, t('ly.el.trench.n', { n: i + 1 })]), Math.max(0, trench));
+    const trenchOptions = project.trenches.map((_, i) => [i, t('ly.el.trench.n', { n: i + 1 })]);
+    setOptions(fields.trenches, trenchOptions, Math.max(0, trench));
+    setOptions(fields.entry, [[-1, t('ly.el.autoTrench')], ...trenchOptions], project.acTrenches[selected] ?? -1);
+    fields.entry.disabled = !active || !trenchOptions.length;
     fields.csv.disabled = !solution.dc.length && !solution.ac.some(({ issue }) => !issue);
     for (const layer of layers) layer.checked = project.visible[layer.dataset.electricalLayer];
     for (const name of ['axis', 'move', 'trench', 'outlet']) $(name).setAttribute('aria-pressed', String(action === name));
@@ -124,15 +127,8 @@ export function createElectricalControls({ root, map, context, commit, begin, en
   }
 
   function lockPosition(point, inverter = selected) {
-    const { project, plan, frame, solution } = context();
-    const placements = { ...project.placements, [inverter]: point };
-    const test = placeInverters(plan.inverters.length, project.axis, project.spacing, placements, frame);
-    if (!test[inverter]?.point || Object.keys(placements).some((i) => !test[i]?.point && solution.inverters[i]?.point)) {
-      toast(t('ly.el.busyPosition'));
-      return false;
-    }
-    commit({ ...project, placements });
-    return true;
+    const { project } = context();
+    commit({ ...project, placements: { ...project.placements, [inverter]: point } });
   }
 
   for (const name of ['axis', 'move', 'trench', 'outlet']) $(name).addEventListener('click', () => start(name));
@@ -182,7 +178,20 @@ export function createElectricalControls({ root, map, context, commit, begin, en
   });
   fields.remove.addEventListener('click', () => {
     const { project } = context();
-    commit({ ...project, trenches: project.trenches.filter((_, i) => i !== Number(fields.trenches.value)) });
+    const index = Number(fields.trenches.value);
+    const acTrenches = Object.fromEntries(Object.entries(project.acTrenches)
+      .filter(([, trench]) => trench !== index)
+      .map(([inverter, trench]) => [inverter, trench > index ? trench - 1 : trench]));
+    commit({ ...project, acTrenches, trenches: project.trenches.filter((_, i) => i !== index) });
+  });
+  fields.entry.addEventListener('change', () => {
+    if (selected < 0) return;
+    const { project } = context();
+    const acTrenches = { ...project.acTrenches };
+    const trench = Number(fields.entry.value);
+    if (trench < 0) delete acTrenches[selected];
+    else acTrenches[selected] = trench;
+    commit({ ...project, acTrenches });
   });
 
   function hitInverter(pt) {
@@ -201,9 +210,8 @@ export function createElectricalControls({ root, map, context, commit, begin, en
   function pick(pt) {
     const { project, solution, frame } = context();
     const point = [pt.lon, pt.lat];
-    if (action === 'move') return snapInverterToAxis(point, project.axis, frame);
-    if (action !== 'trench' && action !== 'outlet') return point;
-    const markers = action === 'trench' ? [...solution.inverters.map((inv) => inv.point), project.acPoint] : [];
+    if (action !== 'trench') return point;
+    const markers = [...solution.inverters.map((inv) => inv.point), project.acPoint];
     let closest = null, distance = 10;
     const consider = (candidate, tolerance) => {
       const [x, y] = map.lonLatToScreen(...candidate);
@@ -227,18 +235,14 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     end();
   }
 
-  function dragPoint(pt) {
-    const { project, frame } = context();
-    return snapInverterToAxis([pt.lon, pt.lat], project.axis, frame);
-  }
-
   function click(pt, inside) {
     if (!action) return;
     const point = pick(pt);
     if (!point || !inside(...point)) return;
     const { project, frame } = context();
     if (action === 'move') {
-      if (lockPosition(point)) end();
+      lockPosition(point);
+      end();
       return;
     }
     if (action === 'outlet') {
@@ -249,7 +253,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     if (action === 'axis' && points.length) {
       const axis = [points[0], point];
       if (samePoint(...axis) || !snapInverterToAxis(point, axis, frame)) { toast(t('ly.el.badAxis')); return; }
-      commit({ ...project, axis, placements: {} });
+      commit({ ...project, axis });
       end();
       return;
     }
@@ -264,7 +268,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
   }
 
   return {
-    refresh, reset, click, back, finishTrench, hitInverter, setSelection, dragPoint, lockPosition,
+    refresh, reset, click, back, finishTrench, hitInverter, setSelection, lockPosition,
     focus: () => ({ inverter: selected, string }),
     draft: (hover, inside) => {
       if (!action) return null;

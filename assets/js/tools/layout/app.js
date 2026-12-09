@@ -532,8 +532,8 @@ export function createLayoutTool({ root, toast, changed }) {
   }
   function onDrag(pt) {
     if (electricalDrag) {
-      const point = electricalControls.dragPoint(pt);
-      electricalDrag.point = point && insideAoi(...point) ? point : null;
+      const point = [pt.lon, pt.lat];
+      electricalDrag.point = insideAoi(...point) ? point : null;
       map.redraw();
       return;
     }
@@ -597,8 +597,8 @@ export function createLayoutTool({ root, toast, changed }) {
       const { inverter } = electricalDrag;
       electricalDrag = null;
       if (moved) {
-        const point = electricalControls.dragPoint(pt);
-        if (point && insideAoi(...point)) electricalControls.lockPosition(point, inverter);
+        const point = [pt.lon, pt.lat];
+        if (insideAoi(...point)) electricalControls.lockPosition(point, inverter);
         electricalControls.setSelection(inverter);
       }
       map.redraw();
@@ -1272,7 +1272,7 @@ export function createLayoutTool({ root, toast, changed }) {
   function setInverterPlan(plan) {
     clearTimeout(calcTimer);
     if (plan && state.inverterPlan && JSON.stringify(plan) !== JSON.stringify(state.inverterPlan)) {
-      state.electrical = { ...state.electrical, placements: {}, dcModes: {} };
+      state.electrical = { ...state.electrical, placements: {}, dcModes: {}, acTrenches: {} };
     }
     if (mode === 'electrical') setMode('pan');
     state.inverterPlan = plan;
@@ -1937,11 +1937,12 @@ export function createLayoutTool({ root, toast, changed }) {
         }
         ctx.lineWidth = 1.1; ctx.strokeStyle = C.sel; ctx.stroke();
       }
+      const draft = forExport ? null : mode === 'electrical' ? electricalControls.draft(hoverPt, insideAoi)
+        : electricalDrag && { action: 'move', points: [], point: electricalDrag.point };
       drawElectricalOverlay(ctx, m, {
         data: electricalDrawing, focus,
         axis: !forExport && (mode === 'electrical' || electricalDrag) ? state.electrical.axis : null,
-        draft: forExport ? null : mode === 'electrical' ? electricalControls.draft(hoverPt, insideAoi)
-          : electricalDrag && { action: 'move', points: [], point: electricalDrag.point },
+        draft, trenches: draft?.action === 'trench' ? state.electrical.trenches : [],
       });
     }
     if (showHandles) {

@@ -1,3 +1,5 @@
+import { availableInverterSpans } from './electrical.js?v=__BUILD__';
+
 const EPS = 1e-7;
 const clamp = (x, max) => Math.min(max, Math.max(0, x));
 
@@ -58,12 +60,13 @@ export function optimizeDCPositions(axis, entries, routes, spacing) {
   }
   const automatic = entries.filter(({ point, locked }) => point && !locked);
   if (!automatic.length || !automatic.some(({ inverter }) => perInverter.has(inverter))) return entries;
-  const locks = entries.filter(({ point, locked }) => point && locked).map(({ point }) => clamp(project(point), extent)).sort((x, y) => x - y);
+  const fixed = entries.filter(({ point, locked }) => point && locked).map(({ point }) => [project(point), lateral(point)]);
+  const allowed = availableInverterSpans(extent, spacing, fixed);
   const divisions = Math.min(1200, Math.max(1, Math.floor(2000000 / automatic.length)), Math.max(1, Math.ceil(extent / 0.1)));
   const step = extent / divisions;
   const values = Array.from({ length: divisions + 1 }, (_, i) => (i * extent) / divisions);
   for (const { point } of automatic) values.push(clamp(project(point), extent));
-  for (const x of locks) values.push(clamp(x - spacing, extent), clamp(x + spacing, extent));
+  for (const [a, b] of allowed) values.push(a, b);
   if (automatic.length <= 64) {
     for (const { inverter } of automatic) for (const string of perInverter.get(inverter) || []) {
       for (const { x } of string) values.push(clamp(x, extent));
@@ -71,10 +74,10 @@ export function optimizeDCPositions(axis, entries, routes, spacing) {
   }
   values.sort((x, y) => x - y);
   const stations = [];
-  let lock = 0;
+  let gap = 0;
   for (const x of values) {
-    while (lock < locks.length && locks[lock] <= x - spacing + tolerance) lock++;
-    if (lock < locks.length && locks[lock] < x + spacing - tolerance) continue;
+    while (gap < allowed.length && x > allowed[gap][1] + tolerance) gap++;
+    if (gap === allowed.length || x < allowed[gap][0] - tolerance) continue;
     if (!stations.length || x > stations.at(-1) + tolerance) stations.push(x);
   }
   const m = stations.length;
@@ -117,14 +120,15 @@ export function optimizeDCPositions(axis, entries, routes, spacing) {
   if (!jobs.length) return entries;
 
   // Refine from the best grid fit without allowing swaps or moving locked positions.
-  const slots = [...jobs, ...locks.map((station) => ({ station }))].sort((x, y) => x.station - y.station);
+  const slots = jobs.sort((x, y) => x.station - y.station);
+  for (const job of slots) job.span = allowed.find(([a, b]) => job.station >= a - tolerance && job.station <= b + tolerance);
   for (let pass = 0; pass < 3; pass++) {
     for (let i = 0; i < slots.length; i++) {
       const index = pass % 2 ? slots.length - 1 - i : i;
       const job = slots[index];
-      if (!job.costAt) continue;
-      const low = Math.max(0, job.station - step, slots[index - 1] ? slots[index - 1].station + spacing : 0);
-      const high = Math.min(extent, job.station + step, slots[index + 1] ? slots[index + 1].station - spacing : extent);
+      const [start, end] = job.span;
+      const low = Math.max(start, job.station - step, slots[index - 1] ? slots[index - 1].station + spacing : 0);
+      const high = Math.min(end, job.station + step, slots[index + 1] ? slots[index + 1].station - spacing : extent);
       let l = low, r = high;
       for (let n = 0; n < 20 && r - l > 1e-5; n++) {
         const x = l + (r - l) / 3, y = r - (r - l) / 3;

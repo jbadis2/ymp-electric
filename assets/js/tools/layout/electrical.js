@@ -3,7 +3,7 @@ import { localFrame } from './geo.js?v=__BUILD__';
 
 const DEFAULT_SPACING = 2;
 const EPS = 1e-5;
-const LAYERS = ['inverters', 'dc', 'ac', 'trenches'];
+const LAYERS = ['inverters', 'dc', 'ac'];
 const positive = (value) => Number.isFinite(value) && value > 0;
 const lonLat = (point) => Array.isArray(point) && point.length === 2
   && point.every(Number.isFinite) && Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 90 ? [...point] : null;
@@ -24,7 +24,7 @@ function parseLine(value) {
 
 /** Project inputs are persisted in WGS84; computed routes and placements are derived. */
 export function parseElectrical(value) {
-  const { axis, spacing, placements, trenches, acPoint, dcModes, moduleLead, visible } = value || {};
+  const { axis, spacing, placements, trenches, acPoint, acTrenches, dcModes, moduleLead, visible } = value || {};
   const positions = {};
   for (const [id, rawPoint] of entries(placements)) {
     const point = lonLat(rawPoint);
@@ -36,12 +36,21 @@ export function parseElectrical(value) {
     if (extra === undefined && index(inverter, MAX_PLAN_INVERTERS) && index(string, MAX_PLAN_MODULES)
       && (mode === 'chain' || mode === 'leapfrog')) modes[key] = mode;
   }
+  const lines = [], remap = new Map(), connections = {};
+  if (Array.isArray(trenches)) trenches.forEach((value, i) => {
+    const line = parseLine(value);
+    if (line) { remap.set(i, lines.length); lines.push(line); }
+  });
+  for (const [inverter, trench] of entries(acTrenches)) {
+    if (index(inverter, MAX_PLAN_INVERTERS) && remap.has(trench)) connections[inverter] = remap.get(trench);
+  }
   return {
     axis: Array.isArray(axis) && axis.length === 2 ? parseLine(axis) : null,
     spacing: positive(spacing) ? spacing : DEFAULT_SPACING,
     placements: positions,
-    trenches: Array.isArray(trenches) ? trenches.map(parseLine).filter(Boolean) : [],
+    trenches: lines,
     acPoint: lonLat(acPoint),
+    acTrenches: connections,
     dcModes: modes,
     moduleLead: positive(moduleLead) ? moduleLead : null,
     visible: Object.fromEntries(LAYERS.map((key) => [key, visible?.[key] !== false])),
@@ -58,9 +67,9 @@ function axisGeometry(axis, frame) {
   const dx = vx / length, dy = vy / length;
   return {
     length,
-    project(point) {
+    coordinates(point) {
       const [x, y] = local.toLocal(...point);
-      return (x - a[0]) * dx + (y - a[1]) * dy;
+      return [(x - a[0]) * dx + (y - a[1]) * dy, (y - a[1]) * dx - (x - a[0]) * dy];
     },
     pointAt(station) {
       if (station <= 0) return [...axis[0]];
@@ -74,8 +83,28 @@ function axisGeometry(axis, frame) {
 export function snapInverterToAxis(point, axis, frame) {
   const geometry = axisGeometry(axis, frame);
   if (!geometry || !lonLat(point)) return null;
-  const station = geometry.project(point);
+  const [station] = geometry.coordinates(point);
   return Number.isFinite(station) ? geometry.pointAt(station) : null;
+}
+
+/** Allowed stations on the axis outside the spacing circles of fixed inverters. */
+export function availableInverterSpans(length, spacing, fixed) {
+  const cuts = [];
+  for (const [station, lateral] of fixed) {
+    if (Math.abs(lateral) >= spacing) continue;
+    const radius = Math.sqrt((spacing - Math.abs(lateral)) * (spacing + Math.abs(lateral)));
+    cuts.push([station - radius, station + radius]);
+  }
+  cuts.sort((a, b) => a[0] - b[0]);
+  const gaps = [];
+  let start = 0;
+  for (const [left, right] of cuts) {
+    if (right <= start || left > length) continue;
+    if (left >= start) gaps.push([start, left]);
+    start = right;
+  }
+  if (start <= length) gaps.push([start, length]);
+  return gaps;
 }
 
 /**
@@ -86,31 +115,19 @@ export function placeInverters(count, axis, spacing, placements = {}, frame) {
   if (!Number.isInteger(count) || count < 0 || count > MAX_PLAN_INVERTERS) return [];
   const result = Array.from({ length: count }, (_, inverter) => ({ inverter, point: null, reason: 'axis' }));
   const geometry = axisGeometry(axis, frame);
+  const fixed = [], automatic = [];
+  for (const entry of result) {
+    const point = lonLat(placements?.[entry.inverter]);
+    if (point) {
+      entry.point = point;
+      delete entry.reason;
+      if (geometry) fixed.push(geometry.coordinates(point));
+    } else automatic.push(entry);
+  }
   if (!geometry || !positive(spacing)) return result;
   const tolerance = Math.min(EPS, spacing / 1000);
-  const locked = [], automatic = [];
-  for (const entry of result) {
-    const fixed = lonLat(placements?.[entry.inverter]);
-    const station = fixed && geometry.project(fixed);
-    if (!Number.isFinite(station)) {
-      automatic.push(entry);
-      entry.reason = 'capacity';
-    } else {
-      locked.push({ entry, station: Math.max(0, Math.min(geometry.length, station)) });
-      entry.reason = 'spacing';
-    }
-  }
-  locked.sort((a, b) => a.station - b.station || a.entry.inverter - b.entry.inverter);
-  const gaps = [];
-  let start = 0;
-  for (const { entry, station } of locked) {
-    if (station < start - tolerance) continue;
-    gaps.push([start, station - spacing]);
-    entry.point = geometry.pointAt(station);
-    delete entry.reason;
-    start = station + spacing;
-  }
-  gaps.push([start, geometry.length]);
+  for (const entry of automatic) entry.reason = 'capacity';
+  const gaps = availableInverterSpans(geometry.length, spacing, fixed);
   const slots = gaps.filter(([a, b]) => a <= b + tolerance).map(([a, b]) => ({
     a, b, capacity: Math.min(automatic.length, Math.floor((b - a + tolerance) / spacing) + 1),
   }));

@@ -75,3 +75,21 @@ test('AC reports absent collectors, absent trenches, unplaced inverters and term
   assert.equal(buildACRoutes({ ...params, acPoint: [10, 0.26], inverters: [inverter([0, 0])] })[0].issue, 'off-network');
   assert.equal(buildACRoutes({ ...params, acPoint: [10, 0], tolerance: 0.35 })[0].issue, null);
 });
+
+test('independent AC approaches connect two off-trench inverters to the user-drawn route', () => {
+  const inverters = [inverter([3, 5], 0), inverter([7, -2], 1)];
+  const acPoint = [10, 2];
+  const [a, b] = buildACRoutes({ trenches: [[[0, 0], [10, 0]]], inverters, acPoint, approaches: true });
+  assert.deepEqual(a.points, [[3, 5], [3, 0], [7, 0], [10, 0], [10, 2]]);
+  assert.deepEqual(b.points, [[7, -2], [7, 0], [10, 0], [10, 2]]);
+  assert.equal(a.metres, 14);
+  assert.equal(b.metres, 7);
+});
+
+test('a selected entrance trench is used for the entire approach or reported disconnected', () => {
+  const trenches = [[[0, 0], [12, 0]], [[6, 0], [6, 10]], [[0, 2], [3, 2]]];
+  const p = { trenches, inverters: [inverter([2, 3])], acPoint: [12, 0], approaches: true };
+  assert.deepEqual(buildACRoutes(p)[0].points[1], [2, 0]);
+  assert.deepEqual(buildACRoutes({ ...p, acTrenches: { 0: 1 } })[0].points[1], [6, 3]);
+  assert.equal(buildACRoutes({ ...p, acTrenches: { 0: 2 } })[0].issue, 'disconnected');
+});

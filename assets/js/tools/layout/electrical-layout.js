@@ -10,8 +10,8 @@ import { buildACRoutes } from './ac-routes.js?v=__BUILD__';
  * routers use the same local metric frame as the layout whenever available.
  */
 export function solveElectrical({ project, plan, layout, removed, origin, stale = false }) {
-  const { axis, spacing, placements, trenches, acPoint, dcModes, moduleLead } = project;
-  const reference = origin || axis?.[0] || acPoint || trenches[0]?.[0];
+  const { axis, spacing, placements, trenches, acPoint, acTrenches, dcModes, moduleLead } = project;
+  const reference = origin || axis?.[0] || acPoint || trenches[0]?.[0] || Object.values(placements)[0];
   const frame = layout?.frame || (reference && localFrame(...reference));
   const toLocal = (point) => point ? frame.toLocal(...point) : null;
   const toLonLat = (point) => frame.toLonLat(...point);
@@ -20,7 +20,7 @@ export function solveElectrical({ project, plan, layout, removed, origin, stale 
   let positioned = inverters.map(({ inverter, point }) => ({ inverter, point: toLocal(point), locked: Object.hasOwn(placements, inverter) }));
   const assignments = layout?.allocation?.assignments;
   let dc = [];
-  if (plan && axis && assignments && !stale) {
+  if (plan && (axis || positioned.some(({ point }) => point)) && assignments && !stale) {
     const modules = [];
     for (const { id, modules: tableModules } of layout.result.tables) {
       for (const { key, corners } of tableModules) {
@@ -32,7 +32,7 @@ export function solveElectrical({ project, plan, layout, removed, origin, stale 
       }
     }
     const prepared = prepareDCRoutes({ plan, modules, modes: dcModes, moduleLead });
-    positioned = optimizeDCPositions(axis.map(toLocal), positioned, prepared, spacing);
+    if (axis) positioned = optimizeDCPositions(axis.map(toLocal), positioned, prepared, spacing);
     inverters = inverters.map((entry, i) => ({
       ...entry, point: positioned[i].point ? toLonLat(positioned[i].point) : null,
     }));
@@ -41,21 +41,23 @@ export function solveElectrical({ project, plan, layout, removed, origin, stale 
         ...route, paths: route.paths.map(({ kind, points }) => ({ kind, points: points.map(toLonLat) })),
       }));
   }
-  const ac = buildACRoutes({ trenches: trenches.map((line) => line.map(toLocal)), inverters: positioned, acPoint: toLocal(acPoint) })
+  const ac = buildACRoutes({ trenches: trenches.map((line) => line.map(toLocal)), inverters: positioned, acPoint: toLocal(acPoint), approaches: true, acTrenches })
     .map((route) => ({ ...route, points: route.points.map(toLonLat) }));
   return { inverters, dc, ac, trenches, outlet: acPoint };
 }
 
 /** Project route and marker data into the layers selected for display/export. */
 export function electricalLayers(solution, visible = {}) {
-  if (!solution) return { inverters: [], outlet: null, trenches: [], dc: [], ac: [] };
+  if (!solution) return { inverters: [], outlet: null, dc: [], ac: [] };
   return {
     inverters: visible.inverters === false ? [] : solution.inverters
       .filter(({ point }) => point).map(({ inverter, point, color }) => ({ inverter, point, color })),
     outlet: visible.ac === false ? null : solution.outlet,
-    trenches: visible.trenches === false ? [] : solution.trenches,
+    // The return follows the panel interconnections. The negative home run
+    // is also the route of the shared positive lead. Draw that pair once.
     dc: visible.dc === false ? [] : solution.dc.flatMap(({ inverter, string, paths }) =>
-      paths.map(({ kind, points }) => ({ inverter, string, kind, points }))),
+      paths.filter(({ kind }) => kind !== 'positive').map(({ kind, points }) =>
+        ({ inverter, string, kind: kind === 'negative' ? 'pair' : kind, points }))),
     ac: visible.ac === false ? [] : solution.ac.filter(({ points }) => points.length >= 2)
       .map(({ inverter, points }) => ({ inverter, points })),
   };

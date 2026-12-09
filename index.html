@@ -807,6 +807,7 @@
                 <button type="button" class="btn" id="ly-el-outlet" data-i18n="ly.el.outlet">Πίνακας AC</button>
                 <select id="ly-el-trench-list" data-i18n-aria="ly.el.trenches" hidden></select>
                 <button type="button" class="btn" id="ly-el-remove-trench" data-i18n="ly.el.remove" hidden>Διαγραφή</button>
+                <label class="ly-el-wide"><span data-i18n="ly.el.acEntry">Χαντάκι σύνδεσης AC</span><select id="ly-el-ac-entry"></select></label>
                 <button type="button" class="btn ly-x-sheet" id="ly-el-finish" data-i18n="ly.el.finish" hidden>Ολοκλήρωση</button>
                 <button type="button" class="btn" id="ly-el-cancel" data-i18n="ly.dlg.cancel" hidden>Άκυρο</button>
               </div>
@@ -815,13 +816,12 @@
                 <label><input type="checkbox" data-electrical-layer="inverters"> Inverters</label>
                 <label><input type="checkbox" data-electrical-layer="dc"> DC</label>
                 <label><input type="checkbox" data-electrical-layer="ac"> AC</label>
-                <label><input type="checkbox" data-electrical-layer="trenches"> <span data-i18n="ly.el.trenches">Χαντάκια</span></label>
               </fieldset>
               <p class="ly-plan-info" id="ly-el-coverage" hidden></p>
               <p class="ly-plan-info" id="ly-el-result"></p>
               <p class="ly-msg" id="ly-el-issue" hidden></p>
               <p class="ly-electrical-note" data-i18n="ly.el.note">Εκτίμηση μήκους στην κάτοψη σε μέτρα.</p>
-              <p class="ly-electrical-note" data-i18n="ly.el.key">DC+ πορτοκαλί · DC− γαλάζιο · AC μωβ</p>
+              <p class="ly-electrical-note" data-i18n="ly.el.key">DC ζεύγος αγωγών · AC μωβ ανά inverter</p>
               <button type="button" class="btn" id="ly-el-csv" data-i18n="ly.el.csv">Μήκη καλωδίων (CSV)</button>
             </details>
           </section>

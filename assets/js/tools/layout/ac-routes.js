@@ -22,7 +22,7 @@ function firstX(vertices, x) {
 }
 
 function buildNetwork(trenches, tolerance) {
-  const nodes = [], segments = [], byPoint = new Map();
+  const nodes = [], segments = [], byPoint = new Map(), junctions = [];
   const searchRadius = tolerance + EPS;
   const nodeAt = (point) => {
     const node = { point, edges: [] };
@@ -48,7 +48,7 @@ function buildNetwork(trenches, tolerance) {
     if (!segment.cuts.has(key)) segment.cuts.set(key, { along: hit.along, node: nodeAt(hit.point) });
     return segment.cuts.get(key).node;
   };
-  for (const trench of trenches) {
+  for (const [trenchIndex, trench] of trenches.entries()) {
     if (!Array.isArray(trench)) continue;
     for (let i = 1; i < trench.length; i++) {
       const a = trench[i - 1], b = trench[i];
@@ -56,7 +56,7 @@ function buildNetwork(trenches, tolerance) {
       const length = distance(a, b);
       if (!(length > EPS) || !Number.isFinite(length)) continue;
       segments.push({
-        a, b, length, start: vertexAt(a), end: vertexAt(b), cuts: new Map(),
+        a, b, length, trenchIndex, start: vertexAt(a), end: vertexAt(b), cuts: new Map(),
         west: Math.min(a[0], b[0]) - searchRadius, east: Math.max(a[0], b[0]) + searchRadius,
         south: Math.min(a[1], b[1]) - searchRadius, north: Math.max(a[1], b[1]) + searchRadius,
       });
@@ -70,24 +70,35 @@ function buildNetwork(trenches, tolerance) {
       const vertex = vertices[i];
       if (vertex === start || vertex === end || vertex.point[1] < south || vertex.point[1] > north) continue;
       const hit = project(vertex.point, segment);
-      if (hit.gap <= searchRadius) join(vertex, cut(segment, hit));
+      if (hit.gap <= searchRadius) junctions.push([vertex, cut(segment, hit)]);
     }
   }
-  const attach = (point) => {
+  const attach = (point, nearest = false, allowed = null, trench = null) => {
     if (!pointIsValid(point)) return [];
     const hits = new Map();
     const [x, y] = point;
+    let best = nearest ? Infinity : searchRadius;
+    const candidates = [];
     for (const segment of segments) {
-      if (x < segment.west || x > segment.east || y < segment.south || y > segment.north) continue;
+      if (trench !== null && segment.trenchIndex !== trench) continue;
+      if (allowed && !allowed.has(segment.start)) continue;
+      if (!nearest && (x < segment.west || x > segment.east || y < segment.south || y > segment.north)) continue;
       const hit = project(point, segment);
-      if (hit.gap <= searchRadius) {
-        const node = cut(segment, hit);
-        hits.set(node, distance(point, node.point));
+      if (nearest && hit.gap < best - EPS) {
+        best = hit.gap;
+        candidates.length = 0;
       }
+      if (hit.gap <= best + EPS) candidates.push({ segment, hit });
+    }
+    for (const { segment, hit } of candidates) {
+      const node = cut(segment, hit);
+      hits.set(node, distance(point, node.point));
     }
     return [...hits].map(([node, gap]) => ({ node, gap }));
   };
   const finish = () => {
+    for (const node of nodes) node.edges.length = 0;
+    for (const [a, b] of junctions) join(a, b);
     for (const { start, end, cuts } of segments) {
       let prev = start;
       for (const { node } of [...cuts.values()].sort((a, b) => a.along - b.along)) {
@@ -149,7 +160,7 @@ function pathsToCollector(collectors) {
  * vertex joins crossing trenches. Terminals attach within tolerance and cannot connect
  * otherwise disjoint branches as cable paths pass through the trench network.
  */
-export function buildACRoutes({ trenches = [], inverters = [], acPoint = null, tolerance = 0.25 } = {}) {
+export function buildACRoutes({ trenches = [], inverters = [], acPoint = null, tolerance = 0.25, approaches = false, acTrenches = {} } = {}) {
   if (!inverters.length) return [];
   const blocked = (inverter, issue) => ({ inverter, points: [], metres: null, issue });
   const blockedForAll = (issue) => inverters.map(({ inverter, point }) =>
@@ -157,14 +168,22 @@ export function buildACRoutes({ trenches = [], inverters = [], acPoint = null, t
   if (!pointIsValid(acPoint)) return blockedForAll('no-outlet');
   const network = buildNetwork(trenches, Number.isFinite(tolerance) && tolerance >= 0 ? tolerance : 0.25);
   if (!network.segments.length) return blockedForAll('no-trench');
-  const collectors = network.attach(acPoint);
+  const collectors = network.attach(acPoint, approaches);
   if (!collectors.length) return blockedForAll('off-network');
-  const routes = inverters.map(({ inverter, point }) => ({ inverter, point, entries: network.attach(point) }));
+  let allowed = null;
+  if (approaches) {
+    network.finish();
+    allowed = pathsToCollector(collectors).metres;
+  }
+  const routes = inverters.map(({ inverter, point }) => {
+    const trench = acTrenches[inverter] ?? null;
+    return { inverter, point, trench, entries: network.attach(point, approaches, allowed, trench) };
+  });
   network.finish();
   const { metres, towardCollector } = pathsToCollector(collectors);
-  return routes.map(({ inverter, point, entries }) => {
+  return routes.map(({ inverter, point, trench, entries }) => {
     if (!pointIsValid(point)) return blocked(inverter, 'unplaced');
-    if (!entries.length) return blocked(inverter, 'off-network');
+    if (!entries.length) return blocked(inverter, trench === null ? 'off-network' : 'disconnected');
     let nearest = null, length = Infinity;
     for (const { node, gap } of entries) {
       const total = gap + (metres.get(node) ?? Infinity);

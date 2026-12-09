@@ -1,21 +1,12 @@
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
+import { acCableShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
 
 const TRENCH = '#da9c5e';
-const AC = '#dbadff';
-const PAIR = { positive: '#ffac57', negative: '#70d9ff' };
+const AC = '#ceadf3';
+const DC = '#f3d16f';
+const laneCache = new WeakMap();
 
-// Separate the conductors by a few display pixels on a shared approach.
-// The measured and exported coordinates remain the centreline.
-function separate(points, offset) {
-  if (!offset) return points;
-  return points.map(([x, y], i) => {
-    const a = points[Math.max(0, i - 1)], b = points[Math.min(i + 1, points.length - 1)];
-    const dx = b[0] - a[0], dy = b[1] - a[1], length = Math.hypot(dx, dy);
-    return length > 0 ? [x - offset * dy / length, y + offset * dx / length] : [x, y];
-  });
-}
-
-export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft }) {
+export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, trenches = [] }) {
   const project = (point) => map.lonLatToScreen(...point);
   const trace = (points) => {
     if (points.length < 2) return;
@@ -29,22 +20,34 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft }) {
     ctx.lineWidth = width;
     ctx.setLineDash(dash);
   };
-  const label = (name, x, y) => {
+  const label = (name, x, y, fill = '#fff') => {
     ctx.font = '600 11px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     stroke('#171d19', 3);
     ctx.strokeText(name, x, y);
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = fill;
     ctx.fillText(name, x, y);
   };
+  const cable = (points, color, width, jacket) => {
+    trace(points);
+    stroke(jacket, width + 1.35);
+    ctx.stroke();
+    stroke(color, width);
+    ctx.stroke();
+  };
+  let acLanes = laneCache.get(data.ac);
+  if (!acLanes) {
+    acLanes = trenchCableLanes(data.ac);
+    laneCache.set(data.ac, acLanes);
+  }
   ctx.save();
   ctx.lineJoin = ctx.lineCap = 'round';
   if (axis) {
     stroke('#d8e6e1', 1, [4, 5]);
     path(axis);
   }
-  for (const line of data.trenches) {
+  for (const line of trenches) {
     stroke('#392c22', 7);
     path(line);
     stroke(TRENCH, 5);
@@ -59,18 +62,12 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft }) {
     for (const route of data.dc) {
       if (dcActive(route) !== active) continue;
       const link = route.kind === 'links';
-      const color = link ? (route.string % 2 ? '#f6df92' : '#f7fbef') : PAIR[route.kind];
-      const width = active ? 2.3 : 1.6;
-      const dash = route.kind === 'negative' ? [5, 3] : link && route.string % 2 ? [6, 2] : [];
+      const color = link ? '#ede5cf' : DC;
+      const width = active ? 2 : 1.4;
       const raw = route.points.map(project);
       if (raw.length < 2) continue;
-      const points = separate(raw, link ? 0 : route.kind === 'positive' ? 1.5 : -1.5);
       ctx.globalAlpha = hasSelection && !active ? 0.34 : 1;
-      trace(points);
-      stroke('#202425', width + 1.7);
-      ctx.stroke();
-      stroke(color, width, dash);
-      ctx.stroke();
+      cable(raw, color, width, '#2b271d');
       if (active && link && map.metresPerPixel() < 0.5) {
         ctx.fillStyle = color;
         ctx.beginPath();
@@ -78,13 +75,17 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft }) {
         ctx.fill();
       }
     }
-    for (const route of data.ac) {
+    for (const route of acLanes) {
       if (acActive(route) !== active) continue;
+      const points = acCableShape(route.points.map(project), route.lanes, 3.8, 15);
+      if (points.length < 2) continue;
       ctx.globalAlpha = hasSelection && !active ? 0.48 : 1;
-      stroke('#31213f', active ? 5 : 3.6);
-      path(route.points);
-      stroke(AC, active ? 3 : 2);
-      path(route.points);
+      cable(points, AC, active ? 2.3 : 1.65, '#30233e');
+      if (active) {
+        const first = points[0], second = points[1];
+        const distance = Math.hypot(second[0] - first[0], second[1] - first[1]);
+        if (distance > 26) label(`AC · INV-${route.inverter + 1}`, (first[0] + second[0]) / 2, (first[1] + second[1]) / 2 - 4, '#e1caff');
+      }
     }
   }
   ctx.globalAlpha = 1;
@@ -110,10 +111,10 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft }) {
   if (data.outlet) {
     const [x, y] = project(data.outlet);
     ctx.fillStyle = AC;
-    ctx.fillRect(x - 6, y - 6, 12, 12);
+    ctx.fillRect(x - 9, y - 9, 18, 18);
     stroke('#f1f8f6', 1.4);
-    ctx.strokeRect(x - 6, y - 6, 12, 12);
-    label('AC', x, y - 9);
+    ctx.strokeRect(x - 9, y - 9, 18, 18);
+    label('AC', x, y - 11);
   }
   if (draft) {
     const paint = draft.action === 'trench' ? TRENCH : '#fff';

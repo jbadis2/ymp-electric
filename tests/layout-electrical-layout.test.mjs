@@ -78,13 +78,27 @@ test('export layers follow visibility while CSV retains the full length inventor
   assert.equal(all.inverters.length, 2);
   assert.equal(all.outlet, project.acPoint);
   assert.equal(all.ac.length, 2);
-  assert.equal(all.dc.length, 2);
-  assert.deepEqual(electricalLayers(solution, { inverters: false, ac: false, dc: false, trenches: false }), {
-    inverters: [], outlet: null, trenches: [], ac: [], dc: [],
+  assert.deepEqual(all.dc.map(({ kind }) => kind), ['pair']);
+  assert.equal(Object.hasOwn(all, 'trenches'), false);
+  assert.deepEqual(electricalLayers(solution, { inverters: false, ac: false, dc: false }), {
+    inverters: [], outlet: null, ac: [], dc: [],
   });
   const lines = electricalCsv(solution).trim().split('\r\n');
   assert.equal(lines.length, 5);
   assert.match(lines[0], /"links_m","positive_m","negative_m","total_m","status"$/);
   assert.equal(lines[1], '"DC","1","1","chain","3","2","","","","","incomplete"');
   assert.equal(lines[3], '"AC","1","","","","","","","","15.00","ok"');
+});
+
+test('one visible DC approach still counts both conductors, independently from AC', () => {
+  const solution = solveElectrical({ project, plan, layout });
+  const { dc, ac } = electricalLayers(solution);
+  const first = dc.filter(({ inverter }) => inverter === 0);
+  assert.deepEqual(first.map(({ kind }) => kind), ['links', 'pair']);
+  assert.deepEqual(first[1].points, solution.dc[0].paths.find(({ kind }) => kind === 'negative').points);
+  const singlePanel = solution.dc[1];
+  assert.equal(singlePanel.lengths.links, 0);
+  near(singlePanel.metres, 2 * Math.sqrt(2));
+  assert.ok(ac.some(({ inverter }) => inverter === 1));
+  near(solution.ac[1].metres, 5);
 });
