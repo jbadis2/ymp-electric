@@ -67,7 +67,7 @@ const csvCell = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`;
 const metres = (value) => value == null ? '' : value.toFixed(2);
 
 /** One row per DC string and one row per AC inverter to collector route. */
-export function electricalCsv(solution) {
+export function electricalCsv(solution, excel = null) {
   const rows = [[
     'network', 'inverter', 'string', 'mode', 'expected_modules', 'placed_modules',
     'links_m', 'positive_m', 'negative_m', 'total_m', 'status',
@@ -85,5 +85,25 @@ export function electricalCsv(solution) {
   for (const route of solution.ac) {
     rows.push(['AC', route.inverter + 1, '', '', '', '', '', '', '', metres(route.metres), route.issue || 'ok']);
   }
-  return rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  if (!excel) return rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  return excelCsv(rows, solution, excel);
+}
+
+/**
+ * The same table for Excel with the user's regional settings: `;` between
+ * columns, the decimal comma, translated headers and words, numbers left
+ * unquoted so they stay numbers, totals at the end and a UTF-8 BOM so Greek
+ * text opens correctly.
+ */
+function excelCsv(rows, solution, { headers, words = {}, total = 'Total', decimal = ',', sep = ';' }) {
+  const num = (v) => (v === '' || v == null ? '' : String(v).replace('.', decimal));
+  const sum = (list) => list.reduce((a, r) => a + (Number.isFinite(r) ? r : 0), 0);
+  const cell = (v, i) => (i >= 4 && i <= 9 && v !== '' && Number.isFinite(Number(v)) ? num(v) : csvCell(words[v] ?? v));
+  const body = rows.slice(1).map((row) => row.map(cell).join(sep));
+  const dc = solution.dc.filter((r) => !r.issues.includes('incomplete') && !r.issues.includes('no-inverter'));
+  const totals = [
+    ['DC', sum(dc.map((r) => r.lengths.links)), sum(dc.map((r) => r.lengths.positive)), sum(dc.map((r) => r.lengths.negative)), sum(dc.map((r) => r.metres))],
+    ['AC', '', '', '', sum(solution.ac.map((r) => r.metres))],
+  ].map(([net, ...m]) => [csvCell(`${total} ${net}`), '', '', '', '', '', ...m.map((v) => (v === '' ? '' : num(v.toFixed(2))))].join(sep));
+  return '\uFEFF' + [(headers || rows[0]).map(csvCell).join(sep), ...body, '', ...totals].join('\r\n') + '\r\n';
 }

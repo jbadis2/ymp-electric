@@ -26,6 +26,7 @@ import { parseElectrical } from './electrical.js?v=__BUILD__';
 import { electricalCsv, electricalLayers, solveElectrical } from './electrical-layout.js?v=__BUILD__';
 import { createElectricalControls } from './electrical-controls.js?v=__BUILD__';
 import { drawElectricalOverlay } from './electrical-overlay.js?v=__BUILD__';
+import { createUnderlay } from './underlay.js?v=__BUILD__';
 import { assignEditedInverterPlan, assignInverterPlan, inverterColor, inverterPlanPanelCount, parseInverterPlan } from '../inverter-plan.js?v=__BUILD__';
 import { t, numberFormat, parseNum } from '../../i18n.js?v=__BUILD__';
 import './strings.js?v=__BUILD__';
@@ -86,6 +87,7 @@ export function createLayoutTool({ root, toast, changed }) {
     aoi: null,               // work area [west, south, east, north] or null
     project: {},             // sheet title block: name, client, location, designer, model, dwg, rev, date
     sheet: { size: 'A3', orient: 'landscape' },
+    underlay: null,          // DXF underlay { id, name }; the drawing itself is in IndexedDB (underlay.js)
   });
   const state = projectDefaults();
   const PROJ_KEYS = ['name', 'client', 'location', 'designer', 'model', 'dwg', 'rev', 'date', 'siteSource', 'zoneSource'];
@@ -120,6 +122,7 @@ export function createLayoutTool({ root, toast, changed }) {
     for (const k of PROJ_KEYS) if (typeof s.project?.[k] === 'string') state.project[k] = s.project[k].slice(0, 120);
     if (s.sheet && ['A3', 'A4'].includes(s.sheet.size)) state.sheet.size = s.sheet.size;
     if (s.sheet && ['landscape', 'portrait'].includes(s.sheet.orient)) state.sheet.orient = s.sheet.orient;
+    state.underlay = typeof s.underlay?.id === 'string' ? { id: s.underlay.id.slice(0, 60), name: String(s.underlay.name ?? '').slice(0, 200) } : null;
   }
   const snapshot = () => ({
     ymp: 'layout', v: 1,
@@ -127,7 +130,7 @@ export function createLayoutTool({ root, toast, changed }) {
     inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
     autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
     inverterPlan: state.inverterPlan, electrical: state.electrical,
-    project: state.project, sheet: state.sheet, aoi: state.aoi,
+    project: state.project, sheet: state.sheet, aoi: state.aoi, underlay: state.underlay,
   });
   try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }
   let saveTimer = null;
@@ -225,6 +228,19 @@ export function createLayoutTool({ root, toast, changed }) {
     handler: {
       down: onDown, drag: onDrag, up: onUp, cancel: onCancel, click: onClick, dblclick: onDblClick, hover: onHover, context: onContext,
       leave: () => { hoverPt = null; cursorEl.textContent = ''; map.redraw(); },
+    },
+  });
+  // DXF underlay (topographic drawing): drawing, snapping, picking a polyline as a site / zone, its panel
+  const underlay = createUnderlay({
+    root, map, mapEl, toast,
+    getMeta: () => state.underlay,
+    setMeta: (meta) => { state.underlay = meta; save(); },
+    begin: () => setMode('pan'),
+    status: (text) => { statusMsg.textContent = text; },
+    onPick: (ring, kind) => {
+      pushHistory();
+      if (kind === 'site') addSite(ring);
+      else { state.zones.push(ring); selectedZone = state.zones.length - 1; selectedSite = -1; siteChanged(); }
     },
   });
   const electricalControls = createElectricalControls({
@@ -687,6 +703,8 @@ export function createLayoutTool({ root, toast, changed }) {
         }
       }
     }
+    const uc = underlay.snapCorner(pt, bd);      // DXF underlay vertices and survey points
+    if (uc) { bd = uc.d; best = [uc.lon, uc.lat]; }
     if (!best) {
       let ed = 9;
       const edges = (r, closed) => {
@@ -701,6 +719,8 @@ export function createLayoutTool({ root, toast, changed }) {
       };
       for (const r of [...state.sites, ...state.zones]) if (r.length > 2) edges(r, true);
       for (const r of el.trenches || []) edges(r, false);
+      const ue = underlay.snapEdge(pt, ed);
+      if (ue) { ed = ue.d; best = [ue.sx, ue.sy]; }
       if (best) return { ...mercToLL(map.screenToMerc(...best)), sx: best[0], sy: best[1], snapped: true, edge: true };
     }
     if (!best) return { lon: pt.lon, lat: pt.lat, sx: pt.sx, sy: pt.sy, snapped: false };
@@ -729,6 +749,7 @@ export function createLayoutTool({ root, toast, changed }) {
     return insideAoi(...point) ? point : null;
   }
   function onClick(pt) {
+    if (underlay.click(pt)) return;              // picking a DXF polyline as a site / zone
     if (mode === 'electrical') { electricalControls.click(snapDraw(pt), insideAoi); return; }
     if (mode === 'road') {
       if (roadEdit < 0) {
@@ -831,6 +852,7 @@ export function createLayoutTool({ root, toast, changed }) {
     else cur = 'crosshair';
     mapEl.dataset.cursor = cur;
     if (mode === 'draw' || mode === 'zone' || mode === 'road' || mode === 'erase' || mode === 'measure' || mode === 'electrical' || (mode === 'select' && cmd)) map.redraw();
+    else if (underlay.hover(pt)) map.redraw();
   }
 
   function finishDrawing() {
@@ -857,6 +879,7 @@ export function createLayoutTool({ root, toast, changed }) {
 
   /* ── modes ───────────────────────────────────────────────────────── */
   function setMode(m) {
+    underlay.setPicking(false);
     electricalDrag = null;
     if (m === 'aoi' && state.aoi) m = 'pan';
     if (mode !== m || !['draw', 'zone', 'road'].includes(m)) drawing = null;
@@ -907,6 +930,7 @@ export function createLayoutTool({ root, toast, changed }) {
     if (state.sites.length || state.roads.length) map.fitLonLat(allPoints());
     else if (state.aoi) map.setClip(aoiMercator(), { fit: true });
     else if (state.pin) map.setView(state.pin[0], state.pin[1], 18, true);
+    else underlay.fitTo();
   });
 
   mapEl.addEventListener('keydown', (e) => {
@@ -1247,6 +1271,7 @@ export function createLayoutTool({ root, toast, changed }) {
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
+    if (!expectPlan && /\.(dxf|dwg)$/i.test(file.name)) { $('#ly-site-err').textContent = ''; underlay.importFile(file); return; }
     const reading = ++fileRead;
     const text = await file.text().catch(() => '');
     if (reading !== fileRead) return;
@@ -1265,6 +1290,7 @@ export function createLayoutTool({ root, toast, changed }) {
       clearProjectSession();
       Object.assign(state, projectDefaults());
       loadState(data);
+      if (data.underlayData) underlay.adopt(data.underlayData);
       afterLoad();
       if (state.sites.length && !state.aoi) map.fitLonLat(allPoints());
       toast(t('ly.toast.opened'));
@@ -1298,6 +1324,7 @@ export function createLayoutTool({ root, toast, changed }) {
   newDialog.addEventListener('close', () => {
     if (newDialog.returnValue !== 'new') return;
     clearProjectSession();
+    underlay.discard();
     Object.assign(state, projectDefaults());
     afterLoad();
     save(true);
@@ -1343,6 +1370,7 @@ export function createLayoutTool({ root, toast, changed }) {
     selectedZone = -1; selectedSite = -1; selectedVertex = null; layout = null;
     renderZones();
     recompute(state.filled);
+    underlay.sync();
   }
 
   function clearProjectSession() {
@@ -1906,6 +1934,7 @@ export function createLayoutTool({ root, toast, changed }) {
 
   function drawOverlay(ctx, m, forExport) {
     const showHandles = !forExport && mode === 'pan';
+    if (!forExport) underlay.draw(ctx, m);        // the DXF drawing, below our own geometry
     // keep-out zones
     state.zones.forEach((z, i) => {
       ctx.beginPath(); pathRing(ctx, z);
@@ -2134,7 +2163,13 @@ export function createLayoutTool({ root, toast, changed }) {
   const liveModules = () => (layout ? layout.result.tables.flatMap((tb) => tb.modules.filter((md) => !state.removed.has(md.key))) : []);
   const toLL = (c) => c.map(([x, y]) => layout.frame.toLonLat(x, y));
   $('#ly-el-csv').addEventListener('click', () => {
-    download(`pv-cables-${stamp()}.csv`, electricalCsv(electricalSolution), 'text/csv;charset=utf-8');
+    const excel = {
+      headers: t('ly.el.csv.head').split('|'), total: t('ly.el.csv.total'),
+      decimal: (1.5).toLocaleString(document.documentElement.lang || undefined).includes(',') ? ',' : '.',
+      words: { ok: t('ly.el.csv.ok'), incomplete: t('ly.el.csv.incomplete'), chain: t('ly.el.chain'), leapfrog: 'Leapfrog' },
+    };
+    excel.sep = excel.decimal === ',' ? ';' : ',';
+    download(`pv-cables-${stamp()}.csv`, electricalCsv(electricalSolution, excel), 'text/csv;charset=utf-8');
   });
 
   $('#ly-x-dxf').addEventListener('click', () => {
@@ -2161,7 +2196,8 @@ export function createLayoutTool({ root, toast, changed }) {
     download(`pv-layout-${stamp()}.kml`, kml, 'application/vnd.google-earth.kml+xml');
   });
   $('#ly-x-save').addEventListener('click', () => {
-    download(`pv-layout-${stamp()}.json`, JSON.stringify(snapshot(), null, 1), 'application/json');
+    const underlayData = underlay.exportData(2e6);   // the DXF drawing travels with the project when small
+    download(`pv-layout-${stamp()}.json`, JSON.stringify(underlayData ? { ...snapshot(), underlayData } : snapshot(), null, 1), 'application/json');
     toast(t('ly.toast.saved'));
   });
   $('#ly-x-png').addEventListener('click', async () => {
@@ -2233,6 +2269,7 @@ export function createLayoutTool({ root, toast, changed }) {
       size: state.sheet.size, orient: state.sheet.orient,
       fmtRatio: (v) => F.int.format(v),
       sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin, pv, pvGroups, electrical: electricalDrawing,
+      underlay: underlay.sheetPaths(),
       tx: {
         sub: t('ly.p.drawing'), dataHead: t('ly.p.data'), legendHead: t('ly.p.legend'),
         legend: [t('ly.p.site'), t('ly.zones'), t('ly.p.pv')],
@@ -2424,6 +2461,7 @@ export function createLayoutTool({ root, toast, changed }) {
       for (const f of NUM_FIELDS) if (Number.isFinite(vals[f])) state.inputs[f] = F.plain.format(vals[f]);
       setMode(mode);
       renderZones();
+      underlay.refresh();
       recompute();
       updateScale();
       if (!printEl.hidden) renderPreview();
