@@ -1,0 +1,81 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseElectrical } from '../assets/js/tools/layout/electrical.js';
+import { electricalCsv, electricalLayers, solveElectrical } from '../assets/js/tools/layout/electrical-layout.js';
+import { localFrame } from '../assets/js/tools/layout/geo.js';
+
+const origin = [22.5, 39.6];
+const frame = localFrame(...origin);
+const ll = (x, y = 0) => frame.toLonLat(x, y);
+const getModule = (key, x, y = 1) => ({
+  key, corners: [[x - 0.4, y - 0.5], [x + 0.4, y - 0.5], [x + 0.4, y + 0.5], [x - 0.4, y + 0.5]],
+});
+const first = ['a', 'b', 'c'].map((key, index) => getModule(key, index + 3));
+const second = [getModule('d', 14)];
+const layout = {
+  frame,
+  allocation: { assignments: new Map([
+    ...first.map(({ key }) => [key, { inverter: 0, string: 0 }]),
+    ['d', { inverter: 1, string: 0 }],
+  ]) },
+  result: { tables: [{ id: 'one', modules: first }, { id: 'two', modules: second }] },
+};
+const plan = { inverters: [{ strings: [3] }, { strings: [1] }] };
+const project = parseElectrical({
+  axis: [ll(0), ll(20)], spacing: 2, placements: { 0: ll(5), 1: ll(15) },
+  trenches: [[ll(0), ll(20)]], acPoint: ll(20),
+});
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-5, `${a} vs ${b}`);
+
+test('moving an inverter updates both cable lengths and preserves the imported group membership', () => {
+  const before = solveElectrical({ project, plan, layout });
+  const after = solveElectrical({ project: { ...project, placements: { ...project.placements, 0: ll(9) } }, plan, layout });
+  assert.deepEqual(before.dc.map(({ order }) => [...order].sort()), [['a', 'b', 'c'], ['d']]);
+  assert.deepEqual(after.dc.map(({ order }) => [...order].sort()), [['a', 'b', 'c'], ['d']]);
+  near(before.dc[0].metres, 6);
+  near(after.dc[0].metres, 4 + 2 * Math.sqrt(17));
+  near(before.ac[0].metres, 15);
+  near(after.ac[0].metres, 11);
+  near(before.ac[1].metres, after.ac[1].metres);
+  const [firstLon, firstLat] = after.dc[0].paths[0].points[0];
+  const firstInLayout = frame.toLocal(firstLon, firstLat);
+  near(firstInLayout[0], 5);
+  near(firstInLayout[1], 1);
+});
+
+test('removed modules leave their original string incomplete and do not steal an adjacent string', () => {
+  const solution = solveElectrical({ project, plan, layout, removed: new Set(['b']) });
+  assert.equal(solution.dc[0].placed, 2);
+  assert.deepEqual(solution.dc[0].issues, ['incomplete']);
+  assert.deepEqual(solution.dc[0].paths, []);
+  assert.deepEqual(solution.dc[1].order, ['d']);
+  assert.deepEqual(solution.dc[1].issues, []);
+});
+
+test('stale layout suppresses DC while AC can run on standalone saved points', () => {
+  const stale = solveElectrical({ project, plan, layout, stale: true });
+  const projectOnly = solveElectrical({ project, plan });
+  assert.deepEqual(stale.dc, []);
+  assert.deepEqual(projectOnly.dc, []);
+  near(stale.ac[0].metres, projectOnly.ac[0].metres);
+  const noGeometry = solveElectrical({ project: parseElectrical(), plan });
+  assert.deepEqual(noGeometry.inverters.map(({ reason }) => reason), ['axis', 'axis']);
+  assert.deepEqual(noGeometry.ac.map(({ issue }) => issue), ['unplaced', 'unplaced']);
+});
+
+test('export layers follow visibility while CSV retains the full length inventory and issue codes', () => {
+  const solution = solveElectrical({ project, plan, layout, removed: new Set(['b']) });
+  const all = electricalLayers(solution);
+  assert.equal(all.inverters.length, 2);
+  assert.equal(all.outlet, project.acPoint);
+  assert.equal(all.ac.length, 2);
+  assert.equal(all.dc.length, 2);
+  assert.deepEqual(electricalLayers(solution, { inverters: false, ac: false, dc: false, trenches: false }), {
+    inverters: [], outlet: null, trenches: [], ac: [], dc: [],
+  });
+  const lines = electricalCsv(solution).trim().split('\r\n');
+  assert.equal(lines.length, 5);
+  assert.match(lines[0], /"links_m","positive_m","negative_m","total_m","status"$/);
+  assert.equal(lines[1], '"DC","1","1","chain","3","2","","","","","incomplete"');
+  assert.equal(lines[3], '"AC","1","","","","","","","","15.00","ok"');
+});

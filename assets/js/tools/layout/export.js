@@ -5,10 +5,11 @@
  * layout lands in place on a topographic drawing. Layers: PV-BOUNDARY,
  * PV-ZONES, PV-ROADS, PV-ROAD-MARGIN, PV-TABLES (table outlines, drawn on
  * top), PV-MODULES (module outlines), PV-MODULES-FILL (one SOLID per module,
- * freeze it for a line drawing), PV-MODULES-SPLIT (half-cut line), PV-TEXT.
+ * freeze it for a line drawing), PV-MODULES-SPLIT (half-cut line), PV-TEXT and
+ * the electrical equipment, trench and cable layers.
  * Every entity has colour ByLayer. Opens in model space zoomed on the plan
- * ($TILEMODE 1 + VPORT *ACTIVE); all entities are plain closed polylines,
- * solids, lines and text, editable in CAD.
+ * ($TILEMODE 1 + VPORT *ACTIVE); all entities are plain polylines, solids,
+ * lines and text, editable in CAD.
  * Greek text as \U+XXXX escapes.
  * KML: WGS84, for Google Earth.
  */
@@ -21,11 +22,15 @@ export const DXF_LAYERS = {
   TABLES: 'PV-TABLES', MODULES: 'PV-MODULES', MODULES_FILL: 'PV-MODULES-FILL', MODULES_SPLIT: 'PV-MODULES-SPLIT',
   TEXT: 'PV-TEXT',
 };
+export const DXF_ELECTRICAL_LAYERS = {
+  INVERTERS: 'PV-INVERTERS', OUTLET: 'PV-AC-PANEL', TRENCHES: 'PV-TRENCHES', DC: 'PV-DC', AC: 'PV-AC',
+};
 // AutoCAD colour index: dark blue glass, light blue module frames, a quiet
 // half-cut line (a shade of the glass), the table outlines in blue on top.
 const LAYER_COLOR = {
   'PV-BOUNDARY': 3, 'PV-ZONES': 1, 'PV-ROADS': 8, 'PV-ROAD-MARGIN': 92,
   'PV-TABLES': 5, 'PV-MODULES': 151, 'PV-MODULES-FILL': 154, 'PV-MODULES-SPLIT': 152, 'PV-TEXT': 7,
+  'PV-INVERTERS': 4, 'PV-AC-PANEL': 6, 'PV-TRENCHES': 36, 'PV-DC': 94, 'PV-AC': 196,
 };
 const STYLE = 'PV';
 
@@ -46,10 +51,14 @@ class Writer {
   toString() { return this.o.join('\r\n') + '\r\n'; }
 }
 
-function polyline(w, layer, pts) {
-  w.g(0, 'POLYLINE').g(8, layer).g(66, 1).pt(0, 0).g(70, 1);
+function polyline(w, layer, pts, closed = true) {
+  w.g(0, 'POLYLINE').g(8, layer).g(66, 1).pt(0, 0).g(70, closed ? 1 : 0);
   for (const [x, y] of pts) w.g(0, 'VERTEX').g(8, layer).pt(x, y);
   w.g(0, 'SEQEND').g(8, layer);
+}
+
+function dxfText(w, layer, { x, y, h, s }) {
+  w.g(0, 'TEXT').g(8, layer).pt(x, y).g(40, h).g(1, encodeText(s)).g(50, 0).g(7, STYLE);
 }
 
 /** Filled quadrilateral (R12 SOLID: the third and fourth points are swapped). */
@@ -125,34 +134,61 @@ function writeTables(w, ext, layers) {
 }
 
 /**
- * Plain model-space entities only (closed 2D POLYLINEs and TEXT, no blocks,
- * no paper space), so every outline can be selected and edited in CAD.
+ * Plain model-space entities only, so every outline and route is editable in CAD.
  * @param {object} d
  *   sites     [[[lon, lat]]]      zones  [[[lon, lat]]]
  *   tables    [[[lon, lat] × 4]]  modules [[[lon, lat] × 4]]
  *   roads     [{ points: [[lon, lat]], width, offset }], origin [lon, lat]
+ *   electrical  visible inverters, AC outlet, trench centrelines, and DC/AC cable paths
  *   lines     summary text lines, written beside the plan (right of it)
  */
 export function buildLayoutDXF(d) {
-  const E = (ring) => ring.map(([lon, lat]) => wgsToEgsa(lon, lat));
+  const project = ([lon, lat]) => wgsToEgsa(lon, lat);
+  const E = (ring) => ring.map(project);
   const sites = (d.sites || []).map(E);
   const zones = (d.zones || []).map(E);
   const tables = (d.tables || []).map(E);
   const modules = (d.modules || []).map(E);
   const roads = geographicRoads(d.roads, d.sites, d.origin)
     .map(({ body, margin }) => ({ body: body.map(E), margin: margin.map(E) }));
+  const { inverters = [], outlet, trenches = [], dc = [], ac = [] } = d.electrical || {};
+  const e = DXF_ELECTRICAL_LAYERS;
+  const cableLayers = [
+    [e.TRENCHES, trenches],
+    [e.DC, dc.map(({ points }) => points)],
+    [e.AC, ac.map(({ points }) => points)],
+  ].map(([layer, paths]) => [layer, paths.filter((points) => points?.length >= 2).map(E)]);
+  const equipment = inverters.filter(({ point }) => point).map(({ inverter, point }) =>
+    ({ layer: e.INVERTERS, point: project(point), label: `INV-${inverter + 1}` }));
+  if (outlet) equipment.push({ layer: e.OUTLET, point: project(outlet), label: 'AC' });
   const lines = (d.lines || []).filter((s) => s != null && String(s).trim() !== '');
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const grow = (x, y) => {
     x0 = Math.min(x0, x); y0 = Math.min(y0, y);
     x1 = Math.max(x1, x); y1 = Math.max(y1, y);
   };
-  for (const group of [sites, zones, roads.flatMap(({ body, margin }) => [...body, ...margin]), tables, modules]) {
+  for (const group of [sites, zones, roads.flatMap(({ body, margin }) => [...body, ...margin]), tables, modules, ...cableLayers.map(([, paths]) => paths)]) {
     for (const ring of group) for (const [x, y] of ring) grow(x, y);
   }
+  for (const { point } of equipment) grow(...point);
   if (!Number.isFinite(x0)) { x0 = 0; y0 = 0; x1 = 10; y1 = 10; }
   const span = Math.max(x1 - x0, y1 - y0, 10);
   const th = Math.max(0.5, Math.round((span / 80) * 10) / 10);       // text height, metres
+  const markers = equipment.map(({ layer, point: [x, y], label }) => {
+    // The marker is a drawing symbol centered at the equipment location.
+    const r = th * 0.6, dy = r * 0.7;
+    const corners = layer === e.OUTLET
+      ? [[x - r, y], [x, y - r], [x + r, y], [x, y + r]]
+      : [[x - r, y - dy], [x + r, y - dy], [x + r, y + dy], [x - r, y + dy]];
+    for (const corner of corners) grow(...corner);
+    const text = { x: x + r * 1.5, y, h: th * 0.75, s: label };
+    return { layer, corners, text };
+  });
+  const growText = ({ x, y, h, s }) => {
+    grow(x, y - h * 0.3);
+    grow(x + [...s].length * h * 0.7, y + h * 1.2);
+  };
+  for (const { text } of markers) growText(text);
   // Summary block to the right of the plan, top-aligned with it.
   const tx = x1 + th * 4;
   const textRows = lines.map((s, i) => {
@@ -160,15 +196,14 @@ export function buildLayoutDXF(d) {
     const y = y1 - th * 1.4 - i * th * 1.7 - (i ? th * 0.4 : 0);
     return { s: String(s), h, x: tx, y };
   });
-  for (const r of textRows) {
-    grow(r.x, r.y - r.h * 0.3);
-    grow(r.x + [...r.s].length * r.h * 0.7, r.y + r.h * 1.2);
-  }
+  for (const r of textRows) growText(r);
   const ext = [x0, y0, x1, y1];
 
   const layers = [DXF_LAYERS.BOUNDARY, DXF_LAYERS.ZONES];
   if (roads.length) layers.push(DXF_LAYERS.ROADS, DXF_LAYERS.ROAD_MARGIN);
   layers.push(DXF_LAYERS.TABLES, DXF_LAYERS.MODULES, DXF_LAYERS.MODULES_FILL, DXF_LAYERS.MODULES_SPLIT, DXF_LAYERS.TEXT);
+  for (const [layer, paths] of cableLayers) if (paths.length) layers.push(layer);
+  layers.push(...new Set(markers.map(({ layer }) => layer)));
 
   const w = new Writer();
   writeHeader(w, ext);
@@ -192,9 +227,12 @@ export function buildLayoutDXF(d) {
     w.g(0, 'LINE').g(8, DXF_LAYERS.MODULES_SPLIT).pt(p[0], p[1], 10).pt(q[0], q[1], 11);
   }
   for (const t of tables) polyline(w, DXF_LAYERS.TABLES, t);
-  for (const r of textRows) {
-    w.g(0, 'TEXT').g(8, DXF_LAYERS.TEXT).pt(r.x, r.y).g(40, r.h).g(1, encodeText(r.s)).g(50, 0).g(7, STYLE);
+  for (const [layer, paths] of cableLayers) for (const pts of paths) polyline(w, layer, pts, false);
+  for (const { layer, corners, text } of markers) {
+    polyline(w, layer, corners);
+    dxfText(w, layer, text);
   }
+  for (const r of textRows) dxfText(w, DXF_LAYERS.TEXT, r);
   w.g(0, 'ENDSEC');
   w.g(0, 'EOF');
   return w.toString();

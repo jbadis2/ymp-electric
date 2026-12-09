@@ -22,7 +22,11 @@ import {
   findConflicts, fitChecker, quadInBox, quadHitsBox,
 } from './edit.js?v=__BUILD__';
 import { geographicRoads, nearestRoadEdge, parseRoad } from './roads.js?v=__BUILD__';
-import { assignInverterPlan, inverterColor, inverterPlanPanelCount, parseInverterPlan } from '../inverter-plan.js?v=__BUILD__';
+import { parseElectrical } from './electrical.js?v=__BUILD__';
+import { electricalCsv, electricalLayers, solveElectrical } from './electrical-layout.js?v=__BUILD__';
+import { createElectricalControls } from './electrical-controls.js?v=__BUILD__';
+import { drawElectricalOverlay } from './electrical-overlay.js?v=__BUILD__';
+import { assignEditedInverterPlan, assignInverterPlan, inverterColor, inverterPlanPanelCount, parseInverterPlan } from '../inverter-plan.js?v=__BUILD__';
 import { t, numberFormat, parseNum } from '../../i18n.js?v=__BUILD__';
 import './strings.js?v=__BUILD__';
 
@@ -75,6 +79,7 @@ export function createLayoutTool({ root, toast, changed }) {
     autoPitch: DEFAULTS.autoPitch,
     filled: false,
     inverterPlan: null,
+    electrical: parseElectrical(),
     removed: new Set(),
     edits: emptyEdits(),     // manual table edits on top of the fill (edit.js)
     pin: null,
@@ -102,6 +107,7 @@ export function createLayoutTool({ root, toast, changed }) {
     if (s.align === 'grid' || s.align === 'free' || s.align === 'opt') state.align = s.align;
     if (typeof s.autoPitch === 'boolean') state.autoPitch = s.autoPitch;
     state.inverterPlan = parseInverterPlan(s.inverterPlan);
+    state.electrical = parseElectrical(s.electrical);
     const roads = Array.isArray(s.roads) ? s.roads.map(parseRoad) : [];
     state.roads = roads.filter(Boolean);
     state.filled = s.filled === true && state.roads.length === roads.length;
@@ -120,7 +126,7 @@ export function createLayoutTool({ root, toast, changed }) {
     view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
     inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
     autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
-    inverterPlan: state.inverterPlan,
+    inverterPlan: state.inverterPlan, electrical: state.electrical,
     project: state.project, sheet: state.sheet, aoi: state.aoi,
   });
   try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }
@@ -204,6 +210,9 @@ export function createLayoutTool({ root, toast, changed }) {
   let cmd = null;            // { kind: 'move' | 'copy' | 'paste', ids, base: [lon, lat] | null }
   let clipboard = null;      // { ids, base: [lon, lat] } after Ctrl+C
   let spaceDown = false;     // Space held: dragging pans
+  let electricalDrag = null;
+  let electricalSolution = solveElectrical({ project: parseElectrical() });
+  let electricalDrawing = electricalLayers(electricalSolution, state.electrical.visible);
 
   const map = createMap(mapEl, {
     onRender: (ctx, m) => drawOverlay(ctx, m, false),
@@ -218,10 +227,39 @@ export function createLayoutTool({ root, toast, changed }) {
       leave: () => { hoverPt = null; cursorEl.textContent = ''; map.redraw(); },
     },
   });
+  const electricalControls = createElectricalControls({
+    root, map, toast, length: fmtLen, format: (n) => F.plain.format(n),
+    context: () => ({
+      project: state.electrical, plan: state.inverterPlan, solution: electricalSolution, stale,
+      frame: layout?.frame || localFrame(...(state.origin || state.electrical.axis?.[0] || state.electrical.acPoint || map.center())),
+    }),
+    commit: (next, history = true) => {
+      if (history) pushHistory();
+      state.electrical = parseElectrical(next);
+      if (history) refreshElectrical();
+      else {
+        electricalDrawing = electricalLayers(electricalSolution, state.electrical.visible);
+        electricalControls.refresh();
+      }
+      map.redraw();
+      save();
+    },
+    begin: () => { setMode('electrical'); mapEl.focus(); },
+    end: () => { setMode('pan'); mapEl.focus(); },
+    status: (text) => { statusMsg.textContent = text; },
+    redraw: () => map.redraw(),
+  });
+  function refreshElectrical() {
+    electricalSolution = solveElectrical({
+      project: state.electrical, plan: state.inverterPlan, layout, removed: state.removed, origin: state.origin, stale,
+    });
+    electricalDrawing = electricalLayers(electricalSolution, state.electrical.visible);
+    electricalControls.refresh();
+  }
 
   /* ── undo / redo (geometry and removed modules) ──────────────────── */
   const undoStack = [], redoStack = [];
-  const geomState = () => JSON.stringify({ b: state.sites, z: state.zones, roads: state.roads, o: state.origin, r: [...state.removed], e: state.edits });
+  const geomState = () => JSON.stringify({ b: state.sites, z: state.zones, roads: state.roads, o: state.origin, r: [...state.removed], e: state.edits, el: state.electrical });
   function pushHistory() {
     undoStack.push(geomState());
     if (undoStack.length > 100) undoStack.shift();
@@ -235,9 +273,10 @@ export function createLayoutTool({ root, toast, changed }) {
     const g = JSON.parse(from.pop());
     state.sites = g.b; state.zones = g.z; state.roads = g.roads; state.origin = g.o; state.removed = new Set(g.r);
     state.edits = parseEdits(g.e);
+    state.electrical = parseElectrical(g.el);
     selectedVertex = null; selectedZone = -1; selectedSite = -1; drawing = null;
     cmd = null; tableDrag = null; selBox = null;
-    if (mode === 'road') setMode('pan');
+    if (mode === 'road' || mode === 'electrical') setMode('pan');
     if (JSON.stringify(before.e) !== JSON.stringify(g.e)) rebuildLayout();
     if (JSON.stringify(before.roads) !== JSON.stringify(g.roads)) roadsChanged();
     else if (JSON.stringify(before.b) === JSON.stringify(g.b) && JSON.stringify(before.z) === JSON.stringify(g.z)) afterEdit();
@@ -478,6 +517,10 @@ export function createLayoutTool({ root, toast, changed }) {
     if (mode === 'erase') { eraseBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, restore: pt.e.shiftKey }; return true; }
     if (mode === 'aoi') { aoiBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy }; return true; }
     if (mode === 'pan') {
+      if (state.inverterPlan) {
+        const inverter = electricalControls.hitInverter(pt);
+        if (inverter >= 0) { electricalDrag = { inverter, point: null }; return true; }
+      }
       const h = hitHandle(pt);
       if (h) {
         // Ctrl (⌘) + drag on a corner: a new corner comes out of it
@@ -488,6 +531,12 @@ export function createLayoutTool({ root, toast, changed }) {
     return false;
   }
   function onDrag(pt) {
+    if (electricalDrag) {
+      const point = electricalControls.dragPoint(pt);
+      electricalDrag.point = point && insideAoi(...point) ? point : null;
+      map.redraw();
+      return;
+    }
     if (selBox) { selBox.x1 = pt.sx; selBox.y1 = pt.sy; map.redraw(); return; }
     if (tableDrag) {
       if (!tableDrag.targets) {
@@ -523,6 +572,7 @@ export function createLayoutTool({ root, toast, changed }) {
     map.redraw();
   }
   function onCancel() {
+    electricalDrag = null;
     eraseBox = null;
     aoiBox = null;
     selBox = null;
@@ -543,6 +593,17 @@ export function createLayoutTool({ root, toast, changed }) {
   /** End of a table drag: the destination of the grabbed point → one move. */
   const dragEnd = () => map.screenToLonLat(tableDrag.sx + tableDrag.sd[0], tableDrag.sy + tableDrag.sd[1]);
   function onUp(pt, moved) {
+    if (electricalDrag) {
+      const { inverter } = electricalDrag;
+      electricalDrag = null;
+      if (moved) {
+        const point = electricalControls.dragPoint(pt);
+        if (point && insideAoi(...point)) electricalControls.lockPosition(point, inverter);
+        electricalControls.setSelection(inverter);
+      }
+      map.redraw();
+      return;
+    }
     if (selBox) {
       const b = selBox;
       selBox = null;
@@ -632,6 +693,7 @@ export function createLayoutTool({ root, toast, changed }) {
     return insideAoi(...point) ? point : null;
   }
   function onClick(pt) {
+    if (mode === 'electrical') { electricalControls.click(pt, insideAoi); return; }
     if (mode === 'road') {
       if (roadEdit < 0) {
         const point = snapRoadPoint(pt) || [pt.lon, pt.lat];
@@ -646,6 +708,10 @@ export function createLayoutTool({ root, toast, changed }) {
     }
     if (mode === 'select') { if (cmd) cmdPoint(pt); return; }
     if (mode === 'aoi' || !insideAoi(pt.lon, pt.lat)) return;
+    if (mode === 'pan' && state.inverterPlan) {
+      const inverter = electricalControls.hitInverter(pt);
+      if (inverter >= 0) { electricalControls.setSelection(inverter); return; }
+    }
     if (mode === 'measure') {
       const s = snapPt(pt);
       if (!measure || measure.done) measure = { pts: [], done: false };
@@ -680,6 +746,7 @@ export function createLayoutTool({ root, toast, changed }) {
     map.redraw();
   }
   function onDblClick(pt) {
+    if (mode === 'electrical') { electricalControls.finishTrench(); return true; }
     if (mode === 'road') { if (roadEdit < 0) finishRoad(); return true; }
     if (mode === 'select') {
       if (cmd) { cmdPoint(pt); return true; }      // quick clicks of Copy are points, not a zoom
@@ -699,6 +766,7 @@ export function createLayoutTool({ root, toast, changed }) {
     return false;
   }
   function onContext(pt) {
+    if (mode === 'electrical') { electricalControls.back(); return; }
     if (mode === 'aoi') { setMode('pan'); return; }
     if (mode === 'select') { if (cmd) endCmd(); return; }   // right click ends Move / Copy, as Enter
     if (!insideAoi(pt.lon, pt.lat)) return;
@@ -720,11 +788,11 @@ export function createLayoutTool({ root, toast, changed }) {
     else if (mode === 'select') {
       const id = cmd ? null : tableAt(pt);
       cur = cmd ? 'crosshair' : id ? (selection.has(id) ? 'move' : 'pointer') : 'default';
-    } else if (mode === 'pan') cur = hitHandle(pt) ? 'move' : '';
+    } else if (mode === 'pan') cur = state.inverterPlan && electricalControls.hitInverter(pt) >= 0 ? 'pointer' : hitHandle(pt) ? 'move' : '';
     else if (mode === 'erase') cur = moduleAt(pt) ? 'pointer' : 'crosshair';
     else cur = 'crosshair';
     mapEl.dataset.cursor = cur;
-    if (mode === 'draw' || mode === 'zone' || mode === 'road' || mode === 'erase' || mode === 'measure' || (mode === 'select' && cmd)) map.redraw();
+    if (mode === 'draw' || mode === 'zone' || mode === 'road' || mode === 'erase' || mode === 'measure' || mode === 'electrical' || (mode === 'select' && cmd)) map.redraw();
   }
 
   function finishDrawing() {
@@ -751,9 +819,11 @@ export function createLayoutTool({ root, toast, changed }) {
 
   /* ── modes ───────────────────────────────────────────────────────── */
   function setMode(m) {
+    electricalDrag = null;
     if (m === 'aoi' && state.aoi) m = 'pan';
     if (mode !== m || !['draw', 'zone', 'road'].includes(m)) drawing = null;
     if (m !== 'road') roadEdit = -1;
+    if (m !== 'electrical') electricalControls.reset();
     if (m !== 'measure') measure = null;
     if (m !== 'aoi') { aoiDraft = null; aoiBox = null; }
     if (m !== 'select') { selection = new Set(); cmd = null; selBox = null; tableDrag = null; }
@@ -773,6 +843,7 @@ export function createLayoutTool({ root, toast, changed }) {
     aoiTool.setAttribute('aria-label', aoiTool.title);
     statusMsg.textContent = m === 'road' && roadEdit < 0 ? t('ly.st.road') : m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : m === 'aoi' ? t('ly.st.aoi') : state.aoi ? t('ly.aoi.locked') : '';
     syncEditUi();
+    electricalControls.refresh();
     map.redraw();
   }
   /** Table editing: action buttons and the status line (selection count, command prompt, conflicts). */
@@ -813,6 +884,9 @@ export function createLayoutTool({ root, toast, changed }) {
     }
     else if (k === ' ') { if (!spaceDown) { spaceDown = true; mapEl.dataset.cursor = ''; } }
     else if (mode === 'select' && selectKey(e)) { /* handled */ }
+    else if (mode === 'electrical' && k === 'Escape') setMode('pan');
+    else if (mode === 'electrical' && k === 'Enter') electricalControls.finishTrench();
+    else if (mode === 'electrical' && k === 'Backspace') electricalControls.back();
     else if (k === 'Escape' && mode === 'road') cancelRoad();
     else if (k === 'Enter' && mode === 'road') finishRoad();
     else if ((k === 'Backspace' || k === 'Delete') && mode === 'road') {
@@ -1197,6 +1271,10 @@ export function createLayoutTool({ root, toast, changed }) {
   let calcTimer;
   function setInverterPlan(plan) {
     clearTimeout(calcTimer);
+    if (plan && state.inverterPlan && JSON.stringify(plan) !== JSON.stringify(state.inverterPlan)) {
+      state.electrical = { ...state.electrical, placements: {}, dcModes: {} };
+    }
+    if (mode === 'electrical') setMode('pan');
     state.inverterPlan = plan;
     state.filled = false;
     layout = null;
@@ -1352,7 +1430,9 @@ export function createLayoutTool({ root, toast, changed }) {
       return q;
     };
     const { tables: edited, edited: editedIds } = applyEdits(lb.tables, state.edits);
-    const allocation = state.inverterPlan && assignInverterPlan(edited, state.inverterPlan);
+    const allocation = state.inverterPlan && (hasEdits(state.edits)
+      ? assignEditedInverterPlan(lb.tables, edited, state.inverterPlan)
+      : assignInverterPlan(edited, state.inverterPlan));
     const tables = allocation ? allocation.tables : edited;
     const mods = [], tabs = [], tq = [];
     const inverterGroups = allocation ? new Map() : null;
@@ -1467,6 +1547,7 @@ export function createLayoutTool({ root, toast, changed }) {
     const res = root.querySelector('.ly-res');
     res.classList.toggle('stale', !s || stale);
     renderPlan();
+    refreshElectrical();
   }
 
   /* ── overlay drawing ─────────────────────────────────────────────── */
@@ -1841,6 +1922,27 @@ export function createLayoutTool({ root, toast, changed }) {
       }
     }
     // handles
+    if (state.inverterPlan) {
+      const focus = forExport ? null : electricalControls.focus();
+      if (focus?.inverter >= 0 && layout?.inverterGroups?.has(focus.inverter)) {
+        const [west, north] = m.screenToMerc(-4, -4), [east, south] = m.screenToMerc(m.width + 4, m.height + 4);
+        ctx.beginPath();
+        for (const { key, m: q } of layout.inverterGroups.get(focus.inverter)) {
+          if (state.removed.has(key) || Math.max(q[0], q[2], q[4], q[6]) < west || Math.min(q[0], q[2], q[4], q[6]) > east
+            || Math.max(q[1], q[3], q[5], q[7]) < south || Math.min(q[1], q[3], q[5], q[7]) > north) continue;
+          ctx.moveTo(...m.mercToScreen(q[0], q[1]));
+          for (let i = 2; i < 8; i += 2) ctx.lineTo(...m.mercToScreen(q[i], q[i + 1]));
+          ctx.lineTo(...m.mercToScreen(q[0], q[1]));
+        }
+        ctx.lineWidth = 1.1; ctx.strokeStyle = C.sel; ctx.stroke();
+      }
+      drawElectricalOverlay(ctx, m, {
+        data: electricalDrawing, focus,
+        axis: !forExport && (mode === 'electrical' || electricalDrag) ? state.electrical.axis : null,
+        draft: forExport ? null : mode === 'electrical' ? electricalControls.draft(hoverPt, insideAoi)
+          : electricalDrag && { action: 'move', points: [], point: electricalDrag.point },
+      });
+    }
     if (showHandles) {
       const rings = [];
       state.sites.forEach((b, i) => rings.push([b, i === selectedSite ? C.sel : C.site]));
@@ -1983,6 +2085,9 @@ export function createLayoutTool({ root, toast, changed }) {
   }
   const liveModules = () => (layout ? layout.result.tables.flatMap((tb) => tb.modules.filter((md) => !state.removed.has(md.key))) : []);
   const toLL = (c) => c.map(([x, y]) => layout.frame.toLonLat(x, y));
+  $('#ly-el-csv').addEventListener('click', () => {
+    download(`pv-cables-${stamp()}.csv`, electricalCsv(electricalSolution), 'text/csv;charset=utf-8');
+  });
 
   $('#ly-x-dxf').addEventListener('click', () => {
     if (!state.sites.length) { toast(t('ly.err.export')); return; }
@@ -1990,7 +2095,7 @@ export function createLayoutTool({ root, toast, changed }) {
     const tables = layout ? layout.result.tables.filter((tb) => tb.modules.some((md) => !state.removed.has(md.key))).map((tb) => toLL(tb.corners)) : [];
     const dxf = buildLayoutDXF({
       sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
-      tables, modules: mods.map((md) => toLL(md.corners)), lines: summaryLines(),
+      tables, modules: mods.map((md) => toLL(md.corners)), electrical: electricalDrawing, lines: summaryLines(),
     });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
   });
@@ -2079,11 +2184,12 @@ export function createLayoutTool({ root, toast, changed }) {
     return {
       size: state.sheet.size, orient: state.sheet.orient,
       fmtRatio: (v) => F.int.format(v),
-      sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin, pv, pvGroups,
+      sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin, pv, pvGroups, electrical: electricalDrawing,
       tx: {
         sub: t('ly.p.drawing'), dataHead: t('ly.p.data'), legendHead: t('ly.p.legend'),
         legend: [t('ly.p.site'), t('ly.zones'), t('ly.p.pv')],
         road: t('ly.p.road'), roadMargin: t('ly.p.roadMargin'),
+        inverter: 'Inverter', trench: t('ly.el.trenches'), dc: 'DC', ac: 'AC', outlet: t('ly.el.outlet'),
         rows, sources, sourcesHead: t('ly.p.sources'), sourceNote: t('ly.p.sourceNote'),
         scaleLbl: t('ly.p.scale'), stamp: t('ly.p.stamp'),
         block: [

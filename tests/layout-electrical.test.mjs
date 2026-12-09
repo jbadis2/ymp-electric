@@ -1,0 +1,90 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseElectrical, placeInverters, snapInverterToAxis } from '../assets/js/tools/layout/electrical.js';
+import { localFrame } from '../assets/js/tools/layout/geo.js';
+import { renderSheet } from '../assets/js/tools/layout/sheet.js';
+
+const frame = localFrame(22.5, 39.6);
+const ll = (x, y = 0) => frame.toLonLat(x, y);
+const axis = (length) => [ll(0), ll(length)];
+const station = (point) => point && frame.toLocal(...point).map((value) => Math.round(value * 1e5) / 1e5)[0];
+
+test('electrical data round-trips with independent coordinates and validates individual fields', () => {
+  const points = [ll(0), ll(6)];
+  const data = parseElectrical({
+    axis: points, spacing: 3, placements: { 0: ll(2), bad: ll(1), 10000: ll(4) },
+    trenches: [[points[0], points[0], points[1]], [[0, 100], points[0]], [points[0]]],
+    acPoint: points[0], dcModes: { '0:2': 'leapfrog', '1:0': 'chain', '1:2': 'invalid', '1:2:3': 'chain' },
+    moduleLead: 1.1, visible: { dc: false },
+  });
+  assert.deepEqual(data, {
+    axis: points, spacing: 3, placements: { 0: ll(2) }, trenches: [points],
+    acPoint: points[0], dcModes: { '0:2': 'leapfrog', '1:0': 'chain' }, moduleLead: 1.1,
+    visible: { inverters: true, dc: false, ac: true, trenches: true },
+  });
+  assert.deepEqual(parseElectrical(JSON.parse(JSON.stringify(data))), data);
+  assert.notStrictEqual(data.axis[0], points[0]);
+  assert.notStrictEqual(data.trenches[0][0], points[0]);
+  assert.equal(parseElectrical(null).spacing, 2);
+  assert.equal(parseElectrical({ axis: [points[0], points[0]], spacing: -1 }).axis, null);
+});
+
+test('automatic inverters are centered in local metres and respect capacity', () => {
+  const regular = placeInverters(3, axis(14), 3, {}, frame);
+  assert.deepEqual(regular.map(({ inverter, point }) => [inverter, station(point)]), [[0, 4], [1, 7], [2, 10]]);
+  const narrow = placeInverters(4, axis(6), 3, {}, frame);
+  assert.deepEqual(narrow.map(({ point }) => station(point)), [0, 3, 6, null]);
+  assert.equal(narrow[3].reason, 'capacity');
+  assert.equal(placeInverters(1, null, 2, {}, frame)[0].reason, 'axis');
+});
+
+test('manual positions reserve spacing between both placed and automatic inverters', () => {
+  const locked = { 1: ll(7), 3: ll(9), 4: ll(13) };
+  const layout = placeInverters(5, axis(16), 3, locked, frame);
+  assert.deepEqual(layout.map(({ point }) => station(point)), [2, 7, 10, null, 13]);
+  assert.equal(layout[3].reason, 'spacing');
+  const spaced = layout.map(({ point }) => station(point)).filter((x) => x !== null).sort((a, b) => a - b);
+  assert.ok(spaced.slice(1).every((x, i) => x - spaced[i] >= 3));
+});
+
+test('manual placement projects clicks in the local plane and clamps along the axis', () => {
+  const line = [ll(0), ll(10, 10)];
+  const projected = frame.toLocal(...snapInverterToAxis(ll(2, 6), line, frame));
+  assert.ok(Math.abs(projected[0] - 4) < 1e-5);
+  assert.ok(Math.abs(projected[1] - 4) < 1e-5);
+  assert.deepEqual(snapInverterToAxis(ll(-1, -3), line, frame), line[0]);
+  assert.deepEqual(snapInverterToAxis(ll(13, 12), line, frame), line[1]);
+  assert.equal(snapInverterToAxis(ll(1), [], frame), null);
+});
+
+test('the print sheet draws electrical layers as vector geometry and keeps the selected map scale', () => {
+  const data = {
+    size: 'A4', orient: 'portrait',
+    sites: [[ll(0), ll(100), ll(100, 100), ll(0, 100)]], zones: [], pv: [],
+    tx: {
+      sub: 'PV layout', dataHead: 'Data', rows: [], legendHead: 'Legend', legend: ['Site', 'Zone', 'Panels'],
+      sourcesHead: 'Sources', sources: [], sourceNote: '', block: [['Project', 'Routing']],
+      scaleLbl: 'Scale', stamp: 'Signature',
+      inverter: 'Inverters', outlet: 'AC collector', trench: 'Trenches', dc: 'DC cable', ac: 'AC cable',
+    },
+  };
+  const arc = [ll(12, 12), ll(30, 12), ll(30, 120)];
+  const electrical = {
+    inverters: [{ inverter: 0, point: arc[0], color: '#3878dc' }], outlet: arc.at(-1),
+    trenches: [arc], dc: [{ inverter: 0, string: 0, kind: 'links', points: [ll(14, 17), ll(15, 17)] }],
+    ac: [{ inverter: 0, points: arc }],
+  };
+  const sheet = renderSheet({ ...data, electrical });
+  assert.equal(sheet.ratio, renderSheet(data).ratio);
+  assert.doesNotMatch(sheet.svg, /<(?:image|canvas)\b/);
+  for (const [layer, color] of [['trenches', '#993f16'], ['dc', '#167467'], ['ac', '#7545aa']]) {
+    const svg = sheet.svg.match(new RegExp(`<g data-layer="electrical-${layer}">(.+?)</g>`))?.[1];
+    assert.ok(svg?.includes(`stroke="${color}"`));
+    assert.match(svg, /<path d="M[^"]+L[^"]+" fill="none"/);
+  }
+  for (const text of ['INV-1', 'AC', 'Inverters', 'AC collector', 'Trenches', 'DC cable', 'AC cable']) {
+    assert.ok(sheet.svg.includes(`>${text}</text>`), text);
+  }
+  const hidden = renderSheet({ ...data, electrical: { inverters: electrical.inverters } });
+  assert.doesNotMatch(hidden.svg, /data-layer="electrical-|>AC cable<|>AC collector<|>Trenches</);
+});

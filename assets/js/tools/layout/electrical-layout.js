@@ -1,0 +1,81 @@
+import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
+import { localFrame } from './geo.js?v=__BUILD__';
+import { placeInverters } from './electrical.js?v=__BUILD__';
+import { buildDCRoutes } from './dc-routes.js?v=__BUILD__';
+import { buildACRoutes } from './ac-routes.js?v=__BUILD__';
+
+/**
+ * Keep the saved electrical inputs and exported geometry in WGS84. Both
+ * routers use the same local metric frame as the layout whenever available.
+ */
+export function solveElectrical({ project, plan, layout, removed, origin, stale = false }) {
+  const { axis, spacing, placements, trenches, acPoint, dcModes, moduleLead } = project;
+  const reference = origin || axis?.[0] || acPoint || trenches[0]?.[0];
+  const frame = layout?.frame || (reference && localFrame(...reference));
+  const toLocal = (point) => point ? frame.toLocal(...point) : null;
+  const toLonLat = (point) => frame.toLonLat(...point);
+  const inverters = placeInverters(plan?.inverters.length || 0, axis, spacing, placements, frame)
+    .map((item) => ({ ...item, color: inverterColor(item.inverter) }));
+  const positioned = inverters.map(({ inverter, point }) => ({ inverter, point: toLocal(point) }));
+  const assignments = layout?.allocation?.assignments;
+  let dc = [];
+  if (plan && axis && assignments && !stale) {
+    const modules = [];
+    for (const { id, modules: tableModules } of layout.result.tables) {
+      for (const { key, corners } of tableModules) {
+        const assignment = assignments.get(key);
+        if (!assignment || removed?.has(key)) continue;
+        const [a, , b] = corners;
+        const point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        modules.push({ ...assignment, key, corners, point, table: id });
+      }
+    }
+    dc = buildDCRoutes({ plan, modules, inverters: positioned, modes: dcModes, moduleLead })
+      .map((route) => ({
+        ...route, paths: route.paths.map(({ kind, points }) => ({ kind, points: points.map(toLonLat) })),
+      }));
+  }
+  const ac = buildACRoutes({ trenches: trenches.map((line) => line.map(toLocal)), inverters: positioned, acPoint: toLocal(acPoint) })
+    .map((route) => ({ ...route, points: route.points.map(toLonLat) }));
+  return { inverters, dc, ac, trenches, outlet: acPoint };
+}
+
+/** Project route and marker data into the layers selected for display/export. */
+export function electricalLayers(solution, visible = {}) {
+  if (!solution) return { inverters: [], outlet: null, trenches: [], dc: [], ac: [] };
+  return {
+    inverters: visible.inverters === false ? [] : solution.inverters
+      .filter(({ point }) => point).map(({ inverter, point, color }) => ({ inverter, point, color })),
+    outlet: visible.ac === false ? null : solution.outlet,
+    trenches: visible.trenches === false ? [] : solution.trenches,
+    dc: visible.dc === false ? [] : solution.dc.flatMap(({ inverter, string, paths }) =>
+      paths.map(({ kind, points }) => ({ inverter, string, kind, points }))),
+    ac: visible.ac === false ? [] : solution.ac.filter(({ points }) => points.length >= 2)
+      .map(({ inverter, points }) => ({ inverter, points })),
+  };
+}
+
+const csvCell = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`;
+const metres = (value) => value == null ? '' : value.toFixed(2);
+
+/** One row per DC string and one row per AC inverter to collector route. */
+export function electricalCsv(solution) {
+  const rows = [[
+    'network', 'inverter', 'string', 'mode', 'expected_modules', 'placed_modules',
+    'links_m', 'positive_m', 'negative_m', 'total_m', 'status',
+  ]];
+  for (const route of solution.dc) {
+    const { inverter, string, mode, expected, placed, lengths, issues } = route;
+    const incomplete = issues.includes('incomplete');
+    const withoutInverter = incomplete || issues.includes('no-inverter');
+    rows.push([
+      'DC', inverter + 1, string + 1, mode, expected, placed, incomplete ? '' : metres(lengths.links),
+      withoutInverter ? '' : metres(lengths.positive), withoutInverter ? '' : metres(lengths.negative),
+      withoutInverter ? '' : metres(route.metres), issues.join('|') || 'ok',
+    ]);
+  }
+  for (const route of solution.ac) {
+    rows.push(['AC', route.inverter + 1, '', '', '', '', '', '', '', metres(route.metres), route.issue || 'ok']);
+  }
+  return rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}

@@ -10,6 +10,11 @@ const RATIOS = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 400
 const INK = '#151815', GREY = '#5d655d', LINE = '#9aa39a', LIME = '#c8f03c', GREEN = '#4d7c0f';
 const PV = '#21427b', PV_FRAME = '#d0d8e4', PV_CELL = '#96b8ec';   // the map's glass, frame and cell colours
 const ROAD = '#536069', ROAD_EDGE = '#cbd4ce', ROAD_DASH = '#edf2ea', ROAD_MARGIN = '#e1e9c2';
+const CABLE = {
+  trenches: { colour: '#993f16', width: 0.75, dash: '1.8 0.95' },
+  dc: { colour: '#167467', width: 0.33 },
+  ac: { colour: '#7545aa', width: 0.38 },
+};
 const SANS = 'Commissioner, Arial, sans-serif', MONO = "'JetBrains Mono', Consolas, monospace";
 
 const esc = (s) => String(s ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
@@ -17,6 +22,12 @@ const r2 = (v) => String(Math.round(v * 100) / 100);
 const text = (x, y, s, o = {}) => `<text x="${r2(x)}" y="${r2(y)}" font-family="${o.mono ? MONO : SANS}" font-size="${r2(o.fs)}"`
   + `${o.bold ? ' font-weight="700"' : ''}${o.anchor ? ` text-anchor="${o.anchor}"` : ''} fill="${o.fill || INK}"`
   + `${o.halo ? ' stroke="#fff" stroke-width="0.7" paint-order="stroke" stroke-linejoin="round"' : ''}>${esc(s)}</text>`;
+const cableStroke = (path, { colour, width, dash }) =>
+  `<path d="${path}" fill="none" stroke="${colour}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+const inverterMark = (x, y, colour) =>
+  `<rect x="${r2(x - 1.25)}" y="${r2(y - 0.9)}" width="2.5" height="1.8" rx="0.22" fill="#fff" stroke="${esc(colour)}" stroke-width="0.42"/>`;
+const outletMark = (x, y) => `<path d="M${r2(x - 1.3)} ${r2(y)}L${r2(x)} ${r2(y - 1.3)}`
+  + `L${r2(x + 1.3)} ${r2(y)}L${r2(x)} ${r2(y + 1.3)}Z" fill="#fff" stroke="${CABLE.ac.colour}" stroke-width="0.42"/>`;
 
 /** Shorten a string to fit about `mm` millimetres at font size fs. */
 const fit = (s, mm, fs, mono) => {
@@ -84,6 +95,7 @@ function projectBounds(sites, viewport, workArea) {
  *   sites, zones [[[lon, lat]]]; roads [{ points: [[lon, lat]], width, offset }]
  *   pv [Float64Array(8) Mercator module quads]
  *   pvGroups [{ color, modules: [Mercator module quads] }] (optional inverter colors)
+ *   electrical visible inverters, AC outlet, trench centrelines, and DC/AC cable paths in WGS84
  *   tx { sub, legend, legendHead, dataHead, rows, sourcesHead, sources, sourceNote, block, scaleLbl, stamp }
  * @returns {{ svg: string, W: number, H: number, ratio: number }}
  */
@@ -131,6 +143,13 @@ export function renderSheet(d) {
     const [x, y] = P(...lonLatToMerc(lon, lat));
     return `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`;
   }).join('');
+  const { inverters = [], outlet, trenches = [], dc = [], ac = [] } = d.electrical || {};
+  const equipment = inverters.filter(({ point }) => point);
+  const cableLayers = [
+    ['trenches', 'trench', trenches],
+    ['dc', 'dc', dc.map(({ points }) => points)],
+    ['ac', 'ac', ac.map(({ points }) => points)],
+  ].filter(([, , paths]) => paths.some((points) => points?.length >= 2));
   const ringPath = (ring) => linePath(ring) + 'Z';
   const visible = (q) => Math.min(q[0], q[2], q[4], q[6]) < clipEast && Math.max(q[0], q[2], q[4], q[6]) > clipWest
     && Math.min(q[1], q[3], q[5], q[7]) < clipNorth && Math.max(q[1], q[3], q[5], q[7]) > clipSouth;
@@ -181,6 +200,21 @@ export function renderSheet(d) {
   }
   for (const z0 of d.zones) o.push(`<path d="${ringPath(z0)}" fill="rgba(255,90,75,0.25)" stroke="#e5483b" stroke-width="0.35" stroke-dasharray="1.6 1"/>`);
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="none" stroke="${GREEN}" stroke-width="0.5" stroke-linejoin="round"/>`);
+  for (const [key, , paths] of cableLayers) {
+    const path = paths.filter((points) => points?.length >= 2).map(linePath).join('');
+    o.push(`<g data-layer="electrical-${key}">`);
+    if (key === 'dc') o.push(cableStroke(path, { colour: '#fff', width: 0.61 }));
+    o.push(cableStroke(path, CABLE[key]), '</g>');
+  }
+  for (const { inverter, point, color } of equipment) {
+    const [x, y] = P(...lonLatToMerc(...point));
+    o.push(inverterMark(x, y, color || INK),
+      text(x + 1.9, y + 0.58, `INV-${inverter + 1}`, { fs: fs * 0.78, mono: true, bold: true, halo: true }));
+  }
+  if (outlet) {
+    const [x, y] = P(...lonLatToMerc(...outlet));
+    o.push(outletMark(x, y), text(x + 1.9, y + 0.58, 'AC', { fs: fs * 0.78, mono: true, bold: true, halo: true }));
+  }
   o.push('</g>');
   o.push(`<rect x="${r2(map.x)}" y="${r2(map.y)}" width="${r2(map.w)}" height="${r2(map.h)}" fill="none" stroke="${INK}" stroke-width="0.35"/>`);
 
@@ -241,6 +275,11 @@ export function renderSheet(d) {
     ];
     if (roads.length) items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ROAD}"/>`, d.tx.road]);
     if (roads.some(({ margin }) => margin.length)) items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ROAD_MARGIN}" stroke="${GREEN}" stroke-width="0.15"/>`, d.tx.roadMargin]);
+    if (equipment.length && d.tx.inverter) items.push([inverterMark(sw / 2, h / 2, INK), d.tx.inverter]);
+    if (outlet && d.tx.outlet) items.push([outletMark(sw / 2, h / 2), d.tx.outlet]);
+    for (const [key, label] of cableLayers) {
+      if (d.tx[label]) items.push([cableStroke(`M0 ${r2(h / 2)}L${r2(sw)} ${r2(h / 2)}`, CABLE[key]), d.tx[label]]);
+    }
     for (const [sym, lbl] of items) {
       o.push(`<g transform="translate(${r2(c.x + pad)} ${r2(y + fs * 0.1)})">${sym}</g>`);
       o.push(text(c.x + pad + sw + 2, y + fs, lbl, { fs: fs * 0.9 }));

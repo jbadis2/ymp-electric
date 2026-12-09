@@ -75,6 +75,53 @@ export function assignInverterPlan(tables, plan) {
   return { tables: assignedTables, assignments, target, placed };
 }
 
+/** Retain the electrical assignment of surviving fill modules when table edits change their keys. */
+export function assignEditedInverterPlan(baseTables, editedTables, plan) {
+  const original = assignInverterPlan(baseTables, plan);
+  const fillIds = new Set(baseTables.map(({ id }) => id));
+  const originalById = new Map(original.tables.map((table) => [table.id, table.modules]));
+  const assignments = new Map();
+  const remaining = plan.inverters.map(({ strings }) => [...strings]);
+
+  for (const { id, modules } of editedTables) {
+    const source = originalById.get(id);
+    if (!source) continue;
+    // applyEdits keeps module order even when a move replaces a module key.
+    for (let i = 0; i < Math.min(source.length, modules.length); i++) {
+      const membership = original.assignments.get(source[i].key);
+      assignments.set(modules[i].key, membership);
+      remaining[membership.inverter][membership.string]--;
+    }
+  }
+
+  function* vacantSlots() {
+    for (let inverter = 0; inverter < remaining.length; inverter++) {
+      for (let string = 0; string < remaining[inverter].length; string++) {
+        const membership = { inverter, string };
+        for (let n = 0; n < remaining[inverter][string]; n++) yield membership;
+      }
+    }
+  }
+
+  const slots = vacantSlots(), tables = [];
+  for (const table of editedTables) {
+    const modules = [];
+    if (fillIds.has(table.id)) {
+      for (const module of table.modules) if (assignments.has(module.key)) modules.push(module);
+    } else {
+      // Copies only fill vacant slots. The surviving original assignments are already reserved.
+      for (const module of table.modules) {
+        const slot = slots.next();
+        if (slot.done) break;
+        assignments.set(module.key, slot.value);
+        modules.push(module);
+      }
+    }
+    if (modules.length) tables.push({ ...table, modules });
+  }
+  return { tables, assignments, target: original.target, placed: assignments.size };
+}
+
 export function inverterColor(index) {
   if (index < PALETTE.length) return PALETTE[index];
   // Spread additional consecutive inverter colours around the colour wheel.

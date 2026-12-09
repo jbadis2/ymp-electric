@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_PLAN_INVERTERS, MAX_PLAN_MODULES, assignInverterPlan, inverterColor, inverterPlanPanelCount, parseInverterPlan } from '../assets/js/tools/inverter-plan.js';
+import { MAX_PLAN_INVERTERS, MAX_PLAN_MODULES, assignEditedInverterPlan, assignInverterPlan, inverterColor, inverterPlanPanelCount, parseInverterPlan } from '../assets/js/tools/inverter-plan.js';
+import { applyEdits, copyTables, deleteTables, emptyEdits, moveTables } from '../assets/js/tools/layout/edit.js';
 
 const plan = {
   ymp: 'pv-inverter-plan', v: 1, moduleWp: 580,
@@ -10,7 +11,7 @@ const plan = {
 const table = (row, keys) => ({
   row,
   corners: [[0, 0], [3, 0], [3, 1], [0, 1]],
-  modules: keys.map((key) => ({ key, corners: [[0, 0], [1, 0], [1, 1], [0, 1]] })),
+  modules: keys.map((key, i) => ({ key, corners: [[i, 0], [i + 1, 0], [i + 1, 1], [i, 1]] })),
 });
 
 test('inverter plan accepts only the versioned file data and makes an independent copy', () => {
@@ -63,6 +64,52 @@ test('inverter plan retains partial placement and reports how many panels did no
   assert.deepEqual(output.assignments.get('c'), { inverter: 0, string: 1 });
   assert.equal(output.assignments.size, 3);
   assert.equal(assignInverterPlan([], plan).placed, 0);
+});
+
+const fillTables = () => [
+  { ...table('0:1', ['a', 'b', 'c']), id: 'a' },
+  { ...table('0:2', ['d', 'e', 'f']), id: 'b' },
+  { ...table('1:1', ['g', 'h']), id: 'c' },
+];
+
+test('manual moves retain per-module electrical membership when the geometry keys change', () => {
+  const base = fillTables();
+  const { tables } = applyEdits(base, moveTables(emptyEdits(), ['b'], [7, 9]));
+  const output = assignEditedInverterPlan(base, tables, plan);
+  assert.equal(output.placed, 7);
+  const shifted = output.tables[1];
+  assert.equal(shifted.id, 'b');
+  assert.deepEqual(shifted.corners, tables[1].corners);
+  assert.notDeepEqual(shifted.modules.map(({ key }) => key), base[1].modules.map(({ key }) => key));
+  assert.deepEqual(shifted.modules.map(({ key }) => output.assignments.get(key)),
+    [{ inverter: 0, string: 1 }, { inverter: 0, string: 1 }, { inverter: 1, string: 0 }]);
+});
+
+test('deleting a table leaves gaps in the original strings without moving assignments to later tables', () => {
+  const base = fillTables();
+  const { tables } = applyEdits(base, deleteTables(emptyEdits(), ['a']));
+  const output = assignEditedInverterPlan(base, tables, plan);
+  assert.deepEqual([output.target, output.placed], [7, 4]);
+  assert.deepEqual([...output.assignments], [
+    ['d', { inverter: 0, string: 1 }], ['e', { inverter: 0, string: 1 }],
+    ['f', { inverter: 1, string: 0 }], ['g', { inverter: 2, string: 0 }],
+  ]);
+  assert.equal(output.assignments.has('h'), false);
+});
+
+test('copies fill only unassigned electrical slots in plan order', () => {
+  const base = fillTables();
+  const { edits: withCopy } = copyTables(emptyEdits(), ['c', 'c'], [5, 6]);
+  const withoutVacancies = assignEditedInverterPlan(base, applyEdits(base, withCopy).tables, plan);
+  assert.deepEqual(withoutVacancies, assignInverterPlan(base, plan));
+  const { tables } = applyEdits(base, deleteTables(withCopy, ['a']));
+  const output = assignEditedInverterPlan(base, tables, plan);
+  assert.deepEqual([output.target, output.placed], [7, 7]);
+  const copies = output.tables.slice(2);
+  assert.deepEqual(copies.map(({ modules }) => modules.map(({ key }) => output.assignments.get(key))), [
+    [{ inverter: 0, string: 0 }, { inverter: 0, string: 0 }], [{ inverter: 0, string: 1 }],
+  ]);
+  assert.deepEqual(output.assignments.get('g'), { inverter: 2, string: 0 });
 });
 
 test('inverter colours remain distinct and deterministic when assignments exceed the initial palette', () => {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { localFrame } from '../assets/js/tools/layout/geo.js';
-import { buildLayoutDXF, DXF_LAYERS } from '../assets/js/tools/layout/export.js';
+import { localFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
+import { buildLayoutDXF, DXF_ELECTRICAL_LAYERS, DXF_LAYERS } from '../assets/js/tools/layout/export.js';
 
 const origin = [22.42, 39.62];
 const frame = localFrame(...origin);
@@ -195,4 +195,38 @@ test('DXF without roads has no road layers; without text no PV-TEXT entities', (
   assert.ok(!layers.includes(DXF_LAYERS.ROADS) && !layers.includes(DXF_LAYERS.ROAD_MARGIN));
   assert.ok(!dxf.entities.some((e) => e.type === 'TEXT'));
   assert.equal(dxf.header.$TILEMODE[70], '1');
+});
+
+test('electrical DXF exports equipment and open conductor paths on separate layers', () => {
+  const { INVERTERS, OUTLET, TRENCHES, DC, AC } = DXF_ELECTRICAL_LAYERS;
+  const tail = LL([[20, 85], [95, 85], [95, 100]]);
+  const outlet = tail.at(-1);
+  const point = tail[0];
+  const dcPath = LL([[20, 62], [20, 80], [20, 85]]);
+  const electrical = {
+    inverters: [{ inverter: 2, point, color: '#dc4d58' }], outlet,
+    trenches: [tail], dc: [{ inverter: 2, string: 0, kind: 'positive', points: dcPath }],
+    ac: [{ inverter: 2, points: tail }],
+  };
+  const entries = parse(buildLayoutDXF(project({ electrical })));
+  const namedLayers = entries.tables.filter((record) => record.type === 'LAYER').map((record) => record.g[2][0]);
+  for (const layer of Object.values(DXF_ELECTRICAL_LAYERS)) assert.ok(namedLayers.includes(layer));
+  for (const layer of [DC, AC, TRENCHES]) {
+    const records = entries.entities.filter((record) => record.g[8]?.[0] === layer);
+    assert.deepEqual(records.map(({ type }) => type), ['POLYLINE', 'VERTEX', 'VERTEX', 'VERTEX', 'SEQEND']);
+    assert.equal(records[0].g[70][0], '0', 'conductor is an open polyline');
+    const [lon, lat] = (layer === DC ? dcPath : tail)[0];
+    const [x, y] = wgsToEgsa(lon, lat);
+    assert.ok(Math.abs(Number(records[1].g[10][0]) - x) < 0.0001);
+    assert.ok(Math.abs(Number(records[1].g[20][0]) - y) < 0.0001);
+  }
+  for (const [layer, name] of [[INVERTERS, 'INV-3'], [OUTLET, 'AC']]) {
+    assert.ok(entries.entities.some((e) => e.type === 'TEXT' && e.g[8][0] === layer && e.g[1][0] === name));
+  }
+  const [x, y] = wgsToEgsa(...outlet);
+  assert.ok(Number(entries.header.$EXTMAX[10]) > x && Number(entries.header.$EXTMAX[20]) > y);
+  const hidden = parse(buildLayoutDXF(project({ electrical: { inverters: [], outlet } })));
+  for (const layer of [DC, AC, TRENCHES, INVERTERS]) {
+    assert.ok(!hidden.tables.some((record) => record.type === 'LAYER' && record.g[2][0] === layer));
+  }
 });
