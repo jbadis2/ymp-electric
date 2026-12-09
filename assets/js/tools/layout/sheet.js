@@ -13,6 +13,8 @@ const ROAD = '#536069', ROAD_EDGE = '#cbd4ce', ROAD_DASH = '#edf2ea', ROAD_MARGI
 const CABLE = {
   trenches: { colour: '#993f16', width: 0.75, dash: '1.8 0.95' },
   dc: { colour: '#167467', width: 0.33 },
+  positive: { colour: '#b4551c', width: 0.36 },
+  negative: { colour: '#147ca8', width: 0.36, dash: '1.15 0.8' },
   ac: { colour: '#7545aa', width: 0.38 },
 };
 const SANS = 'Commissioner, Arial, sans-serif', MONO = "'JetBrains Mono', Consolas, monospace";
@@ -203,8 +205,15 @@ export function renderSheet(d) {
   for (const [key, , paths] of cableLayers) {
     const path = paths.filter((points) => points?.length >= 2).map(linePath).join('');
     o.push(`<g data-layer="electrical-${key}">`);
-    if (key === 'dc') o.push(cableStroke(path, { colour: '#fff', width: 0.61 }));
-    o.push(cableStroke(path, CABLE[key]), '</g>');
+    if (key === 'dc') {
+      o.push(cableStroke(path, { colour: '#fff', width: 0.61 }));
+      for (const kind of ['links', 'positive', 'negative']) {
+        const segment = dc.filter((route) => (route.kind || 'links') === kind && route.points?.length >= 2)
+          .map(({ points }) => linePath(points)).join('');
+        if (segment) o.push(cableStroke(segment, CABLE[kind === 'links' ? 'dc' : kind]));
+      }
+    } else o.push(cableStroke(path, CABLE[key]));
+    o.push('</g>');
   }
   for (const { inverter, point, color } of equipment) {
     const [x, y] = P(...lonLatToMerc(...point));
@@ -278,7 +287,12 @@ export function renderSheet(d) {
     if (equipment.length && d.tx.inverter) items.push([inverterMark(sw / 2, h / 2, INK), d.tx.inverter]);
     if (outlet && d.tx.outlet) items.push([outletMark(sw / 2, h / 2), d.tx.outlet]);
     for (const [key, label] of cableLayers) {
-      if (d.tx[label]) items.push([cableStroke(`M0 ${r2(h / 2)}L${r2(sw)} ${r2(h / 2)}`, CABLE[key]), d.tx[label]]);
+      if (!d.tx[label]) continue;
+      const sample = key === 'dc'
+        ? cableStroke(`M0 ${r2(h / 3)}L${r2(sw)} ${r2(h / 3)}`, CABLE.positive)
+          + cableStroke(`M0 ${r2(h * 2 / 3)}L${r2(sw)} ${r2(h * 2 / 3)}`, CABLE.negative)
+        : cableStroke(`M0 ${r2(h / 2)}L${r2(sw)} ${r2(h / 2)}`, CABLE[key]);
+      items.push([sample, d.tx[label]]);
     }
     for (const [sym, lbl] of items) {
       o.push(`<g transform="translate(${r2(c.x + pad)} ${r2(y + fs * 0.1)})">${sym}</g>`);

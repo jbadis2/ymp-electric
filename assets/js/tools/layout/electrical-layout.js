@@ -1,7 +1,8 @@
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
 import { placeInverters } from './electrical.js?v=__BUILD__';
-import { buildDCRoutes } from './dc-routes.js?v=__BUILD__';
+import { prepareDCRoutes, traceDCRoutes } from './dc-routes.js?v=__BUILD__';
+import { optimizeDCPositions } from './inverter-dc-placement.js?v=__BUILD__';
 import { buildACRoutes } from './ac-routes.js?v=__BUILD__';
 
 /**
@@ -14,9 +15,9 @@ export function solveElectrical({ project, plan, layout, removed, origin, stale 
   const frame = layout?.frame || (reference && localFrame(...reference));
   const toLocal = (point) => point ? frame.toLocal(...point) : null;
   const toLonLat = (point) => frame.toLonLat(...point);
-  const inverters = placeInverters(plan?.inverters.length || 0, axis, spacing, placements, frame)
+  let inverters = placeInverters(plan?.inverters.length || 0, axis, spacing, placements, frame)
     .map((item) => ({ ...item, color: inverterColor(item.inverter) }));
-  const positioned = inverters.map(({ inverter, point }) => ({ inverter, point: toLocal(point) }));
+  let positioned = inverters.map(({ inverter, point }) => ({ inverter, point: toLocal(point), locked: Object.hasOwn(placements, inverter) }));
   const assignments = layout?.allocation?.assignments;
   let dc = [];
   if (plan && axis && assignments && !stale) {
@@ -30,7 +31,12 @@ export function solveElectrical({ project, plan, layout, removed, origin, stale 
         modules.push({ ...assignment, key, corners, point, table: id });
       }
     }
-    dc = buildDCRoutes({ plan, modules, inverters: positioned, modes: dcModes, moduleLead })
+    const prepared = prepareDCRoutes({ plan, modules, modes: dcModes, moduleLead });
+    positioned = optimizeDCPositions(axis.map(toLocal), positioned, prepared, spacing);
+    inverters = inverters.map((entry, i) => ({
+      ...entry, point: positioned[i].point ? toLonLat(positioned[i].point) : null,
+    }));
+    dc = traceDCRoutes(prepared, positioned)
       .map((route) => ({
         ...route, paths: route.paths.map(({ kind, points }) => ({ kind, points: points.map(toLonLat) })),
       }));

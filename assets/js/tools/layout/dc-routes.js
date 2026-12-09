@@ -51,13 +51,13 @@ const better = (a, b) => a.over < b.over || (a.over === b.over && a.cost < b.cos
  * The dynamic program first minimizes overlong links, then the measured cable
  * lengths. Each row transfer is counted twice because the return follows it.
  */
-function rowTraversal(rows, inverter, tooLong) {
+function rowTraversal(rows, entry, tooLong) {
   const states = [];
   for (const [i, ends] of rows.entries()) {
     const previousEnds = rows[i - 1], previousStates = states[i - 1];
-    states.push(ends.map((end) => {
+    states.push(ends.map((end, side) => {
       if (!previousEnds) {
-        return { over: end.over, cost: end.cost + (inverter ? 2 * length(end.first, inverter) : 0) };
+        return { over: side === entry ? end.over : Infinity, cost: end.cost };
       }
       const candidates = previousEnds.map((prev, parent) => {
         const span = length(prev.last, end.first);
@@ -73,7 +73,8 @@ function rowTraversal(rows, inverter, tooLong) {
     path.push(rows[i][endpoint]);
     endpoint = states[i][endpoint].parent;
   }
-  return { ...score, path: path.reverse() };
+  path.reverse();
+  return { ...score, path, point: path[0].first };
 }
 
 function pathLength(points) {
@@ -86,16 +87,15 @@ function cablePath(kind, points) {
   return { kind, points: points.filter((point, i) => !i || length(points[i - 1], point) > DIST_EPS) };
 }
 
-function traceString(route, assigned, inverter, tooLong) {
-  const { expected, placed, mode, issues } = route;
-  if (placed !== expected) issues.push('incomplete');
+function traceString({ choices, ...route }, inverter) {
+  const issues = [], lengths = { links: 0, positive: 0, negative: 0 };
+  if (route.placed !== route.expected) issues.push('incomplete');
   if (!inverter) issues.push('no-inverter');
-  if (placed !== expected) return route;
-
-  const rows = orderedRows(assigned).map((row) => rowOptions(row, mode, tooLong));
-  const forward = rowTraversal(rows, inverter, tooLong);
-  const backward = rowTraversal([...rows].reverse(), inverter, tooLong);
-  const { path, over } = better(backward, forward) ? backward : forward;
+  if (!choices.length) return { ...route, issues, order: [], paths: [], metres: 0, longestLink: 0, lengths };
+  let best = choices[0];
+  const costAt = (choice) => choice.cost + (inverter ? 2 * length(choice.point, inverter) : 0);
+  for (const option of choices) if (costAt(option) < costAt(best) - DIST_EPS) best = option;
+  const { path, over } = best;
   if (over) issues.push('lead-too-short');
 
   const order = path.flatMap((row) => row.order);
@@ -107,20 +107,19 @@ function traceString(route, assigned, inverter, tooLong) {
   }
   let longestLink = 0;
   for (let i = 1; i < points.length; i++) longestLink = Math.max(longestLink, length(points[i - 1], points[i]));
-  for (const { kind, points } of paths) route.lengths[kind] = pathLength(points);
+  for (const { kind, points } of paths) lengths[kind] = pathLength(points);
   return {
     ...route,
     paths: paths.filter(({ points }) => points.length >= 2),
     order: order.map(({ key }) => key),
-    metres: Object.values(route.lengths).reduce((sum, m) => sum + m, 0),
+    issues, lengths, metres: Object.values(lengths).reduce((sum, m) => sum + m, 0),
     longestLink,
   };
 }
 
-/** Produce one route per imported string without changing its panel membership. */
-export function buildDCRoutes({ plan, modules = [], inverters = [], modes = {}, moduleLead = null }) {
+/** Solve fixed wiring within each string for every permissible common DC lead entry. */
+export function prepareDCRoutes({ plan, modules = [], modes = {}, moduleLead = null }) {
   if (!plan) return [];
-  const positions = new Map(inverters.map(({ inverter, point }) => [inverter, point]));
   const groups = new Map();
   for (const module of modules) {
     const key = `${module.inverter}:${module.string}`;
@@ -133,12 +132,27 @@ export function buildDCRoutes({ plan, modules = [], inverters = [], modes = {}, 
   return plan.inverters.flatMap(({ strings }, inverter) => strings.map((expected, string) => {
     const key = `${inverter}:${string}`;
     const assigned = [...(groups.get(key)?.values() || [])];
-    const route = {
-      inverter, string, expected, placed: assigned.length,
-      mode: modes[key] === 'leapfrog' ? 'leapfrog' : 'chain',
-      order: [], paths: [], issues: [], metres: 0, longestLink: 0,
-      lengths: { links: 0, positive: 0, negative: 0 },
-    };
-    return traceString(route, assigned, positions.get(inverter), tooLong);
+    const mode = modes[key] === 'leapfrog' ? 'leapfrog' : 'chain';
+    const choices = [];
+    if (assigned.length === expected && expected > 0) {
+      const rows = orderedRows(assigned).map((row) => rowOptions(row, mode, tooLong));
+      choices.push(rowTraversal(rows, 0, tooLong), rowTraversal(rows, 1, tooLong));
+      if (rows.length > 1) {
+        const reversed = [...rows].reverse();
+        choices.push(rowTraversal(reversed, 0, tooLong), rowTraversal(reversed, 1, tooLong));
+      }
+    }
+    const over = Math.min(...choices.map((choice) => choice.over));
+    return { inverter, string, expected, placed: assigned.length, mode, choices: choices.filter((choice) => choice.over === over) };
   }));
+}
+
+/** Produce one route per imported string without changing its panel membership. */
+export function traceDCRoutes(prepared, inverters) {
+  const positions = new Map(inverters.map(({ inverter, point }) => [inverter, point]));
+  return prepared.map((route) => traceString(route, positions.get(route.inverter)));
+}
+
+export function buildDCRoutes({ inverters = [], ...inputs }) {
+  return traceDCRoutes(prepareDCRoutes(inputs), inverters);
 }

@@ -1631,7 +1631,7 @@ export function createLayoutTool({ root, toast, changed }) {
     look.tables = lay.result.tables.map((tb, i) => {
       const q = lay.tq[i].q;                                      // the table quads of buildLayout()
       next += tb.modules.length;
-      return { q, mods: lay.mods.slice(next - tb.modules.length, next) };
+      return { q, full: tb.modules.length === tb.cols * p.stack, mods: lay.mods.slice(next - tb.modules.length, next) };
     });
     // fill colours: the glass, or one per inverter
     look.colors = [null];
@@ -1693,7 +1693,7 @@ export function createLayoutTool({ root, toast, changed }) {
     for (const tb of look.tables) {
       if (!tb.mods.length || !visible(tb.q)) continue;
       const g0 = groupOf(tb.mods[0]);
-      const whole = useTables && tb.mods.every((md) => !removed.has(md.key) && groupOf(md) === g0);
+      const whole = tb.full && useTables && tb.mods.every((md) => !removed.has(md.key) && groupOf(md) === g0);
       if (whole) put(bodies[g0], tb.q, false);
       if (whole && !edges) continue;
       for (const md of tb.mods) {
@@ -1710,7 +1710,7 @@ export function createLayoutTool({ root, toast, changed }) {
       const shadow = new Path2D();
       for (const tb of look.tables) {
         if (!visible(tb.q)) continue;
-        if (!removed.size || !tb.mods.some((md) => removed.has(md.key))) put(shadow, tb.q, false);
+        if (tb.full && !tb.mods.some((md) => removed.has(md.key))) put(shadow, tb.q, false);
         else for (const md of tb.mods) if (!removed.has(md.key)) put(shadow, md.m, false);
       }
       ctx.save();
@@ -1928,6 +1928,7 @@ export function createLayoutTool({ root, toast, changed }) {
         const [west, north] = m.screenToMerc(-4, -4), [east, south] = m.screenToMerc(m.width + 4, m.height + 4);
         ctx.beginPath();
         for (const { key, m: q } of layout.inverterGroups.get(focus.inverter)) {
+          if (focus.string >= 0 && layout.allocation.assignments.get(key)?.string !== focus.string) continue;
           if (state.removed.has(key) || Math.max(q[0], q[2], q[4], q[6]) < west || Math.min(q[0], q[2], q[4], q[6]) > east
             || Math.max(q[1], q[3], q[5], q[7]) < south || Math.min(q[1], q[3], q[5], q[7]) > north) continue;
           ctx.moveTo(...m.mercToScreen(q[0], q[1]));

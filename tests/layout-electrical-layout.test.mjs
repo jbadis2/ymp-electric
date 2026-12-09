@@ -43,6 +43,15 @@ test('moving an inverter updates both cable lengths and preserves the imported g
   near(firstInLayout[1], 1);
 });
 
+test('automatic inverter stations minimize the full DC paths for their imported strings', () => {
+  const automatic = solveElectrical({ project: { ...project, placements: {} }, plan, layout });
+  const positions = automatic.inverters.map(({ point }) => frame.toLocal(...point)[0]);
+  assert.ok(Math.min(Math.abs(positions[0] - 3), Math.abs(positions[0] - 5)) < 1e-4);
+  near(positions[1], 14);
+  near(automatic.dc[0].metres + automatic.dc[1].metres, 8);
+  assert.deepEqual(automatic.dc.map(({ order }) => [...order].sort()), [['a', 'b', 'c'], ['d']]);
+});
+
 test('removed modules leave their original string incomplete and do not steal an adjacent string', () => {
   const solution = solveElectrical({ project, plan, layout, removed: new Set(['b']) });
   assert.equal(solution.dc[0].placed, 2);

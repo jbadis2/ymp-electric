@@ -792,14 +792,14 @@
               <summary data-i18n="ly.el.title">Inverters και καλωδιώσεις</summary>
               <div class="ly-electrical-fields">
                 <button type="button" class="btn" id="ly-el-axis" data-i18n="ly.el.axis">Ευθεία inverters</button>
-                <label><span data-i18n="ly.el.spacing">Απόσταση inverter</span><span class="input-unit"><input id="ly-el-spacing" type="text" inputmode="decimal" autocomplete="off"><i>m</i></span></label>
+                <label><span data-i18n="ly.el.spacing">Ελάχιστη απόσταση</span><span class="input-unit"><input id="ly-el-spacing" type="text" inputmode="decimal" autocomplete="off"><i>m</i></span></label>
                 <label class="ly-el-wide"><span data-i18n="ly.el.select">Επιλογή inverter</span><select id="ly-el-inverter"></select></label>
                 <button type="button" class="btn" id="ly-el-move" data-i18n="ly.el.move">Μετακίνηση</button>
                 <button type="button" class="btn" id="ly-el-pin" aria-pressed="false" data-i18n="ly.el.pin">Κλείδωμα</button>
               </div>
               <div class="ly-electrical-fields">
                 <label><span data-i18n="ly.el.string">String</span><select id="ly-el-string"></select></label>
-                <label><span data-i18n="ly.el.method">Σύνδεση DC</span><select id="ly-el-method"><option value="chain" data-i18n="ly.el.chain">Διαδοχική</option><option value="leapfrog">Leapfrog</option></select></label>
+                <label><span data-i18n="ly.el.method">Σύνδεση DC</span><select id="ly-el-method"><option value="">—</option><option value="chain" data-i18n="ly.el.chain">Διαδοχική</option><option value="leapfrog">Leapfrog</option></select></label>
                 <label class="ly-el-wide"><span data-i18n="ly.el.lead">Διαθέσιμο μήκος σύνδεσης</span><span class="input-unit"><input id="ly-el-lead" type="text" inputmode="decimal" autocomplete="off" placeholder="—"><i>m</i></span></label>
               </div>
               <div class="ly-electrical-fields">
@@ -817,9 +817,11 @@
                 <label><input type="checkbox" data-electrical-layer="ac"> AC</label>
                 <label><input type="checkbox" data-electrical-layer="trenches"> <span data-i18n="ly.el.trenches">Χαντάκια</span></label>
               </fieldset>
+              <p class="ly-plan-info" id="ly-el-coverage" hidden></p>
               <p class="ly-plan-info" id="ly-el-result"></p>
               <p class="ly-msg" id="ly-el-issue" hidden></p>
               <p class="ly-electrical-note" data-i18n="ly.el.note">Εκτίμηση μήκους στην κάτοψη σε μέτρα.</p>
+              <p class="ly-electrical-note" data-i18n="ly.el.key">DC+ πορτοκαλί · DC− γαλάζιο · AC μωβ</p>
               <button type="button" class="btn" id="ly-el-csv" data-i18n="ly.el.csv">Μήκη καλωδίων (CSV)</button>
             </details>
           </section>

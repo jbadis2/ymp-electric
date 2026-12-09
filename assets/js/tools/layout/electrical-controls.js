@@ -11,13 +11,13 @@ export function createElectricalControls({ root, map, context, commit, begin, en
   const fields = {
     inverter: $('inverter'), string: $('string'), method: $('method'), pin: $('pin'), move: $('move'),
     spacing: $('spacing'), lead: $('lead'), trenches: $('trench-list'), remove: $('remove-trench'),
-    finish: $('finish'), cancel: $('cancel'), issue: $('issue'), result: $('result'), csv: $('csv'),
+    finish: $('finish'), cancel: $('cancel'), issue: $('issue'), result: $('result'), csv: $('csv'), coverage: $('coverage'),
   };
   const layers = [...panel.querySelectorAll('[data-electrical-layer]')];
   let action = null;
   let points = [];
   let selected = -1;
-  let string = 0;
+  let string = -1;
   let previousPlan;
 
   function setOptions(select, values, current) {
@@ -33,7 +33,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     const { project, plan, solution, stale } = context();
     if (plan !== previousPlan) {
       selected = -1;
-      string = 0;
+      string = -1;
       previousPlan = plan;
     }
     if (!plan) return;
@@ -42,11 +42,20 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     const located = solution.inverters[selected]?.point;
     const pinned = Object.hasOwn(project.placements, selected);
     const strings = active?.strings || [];
-    if (string >= strings.length) string = 0;
+    if (string >= strings.length) string = -1;
+    const dcRoutes = solution.dc.filter((route) => route.inverter === selected);
+    const byString = new Map(dcRoutes.map((route) => [route.string, route]));
+    const stringLabel = (index, expected) => {
+      const count = byString.get(index)?.placed;
+      return count === undefined ? `S${index + 1} · ${expected}` : `S${index + 1} · ${count}/${expected}`;
+    };
     setOptions(fields.inverter, [[-1, t('ly.el.none')], ...plan.inverters.map((_, i) => [i, `INV-${i + 1}`])], selected);
-    setOptions(fields.string, strings.map((_, i) => [i, `S${i + 1}`]), string);
-    fields.method.value = project.dcModes[stringKey(selected, string)] || 'chain';
-    fields.string.disabled = fields.method.disabled = !active;
+    setOptions(fields.string, [[-1, t('ly.el.allStrings')], ...strings.map((expected, i) => [i, stringLabel(i, expected)])], string);
+    fields.method.value = string < 0 ? '' : project.dcModes[stringKey(selected, string)] || 'chain';
+    fields.string.disabled = !active;
+    fields.method.disabled = !active || string < 0;
+    fields.coverage.hidden = !dcRoutes.length;
+    fields.coverage.textContent = dcRoutes.map(({ string, expected }) => stringLabel(string, expected)).join('  ·  ');
     fields.move.disabled = !active || !project.axis;
     fields.pin.disabled = !active || (!located && !pinned);
     fields.pin.textContent = t(pinned ? 'ly.el.unpin' : 'ly.el.pin');
@@ -62,11 +71,13 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     fields.finish.hidden = action !== 'trench';
     fields.finish.disabled = points.length < 2;
     fields.cancel.hidden = !action;
-    const dc = solution.dc.find((route) => route.inverter === selected && route.string === string);
+    const dc = byString.get(string);
     const ac = solution.ac.find((route) => route.inverter === selected);
     const summary = [t('ly.el.placed', { placed, total: plan.inverters.length })];
     if (dc?.lengths.positive != null && !dc.issues.includes('no-inverter') && !dc.issues.includes('incomplete')) {
       summary.push(t('ly.el.dcLength', { id: `S${string + 1}`, length: length(dc.metres) }));
+    } else if (string < 0 && dcRoutes.length && dcRoutes.every(({ issues }) => !issues.includes('no-inverter') && !issues.includes('incomplete'))) {
+      summary.push(t('ly.el.dcTotal', { length: length(dcRoutes.reduce((sum, { metres }) => sum + metres, 0)) }));
     }
     if (ac && !ac.issue) summary.push(t('ly.el.acLength', { length: length(ac.metres) }));
     fields.result.textContent = summary.join(' · ');
@@ -79,8 +90,12 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     if (overlong) issues.push(t('ly.el.leadsShort', { n: overlong }));
     if (dc?.issues.includes('lead-too-short')) issues.push(t('ly.el.leadShort'));
     if (project.trenches.length && project.acPoint) {
-      const blocked = solution.ac.filter((r) => r.issue && r.issue !== 'unplaced').length;
-      if (blocked) issues.push(t('ly.el.noRoute', { n: blocked }), t('ly.el.junctionHint'));
+      const blocked = solution.ac.filter((r) => r.issue && r.issue !== 'unplaced');
+      if (blocked.length) {
+        const ids = blocked.slice(0, 3).map(({ inverter }) => `INV-${inverter + 1}`).join(', ');
+        const more = blocked.length > 3 ? ` +${blocked.length - 3}` : '';
+        issues.push(t('ly.el.noRoute', { ids: ids + more }), t('ly.el.junctionHint'));
+      }
     }
     fields.issue.hidden = !issues.length;
     fields.issue.textContent = issues.join(' · ');
@@ -102,7 +117,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
 
   function setSelection(inverter) {
     selected = inverter;
-    string = 0;
+    string = -1;
     if (inverter >= 0) panel.open = true;
     refresh();
     redraw();
@@ -129,6 +144,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
   });
   fields.string.addEventListener('change', () => { string = Number(fields.string.value); refresh(); redraw(); });
   fields.method.addEventListener('change', () => {
+    if (selected < 0 || string < 0) return;
     const { project } = context();
     const dcModes = { ...project.dcModes };
     const key = stringKey(selected, string);

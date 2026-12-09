@@ -1,0 +1,141 @@
+const EPS = 1e-7;
+const clamp = (x, max) => Math.min(max, Math.max(0, x));
+
+function bestFit(jobs, stations, rank) {
+  const m = stations.length, parents = [];
+  let costs;
+  for (const { costAt, samples } of jobs) {
+    const next = new Float64Array(m), link = new Int32Array(m);
+    let best = -1, j = -1;
+    for (let i = 0; i < m; i++) {
+      if (costs) while (j < rank[i]) {
+        j++;
+        if (best < 0 || costs[j] < costs[best]) best = j;
+      }
+      link[i] = best;
+      const local = samples?.[i] ?? costAt(stations[i]);
+      next[i] = costs ? (best < 0 ? Infinity : costs[best] + local) : local;
+    }
+    parents.push(link);
+    costs = next;
+  }
+  let slot = 0;
+  for (let i = 1; i < m; i++) if (costs[i] < costs[slot]) slot = i;
+  const cost = costs[slot], placed = [];
+  if (Number.isFinite(cost)) for (let i = jobs.length - 1; i >= 0; i--) {
+    placed.push({ ...jobs[i], station: stations[slot] });
+    slot = parents[i][slot];
+  }
+  return { cost, placed };
+}
+
+function* orders(jobs) {
+  if (!jobs.length) { yield []; return; }
+  for (const item of jobs) {
+    for (const rest of orders(jobs.filter((job) => job !== item))) yield [item, ...rest];
+  }
+}
+
+/**
+ * Minimize the measured string route cost on a user-drawn metric segment.
+ * The smallest arrays search all orders; large projects use the order of the
+ * individual DC optima. Dynamic programming fits each order on the station
+ * grid, and local refinement improves the result within the feasible gaps.
+ */
+export function optimizeDCPositions(axis, entries, routes, spacing) {
+  const [a, b] = axis;
+  const dx = b[0] - a[0], dy = b[1] - a[1], extent = Math.hypot(dx, dy);
+  if (!(extent > EPS)) return entries;
+  const tolerance = Math.min(EPS, spacing / 1000);
+  const ux = dx / extent, uy = dy / extent;
+  const project = ([x, y]) => (x - a[0]) * ux + (y - a[1]) * uy;
+  const lateral = ([x, y]) => Math.abs((y - a[1]) * ux - (x - a[0]) * uy);
+  const perInverter = new Map();
+  for (const { inverter, choices } of routes) {
+    if (!choices.length) continue;
+    if (!perInverter.has(inverter)) perInverter.set(inverter, []);
+    perInverter.get(inverter).push(choices.map(({ point, cost }) => ({ x: project(point), y: lateral(point), cost })));
+  }
+  const automatic = entries.filter(({ point, locked }) => point && !locked);
+  if (!automatic.length || !automatic.some(({ inverter }) => perInverter.has(inverter))) return entries;
+  const locks = entries.filter(({ point, locked }) => point && locked).map(({ point }) => clamp(project(point), extent)).sort((x, y) => x - y);
+  const divisions = Math.min(1200, Math.max(1, Math.floor(2000000 / automatic.length)), Math.max(1, Math.ceil(extent / 0.1)));
+  const step = extent / divisions;
+  const values = Array.from({ length: divisions + 1 }, (_, i) => (i * extent) / divisions);
+  for (const { point } of automatic) values.push(clamp(project(point), extent));
+  for (const x of locks) values.push(clamp(x - spacing, extent), clamp(x + spacing, extent));
+  if (automatic.length <= 64) {
+    for (const { inverter } of automatic) for (const string of perInverter.get(inverter) || []) {
+      for (const { x } of string) values.push(clamp(x, extent));
+    }
+  }
+  values.sort((x, y) => x - y);
+  const stations = [];
+  let lock = 0;
+  for (const x of values) {
+    while (lock < locks.length && locks[lock] <= x - spacing + tolerance) lock++;
+    if (lock < locks.length && locks[lock] < x + spacing - tolerance) continue;
+    if (!stations.length || x > stations.at(-1) + tolerance) stations.push(x);
+  }
+  const m = stations.length;
+  if (m < automatic.length) return entries;
+  const rank = new Int32Array(m);
+  for (let i = 0, j = -1; i < m; i++) {
+    while (j + 1 < i && stations[j + 1] <= stations[i] - spacing + tolerance) j++;
+    rank[i] = j;
+  }
+
+  const independent = automatic.map(({ inverter, point }) => {
+    const strings = perInverter.get(inverter) || [];
+    const base = clamp(project(point), extent);
+    const costAt = (station) => {
+      let total = Math.abs(station - base) * 1e-9;
+      for (const string of strings) {
+        let best = Infinity;
+        for (const { x, y, cost } of string) best = Math.min(best, cost + 2 * Math.hypot(station - x, y));
+        total += best;
+      }
+      return total;
+    };
+    let best = base, min = costAt(base);
+    for (const x of stations) {
+      const score = costAt(x);
+      if (score < min) { min = score; best = x; }
+    }
+    return { inverter, best, costAt };
+  }).sort((x, y) => x.best - y.best || x.inverter - y.inverter);
+
+  let fit = bestFit(independent, stations, rank);
+  if (independent.length > 1 && independent.length <= 5 && m <= 4096) {
+    const sampled = independent.map((job) => ({ ...job, samples: Float64Array.from(stations, job.costAt) }));
+    for (const order of orders(sampled)) {
+      const next = bestFit(order, stations, rank);
+      if (next.cost < fit.cost - EPS) fit = next;
+    }
+  }
+  const jobs = fit.placed;
+  if (!jobs.length) return entries;
+
+  // Refine from the best grid fit without allowing swaps or moving locked positions.
+  const slots = [...jobs, ...locks.map((station) => ({ station }))].sort((x, y) => x.station - y.station);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 0; i < slots.length; i++) {
+      const index = pass % 2 ? slots.length - 1 - i : i;
+      const job = slots[index];
+      if (!job.costAt) continue;
+      const low = Math.max(0, job.station - step, slots[index - 1] ? slots[index - 1].station + spacing : 0);
+      const high = Math.min(extent, job.station + step, slots[index + 1] ? slots[index + 1].station - spacing : extent);
+      let l = low, r = high;
+      for (let n = 0; n < 20 && r - l > 1e-5; n++) {
+        const x = l + (r - l) / 3, y = r - (r - l) / 3;
+        if (job.costAt(x) <= job.costAt(y)) r = y;
+        else l = x;
+      }
+      if (low <= high) for (const x of [low, (l + r) / 2, high]) {
+        if (job.costAt(x) < job.costAt(job.station)) job.station = x;
+      }
+    }
+  }
+  const byInverter = new Map(jobs.map(({ inverter, station }) => [inverter, [a[0] + ux * station, a[1] + uy * station]]));
+  return entries.map((entry) => byInverter.has(entry.inverter) ? { ...entry, point: byInverter.get(entry.inverter) } : entry);
+}
