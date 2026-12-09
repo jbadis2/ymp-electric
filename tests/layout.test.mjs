@@ -233,13 +233,13 @@ test('project sheet: colored panels retain their borders and add seams only at a
       { color: '#dc4d58', modules: [panel.flatMap(([lon, lat]) => lonLatToMerc(lon + 0.1, lat))] },
     ],
   });
-  assert.match(closeUp.svg, /fill="#3878dc" stroke="#cdd5df"/);
+  assert.match(closeUp.svg, /fill="#3878dc" stroke="#d0d8e4"/);
   assert.doesNotMatch(closeUp.svg, /fill="#dc4d58"/);
-  assert.match(closeUp.svg, /stroke="#d4e4f6"/);
+  assert.match(closeUp.svg, /stroke="#d0d8e4" stroke-opacity="0.6"/);
 
   const overview = renderSheet({ ...sheetData, pv: [panel.flatMap(([lon, lat]) => lonLatToMerc(lon, lat))] });
-  assert.match(overview.svg, /fill="#244579" stroke="#cdd5df"/);
-  assert.doesNotMatch(overview.svg, /stroke="#d4e4f6"/);
+  assert.match(overview.svg, /fill="#21427b" stroke="#d0d8e4"/);
+  assert.doesNotMatch(overview.svg, /stroke-opacity="0.6"/);
 });
 
 test('project sheet: a distant zone or site does not zoom out the focused map', () => {

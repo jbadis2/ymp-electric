@@ -12,7 +12,8 @@ import {
   localFrame, lonLatToMerc, mercToLonLat, parsePoint, parsePointList, parseKmlRings, parseGeoJson, wgsToEgsa,
 } from './geo.js?v=__BUILD__';
 import {
-  fill, summary, tableGeom, autoPitch, area, centroid, pointInPolygon, selfIntersects, edgeLengths, validate, DEFAULTS,
+  fill, summary, tableGeom, autoPitch, area, centroid, selfIntersects, edgeLengths, validate, DEFAULTS,
+  sitesOverlap, carryRemoved,
 } from './fill.js?v=__BUILD__';
 import { buildLayoutDXF, buildLayoutKML } from './export.js?v=__BUILD__';
 import { renderSheet } from './sheet.js?v=__BUILD__';
@@ -955,6 +956,7 @@ export function createLayoutTool({ root, toast, changed }) {
   }
 
   let lastParams = null, lastSummary = null, lastError = '', siteLocal = null;
+  let lastTables = null;     // tables of the last fill, kept when a road change clears the layout
   let roadShapes = [], roadSnapSites = [];
   /**
    * Inputs → derived values and checks. The modules are placed only by fill()
@@ -1003,7 +1005,7 @@ export function createLayoutTool({ root, toast, changed }) {
       const { f, sites } = siteLocal;
       const bad = sites.findIndex((r) => selfIntersects(r));
       let ov = null;
-      for (let i = 0; i < sites.length && !ov; i++) for (let j = i + 1; j < sites.length && !ov; j++) if (polysOverlap(sites[i], sites[j])) ov = [i + 1, j + 1];
+      for (let i = 0; i < sites.length && !ov; i++) for (let j = i + 1; j < sites.length && !ov; j++) if (sitesOverlap(sites[i], sites[j])) ov = [i + 1, j + 1];
       if (bad >= 0) lastError = t('ly.err.self', { n: bad + 1 });
       else if (ov) lastError = t('ly.err.overlap', { a: ov[0], b: ov[1] });
       else {
@@ -1042,9 +1044,12 @@ export function createLayoutTool({ root, toast, changed }) {
             }
           }
         }
+        // Removals belong to the layout they were made on (the one shown, or the last
+        // one before a road change); a reopened project has none to compare with.
+        const previous = layout ? layout.result.tables : state.filled ? null : lastTables;
+        state.removed = carryRemoved(state.removed, tables, previous);
         layout = { result, mods, tabs, frame: f, params: p, allocation, inverterGroups };
-        const keys = new Set(mods.map((m) => m.key));
-        for (const k of [...state.removed]) if (!keys.has(k)) state.removed.delete(k);
+        lastTables = tables;
         state.filled = true;
         stale = false;
       }
@@ -1061,32 +1066,6 @@ export function createLayoutTool({ root, toast, changed }) {
     map.redraw();
     save();
     changed();
-  }
-  /* Two sites overlap when their interiors meet; a shared edge or corner is fine. */
-  function polysOverlap(a, b) {
-    const E = 0.01;
-    const cr = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-    const proper = (p1, p2, q1, q2) => {
-      const la = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) || 1, lb = Math.hypot(q2[0] - q1[0], q2[1] - q1[1]) || 1;
-      const d1 = cr(q1, q2, p1) / lb, d2 = cr(q1, q2, p2) / lb, d3 = cr(p1, p2, q1) / la, d4 = cr(p1, p2, q2) / la;
-      return ((d1 > E && d2 < -E) || (d1 < -E && d2 > E)) && ((d3 > E && d4 < -E) || (d3 < -E && d4 > E));
-    };
-    for (let i = 0; i < a.length; i++) for (let j = 0; j < b.length; j++) {
-      if (proper(a[i], a[(i + 1) % a.length], b[j], b[(j + 1) % b.length])) return true;
-    }
-    const segD = (pt, p, q) => {
-      const dx = q[0] - p[0], dy = q[1] - p[1], L = dx * dx + dy * dy;
-      const u = L ? Math.max(0, Math.min(1, ((pt[0] - p[0]) * dx + (pt[1] - p[1]) * dy) / L)) : 0;
-      return Math.hypot(pt[0] - p[0] - u * dx, pt[1] - p[1] - u * dy);
-    };
-    const strictlyIn = (pt, poly) => pointInPolygon(pt[0], pt[1], poly) && poly.every((q, i) => segD(pt, q, poly[(i + 1) % poly.length]) > E);
-    const probes = (poly) => {
-      const out = poly.map((q, i) => { const r = poly[(i + 1) % poly.length]; return [(q[0] + r[0]) / 2, (q[1] + r[1]) / 2]; });
-      const c = centroid(poly);
-      if (pointInPolygon(c[0], c[1], poly)) out.push(c);
-      return [...poly, ...out];
-    };
-    return probes(a).some((pt) => strictlyIn(pt, b)) || probes(b).some((pt) => strictlyIn(pt, a));
   }
   function runFill() {
     recompute(true);
@@ -1156,8 +1135,10 @@ export function createLayoutTool({ root, toast, changed }) {
     out.area.textContent = siteLocal ? fmtArea(siteLocal.area) : dash;
     out.msg.hidden = !lastError;
     out.msg.textContent = lastError;
-    out.removed.hidden = !state.removed.size;
-    out.removedN.textContent = t('ly.removed', { n: F.int.format(state.removed.size) });
+    // removed modules of this layout: placed minus counted (keys from other layouts do not count)
+    const gone = s ? layout.mods.length - s.modules : state.removed.size;
+    out.removed.hidden = !gone;
+    out.removedN.textContent = t('ly.removed', { n: F.int.format(gone) });
     const res = root.querySelector('.ly-res');
     res.classList.toggle('stale', !s || stale);
     renderPlan();
@@ -1218,6 +1199,178 @@ export function createLayoutTool({ root, toast, changed }) {
     ctx.restore();
   }
 
+  /* PV modules: ground shadow, glass, cells and the aluminium frame. Each detail
+     fades in over a zoom range, so nothing pops in or out while zooming, and the
+     shading is tied to the layout (not the screen), so it moves with the panels. */
+  const ramp = (x, a, b) => Math.min(1, Math.max(0, (x - a) / (b - a)));
+  const PV_LOOK = {
+    glass: ['#294d8b', '#21427b', '#1a3567'], frame: '208, 216, 228', cell: '150, 184, 236', split: '214, 226, 242',
+    shadow: 'rgba(4, 10, 6, 0.36)', removed: 'rgba(255, 255, 255, 0.07)',
+  };
+  const pvLooks = new WeakMap();
+  /** Per-layout constants in Mercator: extent of the panels, shadow offset and cell grid. */
+  function pvLook(lay) {
+    let look = pvLooks.get(lay);
+    if (look) return look;
+    const g = lay.result.geom, p = lay.params;
+    look = { box: null, shadow: [0, 0], grid: null };
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const { m: q } of lay.mods) {
+      x0 = Math.min(x0, q[0], q[2], q[4], q[6]); x1 = Math.max(x1, q[0], q[2], q[4], q[6]);
+      y0 = Math.min(y0, q[1], q[3], q[5], q[7]); y1 = Math.max(y1, q[1], q[3], q[5], q[7]);
+    }
+    if (x1 > x0 && y1 > y0) look.box = [x0, y0, x1, y1];
+    // whole tables cast one shadow without seams; mods were stored table by table
+    let next = 0;
+    look.tables = lay.result.tables.map((tb) => {
+      const q = new Float64Array(8);
+      tb.corners.forEach((pt, i) => { const [mx, my] = lonLatToMerc(...lay.frame.toLonLat(...pt)); q[i * 2] = mx; q[i * 2 + 1] = my; });
+      next += tb.modules.length;
+      return { q, mods: lay.mods.slice(next - tb.modules.length, next) };
+    });
+    // fill colours: the glass, or one per inverter
+    look.colors = [null];
+    look.group = null;
+    if (lay.inverterGroups) {
+      look.colors = [];
+      look.group = new Map();
+      for (const [inverter, mods] of lay.inverterGroups) {
+        for (const md of mods) look.group.set(md, look.colors.length);
+        look.colors.push(inverterColor(inverter));
+      }
+    }
+    // module corners: 0 front-left, 1 front-right, 2 back-right, 3 back-left; the back is away from the sun
+    const q = lay.mods[0]?.m, depth = g.ml * Math.cos((p.tilt * Math.PI) / 180);
+    if (q && depth > 1e-6) {
+      const len = Math.min(0.5 * g.h, 0.4 * Math.max(0, p.pitch - g.a)) / depth;   // stays inside the row gap
+      look.shadow = [(q[6] - q[0]) * len, (q[7] - q[1]) * len];
+    }
+    // half-cut cells: 6 across the short side, two halves of n cells along the long side
+    const short = Math.min(g.ml, g.mw), n = Math.max(1, Math.round(Math.max(g.ml, g.mw) / (short / 6)));
+    look.grid = { longV: g.ml >= g.mw, across: 6, halves: 2 * n };
+    pvLooks.set(lay, look);
+    return look;
+  }
+
+  function drawModules(ctx, m, dim) {
+    const g = layout.result.geom, look = pvLook(layout), removed = state.removed;
+    const mpp = m.metresPerPixel();
+    const px = Math.min(g.mw, g.ml) / mpp;                        // short side of a module on screen
+    const [shx, shy] = look.shadow;
+    const [o0, o1] = m.mercToScreen(0, 0), [s0, s1] = m.mercToScreen(shx, shy);
+    const sdx = s0 - o0, sdy = s1 - o1;
+    // cull to the view, widened by the shadow and the stroke width
+    const [west, north] = m.screenToMerc(-4, -4), [east, south] = m.screenToMerc(m.width + 4, m.height + 4);
+    const W0 = west - Math.max(0, shx), E0 = east - Math.min(0, shx), S0 = south - Math.max(0, shy), N0 = north - Math.min(0, shy);
+    const visible = (q) => Math.min(q[0], q[2], q[4], q[6]) < E0 && Math.max(q[0], q[2], q[4], q[6]) > W0
+      && Math.min(q[1], q[3], q[5], q[7]) < N0 && Math.max(q[1], q[3], q[5], q[7]) > S0;
+    const corners = [];                                           // screen corners of live modules, for the detail
+    const keep = px >= 12;
+    // Quads end with a lineTo back to the start, not closePath(): in Chromium each closePath()
+    // costs time proportional to the path so far, which made big layouts take seconds per frame.
+    const put = (path, q, store) => {
+      const [x0, y0] = m.mercToScreen(q[0], q[1]);
+      path.moveTo(x0, y0);
+      if (store) corners.push(x0, y0);
+      for (let i = 1; i < 4; i++) {
+        const [x, y] = m.mercToScreen(q[i * 2], q[i * 2 + 1]);
+        path.lineTo(x, y);
+        if (store) corners.push(x, y);
+      }
+      path.lineTo(x0, y0);
+    };
+    // While the gaps between modules are below a pixel, a whole table is one quad:
+    // module quads would leave faint antialiasing seams across the glass.
+    const frameA = ramp(px, 4, 20);
+    const useTables = (layout.params.gapMod || 0) / mpp < 0.5;
+    const bodies = look.colors.map(() => new Path2D()), edges = frameA > 0 ? new Path2D() : null, gone = new Path2D();
+    const groupOf = (md) => (look.group ? look.group.get(md) : 0);
+    let goneN = 0;
+    for (const tb of look.tables) {
+      if (!tb.mods.length || !visible(tb.q)) continue;
+      const g0 = groupOf(tb.mods[0]);
+      const whole = useTables && tb.mods.every((md) => !removed.has(md.key) && groupOf(md) === g0);
+      if (whole) put(bodies[g0], tb.q, false);
+      if (whole && !edges) continue;
+      for (const md of tb.mods) {
+        if (removed.has(md.key)) { put(gone, md.m, false); goneN++; continue; }
+        if (!whole) put(bodies[groupOf(md)], md.m, false);
+        if (edges) put(edges, md.m, keep);
+      }
+    }
+    ctx.save();
+    ctx.globalAlpha = dim ? 0.45 : 1;
+    // shadow on the ground behind each row
+    const shade = ramp(px, 1, 3);
+    if (shade > 0 && Math.hypot(sdx, sdy) > 0.4) {
+      const shadow = new Path2D();
+      for (const tb of look.tables) {
+        if (!visible(tb.q)) continue;
+        if (!removed.size || !tb.mods.some((md) => removed.has(md.key))) put(shadow, tb.q, false);
+        else for (const md of tb.mods) if (!removed.has(md.key)) put(shadow, md.m, false);
+      }
+      ctx.save();
+      ctx.translate(sdx, sdy);
+      ctx.globalAlpha *= shade;
+      ctx.fillStyle = PV_LOOK.shadow;
+      ctx.fill(shadow);
+      ctx.restore();
+    }
+    // glass: one gradient over the whole layout, anchored to it
+    let glass = PV_LOOK.glass[1];
+    if (look.box) {
+      const [a0, a1] = m.mercToScreen(look.box[0], look.box[3]), [b0, b1] = m.mercToScreen(look.box[2], look.box[1]);
+      if (Math.hypot(b0 - a0, b1 - a1) > 1) {
+        glass = ctx.createLinearGradient(a0, a1, b0, b1);
+        PV_LOOK.glass.forEach((c, i) => glass.addColorStop(i / (PV_LOOK.glass.length - 1), c));
+      }
+    }
+    bodies.forEach((path, i) => { ctx.fillStyle = look.colors[i] || glass; ctx.fill(path); });
+    // cells and the half-cut line across the long side
+    const cellA = ramp(px, 12, 24);
+    if (cellA > 0 && corners.length) {
+      const { longV, across, halves } = look.grid;
+      const nu = longV ? across : halves, nv = longV ? halves : across;
+      const halfA = ramp(Math.max(g.ml, g.mw) / mpp / halves, 4, 8);
+      const major = new Path2D(), minor = new Path2D(), split = new Path2D();
+      const pick = (i, n, long) => (!long ? major : i * 2 === n ? split : i % 2 ? (halfA > 0 ? minor : null) : major);
+      for (let k = 0; k < corners.length; k += 8) {
+        const x0 = corners[k], y0 = corners[k + 1], x1 = corners[k + 2], y1 = corners[k + 3];
+        const x2 = corners[k + 4], y2 = corners[k + 5], x3 = corners[k + 6], y3 = corners[k + 7];
+        for (let i = 1; i < nu; i++) {
+          const path = pick(i, nu, !longV), t = i / nu;
+          if (path) { path.moveTo(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t); path.lineTo(x3 + (x2 - x3) * t, y3 + (y2 - y3) * t); }
+        }
+        for (let j = 1; j < nv; j++) {
+          const path = pick(j, nv, longV), t = j / nv;
+          if (path) { path.moveTo(x0 + (x3 - x0) * t, y0 + (y3 - y0) * t); path.lineTo(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t); }
+        }
+      }
+      const lw = Math.min(1, Math.max(0.5, px / 70));
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = `rgba(${PV_LOOK.cell}, ${(0.3 * cellA).toFixed(3)})`; ctx.stroke(major);
+      if (halfA > 0) { ctx.strokeStyle = `rgba(${PV_LOOK.cell}, ${(0.18 * cellA * halfA).toFixed(3)})`; ctx.stroke(minor); }
+      ctx.lineWidth = lw * 1.6;
+      ctx.strokeStyle = `rgba(${PV_LOOK.split}, ${(0.5 * cellA).toFixed(3)})`; ctx.stroke(split);
+    }
+    // aluminium frame, which also marks the seams between modules
+    if (edges) {
+      ctx.lineWidth = Math.min(2.2, Math.max(0.6, 0.035 / mpp));
+      ctx.lineJoin = 'miter';
+      ctx.lineCap = 'square';                                     // closes the corner where each quad starts
+      ctx.strokeStyle = `rgba(${PV_LOOK.frame}, ${(0.75 * frameA).toFixed(3)})`;
+      ctx.stroke(edges);
+    }
+    // removed modules: an empty, dashed place
+    if (goneN && px >= 1.5) {
+      ctx.fillStyle = PV_LOOK.removed;
+      ctx.fill(gone);
+      const d = Math.min(6, Math.max(2, px / 5));
+      ctx.setLineDash([d, d]); ctx.lineWidth = 1; ctx.strokeStyle = C.removed; ctx.stroke(gone);
+    }
+    ctx.restore();
+  }
+
   function drawOverlay(ctx, m, forExport) {
     const showHandles = !forExport && mode === 'pan';
     // keep-out zones
@@ -1261,45 +1414,12 @@ export function createLayoutTool({ root, toast, changed }) {
     }
     // modules
     if (layout) {
-      const g = layout.result.geom;
-      const px = Math.min(g.mw, g.ml) / m.metresPerPixel();
       const quad = (q) => {
         const [x0, y0] = m.mercToScreen(q[0], q[1]); ctx.moveTo(x0, y0);
         for (let i = 1; i < 4; i++) { const [x, y] = m.mercToScreen(q[i * 2], q[i * 2 + 1]); ctx.lineTo(x, y); }
         ctx.closePath();
       };
-      ctx.globalAlpha = stale && !forExport ? 0.45 : 1;
-      const [west, north] = m.screenToMerc(-2, -2), [east, south] = m.screenToMerc(m.width + 2, m.height + 2);
-      const visible = (q) => Math.min(q[0], q[2], q[4], q[6]) < east && Math.max(q[0], q[2], q[4], q[6]) > west
-        && Math.min(q[1], q[3], q[5], q[7]) < north && Math.max(q[1], q[3], q[5], q[7]) > south;
-      const paint = (color) => {
-        ctx.fillStyle = color; ctx.fill();
-        if (px >= 2.5) {
-          ctx.lineWidth = px >= 8 ? 1 : 0.6;
-          ctx.strokeStyle = C.modEdge; ctx.stroke();
-        }
-      };
-      if (layout.inverterGroups) {
-        for (const [inverter, mods] of layout.inverterGroups) {
-          ctx.beginPath();
-          for (const md of mods) if (!state.removed.has(md.key) && visible(md.m)) quad(md.m);
-          paint(inverterColor(inverter));
-        }
-      } else {
-        ctx.beginPath();
-        if (px < 2.5 && !state.removed.size) {
-          for (const q of layout.tabs) if (visible(q)) quad(q);
-        } else {
-          for (const md of layout.mods) if (!state.removed.has(md.key) && visible(md.m)) quad(md.m);
-        }
-        paint(C.mod);
-      }
-      if (state.removed.size && px >= 1.5) {
-        ctx.beginPath();
-        for (const md of layout.mods) if (state.removed.has(md.key) && visible(md.m)) quad(md.m);
-        ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.strokeStyle = C.removed; ctx.stroke(); ctx.setLineDash([]);
-      }
-      ctx.globalAlpha = 1;
+      drawModules(ctx, m, stale && !forExport);
       if (!forExport && mode === 'erase' && hoverPt && !eraseBox) {
         const md = moduleAt(hoverPt);
         if (md) { ctx.beginPath(); quad(md.m); ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke(); }
@@ -1428,7 +1548,8 @@ export function createLayoutTool({ root, toast, changed }) {
     const p = layout?.params || lastParams, s = lastSummary;
     if (!p || !s) return [t('ly.x.title')];
     const tableCount = `${F.int.format(s.tables)} ${t('ly.x.tables').toLowerCase()}`;
-    const tableCapacity = layout?.allocation ? '' : ` × ${tableGeom(p).cols * p.stack}`;
+    const perTable = tableGeom(p).cols * p.stack;
+    const tableCapacity = layout?.allocation || s.modules !== s.tables * perTable ? '' : ` × ${perTable}`;
     return [
       t('ly.x.title'),
       `${F.kwp.format(s.kwp)} kWp · ${F.int.format(s.modules)} × ${F.m0.format(p.wp)} Wp`,
@@ -1446,7 +1567,7 @@ export function createLayoutTool({ root, toast, changed }) {
     const tables = layout ? layout.result.tables.filter((tb) => tb.modules.some((md) => !state.removed.has(md.key))).map((tb) => toLL(tb.corners)) : [];
     const dxf = buildLayoutDXF({
       sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
-      tables, modules: mods.map((md) => toLL(md.corners)), lines: [],
+      tables, modules: mods.map((md) => toLL(md.corners)), lines: summaryLines(),
     });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
   });
@@ -1515,7 +1636,9 @@ export function createLayoutTool({ root, toast, changed }) {
     if (pr.model) rows.push([t('ly.p.model'), pr.model]);
     if (p) {
       const count = s ? F.int.format(s.tables) : dash;
-      const structure = p.tableMode === 'row' ? t('ly.rows') : layout?.allocation
+      // "tables × modules per table" only while every table is full, so it equals the module count
+      const full = !layout?.allocation && (!s || s.modules === s.tables * g.cols * p.stack);
+      const structure = p.tableMode === 'row' ? t('ly.rows') : !full
         ? `${count} ${t('ly.x.tables').toLowerCase()}` : `${count} × ${g.cols * p.stack}`;
       rows.push([t('ly.x.layout'), `${p.stack}${p.orient} · ${structure}`]);
       rows.push([t('ly.p.tiltaz'), `${F.plain.format(p.tilt)}° / ${F.plain.format(p.azimuth)}°`]);

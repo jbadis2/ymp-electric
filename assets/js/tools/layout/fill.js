@@ -158,6 +158,50 @@ export const edgeLengths = (poly) => poly.map((p, i) => {
   return Math.hypot(q[0] - p[0], q[1] - p[1]);
 });
 
+/**
+ * Points inside the polygon: the middle of each stretch on a line half-way
+ * between two vertex heights. A concave site, whose centroid may fall
+ * outside it, still gets points deep inside each of its parts.
+ */
+function interiorPoints(poly) {
+  const ys = [...new Set(poly.map((q) => q[1]))].sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i + 1 < ys.length; i++) {
+    const y = (ys[i] + ys[i + 1]) / 2;
+    for (const [a, b] of section(poly, y)) out.push([(a + b) / 2, y]);
+  }
+  return out;
+}
+
+/**
+ * Two sites overlap when their interiors meet by more than `tol` (metres);
+ * a shared edge or corner is fine. Each site is filled on its own, so
+ * overlapping sites would place and count the same modules twice.
+ */
+export function sitesOverlap(a, b, tol = 0.01) {
+  const box = (poly) => poly.reduce((r, [x, y]) => [Math.min(r[0], x), Math.min(r[1], y), Math.max(r[2], x), Math.max(r[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
+  const [ax1, ay1, ax2, ay2] = box(a), [bx1, by1, bx2, by2] = box(b);
+  if (Math.min(ax2, bx2) - Math.max(ax1, bx1) <= tol || Math.min(ay2, by2) - Math.max(ay1, by1) <= tol) return false;
+  const cr = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const proper = (p1, p2, q1, q2) => {
+    const la = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) || 1, lb = Math.hypot(q2[0] - q1[0], q2[1] - q1[1]) || 1;
+    const d1 = cr(q1, q2, p1) / lb, d2 = cr(q1, q2, p2) / lb, d3 = cr(p1, p2, q1) / la, d4 = cr(p1, p2, q2) / la;
+    return ((d1 > tol && d2 < -tol) || (d1 < -tol && d2 > tol)) && ((d3 > tol && d4 < -tol) || (d3 < -tol && d4 > tol));
+  };
+  for (let i = 0; i < a.length; i++) for (let j = 0; j < b.length; j++) {
+    if (proper(a[i], a[(i + 1) % a.length], b[j], b[(j + 1) % b.length])) return true;
+  }
+  const strictlyIn = (pt, poly) => pointInPolygon(pt[0], pt[1], poly)
+    && poly.every((q, i) => ptSegDist(pt, q, poly[(i + 1) % poly.length]) > tol);
+  const probes = (poly) => {
+    const out = poly.map((q, i) => { const r = poly[(i + 1) % poly.length]; return [(q[0] + r[0]) / 2, (q[1] + r[1]) / 2]; });
+    const c = centroid(poly);
+    if (pointInPolygon(c[0], c[1], poly)) out.push(c);
+    return [...poly, ...out, ...interiorPoints(poly)];
+  };
+  return probes(a).some((pt) => strictlyIn(pt, b)) || probes(b).some((pt) => strictlyIn(pt, a));
+}
+
 /* ── interval sets (sorted, disjoint [a, b] pairs) ──────────────────── */
 function intersectSets(A, B) {
   const out = [];
@@ -496,6 +540,28 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
     rowIdx++;
   }
   return { tables, frame, geom: g, rows: rowIdx };
+}
+
+/**
+ * Removed modules that still apply after a new fill. Module keys are positions,
+ * so a module of a different layout can land on the spot of one removed earlier;
+ * a removal is kept only where the same table (same modules) stands again.
+ * Without the previous tables (a reopened project), a removal is kept where a
+ * module still stands.
+ */
+export function carryRemoved(removed, tables, previous = null) {
+  const tableOf = (list) => {
+    const map = new Map();
+    for (const t of list) {
+      const id = t.modules.map((m) => m.key).join(' ');
+      for (const m of t.modules) map.set(m.key, id);
+    }
+    return map;
+  };
+  const now = tableOf(tables), before = previous && tableOf(previous);
+  const out = new Set();
+  for (const k of removed) if (now.has(k) && (!before || before.get(k) === now.get(k))) out.add(k);
+  return out;
 }
 
 /** Totals for a filled layout, skipping removed modules. */

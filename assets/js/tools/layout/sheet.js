@@ -8,7 +8,7 @@ import { geographicRoads } from './roads.js?v=__BUILD__';
 export const PAPER = { A4: [297, 210], A3: [420, 297] };
 const RATIOS = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 25000, 50000, 100000];
 const INK = '#151815', GREY = '#5d655d', LINE = '#9aa39a', LIME = '#c8f03c', GREEN = '#4d7c0f';
-const PV = '#244579';
+const PV = '#21427b', PV_FRAME = '#d0d8e4', PV_CELL = '#96b8ec';   // the map's glass, frame and cell colours
 const ROAD = '#536069', ROAD_EDGE = '#cbd4ce', ROAD_DASH = '#edf2ea', ROAD_MARGIN = '#e1e9c2';
 const SANS = 'Commissioner, Arial, sans-serif', MONO = "'JetBrains Mono', Consolas, monospace";
 
@@ -152,19 +152,32 @@ export function renderSheet(d) {
       `<defs><clipPath id="${id}"><path d="${path}"/></clipPath></defs>`,
       `<path d="${linePath(axis)}" clip-path="url(#${id})" fill="none" stroke="${ROAD_DASH}" stroke-width="${r2(Math.min(0.35, Math.max(0.16, mm * 0.045)))}" stroke-dasharray="${r2(Math.max(0.75, 2500 / ratio))} ${r2(Math.max(0.55, 1800 / ratio))}" stroke-linejoin="round"/>`);
   });
+  // modules as on the map: glass, aluminium frame, cell columns and the half-cut line
+  const lerp = (p, q, k) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
   for (const { color, modules } of d.pvGroups || [{ color: PV, modules: d.pv }]) {
-    const bodies = [], seams = [];
+    const bodies = [], seams = [], cells = [];
+    let short = 0;
     for (const q of modules) {
       if (!visible(q)) continue;
       const a = P(q[0], q[1]), b = P(q[2], q[3]), c = P(q[4], q[5]), d = P(q[6], q[7]);
       bodies.push(`M${coord(a)}L${coord(b)}L${coord(c)}L${coord(d)}Z`);
       const along = edge(a, b), across = edge(b, c);
-      if (Math.min(along, across) >= 2.4 && Math.max(along, across) >= 4) {
+      short = Math.min(along, across);
+      if (short >= 2.4 && Math.max(along, across) >= 4) {
         seams.push(along >= across ? `M${mid(a, b)}L${mid(c, d)}` : `M${mid(a, d)}L${mid(b, c)}`);
       }
+      if (short >= 6) {
+        for (let i = 1; i < 6; i++) {
+          const [s, e] = along >= across ? [lerp(a, d, i / 6), lerp(b, c, i / 6)] : [lerp(a, b, i / 6), lerp(d, c, i / 6)];
+          cells.push(`M${coord(s)}L${coord(e)}`);
+        }
+      }
     }
-    if (bodies.length) o.push(`<path d="${bodies.join('')}" fill="${esc(color)}" stroke="#cdd5df" stroke-width="0.1" stroke-linejoin="round"/>`);
-    if (seams.length) o.push(`<path d="${seams.join('')}" fill="none" stroke="#d4e4f6" stroke-opacity="0.5" stroke-width="0.08"/>`);
+    // tiny modules: a hairline in the glass colour closes the antialiasing seams instead of a light grid
+    const frame = short >= 1.2;
+    if (bodies.length) o.push(`<path d="${bodies.join('')}" fill="${esc(color)}" stroke="${frame ? PV_FRAME : esc(color)}" stroke-width="${frame ? 0.1 : 0.05}" stroke-linejoin="round"/>`);
+    if (cells.length) o.push(`<path d="${cells.join('')}" fill="none" stroke="${PV_CELL}" stroke-opacity="0.35" stroke-width="0.05"/>`);
+    if (seams.length) o.push(`<path d="${seams.join('')}" fill="none" stroke="${PV_FRAME}" stroke-opacity="0.6" stroke-width="0.08"/>`);
   }
   for (const z0 of d.zones) o.push(`<path d="${ringPath(z0)}" fill="rgba(255,90,75,0.25)" stroke="#e5483b" stroke-width="0.35" stroke-dasharray="1.6 1"/>`);
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="none" stroke="${GREEN}" stroke-width="0.5" stroke-linejoin="round"/>`);
@@ -224,7 +237,7 @@ export function renderSheet(d) {
     const items = [
       [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="rgba(200,240,60,0.15)" stroke="${GREEN}" stroke-width="0.45"/>`, d.tx.legend[0]],
       [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="rgba(255,90,75,0.25)" stroke="#e5483b" stroke-width="0.35" stroke-dasharray="1.2 0.8"/>`, d.tx.legend[1]],
-      [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="${PV}" stroke="#cdd5df" stroke-width="0.15"/>`, d.tx.legend[2]],
+      [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="${PV}" stroke="${PV_FRAME}" stroke-width="0.15"/>`, d.tx.legend[2]],
     ];
     if (roads.length) items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ROAD}"/>`, d.tx.road]);
     if (roads.some(({ margin }) => margin.length)) items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ROAD_MARGIN}" stroke="${GREEN}" stroke-width="0.15"/>`, d.tx.roadMargin]);
