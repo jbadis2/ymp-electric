@@ -49,13 +49,13 @@ export function createLayoutTool({ root, toast, changed }) {
   const $ = (s) => root.querySelector(s);
 
   /* ── formatting ──────────────────────────────────────────────────── */
-  let F;
+  const F = {};             // rebuilt in place on a language change
   const buildFormatters = () => {
-    F = {
+    Object.assign(F, {
       plain: numberFormat(0, 4), m1: numberFormat(1, 1), m2: numberFormat(2, 2), m0: numberFormat(0, 0),
       kwp: numberFormat(2, 2), int: new Intl.NumberFormat(numberFormat(0, 0).resolvedOptions().locale, { maximumFractionDigits: 0 }),
       deg: numberFormat(5, 5), egsa: numberFormat(2, 2), pct: numberFormat(0, 0),
-    };
+    });
   };
   buildFormatters();
   const fmtLen = (m) => (m >= 100 ? `${F.m1.format(m)} m` : `${F.m2.format(m)} m`);
@@ -223,7 +223,8 @@ export function createLayoutTool({ root, toast, changed }) {
       save();
     },
     handler: {
-      down: onDown, drag: onDrag, up: onUp, cancel: onCancel, click: onClick, dblclick: onDblClick, hover: onHover, context: onContext,
+      down: (pt) => onDown(pt), drag: (pt) => onDrag(pt), up: (pt, moved) => onUp(pt, moved), cancel: () => onCancel(),
+      click: (pt) => onClick(pt), dblclick: (pt) => onDblClick(pt), hover: (pt) => onHover(pt), context: (pt) => onContext(pt),
       leave: () => { hoverPt = null; cursorEl.textContent = ''; map.redraw(); },
     },
   });
@@ -288,6 +289,10 @@ export function createLayoutTool({ root, toast, changed }) {
   function syncHistory() {
     $('#ly-undo').disabled = !undoStack.length;
     $('#ly-redo').disabled = !redoStack.length;
+  }
+  function clearHistory() {
+    undoStack.length = redoStack.length = 0;
+    syncHistory();
   }
   $('#ly-undo').addEventListener('click', undo);
   $('#ly-redo').addEventListener('click', redo);
@@ -1320,6 +1325,7 @@ export function createLayoutTool({ root, toast, changed }) {
     recompute();
     save(true);
   }
+  const cancelCalc = () => clearTimeout(calcTimer);
   function schedule(now = false) {
     syncControls();
     clearTimeout(calcTimer);
@@ -1347,9 +1353,8 @@ export function createLayoutTool({ root, toast, changed }) {
 
   function clearProjectSession() {
     fileRead++;
-    clearTimeout(calcTimer);
-    undoStack.length = redoStack.length = 0;
-    syncHistory();
+    cancelCalc();
+    clearHistory();
     stale = false;
     hoverPt = dragging = eraseBox = null;
     selection = new Set(); cmd = clipboard = tableDrag = selBox = layoutBase = null;
@@ -2298,6 +2303,7 @@ export function createLayoutTool({ root, toast, changed }) {
   $('#ly-p-print').addEventListener('click', printSheet);
   $('#ly-x-print').addEventListener('click', openPreview);
   printEl.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
+  function refreshPreview() { if (!printEl.hidden) renderPreview(); }
 
   /* ── beta gate: the tool is still in progress ────────────────────── */
   // SHA-256 of "ympbeta:" + code; a light gate, not security.
@@ -2326,6 +2332,14 @@ export function createLayoutTool({ root, toast, changed }) {
     betaGate();
     map.redraw();
   }
+  function betaReset() {
+    betaAttempt++;
+    betaUnlocked = false;
+    betaEl.hidden = false;
+    betaInput.value = '';
+    betaError.textContent = '';
+  }
+  const betaOpen = () => betaUnlocked;
   $('#ly-beta-go').addEventListener('click', betaTry);
   betaInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') betaTry(); });
 
@@ -2410,11 +2424,7 @@ export function createLayoutTool({ root, toast, changed }) {
     id: 'layout',
     onShow() { betaGate(); map.redraw(); updateScale(); },
     onHide() {
-      betaAttempt++;
-      betaUnlocked = false;
-      betaEl.hidden = false;
-      betaInput.value = '';
-      betaError.textContent = '';
+      betaReset();
       closePreview();
     },
     onLangChange() {
@@ -2426,10 +2436,10 @@ export function createLayoutTool({ root, toast, changed }) {
       renderZones();
       recompute();
       updateScale();
-      if (!printEl.hidden) renderPreview();
+      refreshPreview();
     },
     hashParams,
     applyHash,
-    print() { if (betaUnlocked && openPreview()) printSheet(); },
+    print() { if (betaOpen() && openPreview()) printSheet(); },
   };
 }
