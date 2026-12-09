@@ -257,7 +257,9 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
   };
 
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const middle = e.button === 1 && e.pointerType === 'mouse';      // middle drag always pans
+    if (e.button !== 0 && e.pointerType === 'mouse' && !middle) return;
+    if (middle) e.preventDefault();
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     stopAnimation();
@@ -269,8 +271,8 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
       return;
     }
     const pt = evPoint(e);
-    const taken = handler.down?.(pt) === true;
-    drag = { kind: taken ? 'handler' : 'pan', x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, pt };
+    const taken = !middle && handler.down?.(pt) === true;
+    drag = { kind: taken ? 'handler' : 'pan', x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, pt, middle };
   });
   canvas.addEventListener('pointermove', (e) => {
     const p = pointers.get(e.pointerId);
@@ -303,7 +305,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     if (e.type === 'pointercancel') { if (d.kind === 'handler') handler.cancel?.(); return; }
     const pt = evPoint(e);
     if (d.kind === 'handler') handler.up?.(pt, d.moved);
-    if (!d.moved && e.type === 'pointerup') {
+    if (!d.moved && !d.middle && e.type === 'pointerup') {
       const now = performance.now();
       const dbl = now - lastClick.t < 350 && Math.hypot(pt.sx - lastClick.x, pt.sy - lastClick.y) < 8;
       lastClick = dbl ? { t: 0, x: 0, y: 0 } : { t: now, x: pt.sx, y: pt.sy };
@@ -315,6 +317,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
   canvas.addEventListener('pointercancel', end);
   canvas.addEventListener('pointerleave', () => { if (!drag) handler.leave?.(); });
   canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); handler.context?.(evPoint(e)); });
+  canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });   // no autoscroll
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     const r = container.getBoundingClientRect();

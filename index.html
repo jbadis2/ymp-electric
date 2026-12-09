@@ -720,6 +720,7 @@
               <div class="ly-seg" role="group" data-i18n-aria="ly.align">
                 <button type="button" data-align="grid" data-i18n="ly.align.grid">Σε στήλες</button>
                 <button type="button" data-align="free" data-i18n="ly.align.free">Μέγιστη κάλυψη</button>
+                <button type="button" data-align="opt" data-i18n="ly.align.opt" data-i18n-title="ly.align.opt.title">Βέλτιστη</button>
               </div>
             </fieldset>
           </form>
@@ -729,11 +730,16 @@
           <div class="ly-map" id="ly-map" tabindex="0" role="application" data-i18n-aria="ly.map.aria">
             <div class="ly-tools" role="toolbar">
               <button type="button" class="ly-tool" data-mode="pan" data-i18n-title="ly.t.pan" data-i18n-aria="ly.t.pan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg></button>
+              <button type="button" class="ly-tool" data-mode="select" data-i18n-title="ly.t.select" data-i18n-aria="ly.t.select"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8.5-6.2 1.3L10 19z"/><path d="m13 13 5 6"/></svg></button>
               <button type="button" class="ly-tool" data-mode="draw" data-i18n-title="ly.t.draw" data-i18n-aria="ly.t.draw"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l9-3 7 9-6 7-9-2z"/><circle cx="4" cy="7" r="1.6"/><circle cx="13" cy="4" r="1.6"/><circle cx="20" cy="13" r="1.6"/><circle cx="14" cy="20" r="1.6"/><circle cx="5" cy="18" r="1.6"/></svg></button>
               <button type="button" class="ly-tool" data-mode="zone" data-i18n-title="ly.t.zone" data-i18n-aria="ly.t.zone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5zM5 11l6-6M5 17L17 5M11 19l8-8"/></svg></button>
               <button type="button" class="ly-tool" data-mode="erase" data-i18n-title="ly.t.erase" data-i18n-aria="ly.t.erase"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM9.5 9.5l5 5M14.5 9.5l-5 5"/></svg></button>
               <button type="button" class="ly-tool" data-mode="aoi" data-i18n-title="ly.t.aoi" data-i18n-aria="ly.t.aoi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2v16h16M2 6h16v16"/></svg></button>
               <button type="button" class="ly-tool" data-mode="measure" data-i18n-title="ly.t.measure" data-i18n-aria="ly.t.measure"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15.5 15.5 3 21 8.5 8.5 21zM7 11.5l2 2M10 8.5l1.5 1.5M13 5.5l2 2M5.5 14.5l1.5 1.5"/></svg></button>
+              <span class="ly-tool-sep"></span>
+              <button type="button" class="ly-tool" id="ly-sel-move" data-i18n-title="ly.t.selMove" data-i18n-aria="ly.t.selMove" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8v8H3z"/><path d="M14 10l6-6M15 4h5v5"/></svg></button>
+              <button type="button" class="ly-tool" id="ly-sel-copy" data-i18n-title="ly.t.selCopy" data-i18n-aria="ly.t.selCopy" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9z"/><path d="M5 15H4V4h11v1"/></svg></button>
+              <button type="button" class="ly-tool" id="ly-sel-del" data-i18n-title="ly.t.selDel" data-i18n-aria="ly.t.selDel" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
               <span class="ly-tool-sep"></span>
               <button type="button" class="ly-tool" id="ly-undo" data-i18n-title="ly.t.undo" data-i18n-aria="ly.t.undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
               <button type="button" class="ly-tool" id="ly-redo" data-i18n-title="ly.t.redo" data-i18n-aria="ly.t.redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>

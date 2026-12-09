@@ -13,10 +13,14 @@ import {
 } from './geo.js?v=__BUILD__';
 import {
   fill, summary, tableGeom, autoPitch, area, centroid, selfIntersects, edgeLengths, validate, DEFAULTS,
-  sitesOverlap, carryRemoved,
+  sitesOverlap, carryRemoved, tableBreakdown,
 } from './fill.js?v=__BUILD__';
 import { buildLayoutDXF, buildLayoutKML } from './export.js?v=__BUILD__';
 import { renderSheet } from './sheet.js?v=__BUILD__';
+import {
+  emptyEdits, hasEdits, parseEdits, assignIds, applyEdits, moveTables, copyTables, deleteTables, shiftRemoved,
+  findConflicts, fitChecker, quadInBox, quadHitsBox,
+} from './edit.js?v=__BUILD__';
 import { geographicRoads, nearestRoadEdge, parseRoad } from './roads.js?v=__BUILD__';
 import { assignInverterPlan, inverterColor, inverterPlanPanelCount, parseInverterPlan } from '../inverter-plan.js?v=__BUILD__';
 import { t, numberFormat, parseNum } from '../../i18n.js?v=__BUILD__';
@@ -33,7 +37,7 @@ const DEFAULT_ROAD = { width: 4, offset: 0 };
 const C = {
   site: '#c8f03c', siteFill: 'rgba(200, 240, 60, 0.07)', zone: '#ff6b5e', zoneFill: 'rgba(255, 90, 75, 0.2)',
   road: '#536069', roadEdge: '#cbd4ce', roadDash: '#edf2ea', roadBand: 'rgba(200, 240, 60, 0.24)',
-  mod: '#244579', modEdge: '#a9bfdc', removed: 'rgba(255, 255, 255, 0.55)',
+  mod: '#244579', modEdge: '#a9bfdc', bad: '#ff4d4d',
   halo: 'rgba(10, 11, 10, 0.78)', text: '#ffffff', sel: '#ffe14a',
 };
 
@@ -72,6 +76,7 @@ export function createLayoutTool({ root, toast, changed }) {
     filled: false,
     inverterPlan: null,
     removed: new Set(),
+    edits: emptyEdits(),     // manual table edits on top of the fill (edit.js)
     pin: null,
     aoi: null,               // work area [west, south, east, north] or null
     project: {},             // sheet title block: name, client, location, designer, model, dwg, rev, date
@@ -94,13 +99,14 @@ export function createLayoutTool({ root, toast, changed }) {
     if (s.orient === 'P' || s.orient === 'L') state.orient = s.orient;
     if (Number.isInteger(s.stack) && s.stack >= 1 && s.stack <= 4) state.stack = s.stack;
     if (s.tableMode === 'table' || s.tableMode === 'row') state.tableMode = s.tableMode;
-    if (s.align === 'grid' || s.align === 'free') state.align = s.align;
+    if (s.align === 'grid' || s.align === 'free' || s.align === 'opt') state.align = s.align;
     if (typeof s.autoPitch === 'boolean') state.autoPitch = s.autoPitch;
     state.inverterPlan = parseInverterPlan(s.inverterPlan);
     const roads = Array.isArray(s.roads) ? s.roads.map(parseRoad) : [];
     state.roads = roads.filter(Boolean);
     state.filled = s.filled === true && state.roads.length === roads.length;
     state.removed = new Set(Array.isArray(s.removed) ? s.removed.filter((k) => typeof k === 'string').slice(0, 200000) : []);
+    state.edits = parseEdits(s.edits);
     state.pin = Array.isArray(s.pin) && s.pin.every(Number.isFinite) ? s.pin : null;
     state.aoi = Array.isArray(s.aoi) && s.aoi.length === 4 && s.aoi.every(Number.isFinite)
       && s.aoi[0] < s.aoi[2] && s.aoi[1] < s.aoi[3] ? [...s.aoi] : null;
@@ -113,7 +119,7 @@ export function createLayoutTool({ root, toast, changed }) {
     ymp: 'layout', v: 1,
     view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
     inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
-    autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], pin: state.pin,
+    autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
     inverterPlan: state.inverterPlan,
     project: state.project, sheet: state.sheet, aoi: state.aoi,
   });
@@ -191,6 +197,13 @@ export function createLayoutTool({ root, toast, changed }) {
   let selectedSite = -1;
   let stale = false;         // inputs changed since the last fill
   let layout = null;         // { result, mods: [{ key, m: Float64Array(8) }], tabs: [Float64Array(8)], frame }
+  let layoutBase = null;     // the fill before the manual edits: { tables (with ids), geom, frame, params, fits }
+  let selection = new Set(); // ids of the selected tables (mode 'select')
+  let selBox = null;         // { x0, y0, x1, y1, add } while dragging a selection box
+  let tableDrag = null;      // { start: [lon, lat], d: [mx, my] Mercator, grab, targets } while dragging tables
+  let cmd = null;            // { kind: 'move' | 'copy' | 'paste', ids, base: [lon, lat] | null }
+  let clipboard = null;      // { ids, base: [lon, lat] } after Ctrl+C
+  let spaceDown = false;     // Space held: dragging pans
 
   const map = createMap(mapEl, {
     onRender: (ctx, m) => drawOverlay(ctx, m, false),
@@ -208,7 +221,7 @@ export function createLayoutTool({ root, toast, changed }) {
 
   /* ── undo / redo (geometry and removed modules) ──────────────────── */
   const undoStack = [], redoStack = [];
-  const geomState = () => JSON.stringify({ b: state.sites, z: state.zones, roads: state.roads, o: state.origin, r: [...state.removed] });
+  const geomState = () => JSON.stringify({ b: state.sites, z: state.zones, roads: state.roads, o: state.origin, r: [...state.removed], e: state.edits });
   function pushHistory() {
     undoStack.push(geomState());
     if (undoStack.length > 100) undoStack.shift();
@@ -221,8 +234,11 @@ export function createLayoutTool({ root, toast, changed }) {
     to.push(geomState());
     const g = JSON.parse(from.pop());
     state.sites = g.b; state.zones = g.z; state.roads = g.roads; state.origin = g.o; state.removed = new Set(g.r);
+    state.edits = parseEdits(g.e);
     selectedVertex = null; selectedZone = -1; selectedSite = -1; drawing = null;
+    cmd = null; tableDrag = null; selBox = null;
     if (mode === 'road') setMode('pan');
+    if (JSON.stringify(before.e) !== JSON.stringify(g.e)) rebuildLayout();
     if (JSON.stringify(before.roads) !== JSON.stringify(g.roads)) roadsChanged();
     else if (JSON.stringify(before.b) === JSON.stringify(g.b) && JSON.stringify(before.z) === JSON.stringify(g.z)) afterEdit();
     else siteChanged();
@@ -270,8 +286,160 @@ export function createLayoutTool({ root, toast, changed }) {
   function moduleAt(pt) {
     if (!layout) return null;
     const [mx, my] = map.screenToMerc(pt.sx, pt.sy);
-    for (const md of layout.mods) if (inQuad(mx, my, md.m)) return md;
+    for (const md of layout.mods) if (!state.removed.has(md.key) && inQuad(mx, my, md.m)) return md;
     return null;
+  }
+  /* Tables on the map: layout.tq[i] = { id, q, box } (Mercator), in the order of layout.result.tables. */
+  const liveTable = (i) => layout.result.tables[i].modules.some((md) => !state.removed.has(md.key));
+  function tableAt(pt) {
+    if (!layout) return null;
+    const [mx, my] = map.screenToMerc(pt.sx, pt.sy);
+    for (let i = layout.tq.length - 1; i >= 0; i--) {
+      const { id, q, box } = layout.tq[i];
+      if (mx < box[0] || mx > box[2] || my < box[1] || my > box[3]) continue;
+      if (inQuad(mx, my, q) && liveTable(i)) return id;
+    }
+    return null;
+  }
+  /** Tables in a screen box: left → right only those fully inside (window), right → left those touched (crossing). */
+  function tablesInBox(b) {
+    const [x0, y1] = map.screenToMerc(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
+    const [x1, y0] = map.screenToMerc(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
+    const box = [x0, y0, x1, y1], window = b.x1 >= b.x0;
+    const out = [];
+    layout.tq.forEach(({ id, q }, i) => { if ((window ? quadInBox(q, box) : quadHitsBox(q, box)) && liveTable(i)) out.push(id); });
+    return out;
+  }
+  function setSelection(ids) {
+    selection = new Set(ids);
+    syncEditUi();
+    map.redraw();
+  }
+  /** Map Mercator offset → local metres, at the given lon/lat. */
+  function localDelta(fromLL, toLL) {
+    const f = layout.frame;
+    const [ax, ay] = f.toLocal(...fromLL), [bx, by] = f.toLocal(...toLL);
+    return [bx - ax, by - ay];
+  }
+  /** One edit command: an undo step, the new edits, the removed modules following the tables. */
+  function commitEdit(next, removed = state.removed) {
+    pushHistory();
+    state.edits = next;
+    state.removed = removed;
+    rebuildLayout();
+    afterEdit();
+  }
+  const selectedTables = () => (layout ? layout.result.tables.filter((tb) => selection.has(tb.id)) : []);
+  function moveSelection(d) {
+    if (!selection.size || Math.hypot(d[0], d[1]) < 1e-6) return;
+    commitEdit(moveTables(state.edits, [...selection], d), shiftRemoved(state.removed, selectedTables(), d));
+  }
+  function copySelection(d, ids = [...selection]) {
+    if (!ids.length) return [];
+    const want = new Set(ids), src = layout.result.tables.filter((tb) => want.has(tb.id));
+    const r = copyTables(state.edits, ids, d);
+    commitEdit(r.edits, shiftRemoved(state.removed, src, d, true));
+    return r.ids;
+  }
+  function deleteSelection() {
+    if (!selection.size) return;
+    // the removed modules of deleted tables go too: nothing of them is left
+    const removed = new Set(state.removed);
+    for (const tb of selectedTables()) for (const md of tb.modules) removed.delete(md.key);
+    const ids = [...selection];
+    selection = new Set();
+    commitEdit(deleteTables(state.edits, ids), removed);
+  }
+  /** Arrow keys: 0.1 m (Shift 1 m) along the rows (←/→) or across them (↑/↓ towards the back). */
+  function nudge(key, big) {
+    const s = big ? 1 : 0.1, A = ((layout?.params.azimuth || 0) * Math.PI) / 180;
+    const r = [Math.cos(A), -Math.sin(A)], b = [Math.sin(A), Math.cos(A)];
+    const [u, v] = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, s], ArrowDown: [0, -s] }[key];
+    moveSelection([u * r[0] + v * b[0], u * r[1] + v * b[1]]);
+  }
+  function startCmd(kind) {
+    if (!layout) return;
+    if (kind === 'paste') {
+      if (!clipboard) return;
+      if (mode !== 'select') setMode('select');
+      cmd = { kind, ids: clipboard.ids, base: clipboard.base };
+    } else {
+      if (!selection.size) return;
+      cmd = { kind, ids: [...selection], base: null };
+    }
+    tableDrag = null; selBox = null;
+    syncEditUi();
+    map.redraw();
+  }
+  function endCmd() {
+    cmd = null;
+    syncEditUi();
+    map.redraw();
+  }
+  /** A point of a move / copy command picked on the map (snapped as the ruler). */
+  function cmdPoint(pt) {
+    const s = snapPt(pt);
+    const ll = [s.lon, s.lat];
+    if (!cmd.base) { cmd.base = ll; syncEditUi(); map.redraw(); return; }
+    const d = localDelta(cmd.base, ll);
+    if (cmd.kind === 'move') { moveSelection(d); endCmd(); }
+    else if (cmd.kind === 'copy') copySelection(d, cmd.ids);         // more copies until Esc
+    else { const made = copySelection(d, cmd.ids); endCmd(); setSelection(made); }
+  }
+  function copyToClipboard() {
+    const tbs = selectedTables();
+    if (!tbs.length) return;
+    // base point: the lower-left corner of the selection, as AutoCAD
+    let x = Infinity, y = Infinity;
+    for (const tb of tbs) for (const [cx, cy] of tb.corners) { x = Math.min(x, cx); y = Math.min(y, cy); }
+    clipboard = { ids: tbs.map((tb) => tb.id), base: layout.frame.toLonLat(x, y) };
+  }
+  /** Snap targets for dragging tables: corners and edges of the other tables, site and zone corners (screen px). */
+  function dragTargets() {
+    const pts = [], segs = [];
+    const W = map.width, H = map.height;
+    const on = (x, y) => x > -50 && x < W + 50 && y > -50 && y < H + 50;
+    for (const ring of [...state.sites, ...state.zones]) for (const [lon, lat] of ring) { const [x, y] = scr(lon, lat); if (on(x, y)) pts.push(x, y); }
+    if (layout) {
+      layout.tq.forEach(({ id, q }, i) => {
+        if (selection.has(id)) return;
+        const s = [];
+        for (let k = 0; k < 4; k++) s.push(...map.mercToScreen(q[k * 2], q[k * 2 + 1]));
+        if (!s.some((v, k) => (k % 2 ? v > -50 && v < H + 50 : v > -50 && v < W + 50)) || !liveTable(i)) return;
+        pts.push(...s);
+        segs.push(s);
+      });
+    }
+    return { pts, segs };
+  }
+  /** Screen offset of a table drag, snapped: a corner of the grabbed table onto a corner, or else onto an edge. */
+  function snapDrag(dx, dy) {
+    const { grab, targets } = tableDrag;
+    let best = null, bd = 10;
+    for (let k = 0; k < 8; k += 2) {
+      const x = grab[k] + dx, y = grab[k + 1] + dy;
+      for (let i = 0; i < targets.pts.length; i += 2) {
+        const d = Math.hypot(targets.pts[i] - x, targets.pts[i + 1] - y);
+        if (d < bd) { bd = d; best = [dx + targets.pts[i] - x, dy + targets.pts[i + 1] - y]; }
+      }
+    }
+    if (best) return { d: best, snapped: true };
+    bd = 7;
+    for (let k = 0; k < 8; k += 2) {
+      const x = grab[k] + dx, y = grab[k + 1] + dy;
+      for (const s of targets.segs) {
+        for (let e = 0; e < 8; e += 2) {
+          const ax = s[e], ay = s[e + 1], bx = s[(e + 2) % 8], by = s[(e + 3) % 8];
+          const ux = bx - ax, uy = by - ay, L2 = ux * ux + uy * uy;
+          if (!L2) continue;
+          const tt = ((x - ax) * ux + (y - ay) * uy) / L2;
+          if (tt < 0 || tt > 1) continue;
+          const px = ax + tt * ux, py = ay + tt * uy, d = Math.hypot(px - x, py - y);
+          if (d < bd) { bd = d; best = [dx + px - x, dy + py - y]; }
+        }
+      }
+    }
+    return best ? { d: best, snapped: true } : { d: [dx, dy], snapped: false };
   }
   const zoneAt = (pt) => ringAt(pt, state.zones);
   const siteAt = (pt) => ringAt(pt, state.sites);
@@ -291,6 +459,21 @@ export function createLayoutTool({ root, toast, changed }) {
   /* ── pointer handling ────────────────────────────────────────────── */
   function onDown(pt) {
     mapEl.focus({ preventScroll: true });
+    if (spaceDown) return false;               // Space + drag pans in every mode
+    if (mode === 'select') {
+      if (cmd || !layout) return false;          // during Move / Copy a drag pans, a click picks a point
+      const id = tableAt(pt);
+      if (!id) {
+        if (pt.e.pointerType === 'touch') return false;
+        selBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, add: pt.e.shiftKey };
+        return true;
+      }
+      const tq = layout.tq.find((x) => x.id === id);
+      const grab = [];
+      for (let k = 0; k < 4; k++) grab.push(...map.mercToScreen(tq.q[k * 2], tq.q[k * 2 + 1]));
+      tableDrag = { id, sx: pt.sx, sy: pt.sy, start: [pt.lon, pt.lat], grab, targets: null, sd: [0, 0], shift: pt.e.shiftKey };
+      return true;
+    }
     if (!insideAoi(pt.lon, pt.lat)) return false;
     if (mode === 'erase') { eraseBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, restore: pt.e.shiftKey }; return true; }
     if (mode === 'aoi') { aoiBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy }; return true; }
@@ -305,6 +488,19 @@ export function createLayoutTool({ root, toast, changed }) {
     return false;
   }
   function onDrag(pt) {
+    if (selBox) { selBox.x1 = pt.sx; selBox.y1 = pt.sy; map.redraw(); return; }
+    if (tableDrag) {
+      if (!tableDrag.targets) {
+        // the grabbed table joins the selection; the whole selection moves
+        if (!selection.has(tableDrag.id)) setSelection(tableDrag.shift ? [...selection, tableDrag.id] : [tableDrag.id]);
+        tableDrag.targets = dragTargets();
+      }
+      const s = snapDrag(pt.sx - tableDrag.sx, pt.sy - tableDrag.sy);
+      tableDrag.sd = s.d;
+      tableDrag.snapped = s.snapped;
+      map.redraw();
+      return;
+    }
     if (eraseBox) { eraseBox.x1 = pt.sx; eraseBox.y1 = pt.sy; map.redraw(); return; }
     if (aoiBox) { aoiBox.x1 = pt.sx; aoiBox.y1 = pt.sy; map.redraw(); return; }
     if (!dragging) return;
@@ -329,6 +525,8 @@ export function createLayoutTool({ root, toast, changed }) {
   function onCancel() {
     eraseBox = null;
     aoiBox = null;
+    selBox = null;
+    tableDrag = null;
     if (dragging?.pushed) siteChanged();
     dragging = null;
     map.redraw();
@@ -342,7 +540,36 @@ export function createLayoutTool({ root, toast, changed }) {
     siteChanged();
     return true;
   }
+  /** End of a table drag: the destination of the grabbed point → one move. */
+  const dragEnd = () => map.screenToLonLat(tableDrag.sx + tableDrag.sd[0], tableDrag.sy + tableDrag.sd[1]);
   function onUp(pt, moved) {
+    if (selBox) {
+      const b = selBox;
+      selBox = null;
+      if (moved && layout) {
+        const ids = tablesInBox(b);
+        setSelection(b.add ? [...selection, ...ids] : ids);
+      } else if (!b.add) setSelection([]);
+      map.redraw();
+      return;
+    }
+    if (tableDrag) {
+      const td = tableDrag;
+      if (!moved || !td.targets) {
+        tableDrag = null;
+        if (td.shift) {
+          const s = new Set(selection);
+          if (s.has(td.id)) s.delete(td.id); else s.add(td.id);
+          setSelection(s);
+        } else setSelection([td.id]);
+        return;
+      }
+      const to = dragEnd();
+      tableDrag = null;
+      moveSelection(localDelta(td.start, to));
+      map.redraw();
+      return;
+    }
     if (aoiBox) {
       const { x0, y0 } = aoiBox;
       aoiBox = null;
@@ -386,7 +613,7 @@ export function createLayoutTool({ root, toast, changed }) {
       for (const [lon, lat] of r) tryLL(lon, lat);
     }
     if (layout && Math.min(layout.result.geom.mw, layout.result.geom.ml) / map.metresPerPixel() > 4) {
-      for (const q of (state.removed.size ? layout.mods.map((md) => md.m) : layout.tabs)) {
+      for (const q of (state.removed.size ? layout.mods.filter((md) => !state.removed.has(md.key)).map((md) => md.m) : layout.tabs)) {
         for (let i = 0; i < 4; i++) {
           const [x, y] = map.mercToScreen(q[i * 2], q[i * 2 + 1]);
           const d = Math.hypot(x - pt.sx, y - pt.sy);
@@ -417,6 +644,7 @@ export function createLayoutTool({ root, toast, changed }) {
       }
       return;
     }
+    if (mode === 'select') { if (cmd) cmdPoint(pt); return; }
     if (mode === 'aoi' || !insideAoi(pt.lon, pt.lat)) return;
     if (mode === 'measure') {
       const s = snapPt(pt);
@@ -453,6 +681,10 @@ export function createLayoutTool({ root, toast, changed }) {
   }
   function onDblClick(pt) {
     if (mode === 'road') { if (roadEdit < 0) finishRoad(); return true; }
+    if (mode === 'select') {
+      if (cmd) { cmdPoint(pt); return true; }      // quick clicks of Copy are points, not a zoom
+      return !!tableAt(pt);
+    }
     if (mode === 'aoi' || !insideAoi(pt.lon, pt.lat)) return true;
     if (mode === 'measure') { if (measure) measure.done = true; map.redraw(); return true; }
     if (mode === 'erase') { onClick(pt); return true; }   // a quick second click toggles, it does not zoom
@@ -468,6 +700,7 @@ export function createLayoutTool({ root, toast, changed }) {
   }
   function onContext(pt) {
     if (mode === 'aoi') { setMode('pan'); return; }
+    if (mode === 'select') { if (cmd) endCmd(); return; }   // right click ends Move / Copy, as Enter
     if (!insideAoi(pt.lon, pt.lat)) return;
     if (mode === 'road') {
       if (roadEdit < 0) { drawing.pop(); syncRoadPanel(); map.redraw(); }
@@ -483,11 +716,15 @@ export function createLayoutTool({ root, toast, changed }) {
     const [E, N] = wgsToEgsa(pt.lon, pt.lat);
     cursorEl.textContent = `${F.deg.format(pt.lat)}, ${F.deg.format(pt.lon)}  ·  ΕΓΣΑ87 ${F.egsa.format(E)} ${F.egsa.format(N)}`;
     let cur = '';
-    if (mode === 'pan') cur = hitHandle(pt) ? 'move' : '';
+    if (spaceDown) cur = '';
+    else if (mode === 'select') {
+      const id = cmd ? null : tableAt(pt);
+      cur = cmd ? 'crosshair' : id ? (selection.has(id) ? 'move' : 'pointer') : 'default';
+    } else if (mode === 'pan') cur = hitHandle(pt) ? 'move' : '';
     else if (mode === 'erase') cur = moduleAt(pt) ? 'pointer' : 'crosshair';
     else cur = 'crosshair';
     mapEl.dataset.cursor = cur;
-    if (mode === 'draw' || mode === 'zone' || mode === 'road' || mode === 'erase' || mode === 'measure') map.redraw();
+    if (mode === 'draw' || mode === 'zone' || mode === 'road' || mode === 'erase' || mode === 'measure' || (mode === 'select' && cmd)) map.redraw();
   }
 
   function finishDrawing() {
@@ -519,6 +756,7 @@ export function createLayoutTool({ root, toast, changed }) {
     if (m !== 'road') roadEdit = -1;
     if (m !== 'measure') measure = null;
     if (m !== 'aoi') { aoiDraft = null; aoiBox = null; }
+    if (m !== 'select') { selection = new Set(); cmd = null; selBox = null; tableDrag = null; }
     mode = m;
     for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
     $('#ly-btn-draw').classList.toggle('on', m === 'draw');
@@ -534,7 +772,21 @@ export function createLayoutTool({ root, toast, changed }) {
     aoiTool.title = t(state.aoi ? 'ly.aoi.locked' : 'ly.t.aoi');
     aoiTool.setAttribute('aria-label', aoiTool.title);
     statusMsg.textContent = m === 'road' && roadEdit < 0 ? t('ly.st.road') : m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : m === 'aoi' ? t('ly.st.aoi') : state.aoi ? t('ly.aoi.locked') : '';
+    syncEditUi();
     map.redraw();
+  }
+  /** Table editing: action buttons and the status line (selection count, command prompt, conflicts). */
+  function syncEditUi() {
+    const has = mode === 'select' && selection.size > 0 && !!layout;
+    for (const id of ['#ly-sel-move', '#ly-sel-copy', '#ly-sel-del']) $(id).disabled = !has;
+    for (const [id, kind] of [['#ly-sel-move', 'move'], ['#ly-sel-copy', 'copy']]) $(id).setAttribute('aria-pressed', String(cmd?.kind === kind));
+    if (mode !== 'select') return;
+    const parts = [];
+    if (cmd) parts.push(t(!cmd.base ? 'ly.cmd.base' : cmd.kind === 'copy' ? 'ly.cmd.copyTo' : cmd.kind === 'paste' ? 'ly.cmd.paste' : 'ly.cmd.dest'));
+    else parts.push(t('ly.st.select'));
+    if (selection.size) parts.push(t('ly.sel.n', { n: F.int.format(selection.size) }));
+    if (layout?.conflicts.size) parts.push(t('ly.sel.conflicts', { n: F.int.format(layout.conflicts.size) }));
+    statusMsg.textContent = parts.join(' · ');
   }
   for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.addEventListener('click', () => { setMode(b.dataset.mode); mapEl.focus(); });
   $('#ly-btn-draw').addEventListener('click', () => { setMode(mode === 'draw' ? 'pan' : 'draw'); mapEl.focus(); });
@@ -553,6 +805,14 @@ export function createLayoutTool({ root, toast, changed }) {
     const k = e.key;
     if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z')) { if (e.shiftKey) redo(); else undo(); }
     else if ((e.ctrlKey || e.metaKey) && (k === 'y' || k === 'Y')) redo();
+    else if ((e.ctrlKey || e.metaKey) && (k === 'a' || k === 'A')) {
+      if (!layout) return;
+      if (mode !== 'select') setMode('select');
+      cmd = null;
+      setSelection(layout.tq.filter((x, i) => liveTable(i)).map((x) => x.id));
+    }
+    else if (k === ' ') { if (!spaceDown) { spaceDown = true; mapEl.dataset.cursor = ''; } }
+    else if (mode === 'select' && selectKey(e)) { /* handled */ }
     else if (k === 'Escape' && mode === 'road') cancelRoad();
     else if (k === 'Enter' && mode === 'road') finishRoad();
     else if ((k === 'Backspace' || k === 'Delete') && mode === 'road') {
@@ -574,6 +834,32 @@ export function createLayoutTool({ root, toast, changed }) {
     else return;
     e.preventDefault();
   });
+  mapEl.addEventListener('keyup', (e) => { if (e.key === ' ') spaceDown = false; });
+  mapEl.addEventListener('blur', () => { spaceDown = false; });
+  /** Keys of the select mode (AutoCAD-like); true when the key was used. */
+  function selectKey(e) {
+    const k = e.key, ctrl = e.ctrlKey || e.metaKey;
+    if (k === 'Escape') {
+      if (tableDrag || selBox) { tableDrag = null; selBox = null; map.redraw(); }
+      else if (cmd) endCmd();
+      else if (selection.size) setSelection([]);
+      else return false;                       // nothing to clear: Esc goes back to Pan
+      return true;
+    }
+    if (k === 'Enter' && cmd) { endCmd(); return true; }
+    if (ctrl && (k === 'c' || k === 'C')) { copyToClipboard(); return true; }
+    if (ctrl && (k === 'v' || k === 'V')) { startCmd('paste'); return true; }
+    if (ctrl || e.altKey) return false;
+    if (k === 'm' || k === 'M') { startCmd('move'); return true; }
+    if (k === 'c' || k === 'C') { startCmd('copy'); return true; }
+    if ((k === 'Delete' || k === 'Backspace') && selection.size && !cmd) { deleteSelection(); return true; }
+    if (k.startsWith('Arrow') && selection.size && !cmd && !tableDrag) { nudge(k, e.shiftKey); return true; }
+    return false;
+  }
+  for (const [id, fn] of [['#ly-sel-move', () => (cmd?.kind === 'move' ? endCmd() : startCmd('move'))],
+    ['#ly-sel-copy', () => (cmd?.kind === 'copy' ? endCmd() : startCmd('copy'))], ['#ly-sel-del', deleteSelection]]) {
+    $(id).addEventListener('click', () => { fn(); mapEl.focus(); });
+  }
 
   /* ── roads ───────────────────────────────────────────────────────── */
   const roadDimensions = () => ({ width: parseNum(roadWidth.value), offset: parseNum(roadOffset.value) });
@@ -631,7 +917,7 @@ export function createLayoutTool({ root, toast, changed }) {
   function deleteSite(i) {
     pushHistory();
     state.sites.splice(i, 1);
-    if (!state.sites.length) { state.origin = null; layout = null; state.filled = false; state.removed.clear(); }
+    if (!state.sites.length) { state.origin = null; layout = null; state.filled = false; state.removed.clear(); state.edits = emptyEdits(); }
     selectedSite = -1; selectedVertex = null;
     siteChanged();
   }
@@ -711,7 +997,8 @@ export function createLayoutTool({ root, toast, changed }) {
   const errText = (e) => (e.code === 'range' ? t('err.range', { min: F.plain.format(e.params.min), max: F.plain.format(e.params.max) }) : t(`err.${e.code}`));
 
   function syncControls() {
-    for (const f of NUM_FIELDS) if (document.activeElement !== inputs[f]) inputs[f].value = state.inputs[f];
+    // an automatic pitch is shown even in the focused field (typing turns Auto off first)
+    for (const f of NUM_FIELDS) if (document.activeElement !== inputs[f] || (f === 'pitch' && state.autoPitch)) inputs[f].value = state.inputs[f];
     inputs.wp.readOnly = !!state.inverterPlan;
     if (state.inverterPlan) inputs.wp.value = F.plain.format(state.inverterPlan.moduleWp);
     const tilt = parseNum(state.inputs.tilt);
@@ -722,7 +1009,7 @@ export function createLayoutTool({ root, toast, changed }) {
     for (const b of root.querySelectorAll('[data-basemap]')) b.setAttribute('aria-pressed', String(b.dataset.basemap === state.basemap));
     root.querySelector('.ly-only-tables').hidden = state.tableMode === 'row';
     $('#ly-auto-pitch').setAttribute('aria-pressed', String(state.autoPitch));
-    inputs.pitch.readOnly = state.autoPitch;
+    inputs.pitch.classList.toggle('ly-auto-value', state.autoPitch);     // editable: typing turns Auto off
     const az = parseNum(state.inputs.azimuth);
     $('#ly-compass').querySelector('.ly-compass-arrow').style.transform = `rotate(${Number.isFinite(az) ? az : 0}deg)`;
     $('#ly-attr').textContent = BASEMAPS[state.basemap].attribution;
@@ -732,6 +1019,7 @@ export function createLayoutTool({ root, toast, changed }) {
     const name = e.target.name;
     if (!NUM_FIELDS.includes(name)) return;
     if (e.target.readOnly) return;
+    if (name === 'pitch') state.autoPitch = false;                     // a typed pitch is kept in every mode
     state.inputs[name] = e.target.value.slice(0, 20);
     if (name === 'tilt') { const v = parseNum(e.target.value); if (Number.isFinite(v)) tiltRange.value = String(Math.round(v)); }
     schedule();
@@ -882,7 +1170,7 @@ export function createLayoutTool({ root, toast, changed }) {
     if (!state.sites.length && !state.zones.length && !state.roads.length) return;
     pushHistory();
     layout = null; state.filled = false;
-    state.sites = []; state.zones = []; state.roads = []; state.origin = null; state.removed.clear();
+    state.sites = []; state.zones = []; state.roads = []; state.origin = null; state.removed.clear(); state.edits = emptyEdits();
     if (mode === 'road') setMode('pan');
     drawing = null; selectedZone = -1; selectedSite = -1; selectedVertex = null;
     renderZones();
@@ -948,6 +1236,7 @@ export function createLayoutTool({ root, toast, changed }) {
     syncHistory();
     stale = false;
     hoverPt = dragging = eraseBox = null;
+    selection = new Set(); cmd = clipboard = tableDrag = selBox = layoutBase = null;
     mapEl.dataset.cursor = '';
     cursorEl.textContent = '';
     $('#ly-search').value = dlgText.value = '';
@@ -1020,36 +1309,15 @@ export function createLayoutTool({ root, toast, changed }) {
           geom = r.geom;
           for (const tb of r.tables) candidates.push({ ...tb, row: `${si}:${tb.row}` });
         });
-        const allocation = state.inverterPlan && assignInverterPlan(candidates, state.inverterPlan);
-        const tables = allocation ? allocation.tables : candidates;
-        const result = { tables, geom };
-        if (!tables.length) lastError = t('ly.err.none');
-        const quad = (c) => {
-          const q = new Float64Array(8);
-          c.forEach((pt, i) => { const [mx, my] = lonLatToMerc(...f.toLonLat(...pt)); q[i * 2] = mx; q[i * 2 + 1] = my; });
-          return q;
-        };
-        const mods = [], tabs = [];
-        const inverterGroups = allocation ? new Map() : null;
-        for (const tb of tables) {
-          if (!allocation) tabs.push(quad(tb.corners));
-          for (const md of tb.modules) {
-            const mod = { key: md.key, m: quad(md.corners) };
-            mods.push(mod);
-            if (allocation) {
-              const { inverter } = allocation.assignments.get(md.key);
-              if (!inverterGroups.has(inverter)) inverterGroups.set(inverter, []);
-              inverterGroups.get(inverter).push(mod);
-              tabs.push(mod.m);
-            }
-          }
-        }
+        assignIds(candidates);
+        if (!candidates.length) lastError = t('ly.err.none');
         // Removals belong to the layout they were made on (the one shown, or the last
         // one before a road change); a reopened project has none to compare with.
         const previous = layout ? layout.result.tables : state.filled ? null : lastTables;
-        state.removed = carryRemoved(state.removed, tables, previous);
-        layout = { result, mods, tabs, frame: f, params: p, allocation, inverterGroups };
-        lastTables = tables;
+        layoutBase = { tables: candidates, geom, frame: f, params: p, fits: fitChecker(sites, zones, p, roads) };
+        layout = buildLayout(layoutBase);
+        state.removed = carryRemoved(state.removed, layout.result.tables, previous);
+        lastTables = layout.result.tables;
         state.filled = true;
         stale = false;
       }
@@ -1067,12 +1335,69 @@ export function createLayoutTool({ root, toast, changed }) {
     save();
     changed();
   }
+  /**
+   * The layout shown: the fill (layoutBase) with the manual edits applied, then the
+   * inverter plan, in Mercator for drawing. Unchanged tables reuse their quads.
+   */
+  const quadCache = new WeakMap();     // corners array → Float64Array(8) Mercator quad
+  function buildLayout(lb) {
+    const f = lb.frame;
+    const quad = (c) => {
+      let q = quadCache.get(c);
+      if (!q) {
+        q = new Float64Array(8);
+        c.forEach((pt, i) => { const [mx, my] = lonLatToMerc(...f.toLonLat(...pt)); q[i * 2] = mx; q[i * 2 + 1] = my; });
+        quadCache.set(c, q);
+      }
+      return q;
+    };
+    const { tables: edited, edited: editedIds } = applyEdits(lb.tables, state.edits);
+    const allocation = state.inverterPlan && assignInverterPlan(edited, state.inverterPlan);
+    const tables = allocation ? allocation.tables : edited;
+    const mods = [], tabs = [], tq = [];
+    const inverterGroups = allocation ? new Map() : null;
+    for (const tb of tables) {
+      const q = quad(tb.corners);
+      tq.push({ id: tb.id, q, box: [Math.min(q[0], q[2], q[4], q[6]), Math.min(q[1], q[3], q[5], q[7]), Math.max(q[0], q[2], q[4], q[6]), Math.max(q[1], q[3], q[5], q[7])] });
+      if (!allocation) tabs.push(q);
+      for (const md of tb.modules) {
+        const mod = { key: md.key, m: quad(md.corners) };
+        mods.push(mod);
+        if (allocation) {
+          const { inverter } = allocation.assignments.get(md.key);
+          if (!inverterGroups.has(inverter)) inverterGroups.set(inverter, []);
+          inverterGroups.get(inverter).push(mod);
+          tabs.push(mod.m);
+        }
+      }
+    }
+    const conflicts = findConflicts(tables, editedIds, lb.fits);
+    return { result: { tables, geom: lb.geom }, mods, tabs, tq, frame: f, params: lb.params, allocation, inverterGroups, conflicts };
+  }
+  /** After an edit, undo or redo: the shown layout again from the same fill (no new fill). */
+  function rebuildLayout() {
+    if (!layout || !layoutBase) return;
+    layout = buildLayout(layoutBase);
+    lastTables = layout.result.tables;
+    const ids = new Set(layout.tq.map((x) => x.id));
+    selection = new Set([...selection].filter((id) => ids.has(id)));
+    syncEditUi();
+  }
   function runFill() {
+    // a new fill starts from scratch: manual table edits are lost (after asking)
+    if (hasEdits(state.edits)) {
+      if (!window.confirm(t('ly.edit.discard'))) return;
+      pushHistory();
+      state.edits = emptyEdits();
+      selection = new Set();
+      cmd = null;
+    }
     recompute(true);
+    syncEditUi();
     if (lastError) toast(lastError);
   }
   $('#ly-fill').addEventListener('click', runFill);
-  $('#ly-unfill').addEventListener('click', () => { pushHistory(); layout = null; state.filled = false; state.removed.clear(); recompute(); });
+  $('#ly-unfill').addEventListener('click', () => { pushHistory(); layout = null; state.filled = false; state.removed.clear(); state.edits = emptyEdits(); recompute(); });
 
   function renderPlan() {
     const plan = state.inverterPlan;
@@ -1205,7 +1530,7 @@ export function createLayoutTool({ root, toast, changed }) {
   const ramp = (x, a, b) => Math.min(1, Math.max(0, (x - a) / (b - a)));
   const PV_LOOK = {
     glass: ['#294d8b', '#21427b', '#1a3567'], frame: '208, 216, 228', cell: '150, 184, 236', split: '214, 226, 242',
-    shadow: 'rgba(4, 10, 6, 0.36)', removed: 'rgba(255, 255, 255, 0.07)',
+    shadow: 'rgba(4, 10, 6, 0.36)',
   };
   const pvLooks = new WeakMap();
   /** Per-layout constants in Mercator: extent of the panels, shadow offset and cell grid. */
@@ -1222,9 +1547,8 @@ export function createLayoutTool({ root, toast, changed }) {
     if (x1 > x0 && y1 > y0) look.box = [x0, y0, x1, y1];
     // whole tables cast one shadow without seams; mods were stored table by table
     let next = 0;
-    look.tables = lay.result.tables.map((tb) => {
-      const q = new Float64Array(8);
-      tb.corners.forEach((pt, i) => { const [mx, my] = lonLatToMerc(...lay.frame.toLonLat(...pt)); q[i * 2] = mx; q[i * 2 + 1] = my; });
+    look.tables = lay.result.tables.map((tb, i) => {
+      const q = lay.tq[i].q;                                      // the table quads of buildLayout()
       next += tb.modules.length;
       return { q, mods: lay.mods.slice(next - tb.modules.length, next) };
     });
@@ -1283,9 +1607,8 @@ export function createLayoutTool({ root, toast, changed }) {
     // module quads would leave faint antialiasing seams across the glass.
     const frameA = ramp(px, 4, 20);
     const useTables = (layout.params.gapMod || 0) / mpp < 0.5;
-    const bodies = look.colors.map(() => new Path2D()), edges = frameA > 0 ? new Path2D() : null, gone = new Path2D();
+    const bodies = look.colors.map(() => new Path2D()), edges = frameA > 0 ? new Path2D() : null;
     const groupOf = (md) => (look.group ? look.group.get(md) : 0);
-    let goneN = 0;
     for (const tb of look.tables) {
       if (!tb.mods.length || !visible(tb.q)) continue;
       const g0 = groupOf(tb.mods[0]);
@@ -1293,7 +1616,7 @@ export function createLayoutTool({ root, toast, changed }) {
       if (whole) put(bodies[g0], tb.q, false);
       if (whole && !edges) continue;
       for (const md of tb.mods) {
-        if (removed.has(md.key)) { put(gone, md.m, false); goneN++; continue; }
+        if (removed.has(md.key)) continue;             // a removed module leaves no trace
         if (!whole) put(bodies[groupOf(md)], md.m, false);
         if (edges) put(edges, md.m, keep);
       }
@@ -1361,13 +1684,104 @@ export function createLayoutTool({ root, toast, changed }) {
       ctx.strokeStyle = `rgba(${PV_LOOK.frame}, ${(0.75 * frameA).toFixed(3)})`;
       ctx.stroke(edges);
     }
-    // removed modules: an empty, dashed place
-    if (goneN && px >= 1.5) {
-      ctx.fillStyle = PV_LOOK.removed;
-      ctx.fill(gone);
-      const d = Math.min(6, Math.max(2, px / 5));
-      ctx.setLineDash([d, d]); ctx.lineWidth = 1; ctx.strokeStyle = C.removed; ctx.stroke(gone);
+    ctx.restore();
+  }
+
+  /* Table editing on the map: selection outlines and grips, conflicts in red, the
+     preview of a move / copy with its distance, the selection box. Screen only. */
+  function drawEdit(ctx, m) {
+    // quads end with a lineTo to the start, not closePath() (slow on long paths in Chromium)
+    const putQ = (p, q) => {
+      const [x0, y0] = m.mercToScreen(q[0], q[1]);
+      p.moveTo(x0, y0);
+      for (let i = 1; i < 4; i++) { const [x, y] = m.mercToScreen(q[i * 2], q[i * 2 + 1]); p.lineTo(x, y); }
+      p.lineTo(x0, y0);
+    };
+    const [vx0, vy1] = m.screenToMerc(-20, -20), [vx1, vy0] = m.screenToMerc(m.width + 20, m.height + 20);
+    const inView = (b, dx = 0, dy = 0) => b[2] + dx > vx0 && b[0] + dx < vx1 && b[3] + dy > vy0 && b[1] + dy < vy1;
+    const conflicts = layout.conflicts, sel = selection;
+    if (!conflicts.size && !sel.size && !selBox) return;
+    const red = new Path2D(), lime = new Path2D(), grips = [];
+    let selN = 0;
+    layout.tq.forEach(({ id, q, box }, i) => {
+      const isSel = sel.has(id), bad = conflicts.has(id);
+      if ((!isSel && !bad) || !inView(box) || !liveTable(i)) return;
+      if (bad) putQ(red, q);
+      if (isSel) { putQ(lime, q); selN++; if (grips.length < 4000) for (let k = 0; k < 4; k++) grips.push(m.mercToScreen(q[k * 2], q[k * 2 + 1])); }
+    });
+    ctx.save();
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    if (selN) {
+      ctx.fillStyle = 'rgba(200, 240, 60, 0.14)'; ctx.fill(lime);
+      ctx.lineWidth = 3.5; ctx.strokeStyle = C.halo; ctx.stroke(lime);
+      ctx.lineWidth = 1.8; ctx.strokeStyle = C.site; ctx.stroke(lime);
+      // grips at the corners while a table is big enough on screen
+      const big = layout.result.geom && Math.min(layout.result.geom.W || 0, layout.result.geom.a || 0) / m.metresPerPixel() > 18;
+      if (big) {
+        ctx.fillStyle = C.site; ctx.strokeStyle = '#0a0b0a'; ctx.lineWidth = 1;
+        for (const [x, y] of grips) { ctx.fillRect(x - 3, y - 3, 6, 6); ctx.strokeRect(x - 3, y - 3, 6, 6); }
+      }
     }
+    // conflicts last, so a selected table in conflict still shows red
+    if (conflicts.size) {
+      ctx.lineWidth = 4; ctx.strokeStyle = C.halo; ctx.stroke(red);
+      ctx.lineWidth = 2.2; ctx.strokeStyle = C.bad; ctx.stroke(red);
+    }
+    ctx.restore();
+  }
+  /** Live preview of a drag, Move, Copy or Paste: the tables at the destination and the displacement. */
+  function drawEditPreview(ctx, m) {
+    let from = null, to = null, ids = null, snapped = false;
+    if (tableDrag?.targets) { from = tableDrag.start; to = dragEnd(); ids = selection; snapped = tableDrag.snapped; }
+    else if (cmd && hoverPt) {
+      const s = snapPt(hoverPt);
+      snapped = s.snapped;
+      if (cmd.base) { from = cmd.base; to = [s.lon, s.lat]; ids = new Set(cmd.ids); }
+      else if (s.snapped) {
+        const [x, y] = m.lonLatToScreen(s.lon, s.lat);
+        ctx.lineWidth = 2; ctx.strokeStyle = C.site; ctx.strokeRect(x - 6, y - 6, 12, 12);
+      }
+    }
+    if (!from) return;
+    const [ax, ay] = lonLatToMerc(...from), [bx, by] = lonLatToMerc(...to);
+    const dx = bx - ax, dy = by - ay;
+    const path = new Path2D();
+    const [vx0, vy1] = m.screenToMerc(-20, -20), [vx1, vy0] = m.screenToMerc(m.width + 20, m.height + 20);
+    let n = 0;
+    for (const { id, q, box } of layout.tq) {
+      if (!ids.has(id) || box[2] + dx < vx0 || box[0] + dx > vx1 || box[3] + dy < vy0 || box[1] + dy > vy1) continue;
+      const [x0, y0] = m.mercToScreen(q[0] + dx, q[1] + dy);
+      path.moveTo(x0, y0);
+      for (let i = 1; i < 4; i++) { const [x, y] = m.mercToScreen(q[i * 2] + dx, q[i * 2 + 1] + dy); path.lineTo(x, y); }
+      path.lineTo(x0, y0);
+      n++;
+    }
+    ctx.save();
+    if (n) {
+      ctx.fillStyle = 'rgba(41, 77, 139, 0.75)'; ctx.fill(path);
+      ctx.setLineDash([5, 3]); ctx.lineWidth = 1.6; ctx.strokeStyle = C.site; ctx.stroke(path); ctx.setLineDash([]);
+    }
+    // base point → destination, with the distance in metres
+    const [sx0, sy0] = m.mercToScreen(ax, ay), [sx1, sy1] = m.mercToScreen(bx, by);
+    ctx.beginPath(); ctx.moveTo(sx0, sy0); ctx.lineTo(sx1, sy1);
+    ctx.lineWidth = 3.5; ctx.strokeStyle = C.halo; ctx.stroke();
+    ctx.lineWidth = 1.6; ctx.strokeStyle = C.site; ctx.stroke();
+    for (const [x, y] of [[sx0, sy0], [sx1, sy1]]) { ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.fillStyle = C.site; ctx.fill(); }
+    if (snapped) { ctx.lineWidth = 2; ctx.strokeStyle = C.site; ctx.strokeRect(sx1 - 6, sy1 - 6, 12, 12); }
+    const [ux, uy] = localDelta(from, to);
+    label(ctx, fmtLen(Math.hypot(ux, uy)), sx1 + 14, sy1 - 14, { align: 'left', color: C.site, bold: true, size: 13 });
+    ctx.restore();
+  }
+  /** Selection box: left → right a window (blue, solid), right → left a crossing (green, dashed), as AutoCAD. */
+  function drawSelBox(ctx) {
+    const b = selBox, window = b.x1 >= b.x0;
+    const x = Math.min(b.x0, b.x1), y = Math.min(b.y0, b.y1), w = Math.abs(b.x1 - b.x0), h = Math.abs(b.y1 - b.y0);
+    ctx.save();
+    ctx.fillStyle = window ? 'rgba(60, 130, 255, 0.16)' : 'rgba(70, 210, 110, 0.16)';
+    ctx.fillRect(x, y, w, h);
+    if (!window) ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 1.5; ctx.strokeStyle = window ? '#5c9dff' : '#52d67a';
+    ctx.strokeRect(x, y, w, h);
     ctx.restore();
   }
 
@@ -1420,6 +1834,7 @@ export function createLayoutTool({ root, toast, changed }) {
         ctx.closePath();
       };
       drawModules(ctx, m, stale && !forExport);
+      if (!forExport) drawEdit(ctx, m);
       if (!forExport && mode === 'erase' && hoverPt && !eraseBox) {
         const md = moduleAt(hoverPt);
         if (md) { ctx.beginPath(); quad(md.m); ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke(); }
@@ -1504,6 +1919,9 @@ export function createLayoutTool({ root, toast, changed }) {
         ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.strokeRect(x - 6, y - 6, 12, 12);
       }
     }
+    // table editing: move / copy preview and the selection box
+    if (!forExport && layout && mode === 'select') drawEditPreview(ctx, m);
+    if (!forExport && selBox) drawSelBox(ctx);
     // erase box
     if (!forExport && eraseBox) {
       ctx.beginPath();
@@ -1544,12 +1962,17 @@ export function createLayoutTool({ root, toast, changed }) {
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
+  /** "96 × 28 + 6 × 14" (tables × modules per table), or '' when it would not help. */
+  function tableSizesText(s) {
+    if (!s || layout?.allocation || !s.tableSizes?.length || s.tableSizes.length > 3) return '';
+    return tableBreakdown(s.tableSizes, (n) => F.int.format(n));
+  }
   function summaryLines() {
     const p = layout?.params || lastParams, s = lastSummary;
     if (!p || !s) return [t('ly.x.title')];
     const tableCount = `${F.int.format(s.tables)} ${t('ly.x.tables').toLowerCase()}`;
-    const perTable = tableGeom(p).cols * p.stack;
-    const tableCapacity = layout?.allocation || s.modules !== s.tables * perTable ? '' : ` × ${perTable}`;
+    const sizes = tableSizesText(s);
+    const tableCapacity = !sizes ? '' : s.tableSizes.length === 1 ? ` × ${F.int.format(s.tableSizes[0][0])}` : ` (${sizes})`;
     return [
       t('ly.x.title'),
       `${F.kwp.format(s.kwp)} kWp · ${F.int.format(s.modules)} × ${F.m0.format(p.wp)} Wp`,
@@ -1636,10 +2059,10 @@ export function createLayoutTool({ root, toast, changed }) {
     if (pr.model) rows.push([t('ly.p.model'), pr.model]);
     if (p) {
       const count = s ? F.int.format(s.tables) : dash;
-      // "tables × modules per table" only while every table is full, so it equals the module count
-      const full = !layout?.allocation && (!s || s.modules === s.tables * g.cols * p.stack);
-      const structure = p.tableMode === 'row' ? t('ly.rows') : !full
-        ? `${count} ${t('ly.x.tables').toLowerCase()}` : `${count} × ${g.cols * p.stack}`;
+      // "tables × modules per table" (by table length, e.g. 96 × 28 + 6 × 14), so it adds up to the module count
+      const sizes = tableSizesText(s);
+      const structure = p.tableMode === 'row' ? t('ly.rows') : !s && !layout?.allocation ? `${count} × ${g.cols * p.stack}`
+        : sizes || `${count} ${t('ly.x.tables').toLowerCase()}`;
       rows.push([t('ly.x.layout'), `${p.stack}${p.orient} · ${structure}`]);
       rows.push([t('ly.p.tiltaz'), `${F.plain.format(p.tilt)}° / ${F.plain.format(p.azimuth)}°`]);
       rows.push([t('ly.p.pitchgap'), `${fmtLen(p.pitch)} / ${fmtLen(Math.max(0, p.pitch - g.a))}`]);
@@ -1775,7 +2198,7 @@ export function createLayoutTool({ root, toast, changed }) {
     if (state.basemap !== 'esri') p.set('bm', state.basemap);
     p.set('cfg', `${state.stack}${state.orient}`);
     if (state.tableMode === 'row') p.set('tm', 'row');
-    if (state.align === 'free') p.set('al', 'free');
+    if (state.align !== 'grid') p.set('al', state.align);
     if (!state.autoPitch) p.set('ap', '0');
     for (const [f, key] of Object.entries(URL_KEYS)) {
       if (f === 'pitch' && state.autoPitch) continue;
@@ -1809,7 +2232,7 @@ export function createLayoutTool({ root, toast, changed }) {
     const cfg = p.get('cfg');
     if (cfg && CONFIGS.includes(cfg)) { state.stack = Number(cfg[0]); state.orient = cfg[1]; }
     if (p.has('tm')) state.tableMode = p.get('tm') === 'row' ? 'row' : 'table';
-    if (p.has('al')) state.align = p.get('al') === 'free' ? 'free' : 'grid';
+    if (p.has('al')) state.align = ['free', 'opt'].includes(p.get('al')) ? p.get('al') : 'grid';
     if (p.has('ap')) state.autoPitch = p.get('ap') !== '0';
     for (const [f, key] of Object.entries(URL_KEYS)) {
       const n = parseNum(p.get(key));

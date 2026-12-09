@@ -81,12 +81,14 @@ test('DXF opens in model space with the active viewport on the plan', () => {
   assert.ok(height >= max[1] - min[1] && height * aspect >= max[0] - min[0], 'view covers the extents');
   assert.ok(height < (max[1] - min[1]) * 3, 'view is zoomed on the plan');
 
-  // Every vertex and text insertion point lies inside $EXTMIN/$EXTMAX.
+  // Every vertex, solid / line point and text insertion point lies inside $EXTMIN/$EXTMAX.
   let n = 0;
   for (const e of dxf.entities) {
-    if (e.type !== 'VERTEX' && e.type !== 'TEXT') continue;
-    const x = Number(e.g[10][0]), y = Number(e.g[20][0]);
-    assert.ok(x >= min[0] && x <= max[0] && y >= min[1] && y <= max[1], `${e.type} ${x},${y} outside extents`);
+    if (!['VERTEX', 'TEXT', 'SOLID', 'LINE'].includes(e.type)) continue;
+    for (const k of e.type === 'SOLID' ? [10, 11, 12, 13] : e.type === 'LINE' ? [10, 11] : [10]) {
+      const x = Number(e.g[k][0]), y = Number(e.g[k + 10][0]);
+      assert.ok(x >= min[0] && x <= max[0] && y >= min[1] && y <= max[1], `${e.type} ${x},${y} outside extents`);
+    }
     n++;
   }
   assert.ok(n > 1000);
@@ -105,11 +107,25 @@ test('DXF entities are plain, editable model-space geometry on PV layers', () =>
   for (const layer of Object.values(DXF_LAYERS)) assert.ok(layers.has(layer), layer);
 
   const count = {};
+  const last = {};
   let open = null, vertices = 0;
-  for (const e of dxf.entities) {
+  dxf.entities.forEach((e, i) => {
     const layer = e.g[8]?.[0];
     assert.ok(layer?.startsWith('PV-') && layers.has(layer), `${e.type} on layer ${layer}`);
-    assert.ok(['POLYLINE', 'VERTEX', 'SEQEND', 'TEXT'].includes(e.type), e.type);
+    assert.ok(['POLYLINE', 'VERTEX', 'SEQEND', 'TEXT', 'SOLID', 'LINE'].includes(e.type), e.type);
+    assert.equal(e.g[62], undefined, 'colour ByLayer');
+    last[layer] = i;
+    if (e.type === 'SOLID' || e.type === 'LINE') {
+      assert.equal(open, null);
+      count[`${layer} ${e.type}`] = (count[`${layer} ${e.type}`] || 0) + 1;
+      if (e.type === 'SOLID') {
+        // R12 order 1, 2, 4, 3: the edges 1→2 and 3→4 run the same way, so the fill is not a bow tie
+        const P = [10, 11, 12, 13].map((k) => [Number(e.g[k][0]), Number(e.g[k + 10][0])]);
+        const dot = (P[1][0] - P[0][0]) * (P[3][0] - P[2][0]) + (P[1][1] - P[0][1]) * (P[3][1] - P[2][1]);
+        assert.ok(dot > 0, 'solid is a rectangle');
+      }
+      return;
+    }
     if (e.type === 'POLYLINE') {
       assert.equal(open, null);
       assert.equal(e.g[66][0], '1');
@@ -125,14 +141,39 @@ test('DXF entities are plain, editable model-space geometry on PV layers', () =>
       count[layer] = (count[layer] || 0) + 1;
       assert.match(e.g[1][0], /^[\x20-\x7e]*$/, 'text is ASCII with \\U+ escapes');
     }
-  }
+  });
   assert.equal(open, null);
   assert.equal(count[DXF_LAYERS.BOUNDARY], 2);
   assert.equal(count[DXF_LAYERS.ZONES], 1);
   assert.equal(count[DXF_LAYERS.ROADS], 1);
   assert.equal(count[DXF_LAYERS.TABLES], p.tables.length);
   assert.equal(count[DXF_LAYERS.MODULES], p.modules.length);
+  // one fill (SOLID) and one half-cut LINE per module, each on its own layer
+  assert.equal(count[`${DXF_LAYERS.MODULES_FILL} SOLID`], p.modules.length);
+  assert.equal(count[`${DXF_LAYERS.MODULES_SPLIT} LINE`], p.modules.length);
   assert.equal(count[DXF_LAYERS.TEXT], p.lines.length);
+  // table outlines are drawn last, over the module edges
+  for (const l of [DXF_LAYERS.MODULES, DXF_LAYERS.MODULES_FILL, DXF_LAYERS.MODULES_SPLIT]) assert.ok(last[DXF_LAYERS.TABLES] > last[l], l);
+  // module layers keep distinct colours
+  const colour = (n) => dxf.tables.find((r) => r.type === 'LAYER' && r.g[2][0] === n).g[62][0];
+  assert.notEqual(colour(DXF_LAYERS.MODULES), colour(DXF_LAYERS.MODULES_FILL));
+});
+
+test('DXF half-cut line crosses the middle of the long side of each module', () => {
+  const dxf = parse(buildLayoutDXF(project()));
+  const lines = dxf.entities.filter((e) => e.type === 'LINE');
+  const solids = dxf.entities.filter((e) => e.type === 'SOLID');
+  assert.equal(lines.length, solids.length);
+  const pts = (e, keys) => keys.map((k) => [Number(e.g[k][0]), Number(e.g[k + 10][0])]);
+  lines.forEach((ln, i) => {
+    const [p, q] = pts(ln, [10, 11]);
+    const [a, b, d, c] = pts(solids[i], [10, 11, 12, 13]);
+    const len = (u, v) => Math.hypot(v[0] - u[0], v[1] - u[1]);
+    // the line is as long as the short side and runs through the centre of the module
+    assert.ok(Math.abs(len(p, q) - Math.min(len(a, b), len(a, d))) < 1e-3);
+    const centre = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2];
+    assert.ok(len([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], centre) < 1e-3);
+  });
 });
 
 test('DXF summary text sits beside the plan at a readable height', () => {

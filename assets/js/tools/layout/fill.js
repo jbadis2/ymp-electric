@@ -38,6 +38,8 @@ export const DEFAULTS = {
   setback: 3,        // m from the boundary
   keepout: 1,        // m from keep-out zones
   align: 'grid',     // 'grid' columns aligned across rows | 'free' most tables per row
+                     // | 'opt' staggered: every stretch on its own, leftovers take shorter tables
+  minCols: 0,        // shortest table in 'opt' (modules); 0 = half a full table, rounded up
 };
 
 export const LIMITS = {
@@ -313,7 +315,7 @@ function polygonEntersBox(poly, [x1, y1, x2, y2]) {
   return false;
 }
 
-function boxFits(box, outer, setback, zones, keepout, roads) {
+export function boxFits(box, outer, setback, zones, keepout, roads) {
   const [x1, y1, x2, y2] = box;
   for (const [x, y] of [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]) if (!pointInPolygon(x, y, outer)) return false;
   for (let i = 0, n = outer.length; i < n; i++) {
@@ -444,6 +446,84 @@ function bestColumnOffset(rows, W, step) {
   return best;
 }
 
+/* ── 'opt': staggered rows, shorter tables in the leftovers ─────────── */
+/** Shortest table the 'opt' layout may place, in modules along the row. */
+export function minTableCols(p) {
+  const cols = tableGeom(p).cols, m = Number(p.minCols);
+  return Number.isInteger(m) && m >= 1 ? Math.min(m, cols) : Math.ceil(cols / 2);
+}
+
+/** Width along the row of a table of c modules. */
+const widthOf = (g, gapMod, c) => c * g.mw + (c - 1) * gapMod;
+
+/**
+ * Table lengths (modules) for one free stretch of length L: as many full
+ * tables as fit, then the leftover takes one shorter table. When that table
+ * would be shorter than minCols, the last full table and the leftover share
+ * the length as two tables. Continuous rows take every module that fits.
+ * Fewer tables mean fewer gaps, so this is the most modules a stretch holds.
+ */
+function packSizes(L, g, p, minCols) {
+  const unit = g.mw + p.gapMod;
+  if (p.tableMode === 'row') return new Array(Math.max(0, Math.floor((L + p.gapMod) / unit + 1e-9))).fill(1);
+  const sizes = [];
+  if (L < widthOf(g, p.gapMod, minCols) - 1e-9) return sizes;
+  const k = L >= g.W - 1e-9 ? Math.floor((L - g.W) / g.step + 1e-9) + 1 : 0;
+  for (let i = 0; i < k; i++) sizes.push(g.cols);
+  const rest = k ? L - k * g.step : L;
+  const c = Math.min(g.cols - 1, Math.floor((rest + p.gapMod) / unit + 1e-9));
+  if (c >= minCols) sizes.push(c);
+  else if (c >= 1 && k && g.cols + c - minCols >= minCols) { sizes[k - 1] = g.cols + c - minCols; sizes.push(minCols); }
+  return sizes;
+}
+
+/**
+ * Places the tables of one stretch, each checked exactly with fits(u1, u2).
+ * The group is centred (then flush left, flush right); a table that does not
+ * fit at an end of the stretch is shortened from that end, down to minCols.
+ * The plain centred full tables of 'free' are the last fallback, so a stretch
+ * never holds fewer modules than with 'free'.
+ * @returns {{u:number, c:number}[]}
+ */
+function placeRun({ a, b, sizes }, g, p, minCols, fits) {
+  const gap = p.tableMode === 'row' ? p.gapMod : p.gapTable;
+  const total = sizes.reduce((s, c) => s + widthOf(g, p.gapMod, c), 0) + (sizes.length - 1) * gap;
+  const target = sizes.reduce((s, c) => s + c, 0);
+  const unit = g.mw + p.gapMod;
+  const lowest = p.tableMode === 'row' ? 1 : minCols;
+  const attempt = (start, list) => {
+    const out = [];
+    let u = start, n = 0;
+    list.forEach((c0, i) => {
+      const w0 = widthOf(g, p.gapMod, c0);
+      let item = fits(u, u + w0) ? { u, c: c0 } : null;
+      const first = i === 0, last = i === list.length - 1;
+      for (let c = c0 - 1; !item && c >= lowest && (first || last); c--) {
+        if (last && fits(u, u + widthOf(g, p.gapMod, c))) item = { u, c };
+        else if (first && fits(u + (c0 - c) * unit, u + w0)) item = { u: u + (c0 - c) * unit, c };
+      }
+      if (item) { out.push(item); n += item.c; }
+      u += w0 + gap;
+    });
+    return { out, n };
+  };
+  let best = null;
+  const slack = b - a - total;
+  for (const start of [a + slack / 2, a, b - total]) {
+    const r = attempt(start, sizes);
+    if (!best || r.n > best.n) best = r;
+    if (best.n === target) return best.out;
+  }
+  // 'free': whole tables only, centred
+  const k = b - a >= g.W - 1e-9 ? Math.floor((b - a - g.W) / g.step + 1e-9) + 1 : 0;
+  if (k) {
+    const w = g.W + (k - 1) * g.step;
+    const r = attempt(a + (b - a - w) / 2, new Array(k).fill(g.cols));
+    if (r.n > best.n) best = r;
+  }
+  return best.out;
+}
+
 /**
  * Fill the boundary with tables.
  * @param {number[][]} boundary  local metres [[x, y], …]
@@ -452,7 +532,8 @@ function bestColumnOffset(rows, W, step) {
  * @param {{points:number[][],width:number,offset:number}[]} roads  centerlines in local metres, one offset per side
  * @param {number[][][]} roadBoundaries  all site boundaries for consistent road end cuts
  * @returns {{ tables, frame, geom, rows }}
- *   tables: [{ row, corners: [[x,y]×4], modules: [{ key, corners }] }]
+ *   tables: [{ row, cols, corners: [[x,y]×4], modules: [{ key, corners }] }]
+ *   (cols: modules along that table; shorter than p.cols only with align 'opt')
  */
 export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]) {
   const g = tableGeom(p);
@@ -482,9 +563,12 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   if (vMax - vMin < g.a) return empty;
 
   // Row offset: try evenly spaced starts within one pitch, keep the one with most tables.
+  const opt = p.align === 'opt';
+  const minCols = minTableCols(p);
   const phases = Math.min(24, Math.max(1, Math.ceil(p.pitch / 0.25)));
   // The free stretches are ranked first (cheap, ~99.9 % exact); the exact
-  // per-table check then runs only on the three best phases.
+  // per-table check then runs only on the three best phases ('opt': on every
+  // phase that could still beat the best, counting modules).
   const cands = [];
   for (let k = 0; k < phases; k++) {
     const v0 = vMin + (p.pitch * k) / phases;
@@ -494,25 +578,44 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
       const free = roadParts.length && open.length ? subtractRoads(open, v, v + g.a, roadParts) : open;
       if (free.length) rows.push({ v, free });
     }
-    const u0 = p.align === 'free' ? 0 : bestColumnOffset(rows, g.W, g.step);
     let rough = 0;
-    const placed = rows.map((row) => {
-      const us = placeRow(row.free, g.W, g.step, p.align, u0);
-      rough += us.length;
-      return { v: row.v, us };
-    });
-    cands.push({ rough, placed });
+    if (opt) {
+      const placed = rows.map((row) => {
+        const runs = [];
+        for (const [a, b] of row.free) {
+          const sizes = packSizes(b - a, g, p, minCols);
+          if (!sizes.length) continue;
+          runs.push({ a, b, sizes });
+          for (const c of sizes) rough += c;
+        }
+        return { v: row.v, runs };
+      });
+      cands.push({ rough, placed });
+    } else {
+      const u0 = p.align === 'free' ? 0 : bestColumnOffset(rows, g.W, g.step);
+      const placed = rows.map((row) => {
+        const us = placeRow(row.free, g.W, g.step, p.align, u0);
+        rough += us.length;
+        return { v: row.v, us };
+      });
+      cands.push({ rough, placed });
+    }
     if (p.pitch / phases < 1e-9) break;
   }
   cands.sort((x, y) => y.rough - x.rough);
   let best = null;
-  for (const c of cands.slice(0, 3)) {
+  for (const c of opt ? cands : cands.slice(0, 3)) {
     if (best && c.rough <= best.count) break;
     let count = 0;
     const placed = c.placed.map((row) => {
-      const us = row.us.filter((u) => boxFits([u, row.v, u + g.W, row.v + g.a], outer, p.setback, zs, p.keepout, roadParts));
-      count += us.length;
-      return { v: row.v, us };
+      const fits = (u1, u2) => boxFits([u1, row.v, u2, row.v + g.a], outer, p.setback, zs, p.keepout, roadParts);
+      const items = [];
+      if (opt) {
+        for (const run of row.runs) for (const it of placeRun(run, g, p, minCols, fits)) { items.push(it); count += it.c; }
+      } else {
+        for (const u of row.us) if (fits(u, u + g.W)) { items.push({ u, c: g.cols }); count++; }
+      }
+      return { v: row.v, items };
     });
     if (!best || count > best.count) best = { count, placed };
   }
@@ -522,20 +625,21 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   const cb = Math.cos(p.tilt * D2R);
   let rowIdx = 0;
   for (const row of best.placed) {
-    if (!row.us.length) continue;
-    for (const u of row.us) {
+    if (!row.items.length) continue;
+    for (const { u, c: cols } of row.items) {
       const box = (u1, v1, u2, v2) => [toXY(u1, v1), toXY(u2, v1), toXY(u2, v2), toXY(u1, v2)];
       const modules = [];
       for (let s = 0; s < p.stack; s++) {
         const v1 = row.v + s * (g.ml + p.gapMod) * cb, v2 = v1 + g.ml * cb;
-        for (let c = 0; c < g.cols; c++) {
+        for (let c = 0; c < cols; c++) {
           const u1 = u + c * (g.mw + p.gapMod), u2 = u1 + g.mw;
           const corners = box(u1, v1, u2, v2);
           const cx = (corners[0][0] + corners[2][0]) / 2, cy = (corners[0][1] + corners[2][1]) / 2;
           modules.push({ key: `${Math.round(cx * 20)}:${Math.round(cy * 20)}`, corners });
         }
       }
-      tables.push({ row: rowIdx, corners: box(u, row.v, u + g.W, row.v + g.a), modules });
+      // cols: modules along this table (shorter tables only with align 'opt')
+      tables.push({ row: rowIdx, cols, corners: box(u, row.v, u + widthOf(g, p.gapMod, cols), row.v + g.a), modules });
     }
     rowIdx++;
   }
@@ -564,14 +668,23 @@ export function carryRemoved(removed, tables, previous = null) {
   return out;
 }
 
+/**
+ * "96 × 28 + 6 × 14": tables grouped by the modules they hold, largest first.
+ * sizes: [[modules per table, tables]] as summary() gives them.
+ */
+export function tableBreakdown(sizes, fmt = String) {
+  return sizes.map(([n, count]) => `${fmt(count)} × ${fmt(n)}`).join(' + ');
+}
+
 /** Totals for a filled layout, skipping removed modules. */
 export function summary(result, p, removed = new Set(), boundary = null) {
   let modules = 0, tables = 0;
   const rows = new Set();
+  const bySize = new Map();
   for (const t of result.tables) {
     let n = 0;
     for (const m of t.modules) if (!removed.has(m.key)) n++;
-    if (n) { tables++; rows.add(t.row); }
+    if (n) { tables++; rows.add(t.row); bySize.set(n, (bySize.get(n) || 0) + 1); }
     modules += n;
   }
   const g = result.geom;
@@ -579,6 +692,8 @@ export function summary(result, p, removed = new Set(), boundary = null) {
   return {
     modules,
     tables,
+    // [[modules per table, tables]], largest tables first (live modules only)
+    tableSizes: [...bySize].sort((x, y) => y[0] - x[0]),
     rows: rows.size,
     kwp: (modules * p.wp) / 1000,
     siteArea: site,

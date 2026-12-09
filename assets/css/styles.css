@@ -1134,6 +1134,8 @@ html[data-tool="layout"] .footer { display: none; }
 }
 .ly-seg button:hover { color: var(--ink); }
 .ly-seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); border-color: var(--line-strong); box-shadow: var(--shadow); }
+/* three alignment options: long labels wrap instead of being cut */
+.ly-seg:has(> [data-align]) button { height: auto; min-height: 32px; padding: 4px 3px; white-space: normal; line-height: 1.15; text-wrap: balance; }
 
 .ly-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .ly-btns .btn, .ly-export .btn { height: 36px; font-size: 13px; padding: 0 12px; }
@@ -1174,7 +1176,8 @@ html[data-tool="layout"] .footer { display: none; }
 
 .ly-pitch-row { display: flex; gap: 6px; align-items: stretch; }
 .ly-pitch-row .input-unit { flex: 1; min-width: 0; }
-.ly-pitch-row input[readonly] { color: var(--ink-2); background: var(--surface-2); }
+.ly-pitch-row input.ly-auto-value { color: var(--ink-2); background: var(--surface-2); cursor: text; }
+.ly-pitch-row input.ly-auto-value:focus { color: var(--ink); background: var(--surface); }
 .ly-toggle {
   flex: none; padding: 0 12px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--surface);
   font-size: 12.5px; font-weight: 700; cursor: pointer; color: var(--ink-2);
@@ -1193,6 +1196,7 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-map[data-cursor="move"] .ly-canvas { cursor: move; }
 .ly-map:is([data-cursor="crosshair"], [data-mode="road"]) .ly-canvas { cursor: crosshair; }
 .ly-map[data-cursor="pointer"] .ly-canvas { cursor: pointer; }
+.ly-map[data-cursor="default"] .ly-canvas { cursor: default; }
 
 .ly-tools, .ly-zoom {
   position: absolute; z-index: 5; display: flex; gap: 2px; padding: 4px;

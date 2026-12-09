@@ -3,9 +3,12 @@
  *
  * DXF: AutoCAD R12 (AC1009), coordinates in ΕΓΣΑ87 metres (EPSG:2100), so the
  * layout lands in place on a topographic drawing. Layers: PV-BOUNDARY,
- * PV-ZONES, PV-ROADS, PV-ROAD-MARGIN, PV-TABLES, PV-MODULES, PV-TEXT.
- * Opens in model space zoomed on the plan ($TILEMODE 1 + VPORT *ACTIVE);
- * all entities are plain closed polylines and text, editable in CAD.
+ * PV-ZONES, PV-ROADS, PV-ROAD-MARGIN, PV-TABLES (table outlines, drawn on
+ * top), PV-MODULES (module outlines), PV-MODULES-FILL (one SOLID per module,
+ * freeze it for a line drawing), PV-MODULES-SPLIT (half-cut line), PV-TEXT.
+ * Every entity has colour ByLayer. Opens in model space zoomed on the plan
+ * ($TILEMODE 1 + VPORT *ACTIVE); all entities are plain closed polylines,
+ * solids, lines and text, editable in CAD.
  * Greek text as \U+XXXX escapes.
  * KML: WGS84, for Google Earth.
  */
@@ -15,9 +18,15 @@ import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 
 export const DXF_LAYERS = {
   BOUNDARY: 'PV-BOUNDARY', ZONES: 'PV-ZONES', ROADS: 'PV-ROADS', ROAD_MARGIN: 'PV-ROAD-MARGIN',
-  TABLES: 'PV-TABLES', MODULES: 'PV-MODULES', TEXT: 'PV-TEXT',
+  TABLES: 'PV-TABLES', MODULES: 'PV-MODULES', MODULES_FILL: 'PV-MODULES-FILL', MODULES_SPLIT: 'PV-MODULES-SPLIT',
+  TEXT: 'PV-TEXT',
 };
-const LAYER_COLOR = { 'PV-BOUNDARY': 3, 'PV-ZONES': 1, 'PV-ROADS': 8, 'PV-ROAD-MARGIN': 92, 'PV-TABLES': 5, 'PV-MODULES': 4, 'PV-TEXT': 7 };
+// AutoCAD colour index: dark blue glass, light blue module frames, a quiet
+// half-cut line (a shade of the glass), the table outlines in blue on top.
+const LAYER_COLOR = {
+  'PV-BOUNDARY': 3, 'PV-ZONES': 1, 'PV-ROADS': 8, 'PV-ROAD-MARGIN': 92,
+  'PV-TABLES': 5, 'PV-MODULES': 151, 'PV-MODULES-FILL': 154, 'PV-MODULES-SPLIT': 152, 'PV-TEXT': 7,
+};
 const STYLE = 'PV';
 
 const num = (v) => {
@@ -43,6 +52,21 @@ function polyline(w, layer, pts) {
   w.g(0, 'SEQEND').g(8, layer);
 }
 
+/** Filled quadrilateral (R12 SOLID: the third and fourth points are swapped). */
+function solid(w, layer, [a, b, c, d]) {
+  w.g(0, 'SOLID').g(8, layer).pt(a[0], a[1], 10).pt(b[0], b[1], 11).pt(d[0], d[1], 12).pt(c[0], c[1], 13);
+}
+
+/**
+ * Half-cut line of a module: across the long side, half-way along it.
+ * Corners in order front-left, front-right, back-right, back-left.
+ */
+function splitLine([a, b, c, d]) {
+  const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+  const along = Math.hypot(b[0] - a[0], b[1] - a[1]), up = Math.hypot(d[0] - a[0], d[1] - a[1]);
+  return up >= along ? [mid(a, d), mid(b, c)] : [mid(a, b), mid(d, c)];
+}
+
 /**
  * Everything AutoCAD needs to open the file in MODEL space, zoomed on the
  * plan: $TILEMODE 1, extents/limits around the drawing and a VPORT *ACTIVE
@@ -61,6 +85,7 @@ function writeHeader(w, ext) {
   w.g(9, '$LIMMAX').g(10, x1).g(20, y1);
   w.g(9, '$LIMCHECK').g(70, 0);
   w.g(9, '$TILEMODE').g(70, 1);
+  w.g(9, '$FILLMODE').g(70, 1);
   w.g(9, '$TEXTSTYLE').g(7, STYLE);
   w.g(9, '$LTSCALE').g(40, 1);
   w.g(0, 'ENDSEC');
@@ -143,7 +168,7 @@ export function buildLayoutDXF(d) {
 
   const layers = [DXF_LAYERS.BOUNDARY, DXF_LAYERS.ZONES];
   if (roads.length) layers.push(DXF_LAYERS.ROADS, DXF_LAYERS.ROAD_MARGIN);
-  layers.push(DXF_LAYERS.TABLES, DXF_LAYERS.MODULES, DXF_LAYERS.TEXT);
+  layers.push(DXF_LAYERS.TABLES, DXF_LAYERS.MODULES, DXF_LAYERS.MODULES_FILL, DXF_LAYERS.MODULES_SPLIT, DXF_LAYERS.TEXT);
 
   const w = new Writer();
   writeHeader(w, ext);
@@ -157,8 +182,16 @@ export function buildLayoutDXF(d) {
     for (const ring of road.margin) polyline(w, DXF_LAYERS.ROAD_MARGIN, ring);
     for (const ring of road.body) polyline(w, DXF_LAYERS.ROADS, ring);
   }
-  for (const t of tables) polyline(w, DXF_LAYERS.TABLES, t);
+  // Draw order is file order: glass, module frames, half-cut lines, then the
+  // table outlines over the coincident outer module edges (one clean line).
+  const quads = modules.filter((m) => m.length === 4);
+  for (const m of quads) solid(w, DXF_LAYERS.MODULES_FILL, m);
   for (const m of modules) polyline(w, DXF_LAYERS.MODULES, m);
+  for (const m of quads) {
+    const [p, q] = splitLine(m);
+    w.g(0, 'LINE').g(8, DXF_LAYERS.MODULES_SPLIT).pt(p[0], p[1], 10).pt(q[0], q[1], 11);
+  }
+  for (const t of tables) polyline(w, DXF_LAYERS.TABLES, t);
   for (const r of textRows) {
     w.g(0, 'TEXT').g(8, DXF_LAYERS.TEXT).pt(r.x, r.y).g(40, r.h).g(1, encodeText(r.s)).g(50, 0).g(7, STYLE);
   }
