@@ -13,15 +13,19 @@ import { parseElectrical } from './electrical.js?v=__BUILD__';
 import { solveElectrical, electricalLayers } from './electrical-layout.js?v=__BUILD__';
 import { createElectricalControls } from './electrical-controls.js?v=__BUILD__';
 import { numberFormat, t, parseNum } from '../../i18n.js?v=__BUILD__';
-import { NUM_FIELDS } from './state.js?v=__BUILD__';
-import { createStore } from './state.js?v=__BUILD__';
+import { NUM_FIELDS, createStore } from './state.js?v=__BUILD__';
 import { createHitTest } from './hit.js?v=__BUILD__';
 import { createResults } from './results.js?v=__BUILD__';
 import { createOverlay } from './overlay.js?v=__BUILD__';
-import { createSelectTools } from './modes/select.js?v=__BUILD__';
-import { createRoadTools } from './modes/road.js?v=__BUILD__';
-import { createAoiTools } from './modes/aoi.js?v=__BUILD__';
 import { createInteraction } from './interaction.js?v=__BUILD__';
+import { createPanMode } from './modes/pan.js?v=__BUILD__';
+import { createSelectMode } from './modes/select.js?v=__BUILD__';
+import { createDrawMode } from './modes/draw.js?v=__BUILD__';
+import { createRoadMode } from './modes/road.js?v=__BUILD__';
+import { createEraseMode } from './modes/erase.js?v=__BUILD__';
+import { createAoiMode } from './modes/aoi.js?v=__BUILD__';
+import { createMeasureMode } from './modes/measure.js?v=__BUILD__';
+import { createElectricalMode } from './modes/electrical.js?v=__BUILD__';
 import { createSidebar } from './sidebar.js?v=__BUILD__';
 import { createProject } from './project.js?v=__BUILD__';
 import { createExports } from './exports.js?v=__BUILD__';
@@ -32,7 +36,12 @@ import './strings.js?v=__BUILD__';
 
 export function createLayoutTool({ root, toast, changed }) {
   const $ = (s) => root.querySelector(s);
-  const app = { root, toast, changed, $ };
+  /*
+   * The shared context of the modules: the shell hooks, formatters, state (state.js), DOM, map,
+   * electrical controls, the session state below (app.mode, app.layout, …), app.modes (one
+   * pointer / keyboard handler per mode, see interaction.js) and the functions each module returns.
+   */
+  const app = { root, toast, changed, $, modes: {} };
 
   /* ── formatting ──────────────────────────────────────────────────── */
   const F = {};             // rebuilt in place on a language change
@@ -52,13 +61,11 @@ export function createLayoutTool({ root, toast, changed }) {
 
   /* ── DOM ─────────────────────────────────────────────────────────── */
   const form = $('#ly-form');
-
   const mapEl = $('#ly-map');
-
   const statusMsg = $('#ly-status-msg');
   const cursorEl = $('#ly-cursor');
 
-  /* ── map ─────────────────────────────────────────────────────────── */
+  /* ── session state (not saved) ───────────────────────────────────── */
   app.mode = 'pan';
   app.drawing = null;        // [[lon, lat]] while drawing a boundary, zone or road
   app.roadEdit = -1;
@@ -84,6 +91,7 @@ export function createLayoutTool({ root, toast, changed }) {
   app.electricalSolution = solveElectrical({ project: parseElectrical() });
   app.electricalDrawing = electricalLayers(app.electricalSolution, state.electrical.visible);
 
+  /* ── map ─────────────────────────────────────────────────────────── */
   const map = createMap(mapEl, {
     onRender: (ctx, m) => app.drawOverlay(ctx, m, false),
     onView: (m) => {
@@ -121,12 +129,19 @@ export function createLayoutTool({ root, toast, changed }) {
     redraw: () => map.redraw(),
   });
   Object.assign(app, { form, mapEl, statusMsg, cursorEl, map, electricalControls });
+
+  /* ── modules: each adds its functions to app; app.x() calls are resolved when they run ── */
   Object.assign(app, createHitTest(app));
   Object.assign(app, createResults(app));
   Object.assign(app, createOverlay(app));
-  Object.assign(app, createSelectTools(app));
-  Object.assign(app, createRoadTools(app));
-  Object.assign(app, createAoiTools(app));
+  Object.assign(app, createPanMode(app));
+  Object.assign(app, createSelectMode(app));
+  Object.assign(app, createDrawMode(app));
+  Object.assign(app, createRoadMode(app));
+  Object.assign(app, createEraseMode(app));
+  Object.assign(app, createAoiMode(app));
+  Object.assign(app, createMeasureMode(app));
+  Object.assign(app, createElectricalMode(app));
   Object.assign(app, createInteraction(app));
   Object.assign(app, createSidebar(app));
   Object.assign(app, createProject(app));

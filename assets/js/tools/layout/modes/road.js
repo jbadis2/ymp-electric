@@ -1,13 +1,14 @@
 /**
- * PV Layout — road drawing and editing: the road panel (width, offset), begin / finish / cancel.
+ * PV Layout — Road mode: draw a new road (points snap to corners and edges, or to the edge of a
+ * site), or edit the width / offset of an existing one in the road panel.
  */
 import { parseRoad } from '../roads.js?v=__BUILD__';
 import { parseNum, t } from '../../../i18n.js?v=__BUILD__';
 
 const DEFAULT_ROAD = { width: 4, offset: 0 };
 
-export function createRoadTools(app) {
-  const { $, F, state, mapEl, map, pushHistory } = app;
+export function createRoadMode(app) {
+  const { $, F, state, mapEl, map, pushHistory, snapPt, snapRoadPoint, insideAoi } = app;
 
   const roadPanel = $('#ly-road-panel');
   const roadWidth = $('#ly-road-width');
@@ -56,6 +57,12 @@ export function createRoadTools(app) {
     cancelRoad();
     app.roadsChanged();
   }
+  /** Back one point of a new road. */
+  function popPoint() {
+    app.drawing.pop();
+    syncRoadPanel();
+    map.redraw();
+  }
 
   for (const input of [roadWidth, roadOffset]) input.addEventListener('input', () => { syncRoadPanel(); map.redraw(); });
   $('#ly-road-cancel').addEventListener('click', cancelRoad);
@@ -65,5 +72,37 @@ export function createRoadTools(app) {
     if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); finishRoad(); }
   });
 
-  return { roadPanel, roadButton, roadDimensions, syncRoadPanel, beginRoad, cancelRoad, finishRoad };
+  /* ── map events (an existing road is edited in the panel only) ───── */
+  app.modes.road = {
+    click(pt) {
+      if (app.roadEdit >= 0) return;
+      const s = snapPt(pt);
+      const point = (!s.snapped || s.edge) && snapRoadPoint(pt) || [s.lon, s.lat];
+      if (!insideAoi(...point)) return;
+      const last = app.drawing[app.drawing.length - 1];
+      if (last?.[0] === point[0] && last[1] === point[1]) return;
+      app.drawing.push(point);
+      syncRoadPanel();
+      map.redraw();
+    },
+    dblclick() {
+      if (app.roadEdit < 0) finishRoad();
+      return true;
+    },
+    context(pt) {
+      if (!insideAoi(pt.lon, pt.lat)) return;
+      if (app.roadEdit < 0) popPoint();
+    },
+    live: true,
+    key(e) {
+      const k = e.key;
+      if (k === 'Escape') cancelRoad();
+      else if (k === 'Enter') finishRoad();
+      else if (k === 'Backspace' || k === 'Delete') { if (k === 'Backspace' && app.roadEdit < 0) popPoint(); }
+      else return false;
+      return true;
+    },
+  };
+
+  return { roadPanel, roadButton, roadDimensions, syncRoadPanel, beginRoad };
 }

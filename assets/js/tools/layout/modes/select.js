@@ -1,12 +1,13 @@
 /**
- * PV Layout — table editing (Select mode): selection, move / copy / paste commands, drag with snap,
- * nudge, delete, and the edit status line.
+ * PV Layout — Select mode (table editing, AutoCAD-like): selection by click or box, drag with snap,
+ * Move / Copy / Paste commands with a base point, nudge with the arrows, delete, and the edit
+ * status line.
  */
 import { moveTables, shiftRemoved, copyTables, deleteTables } from '../edit.js?v=__BUILD__';
 import { t } from '../../../i18n.js?v=__BUILD__';
 
-export function createSelectTools(app) {
-  const { $, F, state, mapEl, statusMsg, map, pushHistory, scr, liveTable, localDelta, snapPt } = app;
+export function createSelectMode(app) {
+  const { $, F, state, mapEl, statusMsg, map, pushHistory, scr, liveTable, tableAt, tablesInBox, localDelta, snapPt } = app;
 
   function setSelection(ids) {
     app.selection = new Set(ids);
@@ -177,5 +178,78 @@ export function createSelectTools(app) {
     $(id).addEventListener('click', () => { fn(); mapEl.focus(); });
   }
 
-  return { setSelection, moveSelection, endCmd, cmdPoint, dragTargets, snapDrag, dragEnd, syncEditUi, selectKey };
+  /* ── map events: a box selects, a table is dragged; during Move / Copy a click picks a point ── */
+  app.modes.select = {
+    down(pt) {
+      if (app.cmd || !app.layout) return false;          // during Move / Copy a drag pans, a click picks a point
+      const id = tableAt(pt);
+      if (!id) {
+        if (pt.e.pointerType === 'touch') return false;
+        app.selBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, add: pt.e.shiftKey };
+        return true;
+      }
+      const tq = app.layout.tq.find((x) => x.id === id);
+      const grab = [];
+      for (let k = 0; k < 4; k++) grab.push(...map.mercToScreen(tq.q[k * 2], tq.q[k * 2 + 1]));
+      app.tableDrag = { id, sx: pt.sx, sy: pt.sy, start: [pt.lon, pt.lat], grab, targets: null, sd: [0, 0], shift: pt.e.shiftKey };
+      return true;
+    },
+    drag(pt) {
+      if (app.selBox) { app.selBox.x1 = pt.sx; app.selBox.y1 = pt.sy; map.redraw(); return; }
+      if (app.tableDrag) {
+        if (!app.tableDrag.targets) {
+          // the grabbed table joins the selection; the whole selection moves
+          if (!app.selection.has(app.tableDrag.id)) setSelection(app.tableDrag.shift ? [...app.selection, app.tableDrag.id] : [app.tableDrag.id]);
+          app.tableDrag.targets = dragTargets();
+        }
+        const s = snapDrag(pt.sx - app.tableDrag.sx, pt.sy - app.tableDrag.sy);
+        app.tableDrag.sd = s.d;
+        app.tableDrag.snapped = s.snapped;
+        map.redraw();
+      }
+    },
+    up(pt, moved) {
+      if (app.selBox) {
+        const b = app.selBox;
+        app.selBox = null;
+        if (moved && app.layout) {
+          const ids = tablesInBox(b);
+          setSelection(b.add ? [...app.selection, ...ids] : ids);
+        } else if (!b.add) setSelection([]);
+        map.redraw();
+        return;
+      }
+      if (app.tableDrag) {
+        const td = app.tableDrag;
+        if (!moved || !td.targets) {
+          app.tableDrag = null;
+          if (td.shift) {
+            const s = new Set(app.selection);
+            if (s.has(td.id)) s.delete(td.id); else s.add(td.id);
+            setSelection(s);
+          } else setSelection([td.id]);
+          return;
+        }
+        const to = dragEnd();
+        app.tableDrag = null;
+        moveSelection(localDelta(td.start, to));
+        map.redraw();
+      }
+    },
+    cancel() { app.selBox = null; app.tableDrag = null; },
+    click(pt) { if (app.cmd) cmdPoint(pt); },
+    dblclick(pt) {
+      if (app.cmd) { cmdPoint(pt); return true; }      // quick clicks of Copy are points, not a zoom
+      return !!tableAt(pt);
+    },
+    context() { if (app.cmd) endCmd(); },              // right click ends Move / Copy, as Enter
+    cursor(pt) {
+      const id = app.cmd ? null : tableAt(pt);
+      return app.cmd ? 'crosshair' : id ? (app.selection.has(id) ? 'move' : 'pointer') : 'default';
+    },
+    live: () => !!app.cmd,
+    key: selectKey,
+  };
+
+  return { setSelection, dragEnd, syncEditUi };
 }
