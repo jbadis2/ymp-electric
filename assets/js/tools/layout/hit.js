@@ -89,6 +89,7 @@ export function createHitTest(app) {
     return -1;
   }
 
+  /* ── snapping ────────────────────────────────────────────────────── */
   /*
    * Snap for every drawing tool: corners first (sites, zones, roads, trenches,
    * inverter line, AC panel, the line being drawn and, zoomed in, table corners)
@@ -145,7 +146,7 @@ export function createHitTest(app) {
 
   const allPoints = () => [...state.sites.flat(), ...state.zones.flat(), ...state.roads.flatMap(({ points }) => points)];
 
-  /* ── search ──────────────────────────────────────────────────────── */
+  /* ── work area (AOI) ─────────────────────────────────────────────── */
   const insideAoi = (lon, lat) => !state.aoi
     || (lon >= state.aoi[0] && lon <= state.aoi[2] && lat >= state.aoi[1] && lat <= state.aoi[3]);
   const aoiMercator = () => state.aoi

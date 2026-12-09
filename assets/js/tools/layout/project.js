@@ -25,6 +25,7 @@ export function createProject(app) {
     toast(t('ly.toast.site', { a: fmtArea(area(r.map(([lon, lat]) => f.toLocal(lon, lat)))) }));
   }
 
+  /* ── search ──────────────────────────────────────────────────────── */
   function goSearch() {
     const err = $('#ly-search-err');
     const p = parsePoint($('#ly-search').value, 'auto');

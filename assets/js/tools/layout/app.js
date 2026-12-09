@@ -6,6 +6,19 @@
  * GeoJSON file), adds keep-out zones, and the engine in fill.js fills it with
  * tables of modules. Modules can be removed one by one or with a box.
  * Exports: PNG, DXF in ΕΓΣΑ87, KML, project file (JSON).
+ *
+ * This file only composes the tool; the parts are:
+ *   state.js        project state, defaults, load / save, undo / redo
+ *   hit.js          hit testing, snapping (snapPt), work area test
+ *   results.js      recompute, fill, the layout shown, results panel, summary / sheet data
+ *   overlay.js      everything drawn on the map canvas (drawOverlay), scale bar
+ *   interaction.js  pointer / keyboard dispatch to the modes, setMode, toolbar
+ *   modes/*.js      one handler per map mode (pan, select, draw + zone, road, erase, aoi, measure, electrical)
+ *   sidebar.js      sites / zones / roads lists, inputs (syncControls)
+ *   project.js      search, coordinates dialog, file open / import, clear, new project
+ *   exports.js      DXF, KML, JSON, PNG, cable CSV downloads
+ *   print.js        project sheet preview and print
+ *   share.js        hashParams / applyHash;  beta.js  beta gate
  */
 import { createMap } from './map.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';

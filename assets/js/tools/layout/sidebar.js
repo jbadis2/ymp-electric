@@ -30,7 +30,7 @@ export function createSidebar(app) {
     configsEl.append(b);
   }
 
-  /* ── zones list ──────────────────────────────────────────────────── */
+  /* ── sites / zones / roads lists ─────────────────────────────────── */
   function deleteSite(i) {
     pushHistory();
     state.sites.splice(i, 1);
