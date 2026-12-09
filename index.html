@@ -612,7 +612,7 @@
                 <button type="button" class="btn" id="ly-btn-coords"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg><span data-i18n="ly.coords">Συντεταγμένες</span></button>
                 <button type="button" class="btn" id="ly-btn-file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zM14 2v6h6"/></svg><span data-i18n="ly.file">Αρχείο</span></button>
                 <button type="button" class="btn icon ly-danger" id="ly-btn-clear" data-i18n-title="ly.clear" data-i18n-aria="ly.clear"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
-                <input type="file" id="ly-file" accept=".kml,.geojson,.json,application/vnd.google-earth.kml+xml,application/geo+json,application/json" hidden>
+                <input type="file" id="ly-file" accept=".kml,.geojson,.json,.dxf,.dwg,application/vnd.google-earth.kml+xml,application/geo+json,application/json" hidden>
               </div>
               <span class="err" id="ly-site-err" aria-live="polite"></span>
               <span class="lbl ly-list-lbl" data-i18n="ly.sites">Οικόπεδα / στέγες</span>
@@ -627,6 +627,21 @@
                 <button type="button" class="btn ly-mini" id="ly-btn-road" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="ly.road.add">Προσθήκη δρόμου</span></button>
               </div>
               <ul class="ly-zones" id="ly-roads"></ul>
+              <div class="ly-zones-head">
+                <span class="lbl" data-i18n="ly.ul.title">Υπόβαθρο DXF</span>
+                <button type="button" class="btn ly-mini" id="ly-ul-add" data-i18n-title="ly.ul.add.tip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>DXF</span></button>
+                <input type="file" id="ly-ul-file" accept=".dxf,.dwg,application/dxf,image/vnd.dxf" hidden>
+              </div>
+              <span class="err" id="ly-ul-err" aria-live="polite"></span>
+              <div class="ly-ul" id="ly-ul" hidden>
+                <div class="ly-ul-head">
+                  <b class="ly-ul-name" id="ly-ul-name"></b>
+                  <button type="button" class="btn ly-mini" id="ly-ul-pick" aria-pressed="false" data-i18n-title="ly.ul.pick.tip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8.5-6.2 1.3L10 19z"/></svg><span data-i18n="ly.ul.pick">Επιλογή</span></button>
+                  <button type="button" class="ly-zone-del" id="ly-ul-del" data-i18n-title="ly.ul.remove" data-i18n-aria="ly.ul.remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+                </div>
+                <label class="ly-ul-opacity"><span data-i18n="ly.ul.opacity">Αδιαφάνεια</span><input type="range" id="ly-ul-opacity" min="20" max="100" step="5" value="80"></label>
+                <ul class="ly-ul-layers" id="ly-ul-layers"></ul>
+              </div>
               <div class="row-2">
                 <label class="field" data-field="setback">
                   <span class="lbl" data-i18n="ly.setback">Απόσταση από όρια</span>

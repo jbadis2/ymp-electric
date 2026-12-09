@@ -19,12 +19,14 @@
  *   exports.js      DXF, KML, JSON, PNG, cable CSV downloads
  *   print.js        project sheet preview and print
  *   share.js        hashParams / applyHash;  beta.js  beta gate
+ *   underlay.js     the DXF topographic underlay (own module; created here and shared as app.underlay)
  */
 import { createMap } from './map.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
 import { parseElectrical } from './electrical.js?v=__BUILD__';
 import { solveElectrical, electricalLayers } from './electrical-layout.js?v=__BUILD__';
 import { createElectricalControls } from './electrical-controls.js?v=__BUILD__';
+import { createUnderlay } from './underlay.js?v=__BUILD__';
 import { numberFormat, t, parseNum } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS, createStore } from './state.js?v=__BUILD__';
 import { createHitTest } from './hit.js?v=__BUILD__';
@@ -119,6 +121,19 @@ export function createLayoutTool({ root, toast, changed }) {
       leave: () => { app.hoverPt = null; cursorEl.textContent = ''; map.redraw(); },
     },
   });
+  // DXF underlay (topographic drawing): drawing, snapping, picking a polyline as a site / zone, its panel
+  const underlay = createUnderlay({
+    root, map, mapEl, toast,
+    getMeta: () => state.underlay,
+    setMeta: (meta) => { state.underlay = meta; save(); },
+    begin: () => app.setMode('pan'),
+    status: (text) => { statusMsg.textContent = text; },
+    onPick: (ring, kind) => {
+      pushHistory();
+      if (kind === 'site') app.addSite(ring);
+      else { state.zones.push(ring); app.selectedZone = state.zones.length - 1; app.selectedSite = -1; app.siteChanged(); }
+    },
+  });
   const electricalControls = createElectricalControls({
     root, map, toast, length: fmtLen, format: (n) => F.plain.format(n),
     context: () => ({
@@ -141,7 +156,7 @@ export function createLayoutTool({ root, toast, changed }) {
     status: (text) => { statusMsg.textContent = text; },
     redraw: () => map.redraw(),
   });
-  Object.assign(app, { form, mapEl, statusMsg, cursorEl, map, electricalControls });
+  Object.assign(app, { form, mapEl, statusMsg, cursorEl, map, underlay, electricalControls });
 
   /* ── modules: each adds its functions to app; app.x() calls are resolved when they run ── */
   Object.assign(app, createHitTest(app));
@@ -182,6 +197,7 @@ export function createLayoutTool({ root, toast, changed }) {
       for (const f of NUM_FIELDS) if (Number.isFinite(vals[f])) state.inputs[f] = F.plain.format(vals[f]);
       app.setMode(app.mode);
       app.renderZones();
+      underlay.refresh();
       app.recompute();
       app.updateScale();
       app.refreshPreview();

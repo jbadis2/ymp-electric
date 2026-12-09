@@ -11,7 +11,7 @@ import { t } from '../../i18n.js?v=__BUILD__';
 export function createProject(app) {
   const {
     toast, changed, $, fmtArea, projectDefaults, state, loadState, save, siteCentre, mapEl, cursorEl, map,
-    pushHistory, clearHistory, allPoints, insideAoi, aoiMercator,
+    pushHistory, clearHistory, allPoints, insideAoi, aoiMercator, underlay,
   } = app;
 
   function addSite(ring, { fit = false } = {}) {
@@ -88,6 +88,7 @@ export function createProject(app) {
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
+    if (!expectPlan && /\.(dxf|dwg)$/i.test(file.name)) { $('#ly-site-err').textContent = ''; underlay.importFile(file); return; }
     const reading = ++fileRead;
     const text = await file.text().catch(() => '');
     if (reading !== fileRead) return;
@@ -106,6 +107,7 @@ export function createProject(app) {
       clearProjectSession();
       Object.assign(state, projectDefaults());
       loadState(data);
+      if (data.underlayData) underlay.adopt(data.underlayData);
       afterLoad();
       if (state.sites.length && !state.aoi) map.fitLonLat(allPoints());
       toast(t('ly.toast.opened'));
@@ -139,6 +141,7 @@ export function createProject(app) {
   newDialog.addEventListener('close', () => {
     if (newDialog.returnValue !== 'new') return;
     clearProjectSession();
+    underlay.discard();
     Object.assign(state, projectDefaults());
     afterLoad();
     save(true);
@@ -155,6 +158,7 @@ export function createProject(app) {
     app.selectedZone = -1; app.selectedSite = -1; app.selectedVertex = null; app.layout = null;
     app.renderZones();
     app.recompute(state.filled);
+    underlay.sync();
   }
 
   function clearProjectSession() {

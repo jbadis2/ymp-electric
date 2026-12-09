@@ -19,7 +19,7 @@ const C = {
 export function createOverlay(app) {
   const {
     $, F, fmtLen, state, map, electricalControls, ringRef, scr, moduleAt, liveTable, localDelta, snapPt, snapDraw,
-    snapRoadPoint, insideAoi,
+    snapRoadPoint, insideAoi, underlay,
   } = app;
 
   /** Snap marker: a square on a corner, a diamond on an edge. */
@@ -346,6 +346,7 @@ export function createOverlay(app) {
 
   function drawOverlay(ctx, m, forExport) {
     const showHandles = !forExport && app.mode === 'pan';
+    if (!forExport) underlay.draw(ctx, m);        // the DXF drawing, below our own geometry
     // keep-out zones
     state.zones.forEach((z, i) => {
       ctx.beginPath(); pathRing(ctx, z);

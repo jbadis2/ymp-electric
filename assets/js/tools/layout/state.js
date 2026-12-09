@@ -44,6 +44,7 @@ export function createStore(app) {
     aoi: null,               // work area [west, south, east, north] or null
     project: {},             // sheet title block: name, client, location, designer, model, dwg, rev, date
     sheet: { size: 'A3', orient: 'landscape' },
+    underlay: null,          // DXF underlay { id, name }; the drawing itself is in IndexedDB (underlay.js)
   });
   const state = projectDefaults();
   const PROJ_KEYS = ['name', 'client', 'location', 'designer', 'model', 'dwg', 'rev', 'date', 'siteSource', 'zoneSource'];
@@ -78,6 +79,7 @@ export function createStore(app) {
     for (const k of PROJ_KEYS) if (typeof s.project?.[k] === 'string') state.project[k] = s.project[k].slice(0, 120);
     if (s.sheet && ['A3', 'A4'].includes(s.sheet.size)) state.sheet.size = s.sheet.size;
     if (s.sheet && ['landscape', 'portrait'].includes(s.sheet.orient)) state.sheet.orient = s.sheet.orient;
+    state.underlay = typeof s.underlay?.id === 'string' ? { id: s.underlay.id.slice(0, 60), name: String(s.underlay.name ?? '').slice(0, 200) } : null;
   }
   const snapshot = () => ({
     ymp: 'layout', v: 1,
@@ -85,7 +87,7 @@ export function createStore(app) {
     inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
     autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
     inverterPlan: state.inverterPlan, electrical: state.electrical,
-    project: state.project, sheet: state.sheet, aoi: state.aoi,
+    project: state.project, sheet: state.sheet, aoi: state.aoi, underlay: state.underlay,
   });
   try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }
   let saveTimer = null;

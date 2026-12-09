@@ -18,7 +18,7 @@ import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS } from './state.js?v=__BUILD__';
 
 export function createResults(app) {
-  const { changed, toast, root, $, F, fmtLen, fmtArea, state, save, form, map, electricalControls, pushHistory } = app;
+  const { changed, toast, root, $, F, fmtLen, fmtArea, state, save, form, map, electricalControls, pushHistory, underlay } = app;
 
   const out = {
     kwp: $('#ly-out-kwp'), modules: $('#ly-out-modules'), tables: $('#ly-out-tables'), rows: $('#ly-out-rows'),
@@ -375,6 +375,7 @@ export function createResults(app) {
       size: state.sheet.size, orient: state.sheet.orient,
       fmtRatio: (v) => F.int.format(v),
       sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin, pv, pvGroups, electrical: app.electricalDrawing,
+      underlay: underlay.sheetPaths(),
       tx: {
         sub: t('ly.p.drawing'), dataHead: t('ly.p.data'), legendHead: t('ly.p.legend'),
         legend: [t('ly.p.site'), t('ly.zones'), t('ly.p.pv')],

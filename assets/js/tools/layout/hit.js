@@ -7,7 +7,7 @@ import { quadInBox, quadHitsBox } from './edit.js?v=__BUILD__';
 import { nearestRoadEdge } from './roads.js?v=__BUILD__';
 
 export function createHitTest(app) {
-  const { state, map } = app;
+  const { state, map, underlay } = app;
 
   /* ── geometry helpers ────────────────────────────────────────────── */
   const ringRef = (r) => (typeof r === 'string' ? state.sites[Number(r.slice(1))] : state.zones[r]);
@@ -111,6 +111,8 @@ export function createHitTest(app) {
         }
       }
     }
+    const uc = underlay.snapCorner(pt, bd);      // DXF underlay vertices and survey points
+    if (uc) { bd = uc.d; best = [uc.lon, uc.lat]; }
     if (!best) {
       let ed = 9;
       const edges = (r, closed) => {
@@ -125,6 +127,8 @@ export function createHitTest(app) {
       };
       for (const r of [...state.sites, ...state.zones]) if (r.length > 2) edges(r, true);
       for (const r of el.trenches || []) edges(r, false);
+      const ue = underlay.snapEdge(pt, ed);
+      if (ue) { ed = ue.d; best = [ue.sx, ue.sy]; }
       if (best) return { ...mercToLL(map.screenToMerc(...best)), sx: best[0], sy: best[1], snapped: true, edge: true };
     }
     if (!best) return { lon: pt.lon, lat: pt.lat, sx: pt.sx, sy: pt.sy, snapped: false };

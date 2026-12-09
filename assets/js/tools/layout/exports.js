@@ -7,7 +7,7 @@ import { electricalCsv } from './electrical-layout.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
 export function createExports(app) {
-  const { toast, $, F, state, snapshot, map } = app;
+  const { toast, $, F, state, snapshot, map, underlay } = app;
 
   /* ── exports ─────────────────────────────────────────────────────── */
   const stamp = () => new Date().toISOString().slice(0, 10);
@@ -23,7 +23,13 @@ export function createExports(app) {
   const liveModules = () => (app.layout ? app.layout.result.tables.flatMap((tb) => tb.modules.filter((md) => !state.removed.has(md.key))) : []);
   const toLL = (c) => c.map(([x, y]) => app.layout.frame.toLonLat(x, y));
   $('#ly-el-csv').addEventListener('click', () => {
-    download(`pv-cables-${stamp()}.csv`, electricalCsv(app.electricalSolution), 'text/csv;charset=utf-8');
+    const excel = {
+      headers: t('ly.el.csv.head').split('|'), total: t('ly.el.csv.total'),
+      decimal: (1.5).toLocaleString(document.documentElement.lang || undefined).includes(',') ? ',' : '.',
+      words: { ok: t('ly.el.csv.ok'), incomplete: t('ly.el.csv.incomplete'), chain: t('ly.el.chain'), leapfrog: 'Leapfrog' },
+    };
+    excel.sep = excel.decimal === ',' ? ';' : ',';
+    download(`pv-cables-${stamp()}.csv`, electricalCsv(app.electricalSolution, excel), 'text/csv;charset=utf-8');
   });
 
   $('#ly-x-dxf').addEventListener('click', () => {
@@ -50,7 +56,8 @@ export function createExports(app) {
     download(`pv-layout-${stamp()}.kml`, kml, 'application/vnd.google-earth.kml+xml');
   });
   $('#ly-x-save').addEventListener('click', () => {
-    download(`pv-layout-${stamp()}.json`, JSON.stringify(snapshot(), null, 1), 'application/json');
+    const underlayData = underlay.exportData(2e6);   // the DXF drawing travels with the project when small
+    download(`pv-layout-${stamp()}.json`, JSON.stringify(underlayData ? { ...snapshot(), underlayData } : snapshot(), null, 1), 'application/json');
     toast(t('ly.toast.saved'));
   });
   $('#ly-x-png').addEventListener('click', async () => {

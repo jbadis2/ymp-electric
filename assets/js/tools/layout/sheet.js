@@ -96,6 +96,7 @@ function projectBounds(sites, viewport, workArea) {
  *   pv [Float64Array(8) Mercator module quads]
  *   pvGroups [{ color, modules: [Mercator module quads] }] (optional inverter colors)
  *   electrical visible inverters, AC outlet, trench centrelines, and DC/AC cable paths in WGS84
+ *   underlay [{ xy: Mercator [x, y, …], box, closed }] (optional DXF drawing, thin grey lines)
  *   tx { sub, legend, legendHead, dataHead, rows, sourcesHead, sources, sourceNote, block, scaleLbl, stamp }
  * @returns {{ svg: string, W: number, H: number, ratio: number }}
  */
@@ -155,6 +156,15 @@ export function renderSheet(d) {
   const coord = ([x, y]) => `${r2(x)} ${r2(y)}`;
   const mid = (a, b) => coord([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
   const edge = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  // DXF underlay (topographic drawing): thin grey lines under everything, only what is on the page
+  const under = [];
+  for (const { xy, box, closed } of d.underlay || []) {
+    if (box[0] > clipEast || box[2] < clipWest || box[1] > clipNorth || box[3] < clipSouth) continue;
+    let s = '';
+    for (let i = 0; i < xy.length; i += 2) { const [x, y] = P(xy[i], xy[i + 1]); s += `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`; }
+    under.push(closed ? `${s}Z` : s);
+  }
+  if (under.length) o.push(`<path data-layer="underlay" d="${under.join('')}" fill="none" stroke="#a7aea7" stroke-width="0.12" stroke-linejoin="round"/>`);
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="rgba(200,240,60,0.10)" stroke="none"/>`);
   const roads = geographicRoads(d.roads, d.sites, d.origin);
   for (const { margin } of roads) {

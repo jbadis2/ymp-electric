@@ -17,7 +17,7 @@ import { t } from '../../i18n.js?v=__BUILD__';
 
 export function createInteraction(app) {
   const {
-    root, $, F, state, mapEl, statusMsg, cursorEl, map, electricalControls, undo, redo, liveTable, allPoints, aoiMercator,
+    root, $, F, state, mapEl, statusMsg, cursorEl, map, electricalControls, underlay, undo, redo, liveTable, allPoints, aoiMercator,
   } = app;
 
   const current = () => app.modes[app.mode];
@@ -45,7 +45,10 @@ export function createInteraction(app) {
     g?.cancel?.();
     map.redraw();
   }
-  function onClick(pt) { current().click?.(pt); }
+  function onClick(pt) {
+    if (underlay.click(pt)) return;              // picking a DXF polyline as a site / zone
+    current().click?.(pt);
+  }
   function onDblClick(pt) { return current().dblclick?.(pt) === true; }
   function onContext(pt) { current().context?.(pt); }
   function onHover(pt) {
@@ -55,10 +58,12 @@ export function createInteraction(app) {
     const mode = current();
     mapEl.dataset.cursor = app.spaceDown ? '' : mode.cursor ? mode.cursor(pt) : 'crosshair';
     if (typeof mode.live === 'function' ? mode.live() : mode.live) map.redraw();
+    else if (underlay.hover(pt)) map.redraw();
   }
 
   /* ── modes ───────────────────────────────────────────────────────── */
   function setMode(m) {
+    underlay.setPicking(false);
     app.electricalDrag = null;
     if (m === 'aoi' && state.aoi) m = 'pan';
     if (app.mode !== m || !['draw', 'zone', 'road'].includes(m)) app.drawing = null;
@@ -97,6 +102,7 @@ export function createInteraction(app) {
     if (state.sites.length || state.roads.length) map.fitLonLat(allPoints());
     else if (state.aoi) map.setClip(aoiMercator(), { fit: true });
     else if (state.pin) map.setView(state.pin[0], state.pin[1], 18, true);
+    else underlay.fitTo();
   });
 
   /* ── keyboard: shortcuts, then the mode's keys, then the common keys ── */
