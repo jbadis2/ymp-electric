@@ -1,0 +1,167 @@
+/**
+ * PV Layout — sidebar: sites / zones / roads lists, the numeric inputs, table configuration,
+ * alignment, auto pitch and basemap buttons (syncControls).
+ */
+import { BASEMAPS } from './map.js?v=__BUILD__';
+import { localFrame } from './geo.js?v=__BUILD__';
+import { area } from './fill.js?v=__BUILD__';
+import { emptyEdits } from './edit.js?v=__BUILD__';
+import { t, parseNum } from '../../i18n.js?v=__BUILD__';
+import { NUM_FIELDS, CONFIGS } from './state.js?v=__BUILD__';
+
+export function createSidebar(app) {
+  const { root, changed, $, F, fmtLen, state, save, form, map, pushHistory } = app;
+
+  const inputs = Object.fromEntries(NUM_FIELDS.map((f) => [f, form.elements[f]]));
+
+  const tiltRange = $('#ly-tilt-range');
+  const configsEl = $('#ly-configs');
+
+  // Table configuration buttons, each with a small drawing of the table cross-section.
+  for (const cfg of CONFIGS) {
+    const n = Number(cfg[0]), land = cfg[1] === 'L';
+    const w = land ? 12 : 7, h = land ? 7 : 12, gap = 1.5;
+    const H = n * h + (n - 1) * gap;
+    const rects = Array.from({ length: n }, (_, i) => `<rect x="${(16 - w) / 2}" y="${(H - (i + 1) * h - i * gap).toFixed(1)}" width="${w}" height="${h}" rx="1"/>`).join('');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.config = cfg;
+    b.innerHTML = `<svg viewBox="0 0 16 ${H.toFixed(1)}" aria-hidden="true">${rects}</svg><b>${cfg}</b>`;
+    configsEl.append(b);
+  }
+
+  /* ── zones list ──────────────────────────────────────────────────── */
+  function deleteSite(i) {
+    pushHistory();
+    state.sites.splice(i, 1);
+    if (!state.sites.length) { state.origin = null; app.layout = null; state.filled = false; state.removed.clear(); state.edits = emptyEdits(); }
+    app.selectedSite = -1; app.selectedVertex = null;
+    app.siteChanged();
+  }
+  function deleteZone(i) {
+    pushHistory();
+    state.zones.splice(i, 1);
+    app.selectedZone = -1;
+    renderZones();
+    app.siteChanged();
+  }
+  function renderZones() {
+    const f = state.origin ? localFrame(...state.origin) : null;
+    const fill1 = (ul, list, sel, name, onSel, onDel) => {
+      ul.textContent = '';
+      list.forEach((z, i) => {
+        const li = document.createElement('li');
+        li.className = i === sel ? 'sel' : '';
+        const nm = document.createElement('button');
+        nm.type = 'button';
+        nm.className = 'ly-zone-name';
+        const a = f ? area(z.map(([lon, lat]) => f.toLocal(lon, lat))) : 0;
+        nm.innerHTML = '<b></b><span></span>';
+        nm.querySelector('b').textContent = name(i + 1);
+        nm.querySelector('span').textContent = `${F.int.format(Math.round(a))} m²`;
+        nm.addEventListener('click', () => { onSel(i); renderZones(); map.redraw(); map.fitLonLat(z, 120, 20); });
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'ly-zone-del';
+        del.title = t('ly.del');
+        del.setAttribute('aria-label', `${t('ly.del')} ${name(i + 1)}`);
+        del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+        del.addEventListener('click', () => onDel(i));
+        li.append(nm, del);
+        ul.append(li);
+      });
+    };
+    fill1($('#ly-sites'), state.sites, app.selectedSite, (n) => t('ly.site.n', { n }), (i) => { app.selectedSite = i; app.selectedZone = -1; }, deleteSite);
+    fill1($('#ly-zones'), state.zones, app.selectedZone, (n) => t('ly.zone.n', { n }), (i) => { app.selectedZone = i; app.selectedSite = -1; }, deleteZone);
+    const roads = document.createDocumentFragment();
+    state.roads.forEach(({ width, offset }, i) => {
+      const li = document.createElement('li');
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'ly-zone-name';
+      const name = document.createElement('b');
+      name.textContent = t('ly.road.n', { n: i + 1 });
+      const size = document.createElement('span');
+      size.textContent = t('ly.road.dimensions', { width: fmtLen(width), offset: fmtLen(offset) });
+      edit.append(name, size);
+      edit.addEventListener('click', () => app.beginRoad(i));
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'ly-zone-del';
+      del.title = t('ly.del');
+      del.setAttribute('aria-label', `${t('ly.del')} ${name.textContent}`);
+      del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+      del.addEventListener('click', () => {
+        pushHistory();
+        if (app.mode === 'road') app.setMode('pan');
+        state.roads.splice(i, 1);
+        app.roadsChanged();
+      });
+      li.append(edit, del);
+      roads.append(li);
+    });
+    $('#ly-roads').replaceChildren(roads);
+  }
+
+  function syncControls() {
+    // an automatic pitch is shown even in the focused field (typing turns Auto off first)
+    for (const f of NUM_FIELDS) if (document.activeElement !== inputs[f] || (f === 'pitch' && state.autoPitch)) inputs[f].value = state.inputs[f];
+    inputs.wp.readOnly = !!state.inverterPlan;
+    if (state.inverterPlan) inputs.wp.value = F.plain.format(state.inverterPlan.moduleWp);
+    const tilt = parseNum(state.inputs.tilt);
+    if (Number.isFinite(tilt)) tiltRange.value = String(Math.round(tilt));
+    for (const b of configsEl.children) b.setAttribute('aria-pressed', String(b.dataset.config === `${state.stack}${state.orient}`));
+    for (const b of root.querySelectorAll('[data-table-mode]')) b.setAttribute('aria-pressed', String(b.dataset.tableMode === state.tableMode));
+    for (const b of root.querySelectorAll('[data-align]')) b.setAttribute('aria-pressed', String(b.dataset.align === state.align));
+    for (const b of root.querySelectorAll('[data-basemap]')) b.setAttribute('aria-pressed', String(b.dataset.basemap === state.basemap));
+    root.querySelector('.ly-only-tables').hidden = state.tableMode === 'row';
+    $('#ly-auto-pitch').setAttribute('aria-pressed', String(state.autoPitch));
+    inputs.pitch.classList.toggle('ly-auto-value', state.autoPitch);     // editable: typing turns Auto off
+    const az = parseNum(state.inputs.azimuth);
+    $('#ly-compass').querySelector('.ly-compass-arrow').style.transform = `rotate(${Number.isFinite(az) ? az : 0}deg)`;
+    $('#ly-attr').textContent = BASEMAPS[state.basemap].attribution;
+  }
+
+  form.addEventListener('input', (e) => {
+    const name = e.target.name;
+    if (!NUM_FIELDS.includes(name)) return;
+    if (e.target.readOnly) return;
+    if (name === 'pitch') state.autoPitch = false;                     // a typed pitch is kept in every mode
+    state.inputs[name] = e.target.value.slice(0, 20);
+    if (name === 'tilt') { const v = parseNum(e.target.value); if (Number.isFinite(v)) tiltRange.value = String(Math.round(v)); }
+    app.schedule();
+  });
+  form.addEventListener('focusout', (e) => {
+    const name = e.target.name;
+    if (!NUM_FIELDS.includes(name) || e.target.readOnly) return;
+    const v = parseNum(state.inputs[name]);
+    if (Number.isFinite(v)) { state.inputs[name] = F.plain.format(v); e.target.value = state.inputs[name]; }
+  });
+  form.addEventListener('submit', (e) => e.preventDefault());
+  tiltRange.addEventListener('input', () => {
+    state.inputs.tilt = F.plain.format(Number(tiltRange.value));
+    inputs.tilt.value = state.inputs.tilt;
+    app.schedule();
+  });
+  configsEl.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-config]');
+    if (!b) return;
+    state.stack = Number(b.dataset.config[0]);
+    state.orient = b.dataset.config[1];
+    app.schedule(true);
+  });
+  root.addEventListener('click', (e) => {
+    const tm = e.target.closest('[data-table-mode]');
+    if (tm) { state.tableMode = tm.dataset.tableMode; app.schedule(true); return; }
+    const al = e.target.closest('[data-align]');
+    if (al) { state.align = al.dataset.align; app.schedule(true); return; }
+    const bm = e.target.closest('[data-basemap]');
+    if (bm) { state.basemap = bm.dataset.basemap; map.setBasemap(state.basemap); syncControls(); save(); changed(); }
+  });
+  $('#ly-auto-pitch').addEventListener('click', () => {
+    state.autoPitch = !state.autoPitch;
+    app.schedule(true);
+  });
+
+  return { deleteSite, deleteZone, renderZones, syncControls };
+}

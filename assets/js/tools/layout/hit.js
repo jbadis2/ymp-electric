@@ -1,0 +1,158 @@
+/**
+ * PV Layout — hit testing and snapping on the map: handles, modules, tables, sites and zones under
+ * the pointer; the snap of every drawing tool (snapPt); the work area (AOI) test.
+ */
+import { lonLatToMerc, mercToLonLat } from './geo.js?v=__BUILD__';
+import { quadInBox, quadHitsBox } from './edit.js?v=__BUILD__';
+import { nearestRoadEdge } from './roads.js?v=__BUILD__';
+
+export function createHitTest(app) {
+  const { state, map } = app;
+
+  /* ── geometry helpers ────────────────────────────────────────────── */
+  const ringRef = (r) => (typeof r === 'string' ? state.sites[Number(r.slice(1))] : state.zones[r]);
+  const scr = (lon, lat) => map.lonLatToScreen(lon, lat);
+  function hitHandle(pt) {
+    const rings = [];
+    state.sites.forEach((b, i) => rings.push([`s${i}`, b]));
+    state.zones.forEach((z, i) => rings.push([i, z]));
+    for (const [r, ring] of rings) {
+      for (let i = 0; i < ring.length; i++) {
+        const [x, y] = scr(...ring[i]);
+        if (Math.hypot(x - pt.sx, y - pt.sy) < 9) return { kind: 'vertex', ring: r, index: i };
+      }
+    }
+    for (const [r, ring] of rings) {
+      for (let i = 0; i < ring.length; i++) {
+        const [x1, y1] = scr(...ring[i]), [x2, y2] = scr(...ring[(i + 1) % ring.length]);
+        if (Math.hypot(x2 - x1, y2 - y1) < 40) continue;
+        if (Math.hypot((x1 + x2) / 2 - pt.sx, (y1 + y2) / 2 - pt.sy) < 8) return { kind: 'mid', ring: r, index: i };
+      }
+    }
+    return null;
+  }
+  const inQuad = (mx, my, q) => {
+    let c = false;
+    for (let i = 0, j = 3; i < 4; j = i++) {
+      const xi = q[i * 2], yi = q[i * 2 + 1], xj = q[j * 2], yj = q[j * 2 + 1];
+      if ((yi > my) !== (yj > my) && mx < ((xj - xi) * (my - yi)) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  };
+  function moduleAt(pt) {
+    if (!app.layout) return null;
+    const [mx, my] = map.screenToMerc(pt.sx, pt.sy);
+    for (const md of app.layout.mods) if (!state.removed.has(md.key) && inQuad(mx, my, md.m)) return md;
+    return null;
+  }
+  /* Tables on the map: layout.tq[i] = { id, q, box } (Mercator), in the order of layout.result.tables. */
+  const liveTable = (i) => app.layout.result.tables[i].modules.some((md) => !state.removed.has(md.key));
+  function tableAt(pt) {
+    if (!app.layout) return null;
+    const [mx, my] = map.screenToMerc(pt.sx, pt.sy);
+    for (let i = app.layout.tq.length - 1; i >= 0; i--) {
+      const { id, q, box } = app.layout.tq[i];
+      if (mx < box[0] || mx > box[2] || my < box[1] || my > box[3]) continue;
+      if (inQuad(mx, my, q) && liveTable(i)) return id;
+    }
+    return null;
+  }
+  /** Tables in a screen box: left → right only those fully inside (window), right → left those touched (crossing). */
+  function tablesInBox(b) {
+    const [x0, y1] = map.screenToMerc(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
+    const [x1, y0] = map.screenToMerc(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
+    const box = [x0, y0, x1, y1], window = b.x1 >= b.x0;
+    const out = [];
+    app.layout.tq.forEach(({ id, q }, i) => { if ((window ? quadInBox(q, box) : quadHitsBox(q, box)) && liveTable(i)) out.push(id); });
+    return out;
+  }
+
+  /** Map Mercator offset → local metres, at the given lon/lat. */
+  function localDelta(fromLL, toLL) {
+    const f = app.layout.frame;
+    const [ax, ay] = f.toLocal(...fromLL), [bx, by] = f.toLocal(...toLL);
+    return [bx - ax, by - ay];
+  }
+
+  const zoneAt = (pt) => ringAt(pt, state.zones);
+  const siteAt = (pt) => ringAt(pt, state.sites);
+  function ringAt(pt, list) {
+    const [mx, my] = map.screenToMerc(pt.sx, pt.sy);
+    for (let i = list.length - 1; i >= 0; i--) {
+      const q = list[i].map(([lon, lat]) => lonLatToMerc(lon, lat));
+      let c = false;
+      for (let a = 0, b = q.length - 1; a < q.length; b = a++) {
+        if ((q[a][1] > my) !== (q[b][1] > my) && mx < ((q[b][0] - q[a][0]) * (my - q[a][1])) / (q[b][1] - q[a][1]) + q[a][0]) c = !c;
+      }
+      if (c) return i;
+    }
+    return -1;
+  }
+
+  /*
+   * Snap for every drawing tool: corners first (sites, zones, roads, trenches,
+   * inverter line, AC panel, the line being drawn and, zoomed in, table corners)
+   * within 12 px, then the nearest point on a site / zone edge or trench within 9 px.
+   */
+  function snapPt(pt) {
+    let best = null, bd = 12;
+    const tryLL = (lon, lat) => { const [x, y] = scr(lon, lat); const d = Math.hypot(x - pt.sx, y - pt.sy); if (d < bd) { bd = d; best = [lon, lat]; } };
+    const el = state.electrical || {};
+    const lines = [...state.sites, ...state.zones, ...state.roads.map(({ points }) => points), ...(el.trenches || []),
+      ...(el.axis ? [el.axis] : []), ...(el.acPoint ? [[el.acPoint]] : []), ...(app.drawing?.length ? [app.drawing] : [])];
+    for (const r of lines) for (const [lon, lat] of r) tryLL(lon, lat);
+    if (app.layout && Math.min(app.layout.result.geom.mw, app.layout.result.geom.ml) / map.metresPerPixel() > 4) {
+      for (const q of (state.removed.size ? app.layout.mods.filter((md) => !state.removed.has(md.key)).map((md) => md.m) : app.layout.tabs)) {
+        for (let i = 0; i < 4; i++) {
+          const [x, y] = map.mercToScreen(q[i * 2], q[i * 2 + 1]);
+          const d = Math.hypot(x - pt.sx, y - pt.sy);
+          if (d < bd) { bd = d; best = mercToLonLat(q[i * 2], q[i * 2 + 1]); }
+        }
+      }
+    }
+    if (!best) {
+      let ed = 9;
+      const edges = (r, closed) => {
+        const q = r.map(([lon, lat]) => scr(lon, lat));
+        for (let i = 0; i + (closed ? 0 : 1) < q.length; i++) {
+          const [ax, ay] = q[i], [bx, by] = q[(i + 1) % q.length], vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
+          if (!l2) continue;
+          const k = Math.max(0, Math.min(1, ((pt.sx - ax) * vx + (pt.sy - ay) * vy) / l2));
+          const x = ax + k * vx, y = ay + k * vy, d = Math.hypot(x - pt.sx, y - pt.sy);
+          if (d < ed) { ed = d; best = [x, y]; }
+        }
+      };
+      for (const r of [...state.sites, ...state.zones]) if (r.length > 2) edges(r, true);
+      for (const r of el.trenches || []) edges(r, false);
+      if (best) return { ...mercToLL(map.screenToMerc(...best)), sx: best[0], sy: best[1], snapped: true, edge: true };
+    }
+    if (!best) return { lon: pt.lon, lat: pt.lat, sx: pt.sx, sy: pt.sy, snapped: false };
+    const [sx, sy] = scr(...best);
+    return { lon: best[0], lat: best[1], sx, sy, snapped: true };
+  }
+  const mercToLL = ([x, y]) => { const [lon, lat] = mercToLonLat(x, y); return { lon, lat }; };
+
+  /** The hover / click point after snapping, for the drawing tools. */
+  const snapDraw = (pt) => (pt ? { ...pt, ...snapPt(pt) } : pt);
+  function snapRoadPoint(pt) {
+    const [x, y] = map.screenToMerc(pt.sx, pt.sy);
+    const [nearX] = map.screenToMerc(pt.sx + 12, pt.sy);
+    const hit = nearestRoadEdge([x, y], app.roadSnapSites, nearX - x);
+    if (!hit) return null;
+    const point = mercToLonLat(...hit.point);
+    return insideAoi(...point) ? point : null;
+  }
+
+  const allPoints = () => [...state.sites.flat(), ...state.zones.flat(), ...state.roads.flatMap(({ points }) => points)];
+
+  /* ── search ──────────────────────────────────────────────────────── */
+  const insideAoi = (lon, lat) => !state.aoi
+    || (lon >= state.aoi[0] && lon <= state.aoi[2] && lat >= state.aoi[1] && lat <= state.aoi[3]);
+  const aoiMercator = () => state.aoi
+    ? [...lonLatToMerc(state.aoi[0], state.aoi[1]), ...lonLatToMerc(state.aoi[2], state.aoi[3])] : null;
+
+  return {
+    ringRef, scr, hitHandle, moduleAt, liveTable, tableAt, tablesInBox, localDelta, zoneAt, siteAt, snapPt,
+    snapDraw, snapRoadPoint, allPoints, insideAoi, aoiMercator,
+  };
+}

@@ -1,0 +1,86 @@
+/**
+ * PV Layout — share link: the layout in the address (hashParams / applyHash).
+ */
+import { BASEMAPS } from './map.js?v=__BUILD__';
+import { DEFAULTS } from './fill.js?v=__BUILD__';
+import { parseRoad } from './roads.js?v=__BUILD__';
+import { parseNum } from '../../i18n.js?v=__BUILD__';
+import { URL_KEYS, CONFIGS } from './state.js?v=__BUILD__';
+
+export function createShare(app) {
+  const { F, projectDefaults, state, siteCentre } = app;
+
+  /* ── share link ──────────────────────────────────────────────────── */
+  const ringStr = (r) => r.map(([lon, lat]) => `${lon.toFixed(7)},${lat.toFixed(7)}`).join(';');
+  const parseRing = (s) => {
+    const r = String(s || '').split(';').map((p) => p.split(',').map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
+    return r.length >= 3 ? r : null;
+  };
+  const roadStr = ({ points, width, offset }) => `${width},${offset}~${ringStr(points)}`;
+  const parseSharedRoad = (s) => {
+    const [size, line, extra] = s.split('~');
+    const dims = size.split(',');
+    if (dims.length !== 2 || dims.some((v) => !v.trim()) || !line || extra !== undefined) return null;
+    const [width, offset] = dims.map(Number);
+    const coords = line.split(';').map((p) => p.split(','));
+    if (coords.some((p) => p.length !== 2 || p.some((v) => !v.trim()))) return null;
+    const points = coords.map((p) => p.map(Number));
+    return parseRoad({ points, width, offset });
+  };
+  function hashParams() {
+    const p = new URLSearchParams();
+    p.set('v', `${state.view.lat.toFixed(6)},${state.view.lon.toFixed(6)},${state.view.z.toFixed(2)}`);
+    if (state.basemap !== 'esri') p.set('bm', state.basemap);
+    p.set('cfg', `${state.stack}${state.orient}`);
+    if (state.tableMode === 'row') p.set('tm', 'row');
+    if (state.align !== 'grid') p.set('al', state.align);
+    if (!state.autoPitch) p.set('ap', '0');
+    for (const [f, key] of Object.entries(URL_KEYS)) {
+      if (f === 'pitch' && state.autoPitch) continue;
+      const v = parseNum(state.inputs[f]);
+      if (Number.isFinite(v) && v !== DEFAULTS[f]) p.set(key, String(v));
+    }
+    if (state.sites.length) p.set('sites', state.sites.map(ringStr).join('|'));
+    if (state.filled && !state.inverterPlan) p.set('f', '1');
+    if (state.zones.length) p.set('zones', state.zones.map(ringStr).join('|'));
+    if (state.roads.length) p.set('roads', state.roads.map(roadStr).join('|'));
+    return p;
+  }
+  function applyHash(p) {
+    const sites = (p.get('sites') || p.get('site') || '').split('|').map(parseRing).filter(Boolean);
+    const v = (p.get('v') || '').split(',').map(Number);
+    // The address bar often repeats this browser's own (older) state, or carries no layout:
+    // then the saved work is kept as it is. Only a link with other sites replaces it.
+    if (!sites.length || sites.map(ringStr).join('|') === state.sites.map(ringStr).join('|')) {
+      if (!state.sites.length && !state.aoi && v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
+      if (!sites.length && !state.sites.length && !state.zones.length && !state.roads.length && p.has('roads')) {
+        state.roads = p.get('roads').split('|').map(parseSharedRoad).filter(Boolean);
+      }
+      app.afterLoad();
+      return;
+    }
+    // a shared link carries the whole layout: start from the defaults, not the saved state
+    app.clearProjectSession();
+    Object.assign(state, projectDefaults());
+    if (v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
+    if (BASEMAPS[p.get('bm')]) state.basemap = p.get('bm');
+    const cfg = p.get('cfg');
+    if (cfg && CONFIGS.includes(cfg)) { state.stack = Number(cfg[0]); state.orient = cfg[1]; }
+    if (p.has('tm')) state.tableMode = p.get('tm') === 'row' ? 'row' : 'table';
+    if (p.has('al')) state.align = ['free', 'opt'].includes(p.get('al')) ? p.get('al') : 'grid';
+    if (p.has('ap')) state.autoPitch = p.get('ap') !== '0';
+    for (const [f, key] of Object.entries(URL_KEYS)) {
+      const n = parseNum(p.get(key));
+      if (p.has(key) && Number.isFinite(n)) state.inputs[f] = F.plain.format(n);
+    }
+    state.sites = sites;
+    state.origin = siteCentre(sites[0]);
+    const roads = p.has('roads') ? p.get('roads').split('|').map(parseSharedRoad) : [];
+    state.roads = roads.filter(Boolean);
+    state.filled = p.get('f') === '1' && state.roads.length === roads.length;
+    if (p.has('zones')) state.zones = (p.get('zones') || '').split('|').map(parseRing).filter(Boolean);
+    app.afterLoad();
+  }
+
+  return { hashParams, applyHash };
+}

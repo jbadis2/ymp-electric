@@ -1,0 +1,156 @@
+/**
+ * PV Layout — project state: defaults, load / snapshot / save (localStorage), and the undo / redo history
+ * of the geometry, removed modules, table edits and electrical layout.
+ */
+import { BASEMAPS } from './map.js?v=__BUILD__';
+import { localFrame } from './geo.js?v=__BUILD__';
+import { DEFAULTS, centroid } from './fill.js?v=__BUILD__';
+import { emptyEdits, parseEdits } from './edit.js?v=__BUILD__';
+import { parseRoad } from './roads.js?v=__BUILD__';
+import { parseElectrical } from './electrical.js?v=__BUILD__';
+import { parseInverterPlan } from '../inverter-plan.js?v=__BUILD__';
+
+const STORAGE_KEY = 'ymp:layout:v1';
+export const NUM_FIELDS = ['setback', 'keepout', 'modLen', 'modWid', 'wp', 'cols', 'gapTable', 'tilt', 'azimuth', 'gapMod', 'pitch'];
+export const CONFIGS = ['1P', '2P', '3P', '4P', '1L', '2L', '3L', '4L'];
+export const URL_KEYS = { setback: 'sb', keepout: 'ko', modLen: 'ml', modWid: 'mw', wp: 'wp', cols: 'nc', gapTable: 'gt', tilt: 'b', azimuth: 'az', gapMod: 'gm', pitch: 'd' };
+const GREECE = { lon: 23.9, lat: 38.4, z: 6.6 };
+
+export function createStore(app) {
+  const { $, F } = app;
+
+  /* ── state ───────────────────────────────────────────────────────── */
+  const defaultInputs = () => {
+    const out = {};
+    for (const f of NUM_FIELDS) out[f] = F.plain.format(DEFAULTS[f]);
+    return out;
+  };
+  const projectDefaults = () => ({
+    view: { ...GREECE },
+    basemap: 'esri',
+    sites: [],               // boundaries (fields, roofs): [[[lon, lat]]]
+    zones: [],               // [[[lon, lat]]]
+    roads: [],               // [{ points: [[lon, lat]], width, offset }]
+    origin: null,            // [lon, lat] of the local plane (fixed while the boundary is edited)
+    inputs: defaultInputs(),
+    orient: DEFAULTS.orient, stack: DEFAULTS.stack, tableMode: DEFAULTS.tableMode, align: DEFAULTS.align,
+    autoPitch: DEFAULTS.autoPitch,
+    filled: false,
+    inverterPlan: null,
+    electrical: parseElectrical(),
+    removed: new Set(),
+    edits: emptyEdits(),     // manual table edits on top of the fill (edit.js)
+    pin: null,
+    aoi: null,               // work area [west, south, east, north] or null
+    project: {},             // sheet title block: name, client, location, designer, model, dwg, rev, date
+    sheet: { size: 'A3', orient: 'landscape' },
+  });
+  const state = projectDefaults();
+  const PROJ_KEYS = ['name', 'client', 'location', 'designer', 'model', 'dwg', 'rev', 'date', 'siteSource', 'zoneSource'];
+
+  function loadState(s) {
+    if (!s || typeof s !== 'object') return;
+    const ring = (r) => Array.isArray(r) && r.length >= 3 && r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+      ? r.map((p) => [Number(p[0]), Number(p[1])]) : null;
+    if (s.view && Number.isFinite(s.view.lon) && Number.isFinite(s.view.lat) && Number.isFinite(s.view.z)) state.view = { lon: s.view.lon, lat: s.view.lat, z: s.view.z };
+    if (BASEMAPS[s.basemap]) state.basemap = s.basemap;
+    state.sites = Array.isArray(s.sites) ? s.sites.map(ring).filter(Boolean) : (ring(s.boundary) ? [ring(s.boundary)] : []);
+    state.zones = Array.isArray(s.zones) ? s.zones.map(ring).filter(Boolean) : [];
+    state.origin = Array.isArray(s.origin) && s.origin.every(Number.isFinite) ? [s.origin[0], s.origin[1]] : null;
+    if (state.sites.length && !state.origin) state.origin = siteCentre(state.sites[0]);
+    for (const f of NUM_FIELDS) if (typeof s.inputs?.[f] === 'string') state.inputs[f] = s.inputs[f].slice(0, 20);
+    if (s.orient === 'P' || s.orient === 'L') state.orient = s.orient;
+    if (Number.isInteger(s.stack) && s.stack >= 1 && s.stack <= 4) state.stack = s.stack;
+    if (s.tableMode === 'table' || s.tableMode === 'row') state.tableMode = s.tableMode;
+    if (s.align === 'grid' || s.align === 'free' || s.align === 'opt') state.align = s.align;
+    if (typeof s.autoPitch === 'boolean') state.autoPitch = s.autoPitch;
+    state.inverterPlan = parseInverterPlan(s.inverterPlan);
+    state.electrical = parseElectrical(s.electrical);
+    const roads = Array.isArray(s.roads) ? s.roads.map(parseRoad) : [];
+    state.roads = roads.filter(Boolean);
+    state.filled = s.filled === true && state.roads.length === roads.length;
+    state.removed = new Set(Array.isArray(s.removed) ? s.removed.filter((k) => typeof k === 'string').slice(0, 200000) : []);
+    state.edits = parseEdits(s.edits);
+    state.pin = Array.isArray(s.pin) && s.pin.every(Number.isFinite) ? s.pin : null;
+    state.aoi = Array.isArray(s.aoi) && s.aoi.length === 4 && s.aoi.every(Number.isFinite)
+      && s.aoi[0] < s.aoi[2] && s.aoi[1] < s.aoi[3] ? [...s.aoi] : null;
+    state.project = {};
+    for (const k of PROJ_KEYS) if (typeof s.project?.[k] === 'string') state.project[k] = s.project[k].slice(0, 120);
+    if (s.sheet && ['A3', 'A4'].includes(s.sheet.size)) state.sheet.size = s.sheet.size;
+    if (s.sheet && ['landscape', 'portrait'].includes(s.sheet.orient)) state.sheet.orient = s.sheet.orient;
+  }
+  const snapshot = () => ({
+    ymp: 'layout', v: 1,
+    view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
+    inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
+    autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
+    inverterPlan: state.inverterPlan, electrical: state.electrical,
+    project: state.project, sheet: state.sheet, aoi: state.aoi,
+  });
+  try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }
+  let saveTimer = null;
+  const writeSnapshot = () => {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* full or blocked */ }
+  };
+  const save = (immediate = false) => {
+    if (immediate) writeSnapshot();
+    else {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(writeSnapshot, 300);
+    }
+  };
+  window.addEventListener('pagehide', () => { if (saveTimer !== null) writeSnapshot(); });
+
+  function siteCentre(ring) {
+    const lon0 = ring.reduce((s, p) => s + p[0], 0) / ring.length, lat0 = ring.reduce((s, p) => s + p[1], 0) / ring.length;
+    const f = localFrame(lon0, lat0);
+    const [cx, cy] = centroid(ring.map(([lon, lat]) => f.toLocal(lon, lat)));
+    return f.toLonLat(cx, cy);
+  }
+
+  /* ── undo / redo (geometry and removed modules) ──────────────────── */
+  const undoStack = [], redoStack = [];
+  const geomState = () => JSON.stringify({ b: state.sites, z: state.zones, roads: state.roads, o: state.origin, r: [...state.removed], e: state.edits, el: state.electrical });
+  function pushHistory() {
+    undoStack.push(geomState());
+    if (undoStack.length > 100) undoStack.shift();
+    redoStack.length = 0;
+    syncHistory();
+  }
+  function restoreGeom(from, to) {
+    if (!from.length) return;
+    const before = JSON.parse(geomState());
+    to.push(geomState());
+    const g = JSON.parse(from.pop());
+    state.sites = g.b; state.zones = g.z; state.roads = g.roads; state.origin = g.o; state.removed = new Set(g.r);
+    state.edits = parseEdits(g.e);
+    state.electrical = parseElectrical(g.el);
+    app.selectedVertex = null; app.selectedZone = -1; app.selectedSite = -1; app.drawing = null;
+    app.cmd = null; app.tableDrag = null; app.selBox = null;
+    if (app.mode === 'road' || app.mode === 'electrical') app.setMode('pan');
+    if (JSON.stringify(before.e) !== JSON.stringify(g.e)) app.rebuildLayout();
+    if (JSON.stringify(before.roads) !== JSON.stringify(g.roads)) app.roadsChanged();
+    else if (JSON.stringify(before.b) === JSON.stringify(g.b) && JSON.stringify(before.z) === JSON.stringify(g.z)) app.afterEdit();
+    else app.siteChanged();
+    syncHistory();
+  }
+  const undo = () => restoreGeom(undoStack, redoStack);
+  const redo = () => restoreGeom(redoStack, undoStack);
+  function syncHistory() {
+    $('#ly-undo').disabled = !undoStack.length;
+    $('#ly-redo').disabled = !redoStack.length;
+  }
+  function clearHistory() {
+    undoStack.length = redoStack.length = 0;
+    syncHistory();
+  }
+  $('#ly-undo').addEventListener('click', undo);
+  $('#ly-redo').addEventListener('click', redo);
+
+  return {
+    projectDefaults, state, loadState, snapshot, save, siteCentre, pushHistory, undo, redo, syncHistory,
+    clearHistory,
+  };
+}
