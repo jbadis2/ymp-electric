@@ -159,3 +159,68 @@ export function shiftAlongAxis({ axis, points, fixed = [], spacing, from, to }) 
   if (shift === null) return null;
   return stations.map((s) => [a[0] + (s + shift) * ux, a[1] + (s + shift) * uy]);
 }
+
+/* ── DC connection points: project.dcEnds['inv:string'] = { at: [lon, lat] } | { side }, optional swap ── */
+export const DC_SIDES = ['W', 'E', 'N', 'S'];
+
+/** Where a string connects: 'auto', a side 'W' | 'E' | 'N' | 'S', or 'point' (a module picked on the map). */
+export const dcEndOf = (entry) => (entry?.at ? 'point' : DC_SIDES.includes(entry?.side) ? entry.side : 'auto');
+
+/** The connection of the selected strings: one value, 'mixed' or '' without a selection. */
+export const dcEndsOf = (dcEnds, keys) => commonValue(keys, (key) => dcEndOf(dcEnds[key]));
+
+/** Whether + and − are swapped on the selected strings: true, false, 'mixed' or '' without a selection. */
+export const dcSwapOf = (dcEnds, keys) => commonValue(keys, (key) => dcEnds[key]?.swap === true);
+
+/** One entry, without what is automatic: no position and no swap means no entry. */
+function endEntry(position, swap) {
+  const entry = { ...position, ...(swap ? { swap: true } : {}) };
+  return Object.keys(entry).length ? entry : null;
+}
+function updateEnds(dcEnds, keys, change) {
+  const next = { ...dcEnds };
+  for (const key of keys) {
+    const entry = change(next[key] || {});
+    if (entry) next[key] = entry;
+    else delete next[key];
+  }
+  return next;
+}
+
+/** dcEnds with one side ('auto' clears the position) for every key; a swap is kept. */
+export const applyDcSide = (dcEnds, keys, side) => updateEnds(dcEnds, keys,
+  (entry) => endEntry(DC_SIDES.includes(side) ? { side } : {}, entry.swap));
+
+/** dcEnds with the connection of one string at a point [lon, lat]; a swap is kept. */
+export const applyDcPoint = (dcEnds, key, at) => updateEnds(dcEnds, [key], (entry) => endEntry({ at: [...at] }, entry.swap));
+
+/** Swap + / − on every key, or undo the swap when all of them are already swapped. */
+export function toggleDcSwap(dcEnds, keys) {
+  const swap = dcSwapOf(dcEnds, keys) !== true;
+  return updateEnds(dcEnds, keys, ({ swap: _, ...position }) => endEntry(position, swap));
+}
+
+/** dcEnds without the entries of the keys: back to automatic. */
+export const resetDcEnds = (dcEnds, keys) => updateEnds(dcEnds, keys, () => null);
+
+/**
+ * The two end modules of a string (indices into `points`): the farthest pair found from the first
+ * point, which is exact for a string along one row.
+ */
+export function stringEnds(points) {
+  if (!points.length) return [];
+  const far = (from) => points.reduce((best, p, i) => (
+    Math.hypot(p[0] - from[0], p[1] - from[1]) > Math.hypot(points[best][0] - from[0], points[best][1] - from[1]) ? i : best), 0);
+  const a = far(points[0]), b = far(points[a]);
+  return a === b ? [a] : [a, b];
+}
+
+/** The end module of a string nearest to a point (index into `points`), or -1. */
+export function nearestStringEnd(points, [x, y]) {
+  let best = -1, distance = Infinity;
+  for (const i of stringEnds(points)) {
+    const d = Math.hypot(points[i][0] - x, points[i][1] - y);
+    if (d < distance) { best = i; distance = d; }
+  }
+  return best;
+}

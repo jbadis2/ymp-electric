@@ -66,8 +66,15 @@ test('a row string runs under the modules and both home runs leave together from
   const other = path(route, route.exit === 'negative' ? 'positive' : 'negative');
   near(length(other) - length(pair), 5 * 1.02);
   assert.deepEqual(other.slice(-2), pair.slice(-2));
-  near(route.metres, route.lengths.links + route.lengths.positive + route.lengths.negative);
-  for (const kind of ['links', 'positive', 'negative']) near(route.lengths[kind], length(path(route, kind)));
+  // To buy: the return conductor and both home runs; the module leads span the jumpers.
+  const { lengths } = route;
+  near(lengths.links, length(links));
+  near(lengths.extension, 0);
+  near(lengths[route.exit], length(pair));
+  near(lengths.return, length(back));
+  near(lengths.return + lengths[route.exit === 'negative' ? 'positive' : 'negative'], length(other));
+  near(route.purchased, lengths.extension + lengths.return + lengths.positive + lengths.negative);
+  near(route.metres, route.purchased);
   near(route.longestLink, 1.02);
   assert.deepEqual(route.issues, []);
 });
@@ -84,6 +91,11 @@ test('leapfrog goes out and back on two close lines under the row and reports a 
   near(route.lengths.links, 4 * 2.04 + 1.02 + SPREAD);
   near(route.longestLink, 2.04);
   assert.deepEqual(route.issues, ['lead-too-short']);
+  // The 1.5 m leads reach one module but not two: each of the four long jumpers needs 0.54 m
+  // of extension. Both home runs leave from adjacent end modules: no return conductor.
+  near(route.lengths.extension, 4 * (2.04 - 1.5));
+  near(route.lengths.return, 0);
+  near(route.metres, route.lengths.extension + route.lengths.positive + route.lengths.negative);
   // Both string ends sit at the first two modules: the return is about one module long.
   const back = drawn(route, 'return').points;
   assert.ok(length(back) >= 1.02 && length(back) <= 1.02 + 2 * SPREAD + 1e-9);
@@ -154,13 +166,29 @@ test('home runs follow the aisles and row ends around the tables to the inverter
         const du = Math.abs(pair[i][0] - pair[i - 1][0]), dv = Math.abs(pair[i][1] - pair[i - 1][1]);
         assert.ok(du < 1e-6 || dv < 1e-6, `segment ${i} of string ${route.string} is not orthogonal`);
       }
-      near(route.metres, route.lengths.links + route.lengths.positive + route.lengths.negative);
+      near(route.metres, route.lengths.extension + route.lengths.return + route.lengths.positive + route.lengths.negative);
     }
     // Two strings of the same row share the aisle in separate lanes.
     const shared = routes.flatMap((route) => drawn(route, 'pair').lanes).filter(({ count }) => count > 1);
     assert.ok(shared.length > 0);
     assert.ok(shared.every(({ offset, count }) => Math.abs(offset) <= (count - 1) / 2 + 1e-9));
   }
+});
+
+test('without a declared lead, jumpers within a table and to the next table across a small gap are not bought', () => {
+  const trace = (modules) => buildDCRoutes({
+    plan: { inverters: [{ strings: [6] }] }, modules, inverters: [{ inverter: 0, point: [0, -3] }],
+  })[0];
+  const near1 = trace([...table(3), ...table(3, { x0: 0.51 + 3 * 1.02 + 0.5, prefix: 's' })]);
+  near(near1.lengths.extension, 0);
+  // Across a 2 m gap the jumper leaves the tables: all of it is extension cable.
+  const far = trace([...table(3), ...table(3, { x0: 0.51 + 3 * 1.02 + 2, prefix: 's' })]);
+  near(far.lengths.extension, 3.02);
+  // A string on two table rows: the jumper between them goes through the corridors, all bought.
+  const rows = trace([...table(3), ...table(3, { y0: 5, prefix: 's' })]);
+  assert.ok(rows.lengths.extension > 5);
+  near(rows.lengths.extension, rows.lengths.links - 4 * 1.02);
+  assert.deepEqual([near1, far, rows].map(({ issues }) => issues), [[], [], []]);
 });
 
 test('strings keep their wiring groups, and incomplete strings have no drawn route', () => {
@@ -198,4 +226,62 @@ test('a single-module string runs both conductors from the module and an unconne
   assert.deepEqual(far.issues, []);
   assert.deepEqual(path(far, far.exit).at(-1), [400, -300]);
   assert.ok(Math.min(far.lengths.negative, far.lengths.positive) > Math.hypot(396, 300));
+});
+
+test('a chosen string end puts the + there and the home runs leave from it; swap, leapfrog and resets', () => {
+  const run = (ends, extra = {}) => buildDCRoutes({
+    plan: { inverters: [{ strings: [6] }] }, modules: table(6), inverters: [{ inverter: 0, point: [0, -3] }], ends, ...extra,
+  })[0];
+  const auto = run({});
+  assert.equal(auto.endSource, 'auto');
+  // Automatic: the pair leaves from the module nearest the inverter.
+  near(path(auto, auto.exit)[0][0], 1);
+  // East end: + under module 6, − at the far end brought back by the return conductor.
+  const east = run({ '0:0': { side: 'E' } });
+  assert.equal(east.endSource, 'user');
+  assert.equal(east.exit, 'positive');
+  assert.deepEqual(east.terminals, { positive: [6.1, 0.49], negative: [1, 0.49] });
+  near(path(east, 'positive')[0][0], 6.1);
+  near(east.lengths.return, 5.1 + SPREAD);
+  // Leaving from the far end costs 2 × 5.1 m more home run.
+  near(east.metres - auto.metres, 2 * 5.1);
+  // Swapped: the − is at the chosen end and the + comes back on the return.
+  const swapped = run({ '0:0': { side: 'E', swap: true } });
+  assert.equal(swapped.exit, 'negative');
+  assert.deepEqual(swapped.terminals, { positive: [1, 0.49], negative: [6.1, 0.49] });
+  near(path(swapped, 'negative')[0][0], 6.1);
+  // A clicked point picks the nearest valid end.
+  const clicked = run({ '0:0': { at: [0.7, 2] } });
+  assert.deepEqual(clicked.terminals, { positive: [1, 0.49], negative: [6.1, 0.49] });
+  assert.equal(clicked.exit, 'positive');
+  assert.deepEqual(clicked.ends.map(([x]) => x).sort((a, b) => a - b), [1, 6.1]);
+  // Leapfrog: the − is the adjacent module at the same end, no return conductor.
+  const leap = run({ '0:0': { side: 'E' } }, { modes: { '0:0': 'leapfrog' } });
+  assert.deepEqual(leap.terminals, { positive: [6.1, 0.49], negative: [5.08, 0.49] });
+  near(leap.lengths.return, 0);
+  // Swap alone: the automatic end, with + and − exchanged; same cable, no reset.
+  const flipped = run({ '0:0': { swap: true } });
+  assert.equal(flipped.endSource, 'auto');
+  assert.deepEqual(flipped.issues, []);
+  assert.equal(flipped.exit, auto.exit === 'positive' ? 'negative' : 'positive');
+  assert.deepEqual(flipped.terminals, { positive: auto.terminals.negative, negative: auto.terminals.positive });
+  assert.deepEqual(path(flipped, flipped.exit), path(auto, auto.exit));
+  near(flipped.metres, auto.metres);
+  // A saved point far from the string no longer maps: automatic end, flagged.
+  const reset = run({ '0:0': { at: [100, 100] } });
+  assert.equal(reset.endSource, 'auto');
+  assert.deepEqual(reset.issues, ['end-reset']);
+  near(reset.metres, auto.metres);
+});
+
+test('on a two-high table the chosen side picks among the outer level ends', () => {
+  const [route] = buildDCRoutes({
+    plan: { inverters: [{ strings: [8] }] }, modules: table(4, { stack: 2 }), inverters: [{ inverter: 0, point: [-3, 4] }],
+    ends: { '0:0': { side: 'N' } },
+  });
+  // Both back corners are as far north; the one nearer the inverter wins.
+  assert.equal(route.endSource, 'user');
+  assert.deepEqual(route.terminals.positive, [1, 1.51]);
+  assert.equal(route.ends.length, 4);
+  assert.deepEqual(route.issues, []);
 });

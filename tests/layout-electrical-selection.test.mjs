@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   planKeys, selectionInverters, updateSelection, selectionFocus, dcModeOf, applyDcMode, applyAcTrench,
-  commonValue, stringsInBox, segmentDistance, shiftAlongAxis,
+  commonValue, stringsInBox, segmentDistance, shiftAlongAxis, dcEndOf, dcEndsOf, dcSwapOf, applyDcSide, applyDcPoint,
+  toggleDcSwap, resetDcEnds, stringEnds, nearestStringEnd,
 } from '../assets/js/tools/layout/electrical-selection.js';
 
 const plan = { inverters: [{ strings: [10, 10] }, { strings: [12, 12, 12] }, { strings: [8] }] };
@@ -100,4 +101,46 @@ test('a group of inverters slides along the line, stays on it and keeps the spac
   assert.deepEqual(round(side), [[8.8, 0]]);
   assert.equal(shiftAlongAxis({ axis: [[0, 0], [0, 0]], points, spacing: 2, from: [0, 0], to: [1, 0] }), null);
   assert.equal(shiftAlongAxis({ axis, points: [], spacing: 2, from: [0, 0], to: [1, 0] }), null);
+});
+
+test('connection points: side, point, swap and reset of the selected strings, automatic not stored', () => {
+  const ends = { '0:0': { side: 'W' }, '0:1': { at: [22.5, 39.6], swap: true }, '9:9': { side: 'N' } };
+  assert.equal(dcEndOf(undefined), 'auto');
+  assert.equal(dcEndOf({ swap: true }), 'auto');
+  assert.equal(dcEndOf(ends['0:1']), 'point');
+  assert.equal(dcEndOf({ side: 'X' }), 'auto');
+  assert.equal(dcEndsOf(ends, []), '');
+  assert.equal(dcEndsOf(ends, ['0:0']), 'W');
+  assert.equal(dcEndsOf(ends, ['0:0', '0:1']), 'mixed');
+  assert.equal(dcEndsOf(ends, ['1:0', '1:1']), 'auto');
+  assert.equal(dcSwapOf(ends, ['0:1']), true);
+  assert.equal(dcSwapOf(ends, ['0:0', '0:1']), 'mixed');
+
+  const east = applyDcSide(ends, ['0:0', '0:1', '1:0'], 'E');
+  assert.deepEqual(east, { '0:0': { side: 'E' }, '0:1': { side: 'E', swap: true }, '1:0': { side: 'E' }, '9:9': { side: 'N' } });
+  const auto = applyDcSide(east, ['0:0', '0:1', '1:0'], 'auto');
+  assert.deepEqual(auto, { '0:1': { swap: true }, '9:9': { side: 'N' } }, 'automatic keeps only a swap');
+
+  const point = applyDcPoint(ends, '0:0', [22.6, 39.7]);
+  assert.deepEqual(point['0:0'], { at: [22.6, 39.7] });
+  assert.deepEqual(applyDcPoint(ends, '0:1', [1, 2])['0:1'], { at: [1, 2], swap: true });
+
+  const swapped = toggleDcSwap(ends, ['0:0', '0:1']);
+  assert.deepEqual(swapped['0:0'], { side: 'W', swap: true });
+  assert.deepEqual(swapped['0:1'], ends['0:1']);
+  const back = toggleDcSwap(swapped, ['0:0', '0:1', '2:0']);
+  assert.deepEqual(back['2:0'], { swap: true }, 'a partly swapped selection is swapped first');
+  assert.deepEqual(toggleDcSwap(back, ['0:0', '0:1', '2:0']), { '0:0': { side: 'W' }, '0:1': { at: [22.5, 39.6] }, '9:9': { side: 'N' } });
+
+  assert.deepEqual(resetDcEnds(ends, ['0:0', '0:1', '5:5']), { '9:9': { side: 'N' } });
+  assert.deepEqual(ends['0:0'], { side: 'W' }, 'the input is not changed');
+});
+
+test('a string end is the module farthest along the string; the nearest end wins', () => {
+  const row = [[2, 0], [0, 0], [4, 0], [1, 0], [3, 0]];
+  assert.deepEqual(stringEnds(row).sort(), [1, 2]);
+  assert.equal(nearestStringEnd(row, [3.2, 1]), 2);
+  assert.equal(nearestStringEnd(row, [0.9, -1]), 1);
+  assert.deepEqual(stringEnds([[5, 5]]), [0]);
+  assert.equal(nearestStringEnd([], [0, 0]), -1);
 });

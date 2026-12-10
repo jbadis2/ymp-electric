@@ -176,10 +176,11 @@ test('buildXlsx needs a sheet', () => {
 /* ── cable report ── */
 
 const route = (inverter, string, extra = {}) => {
-  const lengths = { links: 10 + string, positive: 50 + inverter, negative: 40 + inverter };
+  const lengths = { links: 10 + string, extension: string, return: 5, positive: 50 + inverter, negative: 40 + inverter };
+  // The cable to buy leaves out the module leads (links).
+  const purchased = lengths.extension + lengths.return + lengths.positive + lengths.negative;
   return {
-    inverter, string, mode: 'chain', expected: 20, placed: 20, lengths,
-    metres: lengths.links + lengths.positive + lengths.negative, issues: [], ...extra,
+    inverter, string, mode: 'chain', expected: 20, placed: 20, lengths, purchased, metres: purchased, issues: [], ...extra,
   };
 };
 const solution = {
@@ -230,17 +231,24 @@ test('DC strings are grouped per inverter with subtotal formulas and cached sums
     ['INV-3', 'S1'], ['INV-3', 'Σύνολο'],
     [undefined, undefined], ['Γενικό σύνολο', undefined],
   ]);
+  // columns: module leads (not bought), extensions, return, +, −, DC to buy
+  assert.deepEqual(rows[1].slice(4, 10), [
+    'Καλώδια πλαισίων, δεν αγοράζονται (m)', 'Προεκτάσεις (m)', 'Επιστροφή (m)', 'DC + (m)', 'DC − (m)', 'DC προς αγορά (m)',
+  ]);
+  assert.equal(rows[0][5], 'Τα καλώδια των πλαισίων δεν αγοράζονται και δεν μετρούν στα σύνολα DC.');
+  assert.ok(cell(dc, 'E3').s.italic, 'module leads look informative');
   // the incomplete string has no lengths; the one without an inverter keeps only its interconnections
-  assert.deepEqual(rows[4].slice(3, 9), ['18 / 20', null, null, null, null, 'Λείπουν πλαίσια']);
-  assert.deepEqual(rows[9].slice(4, 8), [10, null, null, null]);
-  assert.deepEqual(cell(dc, 'H6'), { v: 100 + 101, f: 'SUBTOTAL(9,H3:H5)', s: cell(dc, 'H6').s });
-  assert.equal(cell(dc, 'F11').f, undefined, 'no subtotal formula over an all-blank column');
-  assert.equal(cell(dc, 'F11').v, null);
-  const grand = cell(dc, 'H13');
-  assert.equal(grand.f, 'SUBTOTAL(9,H3:H11)');
-  assert.equal(grand.v, 100 + 101 + 102 + 103);
+  assert.deepEqual(rows[4].slice(3, 11), ['18 / 20', null, null, null, null, null, null, 'Λείπουν πλαίσια']);
+  assert.deepEqual(rows[9].slice(4, 10), [10, 0, null, null, null, null]);
+  // DC to buy: extension + return + positive + negative, without the module leads
+  assert.deepEqual(cell(dc, 'J6'), { v: 95 + 96, f: 'SUBTOTAL(9,J3:J5)', s: cell(dc, 'J6').s });
+  assert.equal(cell(dc, 'H11').f, undefined, 'no subtotal formula over an all-blank column');
+  assert.equal(cell(dc, 'H11').v, null);
+  const grand = cell(dc, 'J13');
+  assert.equal(grand.f, 'SUBTOTAL(9,J3:J11)');
+  assert.equal(grand.v, 95 + 96 + 97 + 98);
   assert.equal(cell(dc, 'D13').v, '118 / 120');
-  assert.equal(dc.autoFilter, 'A2:I11');
+  assert.equal(dc.autoFilter, 'A2:K11');
   assert.deepEqual(dc.freeze, { rows: 2 });
   assert.ok(dc.merges.includes('A13:C13'));
   assert.ok(dc.landscape);
@@ -259,8 +267,12 @@ test('the summary links to the other sheets and totals per inverter', () => {
   assert.equal(find('Strings')[1], 6);
   assert.equal(find('Strings με παρατηρήσεις')[1], 3);
   assert.ok(find('Ημερομηνία')[1] instanceof Date);
-  const dcTotalRow = rows.findIndex((r) => r[0] === 'DC σύνολο');
-  assert.deepEqual(summary.rows[dcTotalRow].slice(1, 2).map(({ v, f }) => ({ v, f })), [{ v: 406, f: "'Strings DC'!H13" }]);
+  const dcTotalRow = rows.findIndex((r) => r[0] === 'DC προς αγορά');
+  assert.deepEqual(summary.rows[dcTotalRow].slice(1, 2).map(({ v, f }) => ({ v, f })), [{ v: 386, f: "'Strings DC'!J13" }]);
+  assert.equal(find('Καλώδια πλαισίων (δεν αγοράζονται)')[1], 10 + 11 + 10 + 11 + 10);
+  assert.equal(find('DC προεκτάσεις μεταξύ πλαισίων')[1], 0 + 1 + 0 + 1 + 0);
+  assert.equal(find('DC αγωγός επιστροφής')[1], 5 * 4);
+  assert.ok(rows.some((r) => r[0] === 'Τα καλώδια των πλαισίων δεν αγοράζονται και δεν μετρούν στα σύνολα DC.'));
   const acTotal = summary.rows[rows.findIndex((r) => r[0] === 'AC σύνολο')][1];
   assert.equal(acTotal.f, "'AC'!B7");
   assert.equal(acTotal.v, 200.25);
@@ -269,10 +281,10 @@ test('the summary links to the other sheets and totals per inverter', () => {
   const inv3 = summary.rows[rows.findIndex((r) => r[0] === 'INV-3')];
   assert.deepEqual(inv3.slice(1).map((c) => c.v), [1, 20, undefined, undefined]);
   const inv1 = summary.rows[rows.findIndex((r) => r[0] === 'INV-1')];
-  assert.equal(inv1[3].f, "'Strings DC'!H6");
+  assert.equal(inv1[3].f, "'Strings DC'!J6");
   assert.equal(inv1[4].f, "'AC'!B3");
   const total = summary.rows[rows.findIndex((r) => r[0] === 'Γενικό σύνολο')].cells;
-  assert.deepEqual(total.slice(1).map(({ v }) => v), [6, 118, 406, 200.25]);
+  assert.deepEqual(total.slice(1).map(({ v }) => v), [6, 118, 386, 200.25]);
   assert.match(total[3].f, /^SUM\(D\d+:D\d+\)$/);
 });
 
@@ -288,7 +300,9 @@ test('the cable report follows the UI language and writes a valid file', () => {
     assert.ok(strings.includes(word), word);
   }
   assert.ok(!strings.includes('Πάρκο'));
-  assert.match(files.get('xl/worksheets/sheet1.xml'), /<f>'DC strings'!H13<\/f><v>406<\/v>/);
+  assert.match(files.get('xl/worksheets/sheet1.xml'), /<f>'DC strings'!J13<\/f><v>386<\/v>/);
+  assert.ok(strings.includes('Module leads, not purchased (m)'));
+  assert.ok(strings.includes('DC to purchase'));
 });
 
 test('the cable report copes with an empty solution', () => {

@@ -2,6 +2,8 @@
  * PV Layout — the cable report: an Excel workbook built from the electrical
  * solution, in the current UI language. Sheets: summary, DC strings (grouped
  * by inverter with subtotals) and AC. Totals are live formulas with cached values.
+ * The DC totals are the cable to buy: the module leads are shown for
+ * information only.
  */
 import { LOCALES, getLang, t } from '../../i18n.js?v=__BUILD__';
 import { buildXlsx, cellRef, footerText, sheetRef } from './xlsx.js?v=__BUILD__';
@@ -45,9 +47,10 @@ const moduleCount = (routes) => {
   return `${format(sum(routes.map(({ placed }) => placed)))} / ${format(sum(routes.map(({ expected }) => expected)))}`;
 };
 
-// DC length columns E–H: interconnections, +, −, total.
-const LENGTHS = ['links', 'positive', 'negative', 'total'];
+// DC length columns E–J: module leads (not bought), extensions, return, +, −, DC to buy.
+const LENGTHS = ['links', 'extension', 'return', 'positive', 'negative', 'total'];
 const FIRST_LENGTH_COL = 4;
+const TOTAL_COL = FIRST_LENGTH_COL + LENGTHS.indexOf('total');
 
 /** The lengths shown for a DC string; blank when the route cannot be trusted (as in the CSV). */
 function dcLengths({ issues, lengths, metres }) {
@@ -55,11 +58,15 @@ function dcLengths({ issues, lengths, metres }) {
   const noInverter = incomplete || issues.includes('no-inverter');
   return {
     links: incomplete ? null : lengths.links,
+    extension: incomplete ? null : lengths.extension ?? 0,
+    return: noInverter ? null : lengths.return ?? 0,
     positive: noInverter ? null : lengths.positive,
     negative: noInverter ? null : lengths.negative,
     total: noInverter ? null : metres,
   };
 }
+/** Module leads: shown in grey, they are not part of the cable to buy. */
+const leadStyle = (kind, format) => cellStyle(kind, format, { color: C.ink3, italic: true });
 
 /** Column sums of DC lengths; null where no string has a value. */
 function lengthTotals(routes) {
@@ -87,9 +94,10 @@ const subtotalCell = (kind, col, first, last, value) => (value === null || last 
 /* ── DC strings ────────────────────────────────────────────────────── */
 
 function dcSheet(solution, name, footer) {
-  const header = ['inverter', 'string', 'mode', 'placed', 'links', 'positive', 'negative', 'total', 'status']
+  const header = ['inverter', 'string', 'mode', 'placed', ...LENGTHS, 'status']
     .map((key) => ({ v: t(`ly.el.xlsx.col.${key}`), s: S.head }));
-  const rows = [{ cells: [{ v: t('ly.el.xlsx.dcTitle'), s: S.title }], height: 28 }, { cells: header, height: 46 }];
+  const title = [{ v: t('ly.el.xlsx.dcTitle'), s: S.title }, {}, {}, {}, {}, { v: t('ly.el.xlsx.note'), s: { ...S.subtitle, h: 'right', wrap: true } }];
+  const rows = [{ cells: title, height: 28 }, { cells: header, height: 46 }];
   const subtotals = new Map();
   for (const [inverter, routes] of groupByInverter(solution.dc)) {
     const first = rows.length;
@@ -101,7 +109,9 @@ function dcSheet(solution, name, footer) {
         { v: `S${route.string + 1}`, s: cellStyle(kind, 'center') },
         { v: route.mode === 'leapfrog' ? t('ly.el.xlsx.leapfrog') : t('ly.el.chain'), s: cellStyle(kind) },
         { v: `${route.placed} / ${route.expected}`, s: cellStyle(kind, 'center') },
-        ...LENGTHS.map((key) => ({ v: values[key], s: cellStyle(kind, 'm', key === 'total' ? { bold: true } : {}) })),
+        ...LENGTHS.map((key) => ({
+          v: values[key], s: key === 'links' ? leadStyle(kind, 'm') : cellStyle(kind, 'm', key === 'total' ? { bold: true } : {}),
+        })),
         { v: dcStatus(route.issues), s: statusStyle(kind, !route.issues.length) },
       ]);
     });
@@ -130,9 +140,9 @@ function dcSheet(solution, name, footer) {
   return {
     sheet: {
       name, footer, landscape: true, freeze: { rows: 2 }, printTitles: [0, 1],
-      columns: [11, 9, 13, 16, 16, 11, 11, 12, 32].map((width) => ({ width })),
-      merges: ['A1:I1', `A${totalRow + 1}:C${totalRow + 1}`],
-      autoFilter: `A2:I${filterEnd + 1}`,
+      columns: [11, 9, 13, 16, 14, 13, 12, 11, 11, 14, 32].map((width) => ({ width })),
+      merges: ['A1:E1', 'F1:K1', `A${totalRow + 1}:C${totalRow + 1}`],
+      autoFilter: `A2:K${filterEnd + 1}`,
       rows,
     },
     subtotals, totalRow, totals,
@@ -201,13 +211,17 @@ function summarySheet(solution, project, dc, ac, footer) {
   // cable totals, linked to the grand total rows of the other sheets
   rows.push({ cells: [], height: 10 });
   rows.push({ cells: [{ v: t('ly.el.xlsx.cable'), s: { ...S.head, h: 'left' } }, { v: t('ly.el.xlsx.col.length'), s: S.head }], height: 22 });
-  const lengthRow = (label, kind, cached, formula) => rows.push([
-    { v: t(label), s: cellStyle(kind) }, { v: cached ?? 0, f: formula, s: cellStyle(kind, 'm') },
+  const lengthRow = (label, style, cached, formula) => rows.push([
+    { v: t(label), s: style('text') }, { v: cached ?? 0, f: formula, s: style('m') },
   ]);
-  ['links', 'positive', 'negative'].forEach((key, i) =>
-    lengthRow(`ly.el.xlsx.${key}`, i % 2 ? 'zebra' : 'data', dc.totals[key], ref(dc.sheet.name, FIRST_LENGTH_COL + i, dc.totalRow)));
-  lengthRow('ly.el.xlsx.dcTotal', 'sub', dc.totals.total, ref(dc.sheet.name, FIRST_LENGTH_COL + 3, dc.totalRow));
-  lengthRow('ly.el.xlsx.acTotal', 'sub', ac.total, ref(ac.sheet.name, 1, ac.totalRow));
+  LENGTHS.slice(0, -1).forEach((key, i) => lengthRow(
+    `ly.el.xlsx.${key}`, (format) => (key === 'links' ? leadStyle : cellStyle)(i % 2 ? 'zebra' : 'data', format),
+    dc.totals[key], ref(dc.sheet.name, FIRST_LENGTH_COL + i, dc.totalRow),
+  ));
+  lengthRow('ly.el.xlsx.dcTotal', (format) => cellStyle('sub', format), dc.totals.total, ref(dc.sheet.name, TOTAL_COL, dc.totalRow));
+  lengthRow('ly.el.xlsx.acTotal', (format) => cellStyle('sub', format), ac.total, ref(ac.sheet.name, 1, ac.totalRow));
+  merges.push(`A${rows.length + 1}:E${rows.length + 1}`);
+  rows.push({ cells: [{ v: t('ly.el.xlsx.note'), s: S.subtitle }], height: 18 });
 
   // per inverter
   rows.push({ cells: [], height: 10 });
@@ -221,7 +235,7 @@ function summarySheet(solution, project, dc, ac, footer) {
       { v: inverterId(inverter), s: cellStyle(kind, 'center') },
       { v: group?.routes.length ?? 0, s: cellStyle(kind, 'int') },
       { v: sum(group?.routes.map(({ placed }) => placed) || []), s: cellStyle(kind, 'int') },
-      group && group.totals.total !== null ? { v: group.totals.total, f: ref(dc.sheet.name, FIRST_LENGTH_COL + 3, group.row), s: cellStyle(kind, 'm') } : { s: cellStyle(kind, 'm') },
+      group && group.totals.total !== null ? { v: group.totals.total, f: ref(dc.sheet.name, TOTAL_COL, group.row), s: cellStyle(kind, 'm') } : { s: cellStyle(kind, 'm') },
       acRoute?.metres != null ? { v: acRoute.metres, f: ref(ac.sheet.name, 1, acRoute.row), s: cellStyle(kind, 'm') } : { s: cellStyle(kind, 'm') },
     ]);
   });

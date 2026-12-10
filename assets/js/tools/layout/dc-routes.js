@@ -12,7 +12,10 @@
  *   corridor network (aisle centrelines, row-end crossings, inverter axis,
  *   trenches) to the inverter. It never passes under another table.
  * - Home runs that share a corridor are drawn side by side in bundled lanes.
- * Every length is measured on the routed geometry.
+ * Every length is measured on the routed geometry. The cable to buy (`purchased`,
+ * also `metres`) leaves out the module leads: jumper extensions where the leads do
+ * not reach, the daisy-chain return conductor and both home runs. `lengths.links`
+ * keeps the whole interconnection length for information.
  */
 import { corridorNetwork } from './dc-network.js?v=__BUILD__';
 import { bundleLanes, offsetCable } from './cable-graphics.js?v=__BUILD__';
@@ -21,6 +24,7 @@ const ROW_EPS = 0.01;
 const SQUARE_EPS = 0.01; // m, a smaller offset counts as straight
 const INVERTER_CLEARANCE = 0.6; // m between an inverter and the interconnections and returns
 const UNDER_SPREAD = 0.12;  // m between the parallel cables under a module row
+const ADJACENT_GAP = 1;     // m, module leads span a smaller gap to the next table of the row
 const DIST_EPS = 1e-8;
 const BUNDLE_GAP = 0.12;    // m between the drawn home runs of a bundle
 const BUNDLE_FILL = 0.6;    // share of a corridor width a bundle may use
@@ -250,11 +254,15 @@ const attachPoint = ({ line, t }) => [line.a[0] + line.d[0] * t, line.a[1] + lin
  * (−) or the last (+) module. The cost counts the interconnections, the
  * return conductor and both conductors up to the corridor.
  */
-function exitChoices(ctx, variant, measure) {
+function exitChoices(ctx, variant, measure, want = null, swap = false) {
   const { first, last } = variant;
   const choices = [];
-  for (const [exit, other, kind] of [[first, last, 'negative'], [last, first, 'positive']]) {
-    if (kind === 'positive' && first === last) break;
+  for (const [exit, other, end] of [[first, last, 'first'], [last, first, 'last']]) {
+    if (end === 'last' && first === last) break;
+    if (want && !want.keys.has(exit.point.key)) continue;
+    // The pair leaves from this end: by default the − of the first module or the + of
+    // the last; a chosen string end carries the polarity the user gave it.
+    const kind = want ? want.polarity : (end === 'first') !== swap ? 'negative' : 'positive';
     const port = attachModule(ctx, exit.point);
     if (!port) continue;
     const at = attachPoint(port.hit);
@@ -262,7 +270,7 @@ function exitChoices(ctx, variant, measure) {
     const tail = first === last ? stub : exit.point.box.band === other.point.box.band
       ? distance([exit.point.u, underV(exit.point, 1)], at) : 0;
     choices.push({
-      variant, exit: kind, attach: port.index, uv: at, point: ctx.net.frame.toXY(at), cost: variant.cost + stub + tail,
+      variant, end, exit: kind, attach: port.index, uv: at, point: ctx.net.frame.toXY(at), cost: variant.cost + stub + tail,
     });
   }
   return choices;
@@ -284,6 +292,39 @@ function attachCrossings(ctx, variant, measure) {
     attachModule(ctx, other.point);
     attachModule(ctx, exit.point);
   }
+}
+
+const SIDES = { E: [1, 0], W: [-1, 0], N: [0, 1], S: [0, -1] };
+const END_SNAP = 15;        // m, a chosen point farther from every string end no longer picks one
+const END_TIE = 0.05;       // m, ends this close along a compass side are equally far
+
+/**
+ * The modules where the series chain of a string can start: the first module
+ * of each wiring variant (row ends; in 2P/3P the end modules of the outer levels).
+ */
+function stringEnds(variants) {
+  const ends = new Map();
+  for (const { first } of variants) ends.set(first.point.key, first.point);
+  return [...ends.values()];
+}
+
+/**
+ * The string ends a saved choice selects (module keys): nearest to a point
+ * (local metres), or furthest towards a compass side (ties all kept). Empty
+ * when the choice no longer matches the string.
+ */
+export function pickStringEnds(ends, entry) {
+  if (!ends.length || !entry) return new Set();
+  if (entry.side) {
+    const [dx, dy] = SIDES[entry.side] || [0, 0];
+    const reach = (point) => point.centre[0] * dx + point.centre[1] * dy;
+    const best = Math.max(...ends.map(reach));
+    return new Set(ends.filter((point) => reach(point) >= best - END_TIE).map(({ key }) => key));
+  }
+  if (!entry.at) return new Set();
+  const gap = (point) => distance(point.centre, entry.at);
+  const nearest = ends.reduce((best, point) => (gap(point) < gap(best) ? point : best));
+  return gap(nearest) <= END_SNAP ? new Set([nearest.key]) : new Set();
 }
 
 /** Network distance from each exit to the inverter axis, for the inverter optimizer. */
@@ -317,11 +358,11 @@ function axisReach(ctx, routes, axis) {
  * corridors; without them the touching modules form the tables.
  */
 export function prepareDCRoutes({
-  plan, modules = [], modes = {}, moduleLead = null, tables = null, axis = null, trenches = [],
+  plan, modules = [], modes = {}, ends = {}, moduleLead = null, tables = null, axis = null, trenches = [],
 }) {
   if (!plan) return [];
   const net = corridorNetwork({ tables: tables || tablesFromModules(modules), axis, trenches });
-  const ctx = { net, attachments: [], ports: new Map() };
+  const ctx = { net, attachments: [], ports: new Map(), reach: Number.isFinite(moduleLead) ? moduleLead : null };
   const geometry = wiring();
   const measure = {
     ...geometry,
@@ -357,16 +398,35 @@ export function prepareDCRoutes({
     }
     const over = Math.min(...variants.map((variant) => variant.over));
     const kept = variants.filter((variant) => variant.over === over);
-    const choices = [];
-    for (const variant of kept) {
-      attachCrossings(ctx, variant, measure);
-      for (const choice of exitChoices(ctx, variant, measure)) {
-        const same = choices.findIndex((item) => item.attach === choice.attach && item.exit === choice.exit);
-        if (same < 0) choices.push(choice);
-        else if (choice.cost < choices[same].cost - DIST_EPS) choices[same] = choice;
+    // A string end chosen by the user: the + there (− with swap), the pair leaves from it.
+    // { swap: true } alone: the automatic end with + and − exchanged.
+    const valid = stringEnds(kept), entry = ends[key];
+    const located = !!(entry?.at || entry?.side);
+    let swap = entry?.swap === true;
+    const keys = located ? pickStringEnds(valid, entry) : new Set();
+    const want = keys.size ? { keys, polarity: swap ? 'negative' : 'positive' } : null;
+    const collect = (filter) => {
+      const choices = [];
+      for (const variant of kept) {
+        attachCrossings(ctx, variant, measure);
+        for (const choice of exitChoices(ctx, variant, measure, filter, swap)) {
+          const same = choices.findIndex((item) => item.attach === choice.attach && item.exit === choice.exit
+            && item.variant[item.end].point.key === choice.variant[choice.end].point.key);
+          if (same < 0) choices.push(choice);
+          else if (choice.cost < choices[same].cost - DIST_EPS) choices[same] = choice;
+        }
       }
-    }
-    return { inverter, string, expected, placed: assigned.length, mode, variants: kept, choices };
+      return choices;
+    };
+    // A saved end that no longer matches is ignored as a whole, its swap included.
+    const endReset = located && !want;
+    if (endReset) swap = false;
+    let choices = collect(want), endSource = want ? 'user' : 'auto';
+    if (want && !choices.length) { choices = collect(null); endSource = 'auto'; }
+    return {
+      inverter, string, expected, placed: assigned.length, mode, variants: kept, choices,
+      ends: valid.map(({ centre }) => centre), endSource, endReset, swap,
+    };
   }));
   axisReach(ctx, routes, axis);
   contexts.set(routes, { ...ctx, measure });
@@ -408,15 +468,31 @@ function rowsPath(ctx, graph, cache, p, vp, q, vq) {
   return clean([start, ...(via ? via.points : [attachPoint(a.hit), attachPoint(b.hit)]), end]);
 }
 
+/**
+ * Extension cable bought for one jumper of `span` metres: what the module
+ * leads cannot reach (the declared lead), or without a declared lead the
+ * whole jumper once it leaves the table and its neighbour across a small gap.
+ */
+function jumperExtension(a, b, under, span, reach) {
+  if (reach !== null) return Math.max(0, span - reach);
+  if (!under) return span;
+  const gap = Math.max(0, b.box.U1 - a.box.U2, a.box.U1 - b.box.U2);
+  return a.box === b.box || gap < ADJACENT_GAP ? 0 : span;
+}
+
+/** The interconnections of a string and the extension cable they need. */
 function wiringGeometry(ctx, graph, cache, variant) {
   const { measure } = ctx;
   const links = [[variant.first.point.u, measure.track(variant.first)]];
+  let extension = 0;
   for (let i = 1; i < variant.order.length; i++) {
     const p = variant.order[i - 1], q = variant.order[i];
-    const path = measure.link(p, q) || rowsPath(ctx, graph, cache, p, measure.track(p), q, measure.track(q));
+    const under = measure.link(p, q);
+    const path = under || rowsPath(ctx, graph, cache, p, measure.track(p), q, measure.track(q));
+    extension += jumperExtension(p.point, q.point, under, pathLength(path), ctx.reach);
     links.push(...path.slice(1));
   }
-  return clean(links);
+  return { points: clean(links), extension };
 }
 
 /** Return conductor from the other terminal to the exit, joining the pair at the corridor. */
@@ -434,7 +510,7 @@ function returnGeometry(ctx, graph, cache, other, exit) {
  * of each segment and a key per vertex (graph node, or unique port/inverter).
  */
 function pairGeometry(ctx, graph, result, choice, inverterUV, ids) {
-  const exit = choice.variant[choice.exit === 'negative' ? 'first' : 'last'];
+  const exit = choice.variant[choice.end];
   const port = [exit.point.u, ctx.measure.track(exit)];
   const start = graph.attached[choice.attach];
   const points = [port, [graph.xs[start], graph.ys[start]]], keys = [ids.port, start];
@@ -484,9 +560,9 @@ function chooseExit(route, result, graph, inverterUV) {
 export function traceDCRoutes(prepared, inverters) {
   const ctx = contexts.get(prepared);
   const positions = new Map(inverters.map(({ inverter, point }) => [inverter, point]));
-  if (!ctx) return prepared.map(({ choices, variants, ...route }) => ({
+  if (!ctx) return prepared.map(({ choices, variants, endReset, swap, ...route }) => ({
     ...route, issues: ['no-inverter'], order: [], paths: [], drawing: [], metres: 0, longestLink: 0,
-    lengths: { links: 0, positive: 0, negative: 0 },
+    lengths: { links: 0, extension: 0, return: 0, positive: 0, negative: 0 }, purchased: 0,
   }));
   const { net } = ctx;
   const attachments = [...ctx.attachments], sources = new Map();
@@ -515,31 +591,38 @@ export function traceDCRoutes(prepared, inverters) {
   }
 
   const traced = prepared.map((route, index) => {
-    const { choices, variants, ...rest } = route;
-    const issues = [], lengths = { links: 0, positive: 0, negative: 0 };
+    const { choices, variants, endReset, swap, ...rest } = route;
+    const issues = [], lengths = { links: 0, extension: 0, return: 0, positive: 0, negative: 0 };
     const source = sources.get(route.inverter);
     if (route.placed !== route.expected) issues.push('incomplete');
     if (!source) issues.push('no-inverter');
-    const empty = { ...rest, issues, order: [], paths: [], drawing: [], metres: 0, longestLink: 0, lengths };
+    if (endReset) issues.push('end-reset');
+    const empty = { ...rest, issues, order: [], paths: [], drawing: [], metres: 0, purchased: 0, longestLink: 0, lengths };
     if (!variants.length) return { route: empty };
     const result = results.get(route.inverter);
     const choice = source && choices.length ? chooseExit(route, result, graph, source.uv) : null;
     let variant = choice?.variant || variants[0];
     if (!choice) for (const item of variants) if (better(item, variant)) variant = item;
     if (variant.over) issues.push('lead-too-short');
-    const links = wiringGeometry(ctx, graph, cache, variant);
+    const { points: links, extension } = wiringGeometry(ctx, graph, cache, variant);
     let longestLink = 0;
     for (let i = 1; i < variant.order.length; i++) {
       longestLink = Math.max(longestLink, distance(variant.order[i - 1].point.centre, variant.order[i].point.centre));
     }
-    const base = { ...empty, order: variant.order.map(({ point }) => point.key), longestLink };
-    if (!choice) return { route: base, links };
+    // Terminals: the pair end carries the polarity of its choice, the other end the other one.
+    const exitEnd = choice ? variant[choice.end] : variant.first;
+    const otherEnd = exitEnd === variant.first ? variant.last : variant.first;
+    const minusAtExit = choice ? choice.exit === 'negative' : !swap;
+    const [plus, minus] = minusAtExit ? [otherEnd, exitEnd] : [exitEnd, otherEnd];
+    const terminals = { positive: plus.point.centre, negative: minus.point.centre };
+    const base = { ...empty, order: variant.order.map(({ point }) => point.key), longestLink, terminals };
+    if (!choice) return { route: base, links, extension };
     const pair = pairGeometry(ctx, graph, result, choice, source.uv, {
       port: graph.N + index, inverter: graph.N + prepared.length + route.inverter,
     });
-    const other = choice.exit === 'negative' ? variant.last : variant.first;
+    const other = otherEnd;
     const back = returnGeometry(ctx, graph, cache, other, pair.exit);
-    return { route: base, links, pair, back, exit: choice.exit };
+    return { route: base, links, extension, pair, back, exit: choice.exit };
   });
 
   const bundled = traced.filter(({ pair }) => pair);
@@ -549,11 +632,21 @@ export function traceDCRoutes(prepared, inverters) {
   });
 
   const toXY = (points) => points.map(net.frame.toXY);
-  return traced.map(({ route, links, pair, back, exit, lanes: pairLanes }) => {
+  return traced.map(({ route, links, extension, pair, back, exit, lanes: pairLanes }) => {
     if (!links) return route;
+    const lengths = { links: pathLength(links), extension, return: 0, positive: 0, negative: 0 };
     const drawing = [{ kind: 'links', points: toXY(links) }];
     const paths = [{ kind: 'links', points: drawing[0].points }];
     if (pair) {
+      // The pair conductor from the exit; the other one returns under the table first
+      // (a daisy chain), or leaves from the adjacent end module (leapfrog: no return).
+      const home = pathLength(pair.points), returned = pathLength(back);
+      // The other conductor joins the pair route at its first corridor node.
+      const joined = back.length
+        ? returned + distance(back.at(-1), pair.points[1]) + home - distance(pair.points[0], pair.points[1]) : home;
+      lengths.return = route.mode === 'leapfrog' ? 0 : returned;
+      lengths[exit] = home;
+      lengths[exit === 'positive' ? 'negative' : 'positive'] = joined - lengths.return;
       const shared = toXY(straighten(pair.points));
       const behind = back.length ? toXY(straighten(clean([...back, ...pair.points.slice(1)]))) : shared;
       paths.push({ kind: 'positive', points: exit === 'positive' ? shared : behind },
@@ -567,13 +660,12 @@ export function traceDCRoutes(prepared, inverters) {
         centre: toXY(compact.points), lanes: compact.lanes,
       });
     }
-    const lengths = { links: 0, positive: 0, negative: 0 };
-    for (const { kind, points } of paths) lengths[kind] = pathLength(points);
+    const purchased = lengths.extension + lengths.return + lengths.positive + lengths.negative;
     return {
       ...route, exit: pair ? exit : null,
       paths: paths.filter(({ points }) => points.length >= 2),
       drawing: drawing.filter(({ points }) => points.length >= 2),
-      lengths, metres: lengths.links + lengths.positive + lengths.negative,
+      lengths, purchased, metres: purchased,
     };
   });
 }

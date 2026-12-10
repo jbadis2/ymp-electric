@@ -24,7 +24,7 @@ function parseLine(value) {
 
 /** Project inputs are persisted in WGS84; computed routes and placements are derived. */
 export function parseElectrical(value) {
-  const { axis, spacing, placements, trenches, acPoint, acTrenches, dcModes, moduleLead, visible } = value || {};
+  const { axis, spacing, placements, trenches, acPoint, acTrenches, dcModes, dcEnds, moduleLead, visible } = value || {};
   const positions = {};
   for (const [id, rawPoint] of entries(placements)) {
     const point = lonLat(rawPoint);
@@ -35,6 +35,17 @@ export function parseElectrical(value) {
     const [inverter, string, extra] = key.split(':');
     if (extra === undefined && index(inverter, MAX_PLAN_INVERTERS) && index(string, MAX_PLAN_MODULES)
       && (mode === 'chain' || mode === 'leapfrog')) modes[key] = mode;
+  }
+  // The chosen end of a string (its + terminal): a clicked point or a compass side, maybe swapped.
+  const ends = {};
+  for (const [key, end] of entries(dcEnds)) {
+    const [inverter, string, extra] = key.split(':');
+    if (extra !== undefined || !index(inverter, MAX_PLAN_INVERTERS) || !index(string, MAX_PLAN_MODULES)) continue;
+    if (!end || typeof end !== 'object') continue;
+    const at = lonLat(end.at), side = ['W', 'E', 'N', 'S'].includes(end.side) ? end.side : null;
+    // { swap: true } alone keeps the automatic end with + and − exchanged.
+    if ((at && side) || (!at && !side && end.swap !== true)) continue;
+    ends[key] = { ...(at ? { at } : side ? { side } : {}), ...(end.swap === true ? { swap: true } : {}) };
   }
   const lines = [], remap = new Map(), connections = {};
   if (Array.isArray(trenches)) trenches.forEach((value, i) => {
@@ -52,6 +63,7 @@ export function parseElectrical(value) {
     acPoint: lonLat(acPoint),
     acTrenches: connections,
     dcModes: modes,
+    dcEnds: ends,
     moduleLead: positive(moduleLead) ? moduleLead : null,
     visible: Object.fromEntries(LAYERS.map((key) => [key, visible?.[key] !== false])),
   };

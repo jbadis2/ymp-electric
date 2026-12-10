@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseElectrical } from '../assets/js/tools/layout/electrical.js';
-import { electricalCsv, electricalLayers, solveElectrical } from '../assets/js/tools/layout/electrical-layout.js';
+import { electricalCsv, electricalLayers, resolveStringEnd, solveElectrical } from '../assets/js/tools/layout/electrical-layout.js';
 import { localFrame } from '../assets/js/tools/layout/geo.js';
 
 const origin = [22.5, 39.6];
@@ -32,11 +32,14 @@ test('moving an inverter updates both cable lengths and preserves the imported g
   const after = solveElectrical({ project: { ...project, placements: { ...project.placements, 0: ll(9) } }, plan, layout });
   assert.deepEqual(before.dc.map(({ order }) => [...order].sort()), [['a', 'b', 'c'], ['d']]);
   assert.deepEqual(after.dc.map(({ order }) => [...order].sort()), [['a', 'b', 'c'], ['d']]);
-  // Links 2 m under the modules (row centreline, 1 m above the axis). At the string end one
-  // conductor leaves the table straight to the axis (1 m); the other returns under the table
-  // on its own line 0.08 m nearer the edge (0.08 + 2 m) and goes down 0.92 m. Both then
-  // follow the axis to the inverter.
-  near(before.dc[0].metres, 2 + 1 + (0.08 + 2 + 0.92));
+  // Links 2 m under the modules (row centreline, 1 m above the axis), spanned by the module
+  // leads: not bought. At the string end one conductor leaves the table straight to the axis
+  // (1 m); the other returns under the table on its own line 0.08 m nearer the edge
+  // (0.08 + 2 m) and goes down 0.92 m. Both then follow the axis to the inverter.
+  near(before.dc[0].lengths.extension, 0);
+  near(before.dc[0].lengths.links, 2);
+  near(before.dc[0].lengths.return, 0.08 + 2);
+  near(before.dc[0].metres, 1 + (0.08 + 2) + 0.92);
   near(after.dc[0].metres, before.dc[0].metres + 2 * 4);
   near(before.ac[0].metres, 15);
   near(after.ac[0].metres, 11);
@@ -52,7 +55,7 @@ test('automatic inverter stations minimize the full DC paths for their imported 
   const positions = automatic.inverters.map(({ point }) => frame.toLocal(...point)[0]);
   assert.ok(Math.min(Math.abs(positions[0] - 3), Math.abs(positions[0] - 5)) < 1e-4);
   near(positions[1], 14);
-  near(automatic.dc[0].metres + automatic.dc[1].metres, 6 + 2);
+  near(automatic.dc[0].metres + automatic.dc[1].metres, 4 + 2);
   assert.deepEqual(automatic.dc.map(({ order }) => [...order].sort()), [['a', 'b', 'c'], ['d']]);
 });
 
@@ -85,13 +88,14 @@ test('export layers follow visibility while CSV retains the full length inventor
   assert.deepEqual(all.dc.map(({ kind }) => kind), ['pair']);
   assert.equal(Object.hasOwn(all, 'trenches'), false);
   assert.deepEqual(electricalLayers(solution, { inverters: false, ac: false, dc: false }), {
-    inverters: [], outlet: null, ac: [], dc: [],
+    inverters: [], outlet: null, ac: [], dc: [], terminals: [],
   });
   const lines = electricalCsv(solution).trim().split('\r\n');
   assert.equal(lines.length, 5);
-  assert.match(lines[0], /"links_m","positive_m","negative_m","total_m","status"$/);
-  assert.equal(lines[1], '"DC","1","1","chain","3","2","","","","","incomplete"');
-  assert.equal(lines[3], '"AC","1","","","","","","","","15.00","ok"');
+  assert.match(lines[0], /"links_m","extension_m","return_m","positive_m","negative_m","total_m","status"$/);
+  assert.equal(lines[1], '"DC","1","1","chain","3","2","","","","","","","incomplete"');
+  assert.match(lines[2], /^"DC","2","1","chain","1","1","0.00","0.00","0.00","2.00","2.00","4.00","ok"$/);
+  assert.equal(lines[3], '"AC","1","","","","","","","","","","15.00","ok"');
 });
 
 test('one visible DC approach still counts both conductors, independently from AC', () => {
@@ -109,4 +113,24 @@ test('one visible DC approach still counts both conductors, independently from A
   near(singlePanel.metres, 2 * (1 + 1));
   assert.ok(ac.some(({ inverter }) => inverter === 1));
   near(solution.ac[1].metres, 5);
+});
+
+test('string ends: saved choices in WGS84, terminals for the drawing and export, resets of unknown strings', () => {
+  const ends = { '0:0': { side: 'E' }, '4:0': { side: 'W' } };
+  const solution = solveElectrical({ project: parseElectrical({ ...project, dcEnds: ends }), plan, layout });
+  const [first] = solution.dc;
+  assert.equal(first.endSource, 'user');
+  assert.deepEqual(solution.endResets, ['4:0']);
+  const local = (point) => frame.toLocal(...point);
+  near(local(first.terminals.positive)[0], 5);
+  near(local(first.terminals.negative)[0], 3);
+  assert.equal(first.ends.length, 2);
+  // The preview helper snaps like the routing does.
+  near(local(resolveStringEnd(first, { side: 'W' }))[0], 3);
+  near(local(resolveStringEnd(first, { at: ll(4.8, 3) }))[0], 5);
+  assert.equal(resolveStringEnd(first, { at: ll(400, 3) }), null);
+  const { terminals } = electricalLayers(solution);
+  assert.deepEqual(terminals.filter(({ inverter }) => inverter === 0).map(({ polarity, point }) => [polarity, point]),
+    [['positive', first.terminals.positive], ['negative', first.terminals.negative]]);
+  assert.deepEqual(electricalLayers(solution, { dc: false }).terminals, []);
 });

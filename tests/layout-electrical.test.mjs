@@ -20,13 +20,19 @@ test('electrical data round-trips with independent coordinates and validates ind
   });
   assert.deepEqual(data, {
     axis: points, spacing: 3, placements: { 0: ll(2) }, trenches: [points],
-    acPoint: points[0], acTrenches: { 0: 0 }, dcModes: { '0:2': 'leapfrog', '1:0': 'chain' }, moduleLead: 1.1,
+    acPoint: points[0], acTrenches: { 0: 0 }, dcModes: { '0:2': 'leapfrog', '1:0': 'chain' }, dcEnds: {}, moduleLead: 1.1,
     visible: { inverters: true, dc: false, ac: true },
   });
   assert.deepEqual(parseElectrical(JSON.parse(JSON.stringify(data))), data);
   assert.notStrictEqual(data.axis[0], points[0]);
   assert.notStrictEqual(data.trenches[0][0], points[0]);
   assert.equal(parseElectrical(null).spacing, 2);
+  // String ends: a point or a compass side, optionally swapped; anything else is dropped.
+  assert.deepEqual(parseElectrical({ dcEnds: {
+    '0:1': { at: points[1], swap: true }, '1:0': { side: 'W' }, '1:1': { side: 'E', swap: 'yes' },
+    '2:0': { side: 'X' }, '2:1': { at: points[0], side: 'N' }, '2:2': { at: [500, 0] }, '0:1:2': { side: 'N' }, bad: { side: 'S' },
+    '3:0': null, '3:1': { swap: true }, '3:2': {}, '3:3': { swap: false },
+  } }).dcEnds, { '0:1': { at: points[1], swap: true }, '1:0': { side: 'W' }, '1:1': { side: 'E' }, '3:1': { swap: true } });
   assert.equal(parseElectrical({ axis: [points[0], points[0]], spacing: -1 }).axis, null);
 });
 

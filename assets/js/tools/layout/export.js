@@ -10,6 +10,7 @@
  *   PV-MODULES[-INV-n]-SPLIT    half-cut lines, a lighter shade of the same hue
  *   PV-TRENCHES, PV-DC-INV-n, PV-AC-INV-n   trenches and cables per inverter
  *   PV-INVERTERS, PV-AC-PANEL   equipment symbols with their labels
+ *   PV-DC-TERMINALS             "+" / "−" at the terminal modules of each string
  *   PV-TITLE, PV-TITLE-GRID, PV-NORTH, PV-SCALE   info block, north arrow, scale bar
  * Text, symbols and linetypes are sized for a plot scale chosen from the
  * plant's extent (A3). Opens zoomed on the plan ($TILEMODE 1, VPORT *ACTIVE).
@@ -27,6 +28,7 @@ export const DXF_LAYERS = {
 };
 export const DXF_ELECTRICAL_LAYERS = {
   INVERTERS: 'PV-INVERTERS', OUTLET: 'PV-AC-PANEL', TRENCHES: 'PV-TRENCHES', DC: 'PV-DC', AC: 'PV-AC',
+  TERMINALS: 'PV-DC-TERMINALS',
 };
 const perInverter = (base, inverter) => (Number.isInteger(inverter) && inverter >= 0 ? `${base}-INV-${inverter + 1}` : base);
 export const splitLayer = (layer) => `${layer}-SPLIT`;
@@ -365,6 +367,10 @@ export function buildLayoutDXF(d) {
     const name = layer(EL.INVERTERS, ACI.equipment);
     inverterSymbol(dw, name, point, symbol);
     dw.text(name, `INV-${inverter + 1}`, [point[0], point[1] + symbol / 2 + 1.2 * u], label, { align: 1, bold: true });
+  }
+  for (const { polarity, point } of d.electrical?.terminals || []) {
+    const name = layer(EL.TERMINALS, ACI.dc);
+    dw.text(name, polarity === 'positive' ? '+' : '−', project(point), label, { align: 1, middle: true, bold: true });
   }
   if (panel) {
     const name = layer(EL.OUTLET, ACI.equipment);

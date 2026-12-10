@@ -5,6 +5,8 @@ const TRENCH = '#bfb08c';
 const AC = '#ceadf3';
 const LINK = '#e4e8e6';
 const JACKET = '#1b1f1c';
+const PLUS = '#c8102e';     // + terminal: a warm red
+const MINUS = '#14213d';    // − terminal: a dark blue
 const laneCache = new WeakMap();
 const boxCache = new WeakMap();
 
@@ -147,6 +149,25 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
         const distance = Math.hypot(second[0] - first[0], second[1] - first[1]);
         if (distance > 26) label(`AC · INV-${route.inverter + 1}`, (first[0] + second[0]) / 2, (first[1] + second[1]) / 2 - 4, '#e1caff');
       }
+    }
+  }
+  // + / − badges on the terminal modules of the strings, once a module is large enough.
+  if (mpp <= 0.2) {
+    ctx.font = '700 10px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const { inverter, string, polarity, point } of data.terminals || []) {
+      const [x, y] = project(point);
+      if (x < -10 || y < -10 || x > map.width + 10 || y > map.height + 10) continue;
+      ctx.globalAlpha = hasSelection && !selected(inverter, string) ? 0.45 : 1;
+      ctx.fillStyle = polarity === 'positive' ? PLUS : MINUS;
+      ctx.beginPath();
+      ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      stroke('#ffffff', 1);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(polarity === 'positive' ? '+' : '−', x, y + 0.5);
     }
   }
   ctx.globalAlpha = 1;

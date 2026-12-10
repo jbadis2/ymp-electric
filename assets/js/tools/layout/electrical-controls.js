@@ -2,7 +2,7 @@ import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { snapInverterToAxis } from './electrical.js?v=__BUILD__';
 import {
   stringKey, keyString, planKeys, updateSelection, selectionFocus, commonValue, dcModeOf, applyDcMode, applyAcTrench,
-  segmentDistance, shiftAlongAxis,
+  segmentDistance, shiftAlongAxis, DC_SIDES, dcEndsOf, dcSwapOf, applyDcSide, applyDcPoint, toggleDcSwap, resetDcEnds,
 } from './electrical-selection.js?v=__BUILD__';
 
 const samePoint = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
@@ -11,13 +11,14 @@ const option = (value, label, disabled = false) => {
   item.disabled = disabled;
   return item;
 };
-const ACTIONS = ['axis', 'move', 'trench', 'outlet', 'pick'];
+const ACTIONS = ['axis', 'move', 'trench', 'outlet', 'pick', 'end'];
+const TOOLS = ['pick', 'end'];             // selection tools: the map clicks pick modules, they draw nothing
 
 export function createElectricalControls({ root, map, context, commit, begin, end, status, redraw, format, length, toast }) {
   const $ = (name) => root.querySelector(`#ly-el-${name}`);
   const panel = root.querySelector('#ly-electrical');
   const fields = {
-    inverter: $('inverter'), string: $('string'), method: $('method'), pin: $('pin'), move: $('move'),
+    inverter: $('inverter'), string: $('string'), method: $('method'), ends: $('ends'), swap: $('swap'), pin: $('pin'), move: $('move'),
     spacing: $('spacing'), lead: $('lead'), trenches: $('trench-list'), remove: $('remove-trench'), entry: $('ac-entry'),
     finish: $('finish'), cancel: $('cancel'), issue: $('issue'), result: $('result'), csv: $('csv'), coverage: $('coverage'),
   };
@@ -81,7 +82,17 @@ export function createElectricalControls({ root, map, context, commit, begin, en
       ...strings,
     ], stringValue);
     fields.method.value = dcModeOf(project.dcModes, selectedKeys);
-    fields.string.disabled = fields.method.disabled = !keys.size;
+    fields.string.disabled = fields.method.disabled = fields.ends.disabled = fields.swap.disabled = !keys.size;
+    const dcEnds = project.dcEnds || {};
+    const end = dcEndsOf(dcEnds, selectedKeys);
+    setOptions(fields.ends, [
+      ['auto', t('ly.el.side.auto')], ...DC_SIDES.map((side) => [side, t(`ly.el.side.${side}`)]),
+      ...(end === 'point' ? [['point', t('ly.el.side.point'), true]] : []),
+      ...(end === 'mixed' ? [['mixed', t('ly.el.mixed'), true]] : []),
+      ['reset', t('ly.el.side.reset'), !selectedKeys.some((key) => dcEnds[key])],
+    ], end || 'auto');
+    const swap = dcSwapOf(dcEnds, selectedKeys);
+    fields.swap.setAttribute('aria-pressed', swap === 'mixed' ? 'mixed' : String(swap === true));
     fields.coverage.hidden = !ownRoutes.length;
     fields.coverage.textContent = ownRoutes.map(({ string, expected }) => stringLabel(string, expected)).join('  ·  ');
     fields.move.disabled = one < 0;
@@ -104,7 +115,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     for (const name of ACTIONS) $(name).setAttribute('aria-pressed', String(action === name));
     fields.finish.hidden = action !== 'trench';
     fields.finish.disabled = points.length < 2;
-    fields.cancel.hidden = !action || action === 'pick';
+    fields.cancel.hidden = !action || TOOLS.includes(action);
 
     const dcRoutes = solution.dc.filter(({ inverter, string }) => keys.has(stringKey(inverter, string)));
     const acRoutes = solution.ac.filter(({ inverter }) => focus.has(inverter));
@@ -129,6 +140,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     const overlong = solution.dc.filter((r) => r.issues.includes('lead-too-short')).length;
     if (overlong) issues.push(t('ly.el.leadsShort', { n: overlong }));
     if (keys.size === 1 && dcRoutes[0]?.issues.includes('lead-too-short')) issues.push(t('ly.el.leadShort'));
+    if (solution.dc.some((r) => r.issues.includes('end-reset'))) issues.push(t('ly.el.endReset'));
     if (project.trenches.length && project.acPoint) {
       const blocked = solution.ac.filter((r) => r.issue && r.issue !== 'unplaced');
       if (blocked.length) {
@@ -266,6 +278,22 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     const { project } = context();
     commit({ ...project, dcModes: applyDcMode(project.dcModes, keys, mode) });
   });
+  const commitEnds = (dcEnds) => { const { project } = context(); commit({ ...project, dcEnds }); };
+  fields.ends.addEventListener('change', () => {
+    const value = fields.ends.value;
+    const { dcEnds = {} } = context().project;
+    if (!keys.size) return;
+    if (value === 'reset') commitEnds(resetDcEnds(dcEnds, keys));
+    else if (value === 'auto' || DC_SIDES.includes(value)) commitEnds(applyDcSide(dcEnds, keys, value));
+  });
+  fields.swap.addEventListener('click', () => {
+    if (keys.size) commitEnds(toggleDcSwap(context().project.dcEnds || {}, keys));
+  });
+  /** The connection point of one string, picked on the map: the string joins the selection. */
+  function setConnection(key, at, add = false) {
+    if (!keys.has(key)) select([key], add ? 'add' : 'replace');
+    commitEnds(applyDcPoint(context().project.dcEnds || {}, key, at));
+  }
   fields.pin.addEventListener('click', () => {
     const { project, solution } = context();
     const placements = { ...project.placements };
@@ -357,7 +385,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
   }
 
   function click(pt, inside) {
-    if (!action || action === 'pick') return;
+    if (!action || TOOLS.includes(action)) return;
     const point = pick(pt);
     if (!point || !inside(...point)) return;
     const { project, frame } = context();
@@ -390,11 +418,13 @@ export function createElectricalControls({ root, map, context, commit, begin, en
 
   return {
     refresh, reset, click, back, finishTrench, hitInverter, hitAxis, setSelection, lockPosition, lockPositions,
-    select, selectInverters, clearSelection, moveGroup, movedAxis, setAxis,
+    select, selectInverters, clearSelection, moveGroup, movedAxis, setAxis, setConnection,
     picking: () => action === 'pick',
+    tool: () => action,
+    drawing: () => !!action && !TOOLS.includes(action),
     focus: () => focus,
     draft: (hover, inside) => {
-      if (!action || action === 'pick') return null;
+      if (!action || TOOLS.includes(action)) return null;
       const point = hover && pick(hover);
       return { action, points, point: point && inside(...point) ? point : null };
     },

@@ -2,10 +2,13 @@
  * PV Layout — Electrical mode: the map clicks of the electrical tools (inverter line, trenches,
  * AC panel, inverter moves), handled by electrical-controls.js, and the selection tool ("pick"):
  * click a module or an inverter, Shift / Ctrl + click to add or remove, drag a box over strings,
- * drag inverters (a selection of several moves together along the line) or the inverter line.
+ * drag inverters (a selection of several moves together along the line) or the inverter line; and the
+ * connection point tool ("end"): a click on a module sets where its string's DC home run connects.
  * The inverter press / drag / click handlers here are shared with the Pan mode (modes/pan.js).
  */
-import { planKeys, stringKey, stringsInBox } from '../electrical-selection.js?v=__BUILD__';
+import { planKeys, stringKey, stringsInBox, nearestStringEnd } from '../electrical-selection.js?v=__BUILD__';
+import { mercToLonLat } from '../geo.js?v=__BUILD__';
+import { resolveStringEnd } from '../electrical-layout.js?v=__BUILD__';
 
 export function createElectricalMode(app) {
   const { state, map, electricalControls: controls, snapDraw, insideAoi, moduleAt } = app;
@@ -14,6 +17,7 @@ export function createElectricalMode(app) {
 
   const how = (e) => (e.shiftKey || e.ctrlKey || e.metaKey ? 'toggle' : 'replace');
   const picking = () => controls.picking();
+  const placingEnd = () => controls.tool() === 'end';
 
   /* ── inverters: press, drag, click (Pan mode and the selection tool) ── */
   /** A press on an inverter: it is dragged alone, or with the selection when it is one of several selected. */
@@ -60,6 +64,33 @@ export function createElectricalMode(app) {
     const assignment = module && assignments.get(module.key);
     return assignment ? stringKey(assignment.inverter, assignment.string) : null;
   }
+  /**
+   * The connection point under the pointer: the module (Mercator quad), its string and centre
+   * [lon, lat], the end module the routing will connect (null when none is close enough) and
+   * whether + and − are swapped there. Without a routed string, the nearest end of the string.
+   */
+  function connectionAt(pt) {
+    const assignments = app.layout?.allocation?.assignments;
+    const module = assignments && moduleAt(pt);
+    const assignment = module && assignments.get(module.key);
+    if (!assignment) return null;
+    const centre = (q) => [(q[0] + q[2] + q[4] + q[6]) / 4, (q[1] + q[3] + q[5] + q[7]) / 4];
+    const string = (app.layout.inverterGroups.get(assignment.inverter) || [])
+      .filter(({ key }) => !state.removed.has(key) && assignments.get(key)?.string === assignment.string);
+    const key = stringKey(assignment.inverter, assignment.string);
+    const at = mercToLonLat(...centre(module.m));
+    const swap = state.electrical.dcEnds?.[key]?.swap === true;
+    const route = app.electricalSolution.dc.find((r) => r.inverter === assignment.inverter && r.string === assignment.string);
+    let end;
+    if (route?.ends?.length) end = resolveStringEnd(route, { at, swap });
+    else {
+      const centres = string.map(({ m }) => centre(m));
+      const nearest = string[nearestStringEnd(centres, centre(module.m))];
+      end = nearest ? mercToLonLat(...centre(nearest.m)) : null;
+    }
+    return { key, quad: module.m, at, end, swap };
+  }
+
   /** Every string touched by the box, and every string of an inverter marker inside it. */
   function boxKeys(b) {
     const left = Math.min(b.x0, b.x1), right = Math.max(b.x0, b.x1), top = Math.min(b.y0, b.y1), bottom = Math.max(b.y0, b.y1);
@@ -119,6 +150,11 @@ export function createElectricalMode(app) {
     },
     cancel: cancelGesture,
     click(pt) {
+      if (placingEnd()) {
+        const hit = connectionAt(pt);
+        if (hit) controls.setConnection(hit.key, hit.at, how(pt.e) !== 'replace');
+        return;
+      }
       if (!picking()) { controls.click(snapDraw(pt), insideAoi); return; }
       if (inverterClick(pt)) return;
       const key = stringAt(pt);
@@ -126,8 +162,9 @@ export function createElectricalMode(app) {
       else if (how(pt.e) === 'replace') controls.clearSelection();
     },
     dblclick() { controls.finishTrench(); return true; },
-    context() { if (!picking()) controls.back(); },
+    context() { if (controls.drawing()) controls.back(); },
     cursor(pt) {
+      if (placingEnd()) return connectionAt(pt) ? 'pointer' : 'default';
       if (!picking()) return 'crosshair';
       if ((state.inverterPlan && controls.hitInverter(pt) >= 0) || controls.hitAxis(pt)) return 'move';
       return stringAt(pt) ? 'pointer' : 'default';
@@ -140,10 +177,10 @@ export function createElectricalMode(app) {
         return true;
       }
       if (e.key === 'Enter') { controls.finishTrench(); return true; }
-      if (e.key === 'Backspace') { if (!picking()) controls.back(); return true; }
+      if (e.key === 'Backspace') { if (controls.drawing()) controls.back(); return true; }
       return false;
     },
   };
 
-  return { inverterDown, inverterDrag, inverterUp, inverterClick };
+  return { inverterDown, inverterDrag, inverterUp, inverterClick, connectionAt };
 }

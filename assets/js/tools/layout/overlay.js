@@ -362,6 +362,27 @@ export function createOverlay(app) {
     }
     ctx.lineWidth = 1.1; ctx.strokeStyle = C.sel; ctx.stroke();
   }
+  /** Connection point tool: the module under the pointer and a "+" (or "−" when swapped) on the string end it snaps to. */
+  function drawConnectionPreview(ctx, m, hit) {
+    if (!hit) return;
+    const q = hit.quad;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(...m.mercToScreen(q[0], q[1]));
+    for (let i = 2; i < 8; i += 2) ctx.lineTo(...m.mercToScreen(q[i], q[i + 1]));
+    ctx.closePath();
+    ctx.lineWidth = 3.5; ctx.strokeStyle = C.halo; ctx.stroke();
+    ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke();
+    if (hit.end) {
+      const [x, y] = m.lonLatToScreen(...hit.end);
+      ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2);
+      ctx.fillStyle = '#0a0b0a'; ctx.fill(); ctx.lineWidth = 1.6; ctx.strokeStyle = C.site; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - 4, y); ctx.lineTo(x + 4, y);
+      if (!hit.swap) { ctx.moveTo(x, y - 4); ctx.lineTo(x, y + 4); }
+      ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.stroke();
+    }
+    ctx.restore();
+  }
   /** Where dragged inverters will go: outlined markers. */
   function drawInverterGhosts(ctx, m, points) {
     if (!points.length) return;
@@ -438,7 +459,7 @@ export function createOverlay(app) {
     if (state.inverterPlan) {
       const focus = forExport ? null : electricalControls.focus();
       if (focus?.size && app.layout?.inverterGroups) drawStringSelection(ctx, m, focus);
-      const drawing = app.mode === 'electrical' && !electricalControls.picking();
+      const drawing = app.mode === 'electrical' && electricalControls.drawing();
       const elHover = !forExport && drawing && app.hoverPt ? snapDraw(app.hoverPt) : null;
       if (elHover) drawSnap(ctx, elHover);
       const drag = forExport ? null : app.electricalDrag;
@@ -450,6 +471,9 @@ export function createOverlay(app) {
         draft, trenches: draft?.action === 'trench' ? state.electrical.trenches : [],
       });
       if (!forExport) drawInverterGhosts(ctx, m, drag?.points?.map(([, point]) => point) || app.axisDrag?.ghosts || []);
+      if (!forExport && app.mode === 'electrical' && electricalControls.tool() === 'end' && app.hoverPt) {
+        drawConnectionPreview(ctx, m, app.connectionAt(app.hoverPt));
+      }
     }
     if (showHandles) {
       const rings = [];

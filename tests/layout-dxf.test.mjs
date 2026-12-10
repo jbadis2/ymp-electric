@@ -303,4 +303,21 @@ test('electrical DXF: equipment symbols with labels, cables per inverter on thei
   const hidden = parse(buildLayoutDXF(project({ electrical: { inverters: [], outlet } })));
   for (const layer of [DC, `${AC}-INV`, TRENCHES, INVERTERS]) assert.ok(![...hidden.layers.keys()].some((n) => n.startsWith(layer)), layer);
   assert.ok(hidden.layers.has(OUTLET));
+  assert.ok(!hidden.layers.has(DXF_ELECTRICAL_LAYERS.TERMINALS));
+});
+
+test('electrical DXF: + and − at the string terminals', () => {
+  const { TERMINALS } = DXF_ELECTRICAL_LAYERS;
+  const [plus, minus] = LL([[20, 62], [24, 62]]);
+  const electrical = { inverters: [], terminals: [
+    { inverter: 0, string: 0, polarity: 'positive', point: plus }, { inverter: 0, string: 0, polarity: 'negative', point: minus },
+  ] };
+  const dxf = parse(buildLayoutDXF(project({ electrical })));
+  const texts = on(dxf, TERMINALS, 'TEXT');
+  assert.deepEqual(texts.map((e) => e.g[1][0]), ['+', '\\U+2212']);
+  texts.forEach((text, i) => {
+    const [x, y] = wgsToEgsa(...[plus, minus][i]);
+    const [tx, ty] = xy(text, 11);
+    assert.ok(Math.abs(tx - x) < 1e-3 && Math.abs(ty - y) < 1e-3, 'centred on the module');
+  });
 });
