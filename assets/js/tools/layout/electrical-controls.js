@@ -122,7 +122,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     fields.result.textContent = summary.join(' · ');
 
     const issues = [];
-    if (project.axis && placed < plan.inverters.length) issues.push(t('ly.el.fitAxis'));
+    if (project.axis && (placed < plan.inverters.length || solution.inverters.some(({ tight }) => tight))) issues.push(t('ly.el.fitAxis'));
     if (stale && project.axis) issues.push(t('ly.el.stale'));
     const incomplete = solution.dc.filter((r) => r.issues.includes('incomplete')).length;
     if (incomplete) issues.push(t('ly.el.incomplete', { n: incomplete }));

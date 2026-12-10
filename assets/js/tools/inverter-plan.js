@@ -46,7 +46,8 @@ export function inverterPlanPanelCount(plan) {
  *  - the tables are swept in a serpentine so that every inverter gets one
  *    compact block of neighbouring tables, and inverter n + 1 is next to n;
  *    with an inverter line (options.axis) the blocks are slabs across the line,
- *    in order from its first point to its second;
+ *    in order from its first point to its second, and a plan smaller than the
+ *    layout takes the tables nearest the line;
  *  - a string fills a whole table when the sizes allow, runs along one level
  *    of the table and turns at the table end; only odd tables and the table
  *    shared by two inverters carry strings that continue on another table.
@@ -120,7 +121,8 @@ function allocate(tables, plan, options) {
   const memberships = plan.inverters.map(({ strings }, inverter) => strings.map((_, string) => ({ inverter, string })));
   const frame = rowFrame(tables);
   const units = structureUnits(tables, frame, modalSize(plan));
-  const route = sweep(units, frame, target / plan.inverters.length, axisDirection(options.axis, frame));
+  const line = axisDirection(options.axis, frame);
+  const route = sweep(nearLine(units, line, target), frame, target / plan.inverters.length, line);
   const assignments = new Map();
   const slots = route.map(({ unit, dir }) => ({ order: serpentine(unit.levels, dir), used: 0 }));
   const free = (slot) => slot.order.length - slot.used;
@@ -360,13 +362,40 @@ function modalSize(plan) {
   return best;
 }
 
-/** Inverter line direction in the row frame: { du, dv }, or null without a usable line. */
+/** Inverter line in the row frame: end points [u, v] and direction { du, dv }, or null without a usable line. */
 function axisDirection(axis, frame) {
   if (!Array.isArray(axis) || axis.length !== 2) return null;
   const [a, b] = axis;
   const dx = b?.[0] - a?.[0], dy = b?.[1] - a?.[1];
   if (!Number.isFinite(dx) || !Number.isFinite(dy) || !(Math.hypot(dx, dy) > EPS)) return null;
-  return { du: dx * frame.r[0] + dy * frame.r[1], dv: dx * frame.b[0] + dy * frame.b[1] };
+  const toFrame = ([x, y]) => [x * frame.r[0] + y * frame.r[1], x * frame.b[0] + y * frame.b[1]];
+  const [start, end] = [toFrame(a), toFrame(b)];
+  return { start, end, du: end[0] - start[0], dv: end[1] - start[1] };
+}
+
+/**
+ * When the plan needs fewer panels than the layout holds, the structures
+ * nearest the inverter line (along its length and across it) are kept.
+ */
+function nearLine(units, line, target) {
+  let capacity = 0;
+  for (const { size } of units) capacity += size;
+  if (!line || capacity <= target) return units;
+  const { start: [u0, v0], du, dv } = line, length2 = du * du + dv * dv;
+  const distance = ({ u, v }) => {
+    const t = Math.min(1, Math.max(0, ((u - u0) * du + (v - v0) * dv) / length2));
+    return Math.hypot(u - u0 - t * du, v - v0 - t * dv);
+  };
+  const ranked = units.map((unit) => ({ unit, d: distance(unit) }))
+    .sort((a, b) => a.d - b.d || a.unit.v - b.unit.v || a.unit.u - b.unit.u);
+  const kept = [];
+  let room = 0;
+  for (const { unit } of ranked) {
+    if (room >= target) break;
+    kept.push(unit);
+    room += unit.size;
+  }
+  return kept;
 }
 
 /**

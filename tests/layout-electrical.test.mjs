@@ -7,6 +7,7 @@ import { renderSheet } from '../assets/js/tools/layout/sheet.js';
 const frame = localFrame(22.5, 39.6);
 const ll = (x, y = 0) => frame.toLonLat(x, y);
 const axis = (length) => [ll(0), ll(length)];
+const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} vs ${b}`);
 const station = (point) => point && frame.toLocal(...point).map((value) => Math.round(value * 1e5) / 1e5)[0];
 
 test('electrical data round-trips with independent coordinates and validates individual fields', () => {
@@ -32,10 +33,29 @@ test('electrical data round-trips with independent coordinates and validates ind
 test('automatic inverters are centered in local metres and respect capacity', () => {
   const regular = placeInverters(3, axis(14), 3, {}, frame);
   assert.deepEqual(regular.map(({ inverter, point }) => [inverter, station(point)]), [[0, 4], [1, 7], [2, 10]]);
-  const narrow = placeInverters(4, axis(6), 3, {}, frame);
-  assert.deepEqual(narrow.map(({ point }) => station(point)), [0, 3, 6, null]);
-  assert.equal(narrow[3].reason, 'capacity');
+  assert.ok(regular.every(({ tight }) => !tight));
   assert.equal(placeInverters(1, null, 2, {}, frame)[0].reason, 'axis');
+});
+
+test('an axis too short for the spacing spreads every inverter evenly along it, marked tight', () => {
+  const narrow = placeInverters(4, axis(6), 3, {}, frame);
+  assert.deepEqual(narrow.map(({ point }) => station(point)), [0, 2, 4, 6]);
+  assert.ok(narrow.every(({ tight, reason }) => tight && !reason));
+  // A 0.7 m line still shows both inverters, at its two ends.
+  assert.deepEqual(placeInverters(2, axis(0.7), 2, {}, frame).map(({ point }) => station(point)), [0, 0.7]);
+  // One inverter, or a line that exactly fits, keeps the chosen spacing.
+  assert.equal(placeInverters(1, axis(0.5), 2, {}, frame)[0].tight, undefined);
+  assert.deepEqual(placeInverters(3, axis(4), 2, {}, frame).map(({ point, tight }) => [station(point), !!tight]), [[0, false], [2, false], [4, false]]);
+  // Pinned inverters stay; the others share what is left of the line.
+  const pinned = placeInverters(3, axis(4), 3, { 1: ll(4) }, frame);
+  assert.equal(station(pinned[1].point), 4);
+  assert.equal(pinned[1].tight, undefined);
+  const [a, b] = [station(pinned[0].point), station(pinned[2].point)];
+  assert.ok(pinned[0].tight && pinned[2].tight);
+  assert.ok(a >= 0 && b > a && b < 4);
+  const gap = Math.min(b - a, 4 - b);
+  assert.ok(gap > 1.3 && gap < 3, `spacing ${gap}`);
+  near(b - a, 4 - b, 1e-6);
 });
 
 test('manual positions are kept and automatic positions respect spacing around them', () => {

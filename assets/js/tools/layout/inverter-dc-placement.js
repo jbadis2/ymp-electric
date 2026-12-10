@@ -1,4 +1,4 @@
-import { availableInverterSpans } from './electrical.js?v=__BUILD__';
+import { availableInverterSpans, effectiveInverterSpacing } from './electrical.js?v=__BUILD__';
 
 const EPS = 1e-7;
 const clamp = (x, max) => Math.min(max, Math.max(0, x));
@@ -50,7 +50,6 @@ export function optimizeDCPositions(axis, entries, routes, spacing) {
   const [a, b] = axis;
   const dx = b[0] - a[0], dy = b[1] - a[1], extent = Math.hypot(dx, dy);
   if (!(extent > EPS)) return entries;
-  const tolerance = Math.min(EPS, spacing / 1000);
   const ux = dx / extent, uy = dy / extent;
   const project = ([x, y]) => (x - a[0]) * ux + (y - a[1]) * uy;
   const lateral = ([x, y]) => Math.abs((y - a[1]) * ux - (x - a[0]) * uy);
@@ -71,6 +70,9 @@ export function optimizeDCPositions(axis, entries, routes, spacing) {
   const automatic = entries.filter(({ point, locked }) => point && !locked);
   if (!automatic.length || !automatic.some(({ inverter }) => perInverter.has(inverter))) return entries;
   const fixed = entries.filter(({ point, locked }) => point && locked).map(({ point }) => [project(point), lateral(point)]);
+  // The same spacing as the automatic placement: smaller when the axis is too short.
+  spacing = effectiveInverterSpacing(extent, spacing, fixed, automatic.length);
+  const tolerance = Math.min(EPS, spacing / 1000);
   const allowed = availableInverterSpans(extent, spacing, fixed);
   const divisions = Math.min(1200, Math.max(1, Math.floor(2000000 / automatic.length)), Math.max(1, Math.ceil(extent / 0.1)));
   const step = extent / divisions;

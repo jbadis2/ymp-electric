@@ -169,7 +169,7 @@ test('a single-module string runs both conductors from the module and an unconne
   assert.equal(single.lengths.links, 0);
   assert.deepEqual(path(single, 'positive'), path(single, 'negative'));
   near(single.metres, 2 * length(path(single, 'positive')));
-  // Far beyond the reach of every corridor: a straight stub from the nearest corridor.
+  // Far beyond the reach of every corridor: a square stub from the nearest corridor.
   const [far] = buildDCRoutes({
     plan: { inverters: [{ strings: [3] }] }, modules: table(3), inverters: [{ inverter: 0, point: [400, -300] }],
   });

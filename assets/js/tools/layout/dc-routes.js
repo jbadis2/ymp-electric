@@ -17,6 +17,8 @@ import { corridorNetwork } from './dc-network.js?v=__BUILD__';
 import { bundleLanes, offsetCable } from './cable-graphics.js?v=__BUILD__';
 
 const ROW_EPS = 0.01;
+const SQUARE_EPS = 0.01; // m, a smaller offset counts as straight
+const INVERTER_CLEARANCE = 0.6; // m between an inverter and the interconnections and returns
 const DIST_EPS = 1e-8;
 const BUNDLE_GAP = 0.12;    // m between the drawn home runs of a bundle
 const BUNDLE_FILL = 0.6;    // share of a corridor width a bundle may use
@@ -271,6 +273,24 @@ function exitChoices(ctx, variant, measure) {
   return choices;
 }
 
+/**
+ * Attach every module whose interconnection or return leaves its row through
+ * the corridors, so that the routing graph knows all of their ports.
+ */
+function attachCrossings(ctx, variant, measure) {
+  const { order, first, last } = variant;
+  for (let i = 1; i < order.length; i++) {
+    if (measure.link(order[i - 1], order[i])) continue;
+    attachModule(ctx, order[i - 1].point);
+    attachModule(ctx, order[i].point);
+  }
+  for (const [other, exit] of [[last, first], [first, last]]) {
+    if (other === exit || measure.back(other, exit)) continue;
+    attachModule(ctx, other.point);
+    attachModule(ctx, exit.point);
+  }
+}
+
 /** Network distance from each exit to the inverter axis, for the inverter optimizer. */
 function axisReach(ctx, routes, axis) {
   const { net } = ctx;
@@ -344,6 +364,7 @@ export function prepareDCRoutes({
     const kept = variants.filter((variant) => variant.over === over);
     const choices = [];
     for (const variant of kept) {
+      attachCrossings(ctx, variant, measure);
       for (const choice of exitChoices(ctx, variant, measure)) {
         const same = choices.findIndex((item) => item.attach === choice.attach && item.exit === choice.exit);
         if (same < 0) choices.push(choice);
@@ -357,11 +378,16 @@ export function prepareDCRoutes({
   return routes;
 }
 
-/** Corridor path between two attachments of a graph (null when they are not connected). */
+/**
+ * Corridor path between two attachments of a graph (null when they are not
+ * connected), around the inverters when the corridors allow it.
+ */
 function corridorPath(graph, from, to, cache) {
   const key = `${from}|${to}`;
   if (!cache.has(key)) {
-    const { dist, via } = graph.search([[from, 0]], new Set([to]));
+    const blocked = graph.avoid?.();
+    let { dist, via } = graph.search([[from, 0]], new Set([to]), blocked);
+    if (blocked && !Number.isFinite(dist[to])) ({ dist, via } = graph.search([[from, 0]], new Set([to])));
     if (!Number.isFinite(dist[to])) cache.set(key, null);
     else {
       const nodes = [to], widths = [];
@@ -382,7 +408,7 @@ function corridorPath(graph, from, to, cache) {
 function rowsPath(ctx, graph, cache, p, vp, q, vq) {
   const a = attachModule(ctx, p.point), b = attachModule(ctx, q.point);
   const start = [p.point.u, vp], end = [q.point.u, vq];
-  if (!a || !b) return [start, end];
+  if (!a || !b || a.index >= graph.ports || b.index >= graph.ports) return [start, end];
   const via = corridorPath(graph, graph.attached[a.index], graph.attached[b.index], cache);
   return clean([start, ...(via ? via.points : [attachPoint(a.hit), attachPoint(b.hit)]), end]);
 }
@@ -431,6 +457,18 @@ function pairGeometry(ctx, graph, result, choice, inverterUV, ids) {
     keys.push(ids.port + 0.5);
     widths.push(2 * ctx.net.clearance);
   }
+  // The stub into the inverter is square too: it keeps the last corridor's
+  // direction and turns once, on the side that stays clear of the tables.
+  const last = points.at(-1), before = points.at(-2);
+  if (Math.abs(inverterUV[0] - last[0]) > SQUARE_EPS && Math.abs(inverterUV[1] - last[1]) > SQUARE_EPS) {
+    const along = Math.abs(last[0] - before[0]) >= Math.abs(last[1] - before[1]);
+    const corners = [[inverterUV[0], last[1]], [last[0], inverterUV[1]]];
+    if (!along) corners.reverse();
+    const clear = corners.find((corner) => !ctx.net.crosses(last, corner) && !ctx.net.crosses(corner, inverterUV)) || corners[0];
+    points.push(clear);
+    keys.push(ids.inverter + 0.5);
+    widths.push(2 * ctx.net.clearance);
+  }
   points.push(inverterUV);
   keys.push(ids.inverter);
   widths.push(2 * ctx.net.clearance);
@@ -466,6 +504,12 @@ export function traceDCRoutes(prepared, inverters) {
     }) });
   }
   const graph = net.graph(attachments);
+  // Ports are numbered before the inverter attachments of this graph.
+  graph.ports = ctx.attachments.length;
+  // Interconnections and returns between rows keep clear of the inverters.
+  const stations = [...sources.values()].map(({ uv }) => uv);
+  let blocked;
+  graph.avoid = () => (blocked ??= stations.length ? graph.near(stations, INVERTER_CLEARANCE) : null);
   const cache = new Map();
   const results = new Map();
   for (const [inverter, { hits }] of sources) {

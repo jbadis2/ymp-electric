@@ -294,34 +294,51 @@ function rayHit(p, d, line) {
   return s > EPS && t >= -EPS && t <= length + EPS ? s : -1;
 }
 
-/** Bridge open corridor ends to the next corridor ahead across free ground. */
+/**
+ * Bridge open corridor ends to the next corridor ahead across free ground. An
+ * inverter axis or a trench that stops short of the corridors also joins the
+ * nearest one beside its free end (along the table frame).
+ */
 function extendCorridors(lines, index, obstacles) {
   const count = lines.length;
   const added = [];
+  const reachOf = (i, p, d) => {
+    const q = [p[0] + d[0] * MAX_EXTENSION, p[1] + d[1] * MAX_EXTENSION];
+    const U1 = Math.min(p[0], q[0]), V1 = Math.min(p[1], q[1]), U2 = Math.max(p[0], q[0]), V2 = Math.max(p[1], q[1]);
+    let reach = MAX_EXTENSION + EPS;
+    for (const box of obstacles.query(U1, V1, U2, V2)) {
+      const hit = insideBox(p, d, MAX_EXTENSION, box);
+      if (hit) reach = Math.min(reach, Math.max(0, hit[0]));
+    }
+    let best = Infinity;
+    for (const j of index.query(U1, V1, U2, V2)) {
+      if (j === i) continue;
+      const s = rayHit(p, d, lines[j]);
+      if (s >= 0 && s < best) best = s;
+    }
+    return best > EPS && best < reach ? best : 0;
+  };
+  const extend = (p, d, best, width) => {
+    const extension = segment(p, [p[0] + d[0] * best, p[1] + d[1] * best], 'link', width);
+    extension.open = [false, false];
+    added.push(extension);
+  };
   for (let i = 0; i < count; i++) {
     const line = lines[i];
-    if (line.kind === 'axis' || line.kind === 'trench') continue;
+    const fixed = line.kind === 'axis' || line.kind === 'trench';
     for (const end of [0, 1]) {
-      if (line.kind === 'aisle' && !line.open[end]) continue;
+      if ((fixed || line.kind === 'aisle') && !line.open[end]) continue;
       const p = end ? line.b : line.a, d = end ? line.d : [-line.d[0], -line.d[1]];
-      const q = [p[0] + d[0] * MAX_EXTENSION, p[1] + d[1] * MAX_EXTENSION];
-      const U1 = Math.min(p[0], q[0]), V1 = Math.min(p[1], q[1]), U2 = Math.max(p[0], q[0]), V2 = Math.max(p[1], q[1]);
-      let reach = MAX_EXTENSION + EPS;
-      for (const box of obstacles.query(U1, V1, U2, V2)) {
-        const hit = insideBox(p, d, MAX_EXTENSION, box);
-        if (hit) reach = Math.min(reach, Math.max(0, hit[0]));
+      const best = reachOf(i, p, d);
+      if (best) extend(p, d, best, line.width);
+      if (!fixed) continue;
+      let side = null;
+      for (const ray of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (Math.abs(ray[0] * line.d[0] + ray[1] * line.d[1]) > 0.999) continue;
+        const s = reachOf(i, p, ray);
+        if (s && (!side || s < side.s)) side = { ray, s };
       }
-      let best = Infinity;
-      for (const j of index.query(U1, V1, U2, V2)) {
-        if (j === i) continue;
-        const s = rayHit(p, d, lines[j]);
-        if (s >= 0 && s < best) best = s;
-      }
-      if (best > EPS && best < reach) {
-        const extension = segment(p, [p[0] + d[0] * best, p[1] + d[1] * best], 'link', line.width);
-        extension.open = [false, false];
-        added.push(extension);
-      }
+      if (side && (!best || side.s < best)) extend(p, side.ray, side.s, line.width);
     }
   }
   for (const line of added) {
@@ -455,7 +472,7 @@ function createNetwork(tables, axis, trenches) {
   return {
     frame, lane, clearance, lines, axisLines: base.axisLines,
     module: (key) => modules.get(key),
-    exitAt, nearest,
+    exitAt, nearest, crosses: base.crosses,
     graph: (attachments) => buildGraph(base, attachments),
   };
 }
@@ -505,18 +522,31 @@ function buildGraph(base, attachments) {
       arcFrom[k] = a; arcTo[k] = b; arcLength[k] = length[i]; arcWidth[k] = width[i];
     }
   }
+  /** Arcs that pass within `radius` of one of the points (1), for a search that avoids them. */
+  const near = (points, radius) => {
+    const blocked = new Uint8Array(M);
+    for (let k = 0; k < M; k++) {
+      const ax = xs[arcFrom[k]], ay = ys[arcFrom[k]], bx = xs[arcTo[k]], by = ys[arcTo[k]];
+      const dx = bx - ax, dy = by - ay, d2 = dx * dx + dy * dy;
+      for (const [px, py] of points) {
+        const s = d2 > 0 ? clamp(((px - ax) * dx + (py - ay) * dy) / d2, 0, 1) : 0;
+        if (Math.hypot(ax + dx * s - px, ay + dy * s - py) < radius) { blocked[k] = 1; break; }
+      }
+    }
+    return blocked;
+  };
   return {
-    N, xs, ys, arcFrom, arcWidth, attached, root: nodes.find,
-    search: (sources, targets) => search({ N, offsets, arcTo, arcLength }, sources, targets),
+    N, xs, ys, arcFrom, arcWidth, attached, root: nodes.find, near,
+    search: (sources, targets, blocked = null) => search({ N, offsets, arcTo, arcLength }, sources, targets, blocked),
   };
 }
 
 /**
- * Dijkstra from several sources ([node, initial cost]). Stops once every
- * target node is settled. Returns the distances, the arc used to reach
- * each node and the source each node was reached from.
+ * Dijkstra from several sources ([node, initial cost]), skipping blocked
+ * arcs. Stops once every target node is settled. Returns the distances, the
+ * arc used to reach each node and the source each node was reached from.
  */
-function search({ N, offsets, arcTo, arcLength }, sources, targets = null) {
+function search({ N, offsets, arcTo, arcLength }, sources, targets = null, blocked = null) {
   const dist = new Float64Array(N).fill(Infinity);
   const via = new Int32Array(N).fill(-1);
   const origin = new Int32Array(N).fill(-1);
@@ -560,6 +590,7 @@ function search({ N, offsets, arcTo, arcLength }, sources, targets = null) {
     if (targets?.has(node)) remaining--;
     const base = dist[node];
     for (let k = offsets[node]; k < offsets[node + 1]; k++) {
+      if (blocked?.[k]) continue;
       const next = arcTo[k], cost = base + arcLength[k];
       if (cost < dist[next] - 1e-12) { dist[next] = cost; via[next] = k; origin[next] = origin[node]; push(next, cost); }
     }

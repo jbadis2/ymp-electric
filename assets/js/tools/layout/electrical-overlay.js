@@ -146,13 +146,13 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     ctx.strokeRect(x - 7, y - 5, 14, 10);
     labels.push({ inverter, x, y: y - 8 });
   }
-  const labelCells = new Set();
+  // A label that would overlap one already drawn is left out: the selected
+  // inverters first, then in plan order.
+  const shown = [];
   labels.sort((a, b) => Number(selected(b.inverter)) - Number(selected(a.inverter)));
   for (const { inverter, x, y } of labels) {
-    const row = Math.round(y / 16);
-    const cell = Math.floor(x / 8);
-    if ([-4, -3, -2, -1, 0, 1, 2, 3, 4].some((d) => labelCells.has(`${row},${cell + d}`))) continue;
-    labelCells.add(`${row},${cell}`);
+    if (shown.some((item) => Math.abs(item.x - x) < 38 && Math.abs(item.y - y) < 13)) continue;
+    shown.push({ x, y });
     label(`INV-${inverter + 1}`, x, y);
   }
   if (data.outlet) {

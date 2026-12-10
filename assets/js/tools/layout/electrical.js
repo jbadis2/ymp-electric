@@ -107,9 +107,39 @@ export function availableInverterSpans(length, spacing, fixed) {
   return gaps;
 }
 
+/** Automatic positions that fit on the axis at a spacing, outside the circles of the fixed inverters. */
+function axisCapacity(length, spacing, fixed, limit) {
+  const tolerance = Math.min(EPS, spacing / 1000);
+  let capacity = 0;
+  for (const [a, b] of availableInverterSpans(length, spacing, fixed)) {
+    if (a <= b + tolerance) capacity += Math.min(limit, Math.floor((b - a + tolerance) / spacing) + 1);
+  }
+  return capacity;
+}
+
+/**
+ * The spacing used between automatic inverters: the chosen spacing when the
+ * axis holds them all, otherwise the largest spacing at which they all fit
+ * (evenly spread along the whole axis when none is fixed). Shared by the
+ * placement and the cable optimizer.
+ */
+export function effectiveInverterSpacing(length, spacing, fixed, count) {
+  if (!(count > 1) || !(length > EPS) || axisCapacity(length, spacing, fixed, count) >= count) return spacing;
+  if (!fixed.length) return Math.min(spacing, length / (count - 1));
+  let lo = 0, hi = spacing;
+  for (let i = 0; i < 60 && hi - lo > spacing * 1e-12; i++) {
+    const mid = (lo + hi) / 2;
+    if (axisCapacity(length, mid, fixed, count) >= count) lo = mid;
+    else hi = mid;
+  }
+  return lo > 0 ? lo : spacing;
+}
+
 /**
  * Place fixed inverters first. Each remaining gap takes a centered run of
- * automatic positions in proportion to its available slots.
+ * automatic positions in proportion to its available slots. When the axis is
+ * too short for the spacing, the spacing shrinks until every inverter fits;
+ * those positions are marked `tight`.
  */
 export function placeInverters(count, axis, spacing, placements = {}, frame) {
   if (!Number.isInteger(count) || count < 0 || count > MAX_PLAN_INVERTERS) return [];
@@ -125,6 +155,9 @@ export function placeInverters(count, axis, spacing, placements = {}, frame) {
     } else automatic.push(entry);
   }
   if (!geometry || !positive(spacing)) return result;
+  const chosen = spacing;
+  spacing = effectiveInverterSpacing(geometry.length, chosen, fixed, automatic.length);
+  const tight = spacing < chosen - Math.min(EPS, chosen / 1000);
   const tolerance = Math.min(EPS, spacing / 1000);
   for (const entry of automatic) entry.reason = 'capacity';
   const gaps = availableInverterSpans(geometry.length, spacing, fixed);
@@ -151,6 +184,7 @@ export function placeInverters(count, axis, spacing, placements = {}, frame) {
       const entry = automatic[next++];
       entry.point = geometry.pointAt(first + i * spacing);
       delete entry.reason;
+      if (tight) entry.tight = true;
     }
   }
   return result;

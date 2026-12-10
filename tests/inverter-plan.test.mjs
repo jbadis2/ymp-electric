@@ -169,6 +169,43 @@ test('an inverter line orders the blocks along the line, in its direction', () =
   assert.deepEqual(assignInverterPlan(tables, plan6, { axis: [[1, 1], [1, 1]] }), assignInverterPlan(tables, plan6));
 });
 
+/** Distance from a point to the segment a–b. */
+function segmentDistance([x, y], [a, b]) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const t = Math.min(1, Math.max(0, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+}
+
+for (const [name, axis] of [
+  ['drawn down the site', [[39, 20], [39, 5]]],
+  ['drawn up the site', [[39, 5], [39, 20]]],
+  ['drawn along the rows', [[10, 18], [70, 18]]],
+]) {
+  test(`a plan smaller than the layout takes the tables nearest the inverter line (${name})`, () => {
+    // 5 rows of six 2P × 11 tables (about 78 × 37 m); 2 inverters × 4 × 22 modules fill 8 tables.
+    const tables = fullField(5, 6, 11);
+    const output = assignInverterPlan(tables, planOf(repeat(4, 22), repeat(4, 22)), { axis });
+    assert.deepEqual([output.target, output.placed], [176, 176]);
+    const kept = new Set(output.tables.map(({ id }) => id));
+    const distance = ({ corners }) => segmentDistance(centre(corners), axis);
+    const farthestKept = Math.max(...tables.filter(({ id }) => kept.has(id)).map(distance));
+    const nearestDropped = Math.min(...tables.filter(({ id }) => !kept.has(id)).map(distance));
+    assert.ok(farthestKept <= nearestDropped + 1e-9, `kept up to ${farthestKept.toFixed(1)} m, dropped from ${nearestDropped.toFixed(1)} m`);
+    for (const { tables: held } of analyse(output).strings.values()) assert.equal(held.size, 1);
+    // Inverter 1 is the block at the start of the line, inverter 2 follows along it.
+    const { inverters } = analyse(output);
+    const fromStart = (block) => [...block].reduce((sum, { corners }) => sum + Math.hypot(centre(corners)[0] - axis[0][0], centre(corners)[1] - axis[0][1]), 0) / block.size;
+    assert.ok(fromStart(inverters.get(0)) < fromStart(inverters.get(1)));
+  });
+
+  test(`a plan larger than the layout still places every panel that fits with an inverter line (${name})`, () => {
+    const tables = fullField(2, 3, 11);
+    const output = assignInverterPlan(tables, planOf(repeat(4, 22), repeat(4, 22)), { axis });
+    assert.deepEqual([output.target, output.placed], [176, 132]);
+    assert.equal(output.tables.length, 6);
+  });
+}
+
 test('continuous rows lay each string along one level of the row', () => {
   // Row mode: one-column tables of two modules each, touching along the row.
   const columns = [];
