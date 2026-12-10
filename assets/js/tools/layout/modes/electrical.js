@@ -1,23 +1,149 @@
 /**
  * PV Layout — Electrical mode: the map clicks of the electrical tools (inverter line, trenches,
- * AC panel, inverter moves), handled by electrical-controls.js. Dragging an inverter is part of
- * the Pan mode (modes/pan.js).
+ * AC panel, inverter moves), handled by electrical-controls.js, and the selection tool ("pick"):
+ * click a module or an inverter, Shift / Ctrl + click to add or remove, drag a box over strings,
+ * drag inverters (a selection of several moves together along the line) or the inverter line.
+ * The inverter press / drag / click handlers here are shared with the Pan mode (modes/pan.js).
  */
+import { planKeys, stringKey, stringsInBox } from '../electrical-selection.js?v=__BUILD__';
+
 export function createElectricalMode(app) {
-  const { electricalControls, snapDraw, insideAoi } = app;
+  const { state, map, electricalControls: controls, snapDraw, insideAoi, moduleAt } = app;
+  app.axisDrag = null;          // { end: -1 (line) | 0 | 1, start: [lon, lat], axis, ghosts } while dragging the inverter line
+  app.electricalBox = null;     // { x0, y0, x1, y1, how } while dragging a selection box
+
+  const how = (e) => (e.shiftKey || e.ctrlKey || e.metaKey ? 'toggle' : 'replace');
+  const picking = () => controls.picking();
+
+  /* ── inverters: press, drag, click (Pan mode and the selection tool) ── */
+  /** A press on an inverter: it is dragged alone, or with the selection when it is one of several selected. */
+  function inverterDown(pt) {
+    if (!state.inverterPlan) return false;
+    const inverter = controls.hitInverter(pt);
+    if (inverter < 0) return false;
+    const focus = controls.focus();
+    const group = focus.has(inverter) && focus.inverters.length > 1 ? focus.inverters : null;
+    app.electricalDrag = { inverter, group, start: [pt.lon, pt.lat], point: null, points: null };
+    return true;
+  }
+  function inverterDrag(pt) {
+    const drag = app.electricalDrag;
+    const point = [pt.lon, pt.lat];
+    if (drag.group) drag.points = controls.moveGroup(drag.group, drag.start, point);
+    else drag.point = insideAoi(...point) ? point : null;
+    map.redraw();
+  }
+  function inverterUp(pt, moved) {
+    const drag = app.electricalDrag;
+    app.electricalDrag = null;
+    if (moved && drag.group) {
+      if (drag.points?.every(([, point]) => insideAoi(...point))) controls.lockPositions(drag.points);
+    } else if (moved) {
+      const point = [pt.lon, pt.lat];
+      if (insideAoi(...point)) controls.lockPosition(point, drag.inverter);
+      if (!controls.focus().has(drag.inverter)) controls.selectInverters([drag.inverter]);
+    }
+    map.redraw();
+  }
+  function inverterClick(pt) {
+    if (!state.inverterPlan) return false;
+    const inverter = controls.hitInverter(pt);
+    if (inverter < 0) return false;
+    controls.selectInverters([inverter], how(pt.e));
+    return true;
+  }
+
+  /* ── strings under the pointer / a box ───────────────────────────── */
+  function stringAt(pt) {
+    const assignments = app.layout?.allocation?.assignments;
+    const module = assignments && moduleAt(pt);
+    const assignment = module && assignments.get(module.key);
+    return assignment ? stringKey(assignment.inverter, assignment.string) : null;
+  }
+  /** Every string touched by the box, and every string of an inverter marker inside it. */
+  function boxKeys(b) {
+    const left = Math.min(b.x0, b.x1), right = Math.max(b.x0, b.x1), top = Math.min(b.y0, b.y1), bottom = Math.max(b.y0, b.y1);
+    const [x0, y1] = map.screenToMerc(left, top), [x1, y0] = map.screenToMerc(right, bottom);
+    const keys = stringsInBox(app.layout?.mods, app.layout?.allocation?.assignments, state.removed, [x0, y0, x1, y1]);
+    if (state.electrical.visible.inverters) {
+      for (const { inverter, point } of app.electricalSolution.inverters) {
+        if (!point) continue;
+        const [x, y] = map.lonLatToScreen(...point);
+        if (x >= left && x <= right && y >= top && y <= bottom) for (const key of planKeys(state.inverterPlan, [inverter])) keys.add(key);
+      }
+    }
+    return keys;
+  }
+
+  function cancelGesture() {
+    const busy = !!(app.electricalDrag || app.axisDrag || app.electricalBox);
+    app.electricalDrag = app.axisDrag = app.electricalBox = null;
+    return busy;
+  }
 
   app.modes.electrical = {
-    click(pt) { electricalControls.click(snapDraw(pt), insideAoi); },
-    dblclick() { electricalControls.finishTrench(); return true; },
-    context() { electricalControls.back(); },
-    live: true,
+    down(pt) {
+      if (!picking()) return false;
+      if (inverterDown(pt)) return true;
+      const axis = controls.hitAxis(pt);
+      if (axis) { app.axisDrag = { end: axis.end, start: [pt.lon, pt.lat], axis: null, ghosts: [] }; return true; }
+      if (pt.e.pointerType === 'touch') return false;
+      app.electricalBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, how: pt.e.shiftKey || pt.e.ctrlKey || pt.e.metaKey ? 'add' : 'replace' };
+      return true;
+    },
+    drag(pt) {
+      if (app.electricalDrag) { inverterDrag(pt); return; }
+      if (app.axisDrag) {
+        const point = app.axisDrag.end >= 0 ? snapDraw(pt) : pt;
+        Object.assign(app.axisDrag, controls.movedAxis(app.axisDrag.end, app.axisDrag.start, [point.lon, point.lat]));
+        map.redraw();
+        return;
+      }
+      if (app.electricalBox) { app.electricalBox.x1 = pt.sx; app.electricalBox.y1 = pt.sy; map.redraw(); }
+    },
+    up(pt, moved) {
+      if (app.electricalDrag) { inverterUp(pt, moved); return; }
+      if (app.axisDrag) {
+        const { axis } = app.axisDrag;
+        app.axisDrag = null;
+        if (moved && axis?.every((point) => insideAoi(...point))) controls.setAxis(axis);
+        map.redraw();
+        return;
+      }
+      if (app.electricalBox) {
+        const box = app.electricalBox;
+        app.electricalBox = null;
+        if (moved) controls.select(boxKeys(box), box.how);
+        map.redraw();
+      }
+    },
+    cancel: cancelGesture,
+    click(pt) {
+      if (!picking()) { controls.click(snapDraw(pt), insideAoi); return; }
+      if (inverterClick(pt)) return;
+      const key = stringAt(pt);
+      if (key) controls.select([key], how(pt.e));
+      else if (how(pt.e) === 'replace') controls.clearSelection();
+    },
+    dblclick() { controls.finishTrench(); return true; },
+    context() { if (!picking()) controls.back(); },
+    cursor(pt) {
+      if (!picking()) return 'crosshair';
+      if ((state.inverterPlan && controls.hitInverter(pt) >= 0) || controls.hitAxis(pt)) return 'move';
+      return stringAt(pt) ? 'pointer' : 'default';
+    },
+    live: () => !picking(),
     key(e) {
-      if (e.key === 'Escape') { app.setMode('pan'); return true; }
-      if (e.key === 'Enter') { electricalControls.finishTrench(); return true; }
-      if (e.key === 'Backspace') { electricalControls.back(); return true; }
+      if (e.key === 'Escape') {
+        if (cancelGesture()) map.redraw();
+        else if (!picking() || !controls.clearSelection()) app.setMode('pan');
+        return true;
+      }
+      if (e.key === 'Enter') { controls.finishTrench(); return true; }
+      if (e.key === 'Backspace') { if (!picking()) controls.back(); return true; }
       return false;
     },
   };
 
-  return {};
+  return { inverterDown, inverterDrag, inverterUp, inverterClick };
 }

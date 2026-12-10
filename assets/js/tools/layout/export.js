@@ -1,40 +1,45 @@
 /**
  * PV Layout — file exports.
  *
- * DXF: AutoCAD R12 (AC1009), coordinates in ΕΓΣΑ87 metres (EPSG:2100), so the
- * layout lands in place on a topographic drawing. Layers: PV-BOUNDARY,
- * PV-ZONES, PV-ROADS, PV-ROAD-MARGIN, PV-TABLES (table outlines, drawn on
- * top), PV-MODULES (module outlines), PV-MODULES-FILL (one SOLID per module,
- * freeze it for a line drawing), PV-MODULES-SPLIT (half-cut line), PV-TEXT and
- * the electrical equipment, trench and cable layers.
- * Every entity has colour ByLayer. Opens in model space zoomed on the plan
- * ($TILEMODE 1 + VPORT *ACTIVE); all entities are plain polylines, solids,
- * lines and text, editable in CAD.
+ * DXF: AutoCAD R12 (AC1009), model space, coordinates in ΕΓΣΑ87 metres
+ * (EPSG:2100), so the plan lands in place on a topographic drawing. Plain
+ * line work with colour and linetype ByLayer:
+ *   PV-BOUNDARY                 site boundary (dash-dot)
+ *   PV-ROADS, PV-ROADS-FILL     road outline and its grey fill (SOLID triangles)
+ *   PV-MODULES[-INV-n]          module grid in the app's colour, one layer per inverter
+ *   PV-MODULES[-INV-n]-SPLIT    half-cut lines, a lighter shade of the same hue
+ *   PV-TRENCHES, PV-DC-INV-n, PV-AC-INV-n   trenches and cables per inverter
+ *   PV-INVERTERS, PV-AC-PANEL   equipment symbols with their labels
+ *   PV-TITLE, PV-TITLE-GRID, PV-NORTH, PV-SCALE   info block, north arrow, scale bar
+ * Text, symbols and linetypes are sized for a plot scale chosen from the
+ * plant's extent (A3). Opens zoomed on the plan ($TILEMODE 1, VPORT *ACTIVE).
  * Greek text as \U+XXXX escapes.
  * KML: WGS84, for Google Earth.
  */
 import { wgsToEgsa } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
+import { lighterAci, moduleGrid, nearestAci, triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 
 export const DXF_LAYERS = {
-  BOUNDARY: 'PV-BOUNDARY', ZONES: 'PV-ZONES', ROADS: 'PV-ROADS', ROAD_MARGIN: 'PV-ROAD-MARGIN',
-  TABLES: 'PV-TABLES', MODULES: 'PV-MODULES', MODULES_FILL: 'PV-MODULES-FILL', MODULES_SPLIT: 'PV-MODULES-SPLIT',
-  TEXT: 'PV-TEXT',
+  BOUNDARY: 'PV-BOUNDARY', ROADS: 'PV-ROADS', ROADS_FILL: 'PV-ROADS-FILL', MODULES: 'PV-MODULES',
+  TITLE: 'PV-TITLE', TITLE_GRID: 'PV-TITLE-GRID', NORTH: 'PV-NORTH', SCALE: 'PV-SCALE',
 };
 export const DXF_ELECTRICAL_LAYERS = {
   INVERTERS: 'PV-INVERTERS', OUTLET: 'PV-AC-PANEL', TRENCHES: 'PV-TRENCHES', DC: 'PV-DC', AC: 'PV-AC',
 };
-const acLayer = (inverter) => Number.isInteger(inverter) && inverter >= 0
-  ? `${DXF_ELECTRICAL_LAYERS.AC}-INV-${inverter + 1}` : DXF_ELECTRICAL_LAYERS.AC;
-// AutoCAD colour index: dark blue glass, light blue module frames, a quiet
-// half-cut line (a shade of the glass), the table outlines in blue on top.
-const LAYER_COLOR = {
-  'PV-BOUNDARY': 3, 'PV-ZONES': 1, 'PV-ROADS': 8, 'PV-ROAD-MARGIN': 92,
-  'PV-TABLES': 5, 'PV-MODULES': 151, 'PV-MODULES-FILL': 154, 'PV-MODULES-SPLIT': 152, 'PV-TEXT': 7,
-  'PV-INVERTERS': 4, 'PV-AC-PANEL': 6, 'PV-TRENCHES': 36, 'PV-DC': 94, 'PV-AC': 196,
+const perInverter = (base, inverter) => (Number.isInteger(inverter) && inverter >= 0 ? `${base}-INV-${inverter + 1}` : base);
+export const splitLayer = (layer) => `${layer}-SPLIT`;
+
+// AutoCAD colour index per role: the app's colours, calm greys for roads and the title grid.
+const ACI = {
+  boundary: nearestAci('#c8f03c'), glass: 150, road: 253, roadFill: 252, trench: 252,
+  dc: nearestAci('#f3d16f'), ac: nearestAci('#ceadf3'), equipment: 7, text: 7, grid: 8,
 };
-const STYLE = 'PV';
+const STYLE = 'PV', STYLE_BOLD = 'PV-BOLD';
+const DASHED = 'PV-DASHED', DASHDOT = 'PV-DASHDOT';
+// Plot scales for an A3 sheet; the plan gets about 270 × 250 mm of it.
+const RATIOS = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 5000, 7500, 10000, 15000, 20000, 25000, 50000];
 
 const num = (v) => {
   const r = Math.round(v * 10000) / 10000;
@@ -53,39 +58,68 @@ class Writer {
   toString() { return this.o.join('\r\n') + '\r\n'; }
 }
 
-function polyline(w, layer, pts, closed = true) {
-  w.g(0, 'POLYLINE').g(8, layer).g(66, 1).pt(0, 0).g(70, closed ? 1 : 0);
-  for (const [x, y] of pts) w.g(0, 'VERTEX').g(8, layer).pt(x, y);
-  w.g(0, 'SEQEND').g(8, layer);
-}
-
-function dxfText(w, layer, { x, y, h, s }) {
-  w.g(0, 'TEXT').g(8, layer).pt(x, y).g(40, h).g(1, encodeText(s)).g(50, 0).g(7, STYLE);
-}
-
-/** Filled quadrilateral (R12 SOLID: the third and fourth points are swapped). */
-function solid(w, layer, [a, b, c, d]) {
-  w.g(0, 'SOLID').g(8, layer).pt(a[0], a[1], 10).pt(b[0], b[1], 11).pt(d[0], d[1], 12).pt(c[0], c[1], 13);
+/** Entity writer that tracks the drawing extents. */
+class Drawing {
+  constructor() {
+    this.w = new Writer();
+    this.box = [Infinity, Infinity, -Infinity, -Infinity];
+  }
+  grow(x, y) {
+    const b = this.box;
+    b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y);
+    b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y);
+  }
+  /** flags 128: the linetype pattern runs on around the vertices. */
+  poly(layer, pts, closed = true, flags = 0) {
+    this.w.g(0, 'POLYLINE').g(8, layer).g(66, 1).pt(0, 0).g(70, (closed ? 1 : 0) | flags);
+    for (const [x, y] of pts) { this.w.g(0, 'VERTEX').g(8, layer).pt(x, y); this.grow(x, y); }
+    this.w.g(0, 'SEQEND').g(8, layer);
+  }
+  line(layer, a, b) {
+    this.w.g(0, 'LINE').g(8, layer).pt(a[0], a[1], 10).pt(b[0], b[1], 11);
+    this.grow(...a); this.grow(...b);
+  }
+  /** Filled triangle or quadrilateral given in ring order (R12 stores 1, 2, 4, 3). */
+  solid(layer, [a, b, c, d = c]) {
+    this.w.g(0, 'SOLID').g(8, layer).pt(a[0], a[1], 10).pt(b[0], b[1], 11).pt(d[0], d[1], 12).pt(c[0], c[1], 13);
+    for (const p of [a, b, c, d]) this.grow(...p);
+  }
+  /** align 0 left, 1 centre, 2 right; middle: vertically centred on y, else on the baseline. */
+  text(layer, s, [x, y], h, { align = 0, middle = false, bold = false } = {}) {
+    this.w.g(0, 'TEXT').g(8, layer).pt(x, y).g(40, h).g(1, encodeText(s)).g(50, 0).g(7, bold ? STYLE_BOLD : STYLE);
+    if (align || middle) this.w.g(72, align).pt(x, y, 11).g(73, middle ? 2 : 0);
+    const width = textWidth(s, h, bold), left = x - (width * align) / 2, base = middle ? y - h / 2 : y;
+    this.grow(left, base - h * 0.3);
+    this.grow(left + width, base + h * 1.1);
+  }
 }
 
 /**
- * Half-cut line of a module: across the long side, half-way along it.
- * Corners in order front-left, front-right, back-right, back-left.
+ * Approximate Arial advance width, a little generous so frames never cut text.
+ * DXF text height is the cap height, about 0.716 of the em.
  */
-function splitLine([a, b, c, d]) {
-  const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-  const along = Math.hypot(b[0] - a[0], b[1] - a[1]), up = Math.hypot(d[0] - a[0], d[1] - a[1]);
-  return up >= along ? [mid(a, d), mid(b, c)] : [mid(a, b), mid(d, c)];
+const textWidth = (s, h, bold) => [...String(s)].reduce((sum, ch) =>
+  sum + (/[ .,:;·|il1'()[\]/]/.test(ch) ? 0.3 : /[A-ZΑ-ΩmwMW@%]/.test(ch) ? 0.74 : 0.57), 0) * (h / 0.716) * (bold ? 1.07 : 1);
+
+function niceLength(m) {
+  const p = 10 ** Math.floor(Math.log10(m));
+  return [5, 2.5, 2, 1].map((k) => k * p).find((v) => v <= m) || p;
+}
+
+function extentOf(groups) {
+  const b = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const pts of groups) for (const [x, y] of pts) {
+    b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y);
+    b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y);
+  }
+  return Number.isFinite(b[0]) ? b : [0, 0, 10, 10];
 }
 
 /**
- * Everything AutoCAD needs to open the file in MODEL space, zoomed on the
- * plan: $TILEMODE 1, extents/limits around the drawing and a VPORT *ACTIVE
- * centred on it. Without them AutoCAD opens at the default view near 0,0,
- * hundreds of kilometres from the ΕΓΣΑ87 coordinates, so the plan looks empty.
+ * Header: AutoCAD opens the file in MODEL space zoomed on the plan ($TILEMODE 1,
+ * extents and limits around the drawing; the view itself is the VPORT *ACTIVE).
  */
-function writeHeader(w, ext) {
-  const [x0, y0, x1, y1] = ext;
+function writeHeader(w, [x0, y0, x1, y1], textHeight) {
   w.g(0, 'SECTION').g(2, 'HEADER');
   w.g(9, '$ACADVER').g(1, 'AC1009');
   w.g(9, '$DWGCODEPAGE').g(3, 'ANSI_1253');
@@ -97,18 +131,22 @@ function writeHeader(w, ext) {
   w.g(9, '$LIMCHECK').g(70, 0);
   w.g(9, '$TILEMODE').g(70, 1);
   w.g(9, '$FILLMODE').g(70, 1);
+  w.g(9, '$LUNITS').g(70, 2);
+  w.g(9, '$LUPREC').g(70, 3);
   w.g(9, '$TEXTSTYLE').g(7, STYLE);
+  w.g(9, '$TEXTSIZE').g(40, textHeight);
+  w.g(9, '$CLAYER').g(8, '0');
   w.g(9, '$LTSCALE').g(40, 1);
+  w.g(9, '$PLINEGEN').g(70, 1);
   w.g(0, 'ENDSEC');
 }
 
 const VIEW_ASPECT = 1.6;
 
-function writeTables(w, ext, layers) {
-  const [x0, y0, x1, y1] = ext;
+/** Linetypes are defined in drawing metres for the plot scale, so $LTSCALE stays 1. */
+function writeTables(w, [x0, y0, x1, y1], layers, u) {
   w.g(0, 'SECTION').g(2, 'TABLES');
-  // Active viewport: centre of the drawing, height = extent × 1.1.
-  const height = Math.max(y1 - y0, (x1 - x0) / VIEW_ASPECT, 1) * 1.1;
+  const height = Math.max(y1 - y0, (x1 - x0) / VIEW_ASPECT, 1) * 1.08;
   w.g(0, 'TABLE').g(2, 'VPORT').g(70, 1);
   w.g(0, 'VPORT').g(2, '*ACTIVE').g(70, 0)
     .g(10, 0).g(20, 0).g(11, 1).g(21, 1)
@@ -118,19 +156,26 @@ function writeTables(w, ext, layers) {
     .g(40, height).g(41, VIEW_ASPECT).g(42, 50).g(43, 0).g(44, 0).g(50, 0).g(51, 0)
     .g(71, 0).g(72, 1000).g(73, 1).g(74, 3).g(75, 0).g(76, 0).g(77, 0).g(78, 0);
   w.g(0, 'ENDTAB');
-  w.g(0, 'TABLE').g(2, 'LTYPE').g(70, 1);
-  w.g(0, 'LTYPE').g(2, 'CONTINUOUS').g(70, 0).g(3, 'Solid line').g(72, 65).g(73, 0).g(40, 0);
-  w.g(0, 'ENDTAB');
-  const names = ['0', ...layers];
-  w.g(0, 'TABLE').g(2, 'LAYER').g(70, names.length);
-  for (const n of names) {
-    const color = LAYER_COLOR[n] || (n.startsWith('PV-AC-INV-') ? LAYER_COLOR['PV-AC'] : 7);
-    w.g(0, 'LAYER').g(2, n).g(70, 0).g(62, color).g(6, 'CONTINUOUS');
+  const types = [
+    ['CONTINUOUS', 'Solid line', []],
+    [DASHED, 'PV dashed __ __ __', [3 * u, -1.5 * u]],
+    [DASHDOT, 'PV dash dot __ . __ .', [6 * u, -1.5 * u, 0, -1.5 * u]],
+  ];
+  w.g(0, 'TABLE').g(2, 'LTYPE').g(70, types.length);
+  for (const [name, text, dashes] of types) {
+    w.g(0, 'LTYPE').g(2, name).g(70, 0).g(3, text).g(72, 65).g(73, dashes.length)
+      .g(40, dashes.reduce((s, x) => s + Math.abs(x), 0));
+    for (const x of dashes) w.g(49, x);
   }
   w.g(0, 'ENDTAB');
-  w.g(0, 'TABLE').g(2, 'STYLE').g(70, 2);
+  const names = [['0', { color: 7, ltype: 'CONTINUOUS' }], ...layers];
+  w.g(0, 'TABLE').g(2, 'LAYER').g(70, names.length);
+  for (const [name, { color, ltype }] of names) w.g(0, 'LAYER').g(2, name).g(70, 0).g(62, color).g(6, ltype);
+  w.g(0, 'ENDTAB');
+  w.g(0, 'TABLE').g(2, 'STYLE').g(70, 3);
   w.g(0, 'STYLE').g(2, 'STANDARD').g(70, 0).g(40, 0).g(41, 1).g(50, 0).g(71, 0).g(42, 2.5).g(3, 'txt').g(4, '');
   w.g(0, 'STYLE').g(2, STYLE).g(70, 0).g(40, 0).g(41, 1).g(50, 0).g(71, 0).g(42, 2.5).g(3, 'arial.ttf').g(4, '');
+  w.g(0, 'STYLE').g(2, STYLE_BOLD).g(70, 0).g(40, 0).g(41, 1).g(50, 0).g(71, 0).g(42, 2.5).g(3, 'arialbd.ttf').g(4, '');
   w.g(0, 'ENDTAB');
   w.g(0, 'TABLE').g(2, 'APPID').g(70, 1);
   w.g(0, 'APPID').g(2, 'ACAD').g(70, 0);
@@ -138,109 +183,216 @@ function writeTables(w, ext, layers) {
   w.g(0, 'ENDSEC');
 }
 
+/** Modules with their layer: one per inverter when a plan colours them, else the glass. */
+function moduleSets(d, E) {
+  if (d.moduleGroups?.length) {
+    const groups = [...d.moduleGroups].sort((a, b) => a.inverter - b.inverter);
+    return {
+      layers: groups.map(({ inverter, color }) => ({ name: perInverter(DXF_LAYERS.MODULES, inverter), color: nearestAci(color, ACI.glass) })),
+      modules: groups.flatMap(({ modules }, group) => modules.map((m) => ({ corners: E(m), group }))),
+    };
+  }
+  return {
+    layers: [{ name: DXF_LAYERS.MODULES, color: ACI.glass }],
+    modules: (d.modules || []).map((m) => ({ corners: E(m), group: 0 })),
+  };
+}
+
+/** Trenches, then DC and AC paths per inverter: [{ layer, color, ltype, paths }]. */
+function cableSets(electrical, E) {
+  const { trenches = [], dc = [], ac = [] } = electrical || {};
+  const ok = (points) => points?.length >= 2;
+  const sets = new Map();
+  const add = (layer, color, ltype, points) => {
+    if (!sets.has(layer)) sets.set(layer, { layer, color, ltype, paths: [] });
+    sets.get(layer).paths.push(points);
+  };
+  for (const points of trenches.filter(ok)) add(DXF_ELECTRICAL_LAYERS.TRENCHES, ACI.trench, DASHED, E(points));
+  const byInverter = (a, b) => (a.inverter ?? -1) - (b.inverter ?? -1);
+  for (const { inverter, points } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
+    add(perInverter(DXF_ELECTRICAL_LAYERS.DC, inverter), ACI.dc, 'CONTINUOUS', E(points));
+  }
+  for (const { inverter, points } of ac.filter(({ points }) => ok(points)).sort(byInverter)) {
+    add(perInverter(DXF_ELECTRICAL_LAYERS.AC, inverter), ACI.ac, 'CONTINUOUS', E(points));
+  }
+  return [...sets.values()];
+}
+
+/** Inverter: a square with a diagonal, "=" above and "~" below it (IEC 60617 style). */
+function inverterSymbol(dw, layer, [x, y], s) {
+  const h = s / 2;
+  dw.poly(layer, [[x - h, y - h], [x + h, y - h], [x + h, y + h], [x - h, y + h]]);
+  dw.line(layer, [x - h, y - h], [x + h, y + h]);
+  const cx = x - h * 0.45, cy = y + h * 0.45, l = h * 0.28;
+  dw.line(layer, [cx - l, cy + h * 0.09], [cx + l, cy + h * 0.09]);
+  dw.line(layer, [cx - l, cy - h * 0.09], [cx + l, cy - h * 0.09]);
+  const sx = x + h * 0.45, sy = y - h * 0.45, wave = [];
+  for (let i = 0; i <= 12; i++) wave.push([sx - l + (2 * l * i) / 12, sy + h * 0.13 * Math.sin((i / 12) * 2 * Math.PI)]);
+  dw.poly(layer, wave, false);
+}
+
+/** AC panel: a 3:2 rectangle with its lower-right half filled. */
+function panelSymbol(dw, layer, [x, y], s) {
+  const w = s * 0.75, h = s * 0.5;
+  const c = [[x - w, y - h], [x + w, y - h], [x + w, y + h], [x - w, y + h]];
+  dw.solid(layer, [c[0], c[1], c[2]]);
+  dw.poly(layer, c);
+}
+
+/** Info block beside the plan: title, subtitle and label | value rows. */
+function infoBlock(dw, info, [x, top], u) {
+  const L = DXF_LAYERS, pad = 3 * u, row = 6.5 * u, th = 2.5 * u, tt = 4.5 * u, ts = 2.5 * u;
+  const labelW = Math.max(30 * u, ...info.rows.map(([l]) => textWidth(l, th) + 2 * pad));
+  const valueW = Math.max(55 * u, ...info.rows.map(([, v]) => textWidth(v, th, true) + 2 * pad));
+  const width = Math.max(labelW + valueW, textWidth(info.title, tt, true) + 2 * pad, textWidth(info.subtitle || '', ts) + textWidth('YMP electric', ts, true) + 4 * pad);
+  const head = 3.5 * u + tt + 3.5 * u + ts + 3.5 * u, height = head + info.rows.length * row;
+  const y0 = top - height;
+  dw.poly(L.TITLE, [[x, y0], [x + width, y0], [x + width, top], [x, top]]);
+  dw.text(L.TITLE, info.title, [x + pad, top - 3.5 * u - tt], tt, { bold: true });
+  if (info.subtitle) dw.text(L.TITLE, info.subtitle, [x + pad, top - head + 3.5 * u], ts);
+  dw.text(L.TITLE, 'YMP electric', [x + width - pad, top - head + 3.5 * u], ts, { align: 2, bold: true });
+  if (!info.rows.length) return { width, bottom: y0 };
+  dw.line(L.TITLE, [x, top - head], [x + width, top - head]);
+  dw.line(L.TITLE_GRID, [x + labelW, top - head], [x + labelW, y0]);
+  info.rows.forEach(([label, value], i) => {
+    const yb = top - head - (i + 1) * row;
+    if (i < info.rows.length - 1) dw.line(L.TITLE_GRID, [x, yb], [x + width, yb]);
+    dw.text(L.TITLE, label, [x + pad, yb + row / 2], th, { middle: true });
+    dw.text(L.TITLE, value, [x + labelW + pad, yb + row / 2], th, { middle: true, bold: true });
+  });
+  return { width, bottom: y0 };
+}
+
+/** North arrow (grid north of ΕΓΣΑ87): half-filled arrowhead and the letter N. */
+function northArrow(dw, [x, y], u) {
+  const L = DXF_LAYERS.NORTH, h = 14 * u, w = 4 * u;
+  const tip = [x, y + h], left = [x - w, y], right = [x + w, y], notch = [x, y + h * 0.3];
+  dw.solid(L, [tip, notch, right]);
+  dw.poly(L, [tip, right, notch, left]);
+  dw.text(L, 'N', [x, y + h + 2.5 * u], 4 * u, { align: 1, bold: true });
+}
+
+/** Alternating black / white scale bar in metres with 0, half and full length. */
+function scaleBar(dw, [x, y], length, u) {
+  const L = DXF_LAYERS.SCALE, h = 1.6 * u, th = 2.2 * u, seg = length / 4;
+  const fmt = (m) => (Number.isInteger(m) ? String(m) : m.toFixed(1));
+  for (let i = 0; i < 4; i++) {
+    const a = x + i * seg, b = a + seg;
+    const box = [[a, y], [b, y], [b, y + h], [a, y + h]];
+    if (i % 2 === 0) dw.solid(L, box);
+    dw.poly(L, box);
+  }
+  for (const k of [0, 2, 4]) {
+    const m = seg * k;
+    dw.text(L, k === 4 ? `${fmt(m)} m` : fmt(m), [x + seg * k, y + h + 1.2 * u], th, { align: 1 });
+  }
+}
+
+/** Info block content: d.info, or the summary lines (first one as the title). */
+function infoOf(d) {
+  if (d.info) return { title: d.info.title || '', subtitle: d.info.subtitle || '', rows: d.info.rows || [] };
+  const lines = (d.lines || []).filter((s) => s != null && String(s).trim() !== '').map(String);
+  if (!lines.length) return null;
+  return { title: lines[0], subtitle: '', rows: lines.slice(1).map((s) => {
+    const i = s.indexOf(': ');
+    return i > 0 ? [s.slice(0, i), s.slice(i + 2)] : ['', s];
+  }) };
+}
+
 /**
- * Plain model-space entities only, so every outline and route is editable in CAD.
+ * The layout as plain, editable model-space line work.
  * @param {object} d
- *   sites     [[[lon, lat]]]      zones  [[[lon, lat]]]
- *   tables    [[[lon, lat] × 4]]  modules [[[lon, lat] × 4]]
- *   roads     [{ points: [[lon, lat]], width, offset }], origin [lon, lat]
- *   electrical  visible inverters, AC outlet, trench centrelines, and DC/AC cable paths
- *   lines     summary text lines, written beside the plan (right of it)
+ *   sites        [[[lon, lat]]]   site boundaries
+ *   roads        [{ points: [[lon, lat]], width, offset }], origin [lon, lat]
+ *   modules      [[[lon, lat] × 4]] (front-left, front-right, back-right, back-left)
+ *   moduleGroups [{ inverter, color, modules: [[[lon, lat] × 4]] }] (optional, replaces modules)
+ *   electrical   { inverters, outlet, trenches, dc, ac } as electricalLayers() gives them
+ *   info         { title, subtitle, rows: [[label, value]] } (or lines: summary text)
+ *   labels       { outlet } (optional AC panel label)
  */
 export function buildLayoutDXF(d) {
   const project = ([lon, lat]) => wgsToEgsa(lon, lat);
   const E = (ring) => ring.map(project);
   const sites = (d.sites || []).map(E);
-  const zones = (d.zones || []).map(E);
-  const tables = (d.tables || []).map(E);
-  const modules = (d.modules || []).map(E);
-  const roads = geographicRoads(d.roads, d.sites, d.origin)
-    .map(({ body, margin }) => ({ body: body.map(E), margin: margin.map(E) }));
-  const { inverters = [], outlet, trenches = [], dc = [], ac = [] } = d.electrical || {};
-  const e = DXF_ELECTRICAL_LAYERS;
-  const cableLayers = [
-    [e.TRENCHES, trenches],
-    [e.DC, dc.map(({ points }) => points)],
-    ...ac.map(({ inverter, points }) => [acLayer(inverter), [points]]),
-  ].map(([layer, paths]) => [layer, paths.filter((points) => points?.length >= 2).map(E)]);
-  const equipment = inverters.filter(({ point }) => point).map(({ inverter, point }) =>
-    ({ layer: e.INVERTERS, point: project(point), label: `INV-${inverter + 1}` }));
-  if (outlet) equipment.push({ layer: e.OUTLET, point: project(outlet), label: 'AC' });
-  const lines = (d.lines || []).filter((s) => s != null && String(s).trim() !== '');
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  const grow = (x, y) => {
-    x0 = Math.min(x0, x); y0 = Math.min(y0, y);
-    x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  const roads = geographicRoads(d.roads, d.sites, d.origin).map(({ body }) => body.map(E)).filter((b) => b.length);
+  const pv = moduleSets(d, E);
+  const { inverters = [], outlet } = d.electrical || {};
+  const equipment = inverters.filter(({ point }) => point).map(({ inverter, point }) => ({ inverter, point: project(point) }));
+  const panel = outlet ? project(outlet) : null;
+
+  // Plot scale from the plan's extent: u is drawing metres per paper millimetre.
+  const plan = extentOf([...sites, ...roads.flat(), ...pv.modules.map((m) => m.corners),
+    equipment.map(({ point }) => point), panel ? [panel] : []]);
+  const need = Math.max((plan[2] - plan[0]) / 270, (plan[3] - plan[1]) / 250) * 1000;
+  const ratio = RATIOS.find((r) => r >= need) || Math.ceil(need / 10000) * 10000;
+  const u = ratio / 1000;
+  const cables = cableSets(d.electrical, E);
+
+  const layers = new Map();
+  const layer = (name, color, ltype = 'CONTINUOUS') => {
+    if (!layers.has(name)) layers.set(name, { color, ltype });
+    return name;
   };
-  for (const group of [sites, zones, roads.flatMap(({ body, margin }) => [...body, ...margin]), tables, modules, ...cableLayers.map(([, paths]) => paths)]) {
-    for (const ring of group) for (const [x, y] of ring) grow(x, y);
-  }
-  for (const { point } of equipment) grow(...point);
-  if (!Number.isFinite(x0)) { x0 = 0; y0 = 0; x1 = 10; y1 = 10; }
-  const span = Math.max(x1 - x0, y1 - y0, 10);
-  const th = Math.max(0.5, Math.round((span / 80) * 10) / 10);       // text height, metres
-  const markers = equipment.map(({ layer, point: [x, y], label }) => {
-    // The marker is a drawing symbol centered at the equipment location.
-    const r = th * 0.6, dy = r * 0.7;
-    const corners = layer === e.OUTLET
-      ? [[x - r, y], [x, y - r], [x + r, y], [x, y + r]]
-      : [[x - r, y - dy], [x + r, y - dy], [x + r, y + dy], [x - r, y + dy]];
-    for (const corner of corners) grow(...corner);
-    const text = { x: x + r * 1.5, y, h: th * 0.75, s: label };
-    return { layer, corners, text };
-  });
-  const growText = ({ x, y, h, s }) => {
-    grow(x, y - h * 0.3);
-    grow(x + [...s].length * h * 0.7, y + h * 1.2);
-  };
-  for (const { text } of markers) growText(text);
-  // Summary block to the right of the plan, top-aligned with it.
-  const tx = x1 + th * 4;
-  const textRows = lines.map((s, i) => {
-    const h = i ? th : th * 1.4;
-    const y = y1 - th * 1.4 - i * th * 1.7 - (i ? th * 0.4 : 0);
-    return { s: String(s), h, x: tx, y };
-  });
-  for (const r of textRows) growText(r);
-  const ext = [x0, y0, x1, y1];
+  const L = DXF_LAYERS, EL = DXF_ELECTRICAL_LAYERS;
+  const dw = new Drawing();
 
-  const layers = [DXF_LAYERS.BOUNDARY, DXF_LAYERS.ZONES];
-  if (roads.length) layers.push(DXF_LAYERS.ROADS, DXF_LAYERS.ROAD_MARGIN);
-  layers.push(DXF_LAYERS.TABLES, DXF_LAYERS.MODULES, DXF_LAYERS.MODULES_FILL, DXF_LAYERS.MODULES_SPLIT, DXF_LAYERS.TEXT);
-  layers.push(...new Set(cableLayers.filter(([, paths]) => paths.length).map(([layer]) => layer)));
-  layers.push(...new Set(markers.map(({ layer }) => layer)));
+  // Draw order is file order: road fill, road outline, boundary, modules, cables, equipment.
+  for (const rings of roads) {
+    const fill = layer(L.ROADS_FILL, ACI.roadFill);
+    for (const ring of rings) for (const tri of triangulate(ring)) dw.solid(fill, tri);
+  }
+  for (const rings of roads) {
+    const edge = layer(L.ROADS, ACI.road);
+    for (const { points, closed } of unionOutline(rings)) dw.poly(edge, points, closed);
+  }
+  for (const ring of sites) dw.poly(layer(L.BOUNDARY, ACI.boundary, DASHDOT), ring, true, 128);
 
-  const w = new Writer();
-  writeHeader(w, ext);
-  writeTables(w, ext, layers);
-  w.g(0, 'SECTION').g(2, 'BLOCKS').g(0, 'ENDSEC');
+  const grid = moduleGrid(pv.modules);
+  for (const { a, b, group } of grid.edges) {
+    const { name, color } = pv.layers[group];
+    dw.line(layer(name, color), a, b);
+  }
+  for (const { a, b, group } of grid.splits) {
+    const { name, color } = pv.layers[group];
+    dw.line(layer(splitLayer(name), lighterAci(color)), a, b);
+  }
 
-  w.g(0, 'SECTION').g(2, 'ENTITIES');
-  for (const b of sites) polyline(w, DXF_LAYERS.BOUNDARY, b);
-  for (const z of zones) polyline(w, DXF_LAYERS.ZONES, z);
-  for (const road of roads) {
-    for (const ring of road.margin) polyline(w, DXF_LAYERS.ROAD_MARGIN, ring);
-    for (const ring of road.body) polyline(w, DXF_LAYERS.ROADS, ring);
+  for (const { layer: name, color, ltype, paths } of cables) {
+    for (const pts of paths) dw.poly(layer(name, color, ltype), pts, false, ltype === 'CONTINUOUS' ? 0 : 128);
   }
-  // Draw order is file order: glass, module frames, half-cut lines, then the
-  // table outlines over the coincident outer module edges (one clean line).
-  const quads = modules.filter((m) => m.length === 4);
-  for (const m of quads) solid(w, DXF_LAYERS.MODULES_FILL, m);
-  for (const m of modules) polyline(w, DXF_LAYERS.MODULES, m);
-  for (const m of quads) {
-    const [p, q] = splitLine(m);
-    w.g(0, 'LINE').g(8, DXF_LAYERS.MODULES_SPLIT).pt(p[0], p[1], 10).pt(q[0], q[1], 11);
+  const symbol = 3.5 * u, label = 2 * u;
+  for (const { inverter, point } of equipment) {
+    const name = layer(EL.INVERTERS, ACI.equipment);
+    inverterSymbol(dw, name, point, symbol);
+    dw.text(name, `INV-${inverter + 1}`, [point[0], point[1] + symbol / 2 + 1.2 * u], label, { align: 1, bold: true });
   }
-  for (const t of tables) polyline(w, DXF_LAYERS.TABLES, t);
-  for (const [layer, paths] of cableLayers) for (const pts of paths) polyline(w, layer, pts, false);
-  for (const { layer, corners, text } of markers) {
-    polyline(w, layer, corners);
-    dxfText(w, layer, text);
+  if (panel) {
+    const name = layer(EL.OUTLET, ACI.equipment);
+    panelSymbol(dw, name, panel, symbol * 1.2);
+    dw.text(name, d.labels?.outlet || 'AC', [panel[0], panel[1] + symbol * 0.6 + 1.2 * u], label, { align: 1, bold: true });
   }
-  for (const r of textRows) dxfText(w, DXF_LAYERS.TEXT, r);
-  w.g(0, 'ENDSEC');
-  w.g(0, 'EOF');
-  return w.toString();
+
+  // Info block, north arrow and scale bar in a column right of the plan, top-aligned with it.
+  const x = Math.max(plan[2], dw.box[2]) + 15 * u;
+  const info = infoOf(d);
+  let width = 85 * u, bottom = plan[3];
+  if (info) {
+    layer(L.TITLE, ACI.text); layer(L.TITLE_GRID, ACI.grid);
+    ({ width, bottom } = infoBlock(dw, info, [x, plan[3]], u));
+  }
+  layer(L.NORTH, ACI.text); layer(L.SCALE, ACI.text);
+  const y = bottom - (info ? 26 : 22) * u;
+  northArrow(dw, [x + 5 * u, y], u);
+  scaleBar(dw, [x + 18 * u, y + 3 * u], niceLength(width - 24 * u), u);
+
+  const head = new Writer();
+  writeHeader(head, dw.box, 2.5 * u);
+  const byName = ([a], [b]) => a.localeCompare(b, 'en', { numeric: true });
+  writeTables(head, dw.box, [...layers].sort(byName), u);
+  head.g(0, 'SECTION').g(2, 'BLOCKS').g(0, 'ENDSEC');
+  head.g(0, 'SECTION').g(2, 'ENTITIES');
+  const tail = new Writer().g(0, 'ENDSEC').g(0, 'EOF');
+  return head.toString() + dw.w.toString() + tail.toString();
 }
 
 const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));

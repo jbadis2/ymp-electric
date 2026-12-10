@@ -1,6 +1,7 @@
 /**
  * PV Layout — Pan mode: drag the map, edit the corners of sites and zones (drag, Ctrl + drag for a
- * new corner, double / right click to delete), select a site or zone, pick and drag an inverter.
+ * new corner, double / right click to delete), select a site or zone, pick and drag an inverter
+ * (Shift / Ctrl + click adds or removes it; a selection of several moves together, see modes/electrical.js).
  */
 export function createPanMode(app) {
   const { state, map, electricalControls, pushHistory, ringRef, scr, hitHandle, zoneAt, siteAt, insideAoi } = app;
@@ -18,10 +19,7 @@ export function createPanMode(app) {
   app.modes.pan = {
     down(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return false;
-      if (state.inverterPlan) {
-        const inverter = electricalControls.hitInverter(pt);
-        if (inverter >= 0) { app.electricalDrag = { inverter, point: null }; return true; }
-      }
+      if (app.inverterDown(pt)) return true;
       const h = hitHandle(pt);
       if (h) {
         // Ctrl (⌘) + drag on a corner: a new corner comes out of it
@@ -31,12 +29,7 @@ export function createPanMode(app) {
       return false;
     },
     drag(pt) {
-      if (app.electricalDrag) {
-        const point = [pt.lon, pt.lat];
-        app.electricalDrag.point = insideAoi(...point) ? point : null;
-        map.redraw();
-        return;
-      }
+      if (app.electricalDrag) { app.inverterDrag(pt); return; }
       if (!app.dragging) return;
       const ring = ringRef(app.dragging.ring);
       if (!app.dragging.pushed) { pushHistory(); app.dragging.pushed = true; }
@@ -57,17 +50,7 @@ export function createPanMode(app) {
       map.redraw();
     },
     up(pt, moved) {
-      if (app.electricalDrag) {
-        const { inverter } = app.electricalDrag;
-        app.electricalDrag = null;
-        if (moved) {
-          const point = [pt.lon, pt.lat];
-          if (insideAoi(...point)) electricalControls.lockPosition(point, inverter);
-          electricalControls.setSelection(inverter);
-        }
-        map.redraw();
-        return;
-      }
+      if (app.electricalDrag) { app.inverterUp(pt, moved); return; }
       if (app.dragging) {
         app.dragging = null;
         if (moved) app.siteChanged();
@@ -80,10 +63,7 @@ export function createPanMode(app) {
     },
     click(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return;
-      if (state.inverterPlan) {
-        const inverter = electricalControls.hitInverter(pt);
-        if (inverter >= 0) { electricalControls.setSelection(inverter); return; }
-      }
+      if (app.inverterClick(pt)) return;
       const h = hitHandle(pt);
       app.selectedVertex = h?.kind === 'vertex' ? { ring: h.ring, index: h.index } : null;
       const z = app.selectedVertex ? (typeof app.selectedVertex.ring === 'number' ? app.selectedVertex.ring : -1) : zoneAt(pt);

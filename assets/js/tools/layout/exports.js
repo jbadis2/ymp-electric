@@ -1,9 +1,12 @@
 /**
- * PV Layout — downloads: DXF, KML, project JSON, PNG and the cable CSV.
+ * PV Layout — downloads: DXF, KML, project JSON, PNG and the cable report (Excel).
  */
 import { BASEMAPS } from './map.js?v=__BUILD__';
 import { buildLayoutDXF, buildLayoutKML } from './export.js?v=__BUILD__';
-import { electricalCsv } from './electrical-layout.js?v=__BUILD__';
+import { cableReportXlsx } from './cable-report.js?v=__BUILD__';
+import { XLSX_MIME } from './xlsx.js?v=__BUILD__';
+import { summary, tableBreakdown, tableGeom } from './fill.js?v=__BUILD__';
+import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
 export function createExports(app) {
@@ -23,22 +26,61 @@ export function createExports(app) {
   const liveModules = () => (app.layout ? app.layout.result.tables.flatMap((tb) => tb.modules.filter((md) => !state.removed.has(md.key))) : []);
   const toLL = (c) => c.map(([x, y]) => app.layout.frame.toLonLat(x, y));
   $('#ly-el-csv').addEventListener('click', () => {
-    const excel = {
-      headers: t('ly.el.csv.head').split('|'), total: t('ly.el.csv.total'),
-      decimal: (1.5).toLocaleString(document.documentElement.lang || undefined).includes(',') ? ',' : '.',
-      words: { ok: t('ly.el.csv.ok'), incomplete: t('ly.el.csv.incomplete'), chain: t('ly.el.chain'), leapfrog: 'Leapfrog' },
-    };
-    excel.sep = excel.decimal === ',' ? ';' : ',';
-    download(`pv-cables-${stamp()}.csv`, electricalCsv(app.electricalSolution, excel), 'text/csv;charset=utf-8');
+    const live = app.layout ? summary(app.layout.result, app.layout.params, state.removed) : null;
+    const xlsx = cableReportXlsx(app.electricalSolution, {
+      name: state.project?.name?.trim(), modules: live?.modules, kwp: live?.kwp,
+      wp: app.layout?.params.wp ?? state.inverterPlan?.moduleWp,
+    });
+    download(`pv-cables-${stamp()}.xlsx`, xlsx, XLSX_MIME);
   });
 
+  /** Live modules for the DXF: one group per inverter when a plan colours them. */
+  function dxfModules() {
+    const live = liveModules();
+    if (!app.layout?.inverterGroups) return { modules: live.map((md) => toLL(md.corners)) };
+    const corners = new Map(live.map((md) => [md.key, md.corners]));
+    return {
+      moduleGroups: [...app.layout.inverterGroups].map(([inverter, mods]) => ({
+        inverter, color: inverterColor(inverter),
+        modules: mods.filter((md) => corners.has(md.key)).map((md) => toLL(corners.get(md.key))),
+      })),
+    };
+  }
+  /** DXF info block: project, date, power, modules, table structure and coordinate system. */
+  function dxfInfo() {
+    const pr = state.project || {}, p = app.layout?.params;
+    const s = app.layout ? summary(app.layout.result, p, state.removed) : null;
+    const rows = [];
+    const add = (key, value) => { if (value != null && String(value).trim()) rows.push([key ? t(key) : '', String(value).trim()]); };
+    add('ly.p.client', pr.client);
+    add('ly.p.location', pr.location);
+    add('ly.p.date', pr.date || stamp());
+    if (s && p) {
+      const g = tableGeom(p), fmt = (n) => F.int.format(n);
+      add('ly.power', `${F.kwp.format(s.kwp)} kWp`);
+      add('ly.m.modules', `${fmt(s.modules)} × ${F.m0.format(p.wp)} Wp`);
+      add('ly.p.model', pr.model);
+      // "tables × modules per table", three sizes per row so the block stays narrow
+      const sizes = p.tableMode === 'row' ? [] : s.tableSizes;
+      const parts = [];
+      for (let i = 0; i < sizes.length; i += 3) parts.push(tableBreakdown(sizes.slice(i, i + 3), fmt));
+      add('ly.x.layout', `${p.stack}${p.orient} · ${parts[0] ?? (p.tableMode === 'row' ? t('ly.rows') : '—')}${parts.length > 1 ? ' +' : ''}`);
+      parts.slice(1).forEach((part, i) => add('', `${part}${i < parts.length - 2 ? ' +' : ''}`));
+      add('ly.p.tiltaz', `${F.plain.format(p.tilt)}° / ${F.plain.format(p.azimuth)}°`);
+      add('ly.p.pitchgap', `${app.fmtLen(p.pitch)} / ${app.fmtLen(Math.max(0, p.pitch - g.a))}`);
+      add('ly.m.gcr', `${F.pct.format((g.D / p.pitch) * 100)}%`);
+    }
+    add('ly.p.designer', pr.designer);
+    add('ly.p.dwg', pr.dwg);
+    add('ly.p.rev', pr.rev);
+    add('ly.x.crs', 'ΕΓΣΑ87 (EPSG:2100)');
+    return { title: pr.name?.trim() || t('ly.x.title'), subtitle: t('ly.p.drawing'), rows };
+  }
   $('#ly-x-dxf').addEventListener('click', () => {
     if (!state.sites.length) { toast(t('ly.err.export')); return; }
-    const mods = liveModules();
-    const tables = app.layout ? app.layout.result.tables.filter((tb) => tb.modules.some((md) => !state.removed.has(md.key))).map((tb) => toLL(tb.corners)) : [];
     const dxf = buildLayoutDXF({
-      sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
-      tables, modules: mods.map((md) => toLL(md.corners)), electrical: app.electricalDrawing, lines: app.summaryLines(),
+      sites: state.sites, roads: state.roads, origin: state.origin, ...dxfModules(),
+      electrical: app.electricalDrawing, info: dxfInfo(), labels: { outlet: t('ly.el.outlet') },
     });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
   });

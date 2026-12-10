@@ -5,6 +5,32 @@ import { prepareDCRoutes, traceDCRoutes } from './dc-routes.js?v=__BUILD__';
 import { optimizeDCPositions } from './inverter-dc-placement.js?v=__BUILD__';
 import { buildACRoutes } from './ac-routes.js?v=__BUILD__';
 
+const GRID = 16;   // m
+
+/**
+ * Convert many route vertices from local metres to WGS84: bilinear
+ * interpolation between exact conversions on a 16 m grid. The projection is
+ * so smooth at that scale that the error stays below 0.01 mm.
+ */
+function gridConverter(toLonLat) {
+  const corners = new Map();
+  const corner = (i, j) => {
+    const key = i * 1e7 + j;
+    if (!corners.has(key)) corners.set(key, toLonLat([i * GRID, j * GRID]));
+    return corners.get(key);
+  };
+  const convert = ([x, y]) => {
+    const i = Math.floor(x / GRID), j = Math.floor(y / GRID), fx = x / GRID - i, fy = y / GRID - j;
+    const a = corner(i, j), b = corner(i + 1, j), c = corner(i, j + 1), d = corner(i + 1, j + 1);
+    return [0, 1].map((k) => (a[k] * (1 - fx) + b[k] * fx) * (1 - fy) + (c[k] * (1 - fx) + d[k] * fx) * fy);
+  };
+  const lines = new WeakMap();
+  return (points) => {
+    if (!lines.has(points)) lines.set(points, points.map(convert));
+    return lines.get(points);
+  };
+}
+
 /**
  * Keep the saved electrical inputs and exported geometry in WGS84. Both
  * routers use the same local metric frame as the layout whenever available.
@@ -31,15 +57,23 @@ export function solveElectrical({ project, plan, layout, removed, origin, stale 
         modules.push({ ...assignment, key, corners, point, table: id });
       }
     }
-    const prepared = prepareDCRoutes({ plan, modules, modes: dcModes, moduleLead });
-    if (axis) positioned = optimizeDCPositions(axis.map(toLocal), positioned, prepared, spacing);
+    const localAxis = axis?.map(toLocal) || null;
+    const prepared = prepareDCRoutes({
+      plan, modules, modes: dcModes, moduleLead, tables: layout.result.tables,
+      axis: localAxis, trenches: trenches.map((line) => line.map(toLocal)),
+    });
+    if (localAxis) positioned = optimizeDCPositions(localAxis, positioned, prepared, spacing);
     inverters = inverters.map((entry, i) => ({
       ...entry, point: positioned[i].point ? toLonLat(positioned[i].point) : null,
     }));
-    dc = traceDCRoutes(prepared, positioned)
-      .map((route) => ({
-        ...route, paths: route.paths.map(({ kind, points }) => ({ kind, points: points.map(toLonLat) })),
-      }));
+    const line = gridConverter(toLonLat);
+    dc = traceDCRoutes(prepared, positioned).map((route) => ({
+      ...route,
+      paths: route.paths.map(({ kind, points }) => ({ kind, points: line(points) })),
+      drawing: route.drawing.map((item) => ({
+        ...item, points: line(item.points), ...(item.centre ? { centre: line(item.centre) } : {}),
+      })),
+    }));
   }
   const ac = buildACRoutes({ trenches: trenches.map((line) => line.map(toLocal)), inverters: positioned, acPoint: toLocal(acPoint), approaches: true, acTrenches })
     .map((route) => ({ ...route, points: route.points.map(toLonLat) }));
@@ -53,10 +87,11 @@ export function electricalLayers(solution, visible = {}) {
     inverters: visible.inverters === false ? [] : solution.inverters
       .filter(({ point }) => point).map(({ inverter, point, color }) => ({ inverter, point, color })),
     outlet: visible.ac === false ? null : solution.outlet,
-    // The return follows the panel interconnections. The negative home run
-    // is also the route of the shared positive lead. Draw that pair once.
-    dc: visible.dc === false ? [] : solution.dc.flatMap(({ inverter, string, paths }) =>
-      paths.filter(({ kind }) => kind !== 'positive').map(({ kind, points }) =>
+    // Interconnections and the return along the tables, then each string's
+    // home-run pair (both conductors share it) in its bundled lane.
+    dc: visible.dc === false ? [] : solution.dc.flatMap(({ inverter, string, paths, drawing }) => drawing
+      ? drawing.map((item) => ({ inverter, string, ...item }))
+      : paths.filter(({ kind }) => kind !== 'positive').map(({ kind, points }) =>
         ({ inverter, string, kind: kind === 'negative' ? 'pair' : kind, points }))),
     ac: visible.ac === false ? [] : solution.ac.filter(({ points }) => points.length >= 2)
       .map(({ inverter, points }) => ({ inverter, points })),

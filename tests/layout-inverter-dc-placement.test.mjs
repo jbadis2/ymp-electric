@@ -25,3 +25,13 @@ test('a locked inverter keeps its position and spacing in the optimization', () 
   near(points[0], 5);
   near(points[1], 8);
 });
+
+test('a corridor choice is measured along the axis from where its route reaches it', () => {
+  near(optimizeDCPositions(axis, [inv(0, 2)],
+    [{ inverter: 0, choices: [{ point: [3, 9], cost: 0, axis: { station: 12, gap: 4 } }] }], 2)[0].point[0], 12);
+  // Of two exits, the station takes the cheaper reach: 2 + 2 × 1 beats 2 × 10.
+  near(optimizeDCPositions(axis, [inv(0, 2)], [{ inverter: 0, choices: [
+    { point: [4, 0], cost: 0, axis: { station: 4, gap: 10 } },
+    { point: [15, 0], cost: 2, axis: { station: 15, gap: 1 } },
+  ] }], 2)[0].point[0], 15);
+});

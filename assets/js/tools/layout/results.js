@@ -26,7 +26,14 @@ export function createResults(app) {
     removed: $('#ly-removed'), removedN: $('#ly-removed-n'), dims: $('#ly-table-dims'),
   };
 
+  const axisKey = () => JSON.stringify(state.electrical.axis || null);
   function refreshElectrical() {
+    // a new or moved inverter line regroups the tables of the inverter plan
+    if (app.layout?.allocation && app.layoutBase && app.layout.axisKey !== axisKey()) {
+      rebuildLayout();
+      renderResults();
+      return;
+    }
     app.electricalSolution = solveElectrical({
       project: state.electrical, plan: state.inverterPlan, layout: app.layout, removed: state.removed, origin: state.origin, stale: app.stale,
     });
@@ -190,9 +197,12 @@ export function createResults(app) {
       return q;
     };
     const { tables: edited, edited: editedIds } = applyEdits(lb.tables, state.edits);
+    // the inverter blocks follow the inverter line when there is one
+    const axis = state.electrical.axis;
+    const options = { axis: axis && axis.map((point) => f.toLocal(...point)) };
     const allocation = state.inverterPlan && (hasEdits(state.edits)
-      ? assignEditedInverterPlan(lb.tables, edited, state.inverterPlan)
-      : assignInverterPlan(edited, state.inverterPlan));
+      ? assignEditedInverterPlan(lb.tables, edited, state.inverterPlan, options)
+      : assignInverterPlan(edited, state.inverterPlan, options));
     const tables = allocation ? allocation.tables : edited;
     const mods = [], tabs = [], tq = [];
     const inverterGroups = allocation ? new Map() : null;
@@ -212,7 +222,10 @@ export function createResults(app) {
       }
     }
     const conflicts = findConflicts(tables, editedIds, lb.fits);
-    return { result: { tables, geom: lb.geom }, mods, tabs, tq, frame: f, params: lb.params, allocation, inverterGroups, conflicts };
+    return {
+      result: { tables, geom: lb.geom }, mods, tabs, tq, frame: f, params: lb.params, allocation, inverterGroups, conflicts,
+      axisKey: axisKey(),
+    };
   }
   /** After an edit, undo or redo: the shown layout again from the same fill (no new fill). */
   function rebuildLayout() {

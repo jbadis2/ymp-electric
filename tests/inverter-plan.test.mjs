@@ -1,18 +1,62 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_PLAN_INVERTERS, MAX_PLAN_MODULES, assignEditedInverterPlan, assignInverterPlan, inverterColor, inverterPlanPanelCount, parseInverterPlan } from '../assets/js/tools/inverter-plan.js';
-import { applyEdits, copyTables, deleteTables, emptyEdits, moveTables } from '../assets/js/tools/layout/edit.js';
+import { applyEdits, assignIds, copyTables, deleteTables, emptyEdits, moveTables } from '../assets/js/tools/layout/edit.js';
 
 const plan = {
   ymp: 'pv-inverter-plan', v: 1, moduleWp: 580,
   inverters: [{ strings: [2, 3] }, { strings: [1] }, { strings: [1] }],
 };
+const planOf = (...inverters) => ({ ymp: 'pv-inverter-plan', v: 1, moduleWp: 580, inverters: inverters.map((strings) => ({ strings })) });
+const repeat = (n, value) => Array.from({ length: n }, () => value);
 
-const table = (row, keys) => ({
-  row,
-  corners: [[0, 0], [3, 0], [3, 1], [0, 1]],
-  modules: keys.map((key, i) => ({ key, corners: [[i, 0], [i + 1, 0], [i + 1, 1], [i, 1]] })),
-});
+/* Fill-like tables: rows along x, PITCH apart; modules level by level (front first), each level along +x. */
+const MW = 1.14, ML = 2.28, PITCH = 8, GAP = 0.5;
+const box = (x1, y1, x2, y2) => [[x1, y1], [x2, y1], [x2, y2], [x1, y2]];
+const keyOf = (c) => `${Math.round(((c[0][0] + c[2][0]) / 2) * 20)}:${Math.round(((c[0][1] + c[2][1]) / 2) * 20)}`;
+function makeTable(x, y, cols, stack, row = 0) {
+  const modules = [];
+  for (let s = 0; s < stack; s++) {
+    for (let c = 0; c < cols; c++) {
+      const corners = box(x + c * MW, y + s * ML, x + (c + 1) * MW, y + (s + 1) * ML);
+      modules.push({ key: keyOf(corners), corners });
+    }
+  }
+  return { row, cols, corners: box(x, y, x + cols * MW, y + stack * ML), modules };
+}
+/** rows: per row, the module columns of each table from left to right. */
+function field(rows, stack = 2, gap = GAP) {
+  const tables = [];
+  rows.forEach((sizes, r) => {
+    let x = 0;
+    for (const cols of sizes) {
+      tables.push(makeTable(x, r * PITCH, cols, stack, r));
+      x += cols * MW + gap;
+    }
+  });
+  return assignIds(tables);
+}
+const fullField = (rows, perRow, cols = 14, stack = 2) => field(repeat(rows, repeat(perRow, cols)), stack);
+
+/** Per string: the tables holding it and its modules; per inverter: its tables. */
+function analyse(output) {
+  const strings = new Map(), inverters = new Map();
+  output.tables.forEach((table, t) => {
+    for (const module of table.modules) {
+      const { inverter, string } = output.assignments.get(module.key);
+      const id = `${inverter}:${string}`;
+      if (!strings.has(id)) strings.set(id, { tables: new Set(), modules: [] });
+      strings.get(id).tables.add(t);
+      strings.get(id).modules.push(module);
+      if (!inverters.has(inverter)) inverters.set(inverter, new Set());
+      inverters.get(inverter).add(table);
+    }
+  });
+  return { strings, inverters };
+}
+const centre = (c) => [(c[0][0] + c[2][0]) / 2, (c[0][1] + c[2][1]) / 2];
+const levelsOf = (modules) => new Set(modules.map(({ corners }) => Math.round(centre(corners)[1] * 100)));
+const mean = (tables, axis) => [...tables].reduce((sum, { corners }) => sum + centre(corners)[axis], 0) / tables.size;
 
 test('inverter plan accepts only the versioned file data and makes an independent copy', () => {
   const input = {
@@ -38,78 +82,202 @@ test('inverter plan rejects invalid or oversized plans and accepts supported wat
   assert.ok(parseInverterPlan({ ...plan, moduleWp: 2000 }));
 });
 
-test('inverter plan assigns exact string groups across tables and leaves spare slots unplaced', () => {
-  const candidates = [table('0:1', ['a', 'b', 'c']), table('0:2', ['d', 'e', 'f']), table('1:1', ['g', 'h'])];
-  const output = assignInverterPlan(candidates, plan);
-  assert.deepEqual([output.target, output.placed], [7, 7]);
-  assert.deepEqual(output.tables.map((t) => t.modules.map((m) => m.key)), [['a', 'b', 'c'], ['d', 'e', 'f'], ['g']]);
-  assert.deepEqual([...output.assignments], [
-    ['a', { inverter: 0, string: 0 }],
-    ['b', { inverter: 0, string: 0 }],
-    ['c', { inverter: 0, string: 1 }],
-    ['d', { inverter: 0, string: 1 }],
-    ['e', { inverter: 0, string: 1 }],
-    ['f', { inverter: 1, string: 0 }],
-    ['g', { inverter: 2, string: 0 }],
-  ]);
-  assert.equal(output.tables[2].row, '1:1');
-  assert.strictEqual(output.tables[2].corners, candidates[2].corners);
-  assert.strictEqual(output.tables[2].modules[0], candidates[2].modules[0]);
-  assert.equal(candidates[2].modules.length, 2);
+test('strings stay within one table when the sizes divide, along one level where they fit', () => {
+  // 2P × 14 tables with 28-module strings: one string per table, out along the front and back along the rear.
+  const small = fullField(3, 4);
+  const output = assignInverterPlan(small, planOf(...repeat(3, repeat(4, 28))));
+  assert.deepEqual([output.target, output.placed], [336, 336]);
+  for (const { tables, modules } of analyse(output).strings.values()) {
+    assert.equal(tables.size, 1);
+    assert.equal(levelsOf(modules).size, 2);
+  }
+  // 2P × 28 tables with 28- and 14-module strings: every string on one level of one table.
+  const long = fullField(2, 3, 28);
+  const mixed = assignInverterPlan(long, planOf([28, 14, 14, 28, 28, 28], [28, 28, 14, 14, 28, 28]));
+  assert.equal(mixed.placed, 280);
+  for (const { tables, modules } of analyse(mixed).strings.values()) {
+    assert.equal(tables.size, 1);
+    assert.equal(levelsOf(modules).size, 1);
+  }
 });
 
-test('inverter plan retains partial placement and reports how many panels did not fit', () => {
-  const output = assignInverterPlan([table('0:1', ['a', 'b', 'c'])], plan);
-  assert.deepEqual([output.target, output.placed], [7, 3]);
-  assert.deepEqual(output.assignments.get('c'), { inverter: 0, string: 1 });
-  assert.equal(output.assignments.size, 3);
+test('the string turns at the table end instead of zig-zagging between the levels', () => {
+  const output = assignInverterPlan([makeTable(0, 0, 10, 2)], planOf([6, 14]));
+  const order = output.tables[0].modules.map(({ key }) => output.assignments.get(key).string);
+  // front level left to right: 6 × string 0, then string 1 to the end and back along the rear
+  assert.deepEqual(order, [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, ...repeat(10, 1)]);
+  const levels = levelsOf(analyse(output).strings.get('0:0').modules);
+  assert.equal(levels.size, 1);
+});
+
+test('odd tables pair up instead of shifting every later string across two tables', () => {
+  // A staggered row: full 28-module tables with two 14-module tables among them.
+  const tables = field([[14, 14, 7, 14, 14, 7, 14]]);
+  const output = assignInverterPlan(tables, planOf(repeat(6, 28)));
+  assert.equal(output.placed, 168);
+  const spans = [...analyse(output).strings.values()].map(({ tables: t }) => [...t].sort());
+  const split = spans.filter((t) => t.length > 1);
+  assert.deepEqual(split, [[2, 5]]);
+});
+
+test('strings that cannot fit whole tables run on into the neighbouring table', () => {
+  const tables = fullField(2, 4);
+  const output = assignInverterPlan(tables, planOf([11, 12, 11, 12, 11, 12, 11, 12], [11, 12, 11, 12, 11, 12, 11, 12]));
+  assert.equal(output.placed, 184);
+  for (const { tables: held } of analyse(output).strings.values()) {
+    const [a, b] = [...held].map((t) => output.tables[t]);
+    assert.ok(held.size <= 2);
+    if (b) assert.ok(Math.abs(centre(a.corners)[1] - centre(b.corners)[1]) < PITCH + 1e-9);
+  }
+});
+
+test('each inverter gets one compact block, next to the previous inverter', () => {
+  const tables = fullField(8, 8);
+  const output = assignInverterPlan(tables, planOf(...repeat(8, repeat(8, 28))));
+  const { inverters } = analyse(output);
+  assert.equal(inverters.size, 8);
+  const blocks = [...inverters.keys()].sort((a, b) => a - b).map((i) => inverters.get(i));
+  const extents = blocks.map((block) => {
+    const xs = [...block].map(({ corners }) => centre(corners)[0]), ys = [...block].map(({ corners }) => centre(corners)[1]);
+    return { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys), x: mean(block, 0), y: mean(block, 1) };
+  });
+  for (const { w, h } of extents) {
+    // A row-long strip would be ~110 m by 0 m; a block stays within a few tables each way.
+    assert.ok(w < 40 && h < 40, `block ${w.toFixed(1)} × ${h.toFixed(1)} m`);
+  }
+  for (let i = 1; i < extents.length; i++) {
+    const a = extents[i - 1], b = extents[i];
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 40, `inverters ${i} and ${i + 1} are apart`);
+  }
+});
+
+test('an inverter line orders the blocks along the line, in its direction', () => {
+  const tables = fullField(8, 6);
+  const plan6 = planOf(...repeat(6, repeat(8, 28)));
+  const across = assignInverterPlan(tables, plan6, { axis: [[30, -5], [30, 70]] });
+  const ys = [...analyse(across).inverters].sort((a, b) => a[0] - b[0]).map(([, block]) => mean(block, 1));
+  assert.ok(ys.every((y, i) => !i || y > ys[i - 1]), `rows along the line: ${ys}`);
+  const reversed = assignInverterPlan(tables, plan6, { axis: [[30, 70], [30, -5]] });
+  const back = [...analyse(reversed).inverters].sort((a, b) => a[0] - b[0]).map(([, block]) => mean(block, 1));
+  assert.ok(back.every((y, i) => !i || y < back[i - 1]));
+
+  const along = assignInverterPlan(tables, plan6, { axis: [[100, 30], [-5, 30]] });
+  const xs = [...analyse(along).inverters].sort((a, b) => a[0] - b[0]).map(([, block]) => mean(block, 0));
+  assert.ok(xs.every((x, i) => !i || x < xs[i - 1]), `columns along the line: ${xs}`);
+  for (const { tables: held } of analyse(along).strings.values()) assert.equal(held.size, 1);
+  // An unusable line falls back to the default sweep.
+  assert.deepEqual(assignInverterPlan(tables, plan6, { axis: [[1, 1], [1, 1]] }), assignInverterPlan(tables, plan6));
+});
+
+test('continuous rows lay each string along one level of the row', () => {
+  // Row mode: one-column tables of two modules each, touching along the row.
+  const columns = [];
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 30; c++) columns.push(makeTable(c * (MW + 0.02), r * PITCH, 1, 2, r));
+  const output = assignInverterPlan(columns, planOf(repeat(6, 10), repeat(6, 10)));
+  assert.equal(output.placed, 120);
+  for (const { modules } of analyse(output).strings.values()) {
+    assert.equal(levelsOf(modules).size, 1);
+    const xs = modules.map(({ corners }) => centre(corners)[0]).sort((a, b) => a - b);
+    assert.ok(xs.at(-1) - xs[0] < 10 * (MW + 0.02));
+  }
+});
+
+test('a plan larger than the layout keeps the panels that fit, with one incomplete string', () => {
+  const tables = fullField(1, 3);
+  const output = assignInverterPlan(tables, planOf([28, 28], [28, 28]));
+  assert.deepEqual([output.target, output.placed], [112, 84]);
+  const counts = [...analyse(output).strings.values()].map(({ modules }) => modules.length).sort((a, b) => a - b);
+  assert.deepEqual(counts, [28, 28, 28]);
+  const short = assignInverterPlan(tables, planOf([20, 30, 40]));
+  assert.equal(short.placed, 84);
+  const sizes = { '0:0': 20, '0:1': 30, '0:2': 40 };
+  const incomplete = [...analyse(short).strings].filter(([id, { modules }]) => modules.length < sizes[id]);
+  assert.equal(incomplete.length, 1);
   assert.equal(assignInverterPlan([], plan).placed, 0);
 });
 
-const fillTables = () => [
-  { ...table('0:1', ['a', 'b', 'c']), id: 'a' },
-  { ...table('0:2', ['d', 'e', 'f']), id: 'b' },
-  { ...table('1:1', ['g', 'h']), id: 'c' },
-];
+test('a layout larger than the plan leaves whole tables at the end of the sweep, not holes in tables', () => {
+  const tables = fullField(4, 4);
+  const output = assignInverterPlan(tables, planOf(repeat(5, 28), repeat(5, 28)));
+  assert.deepEqual([output.target, output.placed], [280, 280]);
+  assert.equal(output.tables.length, 10);
+  for (const table of output.tables) assert.equal(table.modules.length, 28);
+  const kept = output.tables.find(({ id }) => id === tables[0].id) || output.tables[0];
+  const source = tables.find(({ id }) => id === kept.id);
+  assert.strictEqual(kept.corners, source.corners);
+  assert.strictEqual(kept.modules[0], source.modules[0]);
+  assert.equal(source.modules.length, 28);
+});
+
+test('allocation is deterministic and fast for a large plant', () => {
+  const tables = fullField(40, 27);                                   // 1080 tables, 30 240 modules
+  const big = planOf(...repeat(54, repeat(20, 28)));
+  const first = assignInverterPlan(tables, big);
+  const start = performance.now();
+  const again = assignInverterPlan(tables, big);
+  const elapsed = performance.now() - start;
+  assert.deepEqual([...again.assignments], [...first.assignments]);
+  assert.equal(again.placed, 30_240);
+  assert.ok(elapsed < 250, `${elapsed.toFixed(1)} ms`);
+});
+
+/* ── edits ───────────────────────────────────────────────────────────── */
+
+const editPlan = planOf([28, 28], [28, 28]);
 
 test('manual moves retain per-module electrical membership when the geometry keys change', () => {
-  const base = fillTables();
-  const { tables } = applyEdits(base, moveTables(emptyEdits(), ['b'], [7, 9]));
-  const output = assignEditedInverterPlan(base, tables, plan);
-  assert.equal(output.placed, 7);
-  const shifted = output.tables[1];
-  assert.equal(shifted.id, 'b');
+  const base = fullField(1, 4);
+  const id = base[1].id;
+  const { tables } = applyEdits(base, moveTables(emptyEdits(), [id], [7, 9]));
+  const original = assignInverterPlan(base, editPlan);
+  const output = assignEditedInverterPlan(base, tables, editPlan);
+  assert.equal(output.placed, 112);
+  const shifted = output.tables.find((table) => table.id === id);
   assert.deepEqual(shifted.corners, tables[1].corners);
   assert.notDeepEqual(shifted.modules.map(({ key }) => key), base[1].modules.map(({ key }) => key));
   assert.deepEqual(shifted.modules.map(({ key }) => output.assignments.get(key)),
-    [{ inverter: 0, string: 1 }, { inverter: 0, string: 1 }, { inverter: 1, string: 0 }]);
+    base[1].modules.map(({ key }) => original.assignments.get(key)));
 });
 
-test('deleting a table leaves gaps in the original strings without moving assignments to later tables', () => {
-  const base = fillTables();
-  const { tables } = applyEdits(base, deleteTables(emptyEdits(), ['a']));
-  const output = assignEditedInverterPlan(base, tables, plan);
-  assert.deepEqual([output.target, output.placed], [7, 4]);
-  assert.deepEqual([...output.assignments], [
-    ['d', { inverter: 0, string: 1 }], ['e', { inverter: 0, string: 1 }],
-    ['f', { inverter: 1, string: 0 }], ['g', { inverter: 2, string: 0 }],
-  ]);
-  assert.equal(output.assignments.has('h'), false);
+test('deleting a table leaves its strings vacant without moving assignments to other tables', () => {
+  const base = fullField(1, 4);
+  const original = assignInverterPlan(base, editPlan);
+  const { tables } = applyEdits(base, deleteTables(emptyEdits(), [base[0].id]));
+  const output = assignEditedInverterPlan(base, tables, editPlan);
+  assert.deepEqual([output.target, output.placed], [112, 84]);
+  for (const [key, membership] of output.assignments) assert.deepEqual(membership, original.assignments.get(key));
+  assert.equal(output.tables.length, 3);
 });
 
-test('copies fill only unassigned electrical slots in plan order', () => {
-  const base = fillTables();
-  const { edits: withCopy } = copyTables(emptyEdits(), ['c', 'c'], [5, 6]);
-  const withoutVacancies = assignEditedInverterPlan(base, applyEdits(base, withCopy).tables, plan);
-  assert.deepEqual(withoutVacancies, assignInverterPlan(base, plan));
-  const { tables } = applyEdits(base, deleteTables(withCopy, ['a']));
-  const output = assignEditedInverterPlan(base, tables, plan);
-  assert.deepEqual([output.target, output.placed], [7, 7]);
-  const copies = output.tables.slice(2);
-  assert.deepEqual(copies.map(({ modules }) => modules.map(({ key }) => output.assignments.get(key))), [
-    [{ inverter: 0, string: 0 }, { inverter: 0, string: 0 }], [{ inverter: 0, string: 1 }],
-  ]);
-  assert.deepEqual(output.assignments.get('g'), { inverter: 2, string: 0 });
+test('copies fill only vacant strings, whole and nearest first', () => {
+  const base = fullField(2, 4);
+  const big = planOf(repeat(4, 28), repeat(4, 28));
+  const { edits: withCopy } = copyTables(emptyEdits(), [base[7].id], [0, 20]);
+  assert.deepEqual(assignEditedInverterPlan(base, applyEdits(base, withCopy).tables, big), assignInverterPlan(base, big));
+
+  const original = assignInverterPlan(base, big);
+  const membershipOf = (table) => original.assignments.get(table.modules[0].key);
+  // Delete a table from each row, then copy one table next to the second row.
+  const removed = [base[0], base[7]];
+  const { tables } = applyEdits(base, deleteTables(withCopy, removed.map(({ id }) => id)));
+  const output = assignEditedInverterPlan(base, tables, big);
+  assert.deepEqual([output.target, output.placed], [224, 224 - 28]);
+  const copy = output.tables.at(-1);
+  assert.equal(copy.modules.length, 28);
+  const memberships = new Set(copy.modules.map(({ key }) => output.assignments.get(key)));
+  assert.equal(memberships.size, 1);
+  assert.deepEqual([...memberships][0], membershipOf(removed[1]));
+});
+
+test('copies split vacant strings only when no whole string fits', () => {
+  const base = fullField(1, 3);
+  const { tables } = applyEdits(base, deleteTables(copyTables(emptyEdits(), [base[2].id], [0, 20]).edits, [base[0].id]));
+  const halves = planOf([14, 14, 14, 14, 14, 14]);
+  const output = assignEditedInverterPlan(base, tables, halves);
+  assert.equal(output.placed, 84);
+  const odd = planOf([20, 20, 20, 24]);
+  const partial = assignEditedInverterPlan(base, tables, odd);
+  assert.equal(partial.placed, inverterPlanPanelCount(odd));
 });
 
 test('inverter colours remain distinct and deterministic when assignments exceed the initial palette', () => {

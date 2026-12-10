@@ -10,14 +10,12 @@ const toLonLat = (point) => frame.toLonLat(...point);
 const sites = [[[-40, -30], [40, -30], [40, 30], [-40, 30]].map(toLonLat)];
 const roads = [{ points: [[0, -20], [0, 20]].map(toLonLat), width: 6, offset: 2 }];
 
-test('CAD and KML exports preserve the road and its separately defined clearance', () => {
+test('DXF draws only the road with its fill; KML keeps the road and its separately defined clearance', () => {
   const project = { sites, zones: [], roads, origin, tables: [], modules: [], lines: [] };
   const dxf = buildLayoutDXF(project);
-  for (const layer of [DXF_LAYERS.ROADS, DXF_LAYERS.ROAD_MARGIN]) {
-    assert.ok(dxf.includes(`POLYLINE\r\n8\r\n${layer}\r\n`));
-  }
-  const noMargin = { ...project, roads: roads.map((road) => ({ ...road, offset: 0 })) };
-  assert.ok(!buildLayoutDXF(noMargin).includes(`POLYLINE\r\n8\r\n${DXF_LAYERS.ROAD_MARGIN}\r\n`));
+  assert.ok(dxf.includes(`POLYLINE\r\n8\r\n${DXF_LAYERS.ROADS}\r\n`));
+  assert.ok(dxf.includes(`SOLID\r\n8\r\n${DXF_LAYERS.ROADS_FILL}\r\n`));
+  assert.ok(!dxf.includes('PV-ROAD-MARGIN'), 'no clearance band in CAD');
   const kml = buildLayoutKML({
     ...project, title: 'Road test',
     names: { site: String, zone: String, road: (n) => `Road ${n}`, roadMargin: (n) => `Road ${n} clearance` },

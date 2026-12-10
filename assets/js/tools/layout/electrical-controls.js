@@ -1,9 +1,17 @@
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { snapInverterToAxis } from './electrical.js?v=__BUILD__';
+import {
+  stringKey, keyString, planKeys, updateSelection, selectionFocus, commonValue, dcModeOf, applyDcMode, applyAcTrench,
+  segmentDistance, shiftAlongAxis,
+} from './electrical-selection.js?v=__BUILD__';
 
 const samePoint = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
-const stringKey = (inverter, string) => `${inverter}:${string}`;
-const option = (value, label) => new Option(label, value);
+const option = (value, label, disabled = false) => {
+  const item = new Option(label, value);
+  item.disabled = disabled;
+  return item;
+};
+const ACTIONS = ['axis', 'move', 'trench', 'outlet', 'pick'];
 
 export function createElectricalControls({ root, map, context, commit, begin, end, status, redraw, format, length, toast }) {
   const $ = (name) => root.querySelector(`#ly-el-${name}`);
@@ -16,74 +24,103 @@ export function createElectricalControls({ root, map, context, commit, begin, en
   const layers = [...panel.querySelectorAll('[data-electrical-layer]')];
   let action = null;
   let points = [];
-  let selected = -1;
-  let string = -1;
+  let keys = new Set();               // the selected strings, `inverter:string`
+  let focus = selectionFocus(keys);
   let previousPlan;
 
+  /** values: [value, label, disabled?] */
   function setOptions(select, values, current) {
     const key = JSON.stringify(values);
     if (select.dataset.options !== key) {
-      select.replaceChildren(...values.map(([value, name]) => option(value, name)));
+      select.replaceChildren(...values.map(([value, name, disabled]) => option(value, name, disabled)));
       select.dataset.options = key;
     }
     select.value = String(current);
   }
 
+  const single = () => (focus.inverters.length === 1 ? focus.inverters[0] : -1);
+  const pinned = (project, inverter) => Object.hasOwn(project.placements, inverter);
+  const routed = ({ issues }) => !issues.includes('no-inverter') && !issues.includes('incomplete');
+
   function refresh() {
     const { project, plan, solution, stale } = context();
     if (plan !== previousPlan) {
-      selected = -1;
-      string = -1;
+      keys = new Set();
+      focus = selectionFocus(keys);
       previousPlan = plan;
     }
     if (!plan) return;
+    const { inverters } = focus;
+    const one = single();
+    const selectedKeys = [...keys];
     const placed = solution.inverters.filter(({ point }) => point).length;
-    const active = plan.inverters[selected];
-    const located = solution.inverters[selected]?.point;
-    const pinned = Object.hasOwn(project.placements, selected);
-    const strings = active?.strings || [];
-    if (string >= strings.length) string = -1;
-    const dcRoutes = solution.dc.filter((route) => route.inverter === selected);
-    const byString = new Map(dcRoutes.map((route) => [route.string, route]));
+    const allPinned = inverters.length > 0 && inverters.every((inverter) => pinned(project, inverter));
+    const ownRoutes = solution.dc.filter((route) => route.inverter === one);
+    const byString = new Map(ownRoutes.map((route) => [route.string, route]));
     const stringLabel = (index, expected) => {
       const count = byString.get(index)?.placed;
       return count === undefined ? `S${index + 1} · ${expected}` : `S${index + 1} · ${count}/${expected}`;
     };
-    setOptions(fields.inverter, [[-1, t('ly.el.none')], ...plan.inverters.map((_, i) => [i, `INV-${i + 1}`])], selected);
-    setOptions(fields.string, [[-1, t('ly.el.allStrings')], ...strings.map((expected, i) => [i, stringLabel(i, expected)])], string);
-    fields.method.value = string < 0 ? '' : project.dcModes[stringKey(selected, string)] || 'chain';
-    fields.string.disabled = !active;
-    fields.method.disabled = !active || string < 0;
-    fields.coverage.hidden = !dcRoutes.length;
-    fields.coverage.textContent = dcRoutes.map(({ string, expected }) => stringLabel(string, expected)).join('  ·  ');
-    fields.move.disabled = !active;
-    fields.pin.disabled = !active || (!located && !pinned);
-    fields.pin.textContent = t(pinned ? 'ly.el.unpin' : 'ly.el.pin');
-    fields.pin.setAttribute('aria-pressed', String(pinned));
+
+    // inverter: none, all, a single one or a count of several
+    const inverterValue = !inverters.length ? -1 : one >= 0 ? one : inverters.length === plan.inverters.length ? 'all' : 'multi';
+    setOptions(fields.inverter, [
+      [-1, t('ly.el.none')], ['all', t('ly.el.allInverters')],
+      ...(inverterValue === 'multi' ? [['multi', t('ly.el.nInverters', { n: inverters.length }), true]] : []),
+      ...plan.inverters.map((_, i) => [i, `INV-${i + 1}`]),
+    ], inverterValue);
+
+    // string: all strings of the selected inverters, string k of each of them, or a count of a mixed set
+    const indexes = new Set(selectedKeys.map(keyString));
+    const stringValue = keys.size === planKeys(plan, inverters).length ? -1 : indexes.size === 1 ? [...indexes][0] : 'mixed';
+    const strings = one >= 0 ? plan.inverters[one].strings.map((expected, i) => [i, stringLabel(i, expected)])
+      : Array.from({ length: Math.max(0, ...inverters.map((i) => plan.inverters[i].strings.length)) }, (_, i) => [i, `S${i + 1}`]);
+    setOptions(fields.string, [
+      [-1, t('ly.el.allStrings')],
+      ...(stringValue === 'mixed' ? [['mixed', t('ly.el.nStrings', { n: keys.size }), true]] : []),
+      ...strings,
+    ], stringValue);
+    fields.method.value = dcModeOf(project.dcModes, selectedKeys);
+    fields.string.disabled = fields.method.disabled = !keys.size;
+    fields.coverage.hidden = !ownRoutes.length;
+    fields.coverage.textContent = ownRoutes.map(({ string, expected }) => stringLabel(string, expected)).join('  ·  ');
+    fields.move.disabled = one < 0;
+    fields.pin.disabled = !inverters.length || (!allPinned && !inverters.some((i) => solution.inverters[i]?.point));
+    fields.pin.textContent = t(allPinned ? 'ly.el.unpin' : 'ly.el.pin');
+    fields.pin.setAttribute('aria-pressed', String(allPinned));
     if (document.activeElement !== fields.spacing) fields.spacing.value = format(project.spacing);
     if (document.activeElement !== fields.lead) fields.lead.value = project.moduleLead == null ? '' : format(project.moduleLead);
     fields.trenches.hidden = fields.remove.hidden = !project.trenches.length;
     const trench = Math.min(Number(fields.trenches.value), project.trenches.length - 1);
     const trenchOptions = project.trenches.map((_, i) => [i, t('ly.el.trench.n', { n: i + 1 })]);
     setOptions(fields.trenches, trenchOptions, Math.max(0, trench));
-    setOptions(fields.entry, [[-1, t('ly.el.autoTrench')], ...trenchOptions], project.acTrenches[selected] ?? -1);
-    fields.entry.disabled = !active || !trenchOptions.length;
+    const entry = commonValue(inverters, (inverter) => project.acTrenches[inverter] ?? -1);
+    setOptions(fields.entry, [
+      [-1, t('ly.el.autoTrench')], ...(entry === 'mixed' ? [['mixed', t('ly.el.mixed'), true]] : []), ...trenchOptions,
+    ], entry === '' ? -1 : entry);
+    fields.entry.disabled = !inverters.length || !trenchOptions.length;
     fields.csv.disabled = !solution.dc.length && !solution.ac.some(({ issue }) => !issue);
     for (const layer of layers) layer.checked = project.visible[layer.dataset.electricalLayer];
-    for (const name of ['axis', 'move', 'trench', 'outlet']) $(name).setAttribute('aria-pressed', String(action === name));
+    for (const name of ACTIONS) $(name).setAttribute('aria-pressed', String(action === name));
     fields.finish.hidden = action !== 'trench';
     fields.finish.disabled = points.length < 2;
-    fields.cancel.hidden = !action;
-    const dc = byString.get(string);
-    const ac = solution.ac.find((route) => route.inverter === selected);
+    fields.cancel.hidden = !action || action === 'pick';
+
+    const dcRoutes = solution.dc.filter(({ inverter, string }) => keys.has(stringKey(inverter, string)));
+    const acRoutes = solution.ac.filter(({ inverter }) => focus.has(inverter));
     const summary = [t('ly.el.placed', { placed, total: plan.inverters.length })];
-    if (dc?.lengths.positive != null && !dc.issues.includes('no-inverter') && !dc.issues.includes('incomplete')) {
-      summary.push(t('ly.el.dcLength', { id: `S${string + 1}`, length: length(dc.metres) }));
-    } else if (string < 0 && dcRoutes.length && dcRoutes.every(({ issues }) => !issues.includes('no-inverter') && !issues.includes('incomplete'))) {
+    if (inverters.length > 1) summary.push(t('ly.el.selected', { inverters: inverters.length, strings: keys.size }));
+    if (keys.size === 1 && dcRoutes[0]?.lengths.positive != null && routed(dcRoutes[0])) {
+      summary.push(t('ly.el.dcLength', { id: `S${dcRoutes[0].string + 1}`, length: length(dcRoutes[0].metres) }));
+    } else if (keys.size > 1 && dcRoutes.length && dcRoutes.every(routed)) {
       summary.push(t('ly.el.dcTotal', { length: length(dcRoutes.reduce((sum, { metres }) => sum + metres, 0)) }));
     }
-    if (ac && !ac.issue) summary.push(t('ly.el.acLength', { length: length(ac.metres) }));
+    if (acRoutes.length && acRoutes.every(({ issue }) => !issue)) {
+      const metres = acRoutes.reduce((sum, route) => sum + route.metres, 0);
+      summary.push(t(acRoutes.length === 1 ? 'ly.el.acLength' : 'ly.el.acTotal', { length: length(metres) }));
+    }
     fields.result.textContent = summary.join(' · ');
+
     const issues = [];
     if (project.axis && placed < plan.inverters.length) issues.push(t('ly.el.fitAxis'));
     if (stale && project.axis) issues.push(t('ly.el.stale'));
@@ -91,7 +128,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     if (incomplete) issues.push(t('ly.el.incomplete', { n: incomplete }));
     const overlong = solution.dc.filter((r) => r.issues.includes('lead-too-short')).length;
     if (overlong) issues.push(t('ly.el.leadsShort', { n: overlong }));
-    if (dc?.issues.includes('lead-too-short')) issues.push(t('ly.el.leadShort'));
+    if (keys.size === 1 && dcRoutes[0]?.issues.includes('lead-too-short')) issues.push(t('ly.el.leadShort'));
     if (project.trenches.length && project.acPoint) {
       const blocked = solution.ac.filter((r) => r.issue && r.issue !== 'unplaced');
       if (blocked.length) {
@@ -118,43 +155,129 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     refresh();
   }
 
-  function setSelection(inverter) {
-    selected = inverter;
-    string = -1;
-    if (inverter >= 0) panel.open = true;
+  /* ── selection ───────────────────────────────────────────────────── */
+  /** how: 'replace' | 'add' | 'toggle' (see updateSelection). */
+  function select(changed, how = 'replace') {
+    keys = updateSelection(keys, [...changed], how);
+    focus = selectionFocus(keys);
+    if (keys.size) panel.open = true;
     refresh();
     redraw();
   }
+  /** Every string of the given inverters; null selects the whole plan. */
+  const selectInverters = (inverters, how) => select(planKeys(context().plan, inverters), how);
+  const setSelection = (inverter) => selectInverters(inverter >= 0 ? [inverter] : []);
+  function clearSelection() {
+    if (!keys.size) return false;
+    select([]);
+    return true;
+  }
 
-  function lockPosition(point, inverter = selected) {
+  function lockPosition(point, inverter = single()) {
+    if (inverter < 0) return;
     const { project } = context();
     commit({ ...project, placements: { ...project.placements, [inverter]: point } });
   }
+  /** Pin several inverters in one step: entries [[inverter, point]]. */
+  function lockPositions(entries) {
+    if (!entries?.length) return;
+    const { project } = context();
+    commit({ ...project, placements: { ...project.placements, ...Object.fromEntries(entries) } });
+  }
 
-  for (const name of ['axis', 'move', 'trench', 'outlet']) $(name).addEventListener('click', () => start(name));
+  /**
+   * Where a group of inverters goes when the pointer moves from → to: along the inverter line,
+   * keeping the spacing from the other pinned inverters; without a line, a plain translation.
+   * Returns [[inverter, point]] or null.
+   */
+  function moveGroup(inverters, from, to) {
+    const { project, plan, solution, frame } = context();
+    const moving = inverters.filter((inverter) => solution.inverters[inverter]?.point);
+    if (!moving.length) return null;
+    const local = (point) => frame.toLocal(...point);
+    const current = moving.map((inverter) => local(solution.inverters[inverter].point));
+    if (!project.axis) {
+      const [fx, fy] = local(from), [tx, ty] = local(to);
+      return moving.map((inverter, i) => [inverter, frame.toLonLat(current[i][0] + tx - fx, current[i][1] + ty - fy)]);
+    }
+    const group = new Set(moving);
+    const fixed = Object.entries(project.placements)
+      .filter(([inverter]) => Number(inverter) < plan.inverters.length && !group.has(Number(inverter)))
+      .map(([, point]) => local(point));
+    const shifted = shiftAlongAxis({
+      axis: project.axis.map(local), points: current, fixed, spacing: project.spacing, from: local(from), to: local(to),
+    });
+    return shifted && moving.map((inverter, i) => [inverter, frame.toLonLat(...shifted[i])]);
+  }
+
+  /** The inverter line under the pointer: { end: 0 | 1 } at an end, { end: -1 } on the line. */
+  function hitAxis(pt) {
+    const { project } = context();
+    if (!project.axis) return null;
+    const ends = project.axis.map((point) => map.lonLatToScreen(...point));
+    const end = ends.findIndex(([x, y]) => Math.hypot(x - pt.sx, y - pt.sy) < 9);
+    if (end >= 0) return { end };
+    return segmentDistance([pt.sx, pt.sy], ...ends) < 6 ? { end: -1 } : null;
+  }
+
+  /**
+   * The inverter line while it is dragged from `from` to `point`: one end, or the whole line; then
+   * `ghosts` are the automatic inverters carried along.
+   */
+  function movedAxis(end, from, point) {
+    const { project, solution, frame } = context();
+    if (!project.axis) return null;
+    if (end >= 0) return { axis: project.axis.map((p, i) => (i === end ? point : p)), ghosts: [] };
+    const [fx, fy] = frame.toLocal(...from), [tx, ty] = frame.toLocal(...point);
+    const shift = (p) => {
+      const [x, y] = frame.toLocal(...p);
+      return frame.toLonLat(x + tx - fx, y + ty - fy);
+    };
+    const ghosts = solution.inverters.filter(({ inverter, point: at }) => at && !pinned(project, inverter)).map(({ point: at }) => shift(at));
+    return { axis: project.axis.map(shift), ghosts };
+  }
+
+  function setAxis(axis) {
+    const { project, frame } = context();
+    if (samePoint(...axis) || !snapInverterToAxis(axis[1], axis, frame)) { toast(t('ly.el.badAxis')); return false; }
+    commit({ ...project, axis });
+    return true;
+  }
+
+  /* ── panel ───────────────────────────────────────────────────────── */
+  for (const name of ACTIONS) $(name).addEventListener('click', () => start(name));
   fields.cancel.addEventListener('click', end);
   fields.finish.addEventListener('click', finishTrench);
   fields.inverter.addEventListener('change', () => {
     if (action === 'move') end();
-    setSelection(Number(fields.inverter.value));
+    const value = fields.inverter.value;
+    selectInverters(value === 'all' ? null : Number(value) >= 0 ? [Number(value)] : []);
   });
-  fields.string.addEventListener('change', () => { string = Number(fields.string.value); refresh(); redraw(); });
+  fields.string.addEventListener('change', () => {
+    const { plan } = context();
+    const value = Number(fields.string.value);
+    if (!Number.isInteger(value)) return;
+    select(value < 0 ? planKeys(plan, focus.inverters)
+      : focus.inverters.filter((inverter) => value < plan.inverters[inverter].strings.length).map((inverter) => stringKey(inverter, value)));
+  });
   fields.method.addEventListener('change', () => {
-    if (selected < 0 || string < 0) return;
+    const mode = fields.method.value;
+    if (!keys.size || (mode !== 'chain' && mode !== 'leapfrog')) return;
     const { project } = context();
-    const dcModes = { ...project.dcModes };
-    const key = stringKey(selected, string);
-    if (fields.method.value === 'leapfrog') dcModes[key] = 'leapfrog';
-    else delete dcModes[key];
-    commit({ ...project, dcModes });
+    commit({ ...project, dcModes: applyDcMode(project.dcModes, keys, mode) });
   });
   fields.pin.addEventListener('click', () => {
     const { project, solution } = context();
-    if (Object.hasOwn(project.placements, selected)) {
-      const placements = { ...project.placements };
-      delete placements[selected];
-      commit({ ...project, placements });
-    } else if (solution.inverters[selected]?.point) lockPosition(solution.inverters[selected].point);
+    const placements = { ...project.placements };
+    if (focus.inverters.every((inverter) => pinned(project, inverter))) {
+      for (const inverter of focus.inverters) delete placements[inverter];
+    } else {
+      for (const inverter of focus.inverters) {
+        const point = solution.inverters[inverter]?.point;
+        if (!pinned(project, inverter) && point) placements[inverter] = point;
+      }
+    }
+    commit({ ...project, placements });
   });
   for (const [field, key] of [[fields.spacing, 'spacing'], [fields.lead, 'moduleLead']]) {
     const accept = () => {
@@ -185,15 +308,13 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     commit({ ...project, acTrenches, trenches: project.trenches.filter((_, i) => i !== index) });
   });
   fields.entry.addEventListener('change', () => {
-    if (selected < 0) return;
-    const { project } = context();
-    const acTrenches = { ...project.acTrenches };
     const trench = Number(fields.entry.value);
-    if (trench < 0) delete acTrenches[selected];
-    else acTrenches[selected] = trench;
-    commit({ ...project, acTrenches });
+    if (!focus.inverters.length || !Number.isInteger(trench)) return;
+    const { project } = context();
+    commit({ ...project, acTrenches: applyAcTrench(project.acTrenches, focus.inverters, trench) });
   });
 
+  /* ── map ─────────────────────────────────────────────────────────── */
   function hitInverter(pt) {
     const { project, solution } = context();
     if (!project.visible.inverters) return -1;
@@ -236,7 +357,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
   }
 
   function click(pt, inside) {
-    if (!action) return;
+    if (!action || action === 'pick') return;
     const point = pick(pt);
     if (!point || !inside(...point)) return;
     const { project, frame } = context();
@@ -268,10 +389,12 @@ export function createElectricalControls({ root, map, context, commit, begin, en
   }
 
   return {
-    refresh, reset, click, back, finishTrench, hitInverter, setSelection, lockPosition,
-    focus: () => ({ inverter: selected, string }),
+    refresh, reset, click, back, finishTrench, hitInverter, hitAxis, setSelection, lockPosition, lockPositions,
+    select, selectInverters, clearSelection, moveGroup, movedAxis, setAxis,
+    picking: () => action === 'pick',
+    focus: () => focus,
     draft: (hover, inside) => {
-      if (!action) return null;
+      if (!action || action === 'pick') return null;
       const point = hover && pick(hover);
       return { action, points, point: point && inside(...point) ? point : null };
     },

@@ -209,7 +209,7 @@ test('round trip: our own DXF export re-imports with the same polylines', () => 
     });
   };
   check('PV-BOUNDARY', site);
-  check('PV-ZONES', zone);
+  assert.equal(layer('PV-ZONES'), -1, 'zones are not exported');
   assert.ok(u.texts.some((tx) => tx[5] === 'Φ/Β διάταξη'));
   // and the vertices come back on the same ΕΓΣΑ87 coordinates (to the millimetre)
   const [E, N] = wgsToEgsa(...site[0]);

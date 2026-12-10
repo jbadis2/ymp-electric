@@ -1,81 +1,179 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildDCRoutes } from '../assets/js/tools/layout/dc-routes.js';
+import { DEFAULTS, fill } from '../assets/js/tools/layout/fill.js';
 
-const row = (n, toPoint = (x, y) => [x, y], options = {}) => Array.from({ length: n }, (_, i) => {
-  const x = i + 1;
-  return {
-    inverter: 0, string: 0, key: String(x),
-    point: toPoint(x, 0), corners: [
-      toPoint(x - 0.4, -0.5), toPoint(x + 0.4, -0.5),
-      toPoint(x + 0.4, 0.5), toPoint(x - 0.4, 0.5),
-    ],
-    ...options,
-  };
-});
+const near = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} vs ${b}`);
+const length = (points) => points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - points[i][0], p[1] - points[i][1]), 0);
+const path = (route, kind) => route.paths.find((item) => item.kind === kind)?.points;
+const drawn = (route, kind) => route.drawing.find((item) => item.kind === kind);
 
-test('one row chains adjacent panels and the two DC leads share the approach', () => {
-  const [route] = buildDCRoutes({
-    plan: { inverters: [{ strings: [6] }] },
-    modules: row(6), inverters: [{ inverter: 0, point: [0, 0] }], moduleLead: 1.5,
+/** n modules of 1 m along x (0.02 m gaps), `stack` rows of 1 m deep, from (x0, y0). */
+const table = (n, { x0 = 0.51, y0 = 0, stack = 1, string = 0, inverter = 0, prefix = '' } = {}) =>
+  Array.from({ length: n * stack }, (_, i) => {
+    const x = x0 + (i % n) * 1.02, y = y0 + Math.floor(i / n) * 1.02;
+    return {
+      inverter, string, key: `${prefix}${i + 1}`, point: [x + 0.49, y + 0.49],
+      corners: [[x, y], [x + 0.98, y], [x + 0.98, y + 0.98], [x, y + 0.98]],
+    };
   });
-  assert.deepEqual(route.order, ['1', '2', '3', '4', '5', '6']);
-  assert.deepEqual(route.paths, [
-    { kind: 'links', points: row(6).map(({ point }) => point) },
-    { kind: 'positive', points: [[6, 0], [1, 0], [0, 0]] },
-    { kind: 'negative', points: [[1, 0], [0, 0]] },
-  ]);
-  assert.deepEqual(route.lengths, { links: 5, positive: 6, negative: 1 });
-  assert.equal(route.metres, 12);
-  assert.equal(route.longestLink, 1);
+
+/** Whether a polyline enters a box (beyond 1 mm), sampled every 5 cm. */
+function entersBox(points, [x0, y0, x1, y1]) {
+  for (let i = 1; i < points.length; i++) {
+    const [ax, ay] = points[i - 1], [bx, by] = points[i];
+    const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.05));
+    for (let k = 0; k <= steps; k++) {
+      const x = ax + ((bx - ax) * k) / steps, y = ay + ((by - ay) * k) / steps;
+      if (x > x0 + 1e-3 && x < x1 - 1e-3 && y > y0 + 1e-3 && y < y1 - 1e-3) return true;
+    }
+  }
+  return false;
+}
+
+test('a row string runs along the table edge and both home runs leave together from the near end', () => {
+  const modules = table(6);
+  const [route] = buildDCRoutes({
+    plan: { inverters: [{ strings: [6] }] }, modules, inverters: [{ inverter: 0, point: [0, -3] }], moduleLead: 1.5,
+  });
+  const box = [0.51, 0, 6.6, 0.98];
+  const links = path(route, 'links');
+  assert.deepEqual(new Set(links.map(([, y]) => +y.toFixed(6))), new Set([-0.25]));
+  near(route.lengths.links, 5 * 1.02);
+  assert.equal(entersBox(links, box), false);
+  // The pair leaves at the module nearest the inverter, crosses to the corridor and squares off.
+  const pair = path(route, route.exit);
+  near(pair[0][0], 1);
+  near(pair[0][1], -0.25);
+  for (let i = 1; i < pair.length; i++) {
+    assert.ok(Math.abs(pair[i][0] - pair[i - 1][0]) < 1e-9 || Math.abs(pair[i][1] - pair[i - 1][1]) < 1e-9, 'orthogonal');
+  }
+  // The other conductor returns on the outer lane, then shares the pair route.
+  const back = drawn(route, 'return').points;
+  assert.ok(back.slice(1).every(([, y]) => Math.abs(y + 0.45) < 1e-9));
+  const other = path(route, route.exit === 'negative' ? 'positive' : 'negative');
+  near(length(other) - length(pair), 5 * 1.02);
+  assert.deepEqual(other.slice(-2), pair.slice(-2));
+  near(route.metres, route.lengths.links + route.lengths.positive + route.lengths.negative);
+  for (const kind of ['links', 'positive', 'negative']) near(route.lengths[kind], length(path(route, kind)));
+  near(route.longestLink, 1.02);
   assert.deepEqual(route.issues, []);
 });
 
-test('leapfrog uses alternating modules out and back and reports a short declared lead', () => {
+test('leapfrog goes out and back on two parallel lanes and reports a short declared lead', () => {
   const [route] = buildDCRoutes({
-    plan: { inverters: [{ strings: [6] }] },
-    modules: row(6), inverters: [{ inverter: 0, point: [0, 0] }],
+    plan: { inverters: [{ strings: [6] }] }, modules: table(6), inverters: [{ inverter: 0, point: [0, -3] }],
     modes: { '0:0': 'leapfrog' }, moduleLead: 1.5,
   });
   assert.deepEqual(route.order, ['1', '3', '5', '6', '4', '2']);
-  assert.deepEqual(route.lengths, { links: 9, positive: 2, negative: 1 });
-  assert.equal(route.longestLink, 2);
+  const lanes = new Set(path(route, 'links').map(([, y]) => +y.toFixed(6)));
+  assert.deepEqual(lanes, new Set([-0.25, -0.45]));
+  near(route.lengths.links, 4 * 2.04 + 1.02 + 0.2);
+  near(route.longestLink, 2.04);
   assert.deepEqual(route.issues, ['lead-too-short']);
+  // Both string ends sit at the first two modules: the return is one module long.
+  near(length(drawn(route, 'return').points), 1.02);
 });
 
-test('two rotated rows use side-to-side links and the return retraces their bridge', () => {
-  const rotate = (x, y) => [0.6 * x - 0.8 * y, 0.8 * x + 0.6 * y];
-  const front = row(3, rotate);
-  const back = row(3, (x, y) => rotate(x, y + 3)).map((md) => ({ ...md, key: `b${md.key}` }));
+test('a two-high table wires a U along both long edges and turns outside the table end', () => {
+  const modules = table(4, { stack: 2 });
   const [route] = buildDCRoutes({
-    plan: { inverters: [{ strings: [6] }] },
-    modules: [...back, ...front].reverse(), inverters: [{ inverter: 0, point: [0, 0] }], moduleLead: 2.9,
+    plan: { inverters: [{ strings: [8] }] }, modules, inverters: [{ inverter: 0, point: [-3, 4] }],
   });
-  assert.deepEqual(route.order, ['1', '2', '3', 'b3', 'b2', 'b1']);
-  assert.deepEqual(route.paths.find(({ kind }) => kind === 'positive').points, [
-    back[0].point, back[2].point, front[2].point, front[0].point, [0, 0],
-  ]);
-  assert.ok(Math.abs(route.longestLink - 3) < 1e-8);
-  assert.ok(Math.abs(route.metres - 16) < 1e-8);
-  assert.deepEqual(route.issues, ['lead-too-short']);
+  const box = [0.51, 0, 4.57, 2];
+  const links = path(route, 'links');
+  assert.equal(entersBox(links, box), false);
+  assert.equal(entersBox(drawn(route, 'return').points, box), false);
+  assert.equal(entersBox(path(route, 'positive'), box), false);
+  assert.equal(entersBox(path(route, 'negative'), box), false);
+  // Front row on the front lane, back row on the back lane, one turn beyond a table end.
+  const ys = new Set(links.map(([, y]) => +y.toFixed(6)));
+  assert.deepEqual(ys, new Set([-0.25, 2.25]));
+  const turn = links.filter(([x]) => x < 0.51 || x > 4.57);
+  assert.equal(turn.length, 2);
+  near(turn[0][0], turn[1][0]);
+  // Both ends are at the other table end, so the two home runs leave together there.
+  near(links[0][0], links.at(-1)[0]);
+  assert.ok(Math.abs(links[0][0] - turn[0][0]) > 3);
+});
+
+test('home runs follow the aisles and row ends around the tables to the inverter', () => {
+  for (const azimuth of [0, 25]) {
+    const p = { ...DEFAULTS, cols: 6, pitch: 6, azimuth };
+    const { tables } = fill([[0, 0], [60, 0], [60, 40], [0, 40]], [], p);
+    tables.forEach((item, i) => { item.id = `t${i}`; });
+    const modules = [];
+    const strings = [];
+    tables.slice(0, 6).forEach((item, string) => {
+      strings.push(item.modules.length);
+      for (const module of item.modules) {
+        const [a, , b] = module.corners;
+        modules.push({ ...module, inverter: 0, string, table: item.id, point: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] });
+      }
+    });
+    const routes = buildDCRoutes({
+      plan: { inverters: [{ strings }] }, modules, tables, inverters: [{ inverter: 0, point: [55, 20] }],
+    });
+    const [r0, r1] = [Math.cos(azimuth * Math.PI / 180), -Math.sin(azimuth * Math.PI / 180)];
+    const toUV = ([x, y]) => [x * r0 + y * r1, y * r0 - x * r1];
+    const boxes = tables.map(({ corners }) => {
+      const uv = corners.map(toUV);
+      return [Math.min(...uv.map((q) => q[0])), Math.min(...uv.map((q) => q[1])), Math.max(...uv.map((q) => q[0])), Math.max(...uv.map((q) => q[1]))];
+    });
+    for (const route of routes) {
+      assert.deepEqual(route.issues, []);
+      for (const kind of ['positive', 'negative', 'links']) {
+        const uv = path(route, kind).map(toUV);
+        for (const box of boxes) assert.equal(entersBox(uv, box), false, `${kind} of ${route.string} enters a table`);
+      }
+      const pair = drawn(route, 'pair').centre.map(toUV);
+      // Orthogonal in the row frame up to the stub to the inverter.
+      for (let i = 1; i < pair.length - 1; i++) {
+        const du = Math.abs(pair[i][0] - pair[i - 1][0]), dv = Math.abs(pair[i][1] - pair[i - 1][1]);
+        assert.ok(du < 1e-6 || dv < 1e-6, `segment ${i} of string ${route.string} is not orthogonal`);
+      }
+      near(route.metres, route.lengths.links + route.lengths.positive + route.lengths.negative);
+    }
+    // Two strings of the same row share the aisle in separate lanes.
+    const shared = routes.flatMap((route) => drawn(route, 'pair').lanes).filter(({ count }) => count > 1);
+    assert.ok(shared.length > 0);
+    assert.ok(shared.every(({ offset, count }) => Math.abs(offset) <= (count - 1) / 2 + 1e-9));
+  }
 });
 
 test('strings keep their wiring groups, and incomplete strings have no drawn route', () => {
   const [complete, incomplete, unplaced] = buildDCRoutes({
     plan: { inverters: [{ strings: [2, 2] }, { strings: [1] }] },
     modules: [
-      ...row(2), ...row(1, (x) => [x, 2], { string: 1 }),
-      ...row(1, (x) => [x, 4], { inverter: 1 }),
+      ...table(2), ...table(1, { y0: 3, string: 1, prefix: 's' }),
+      ...table(1, { y0: 6, inverter: 1, prefix: 'u' }),
     ],
-    inverters: [{ inverter: 0, point: [0, 0] }],
+    inverters: [{ inverter: 0, point: [0, -2] }],
   });
   assert.deepEqual(complete.issues, []);
-  assert.deepEqual(complete.order, ['1', '2']);
+  assert.deepEqual([...complete.order].sort(), ['1', '2']);
   assert.equal(incomplete.expected, 2);
   assert.equal(incomplete.placed, 1);
   assert.deepEqual(incomplete.paths, []);
+  assert.deepEqual(incomplete.drawing, []);
   assert.deepEqual(incomplete.issues, ['incomplete']);
   assert.deepEqual(unplaced.issues, ['no-inverter']);
-  assert.deepEqual(unplaced.order, ['1']);
+  assert.deepEqual(unplaced.order, ['u1']);
   assert.deepEqual(unplaced.paths, []);
+});
+
+test('a single-module string runs both conductors from the module and an unconnected inverter still gets a route', () => {
+  const [single] = buildDCRoutes({
+    plan: { inverters: [{ strings: [1] }] }, modules: table(1), inverters: [{ inverter: 0, point: [1, -3] }],
+  });
+  assert.equal(single.lengths.links, 0);
+  assert.deepEqual(path(single, 'positive'), path(single, 'negative'));
+  near(single.metres, 2 * length(path(single, 'positive')));
+  // Far beyond the reach of every corridor: a straight stub from the nearest corridor.
+  const [far] = buildDCRoutes({
+    plan: { inverters: [{ strings: [3] }] }, modules: table(3), inverters: [{ inverter: 0, point: [400, -300] }],
+  });
+  assert.deepEqual(far.issues, []);
+  assert.deepEqual(path(far, far.exit).at(-1), [400, -300]);
+  assert.ok(Math.min(far.lengths.negative, far.lengths.positive) > Math.hypot(396, 300));
 });

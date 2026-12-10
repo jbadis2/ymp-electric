@@ -1,10 +1,33 @@
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
-import { acCableShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
+import { acCableShape, offsetCable, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
 
-const TRENCH = '#da9c5e';
+const TRENCH = '#bfb08c';
 const AC = '#ceadf3';
-const DC = '#f3d16f';
+const LINK = '#ede5cf';
+const JACKET = '#1b1f1c';
 const laneCache = new WeakMap();
+const boxCache = new WeakMap();
+
+/** Lon/lat bounds of a drawn line, cached per line. */
+function bounds(points) {
+  let box = boxCache.get(points);
+  if (!box) {
+    box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [lon, lat] of points) {
+      box[0] = Math.min(box[0], lon); box[1] = Math.min(box[1], lat);
+      box[2] = Math.max(box[2], lon); box[3] = Math.max(box[3], lat);
+    }
+    boxCache.set(points, box);
+  }
+  return box;
+}
+
+/** Screen offsets of a bundled DC pair: lanes a few pixels apart, the bundle within its corridor. */
+function pairOffsets(lanes, metresPerPixel) {
+  const gap = Math.min(3.2, Math.max(1.4, 0.12 / metresPerPixel));
+  return lanes.map(({ offset, count, width }) => (count > 1
+    ? offset * Math.min(gap, Math.min(18, (0.7 * width) / metresPerPixel) / (count - 1)) : 0));
+}
 
 export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, trenches = [] }) {
   const project = (point) => map.lonLatToScreen(...point);
@@ -56,30 +79,54 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     path(line);
   }
   const hasSelection = focus?.inverter >= 0;
-  const dcActive = ({ inverter, string }) => hasSelection && inverter === focus.inverter && (focus.string < 0 || string === focus.string);
-  const acActive = ({ inverter }) => hasSelection && inverter === focus.inverter;
+  const selected = (inverter, string = -1) => hasSelection && (focus.has
+    ? focus.has(inverter, string)
+    : inverter === focus.inverter && (string < 0 || focus.string < 0 || string === focus.string));
+  const dcActive = ({ inverter, string }) => selected(inverter, string);
+  const acActive = ({ inverter }) => selected(inverter);
+  const mpp = map.metresPerPixel();
+  const [west, north] = map.screenToLonLat ? map.screenToLonLat(-40, -40) : [-Infinity, Infinity];
+  const [east, south] = map.screenToLonLat ? map.screenToLonLat(map.width + 40, map.height + 40) : [Infinity, -Infinity];
+  const onScreen = (points) => {
+    const [x0, y0, x1, y1] = bounds(points);
+    return x1 >= west && x0 <= east && y1 >= south && y0 <= north;
+  };
   for (const active of hasSelection ? [false, true] : [false]) {
+    ctx.globalAlpha = hasSelection && !active ? 0.3 : 1;
+    // Interconnections and returns along the table edges: only once the tables are large enough.
     for (const route of data.dc) {
-      if (dcActive(route) !== active) continue;
-      const link = route.kind === 'links';
-      const color = link ? '#ede5cf' : DC;
-      const width = active ? 2 : 1.4;
+      if (route.kind === 'pair' || dcActive(route) !== active || (!active && mpp > 0.8) || !onScreen(route.points)) continue;
       const raw = route.points.map(project);
       if (raw.length < 2) continue;
-      ctx.globalAlpha = hasSelection && !active ? 0.34 : 1;
-      cable(raw, color, width, '#2b271d');
-      if (active && link && map.metresPerPixel() < 0.5) {
-        ctx.fillStyle = color;
+      cable(raw, LINK, active ? 1.5 : 1, JACKET);
+      if (active && route.kind === 'links' && mpp < 0.25) {
+        ctx.fillStyle = LINK;
         ctx.beginPath();
-        for (const [x, y] of raw) { ctx.moveTo(x + 2, y); ctx.arc(x, y, 2, 0, Math.PI * 2); }
+        for (const [x, y] of [raw[0], raw.at(-1)]) { ctx.moveTo(x + 2.4, y); ctx.arc(x, y, 2.4, 0, Math.PI * 2); }
         ctx.fill();
       }
     }
+    // Home-run pairs in their bundled lanes, in the inverter colour. All jackets
+    // first, so that each lane of a bundle stays visible.
+    const pairs = [];
+    for (const route of data.dc) {
+      if (route.kind !== 'pair' || dcActive(route) !== active || !onScreen(route.points)) continue;
+      const raw = (route.centre || route.points).map(project);
+      if (raw.length >= 2) pairs.push([route.lanes ? offsetCable(raw, pairOffsets(route.lanes, mpp), 3) : raw, route.inverter]);
+    }
+    const width = active ? 1.9 : 1.3;
+    stroke(JACKET, width + 1.35);
+    for (const [shape] of pairs) { trace(shape); ctx.stroke(); }
+    for (const [shape, inverter] of pairs) {
+      stroke(inverterColor(inverter), width);
+      trace(shape);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = hasSelection && !active ? 0.48 : 1;
     for (const route of acLanes) {
       if (acActive(route) !== active) continue;
       const points = acCableShape(route.points.map(project), route.lanes, 3.8, 15);
       if (points.length < 2) continue;
-      ctx.globalAlpha = hasSelection && !active ? 0.48 : 1;
       cable(points, AC, active ? 2.3 : 1.65, '#30233e');
       if (active) {
         const first = points[0], second = points[1];
@@ -95,12 +142,12 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     if (x < -40 || y < -25 || x > map.width + 40 || y > map.height + 35) continue;
     ctx.fillStyle = color || inverterColor(inverter);
     ctx.fillRect(x - 7, y - 5, 14, 10);
-    stroke(focus?.inverter === inverter ? '#ffe14a' : '#f1f8f6', focus?.inverter === inverter ? 2 : 1);
+    stroke(selected(inverter) ? '#ffe14a' : '#f1f8f6', selected(inverter) ? 2 : 1);
     ctx.strokeRect(x - 7, y - 5, 14, 10);
     labels.push({ inverter, x, y: y - 8 });
   }
   const labelCells = new Set();
-  labels.sort((a, b) => Number(b.inverter === focus?.inverter) - Number(a.inverter === focus?.inverter));
+  labels.sort((a, b) => Number(selected(b.inverter)) - Number(selected(a.inverter)));
   for (const { inverter, x, y } of labels) {
     const row = Math.round(y / 16);
     const cell = Math.floor(x / 8);

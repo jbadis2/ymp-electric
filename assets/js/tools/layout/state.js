@@ -131,7 +131,7 @@ export function createStore(app) {
     state.electrical = parseElectrical(g.el);
     app.selectedVertex = null; app.selectedZone = -1; app.selectedSite = -1; app.drawing = null;
     app.cmd = null; app.tableDrag = null; app.selBox = null;
-    if (app.mode === 'road' || app.mode === 'electrical') app.setMode('pan');
+    if (app.mode === 'road' || (app.mode === 'electrical' && !app.electricalControls?.picking?.())) app.setMode('pan');
     if (JSON.stringify(before.e) !== JSON.stringify(g.e)) app.rebuildLayout();
     if (JSON.stringify(before.roads) !== JSON.stringify(g.roads)) app.roadsChanged();
     else if (JSON.stringify(before.b) === JSON.stringify(g.b) && JSON.stringify(before.z) === JSON.stringify(g.z)) app.afterEdit();

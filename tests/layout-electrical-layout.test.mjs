@@ -32,15 +32,18 @@ test('moving an inverter updates both cable lengths and preserves the imported g
   const after = solveElectrical({ project: { ...project, placements: { ...project.placements, 0: ll(9) } }, plan, layout });
   assert.deepEqual(before.dc.map(({ order }) => [...order].sort()), [['a', 'b', 'c'], ['d']]);
   assert.deepEqual(after.dc.map(({ order }) => [...order].sort()), [['a', 'b', 'c'], ['d']]);
-  near(before.dc[0].metres, 6);
-  near(after.dc[0].metres, 4 + 2 * Math.sqrt(17));
+  // Links 2 m on the lane 0.25 m outside the table edge. At the string end one conductor
+  // crosses 0.25 m to the axis; the other returns on the outer lane (0.2 + 2 m) and
+  // crosses the last 0.05 m. Both then follow the axis to the inverter.
+  near(before.dc[0].metres, 2 + 0.25 + 2.25);
+  near(after.dc[0].metres, before.dc[0].metres + 2 * 4);
   near(before.ac[0].metres, 15);
   near(after.ac[0].metres, 11);
   near(before.ac[1].metres, after.ac[1].metres);
   const [firstLon, firstLat] = after.dc[0].paths[0].points[0];
   const firstInLayout = frame.toLocal(firstLon, firstLat);
-  near(firstInLayout[0], 5);
-  near(firstInLayout[1], 1);
+  assert.ok(Math.min(Math.abs(firstInLayout[0] - 3), Math.abs(firstInLayout[0] - 5)) < 1e-5);
+  near(firstInLayout[1], 0.25);
 });
 
 test('automatic inverter stations minimize the full DC paths for their imported strings', () => {
@@ -48,7 +51,7 @@ test('automatic inverter stations minimize the full DC paths for their imported 
   const positions = automatic.inverters.map(({ point }) => frame.toLocal(...point)[0]);
   assert.ok(Math.min(Math.abs(positions[0] - 3), Math.abs(positions[0] - 5)) < 1e-4);
   near(positions[1], 14);
-  near(automatic.dc[0].metres + automatic.dc[1].metres, 8);
+  near(automatic.dc[0].metres + automatic.dc[1].metres, 4.5 + 0.5);
   assert.deepEqual(automatic.dc.map(({ order }) => [...order].sort()), [['a', 'b', 'c'], ['d']]);
 });
 
@@ -94,11 +97,15 @@ test('one visible DC approach still counts both conductors, independently from A
   const solution = solveElectrical({ project, plan, layout });
   const { dc, ac } = electricalLayers(solution);
   const first = dc.filter(({ inverter }) => inverter === 0);
-  assert.deepEqual(first.map(({ kind }) => kind), ['links', 'pair']);
-  assert.deepEqual(first[1].points, solution.dc[0].paths.find(({ kind }) => kind === 'negative').points);
+  assert.deepEqual(first.map(({ kind }) => kind), ['links', 'return', 'pair']);
+  const route = solution.dc[0];
+  const shared = route.paths.find(({ kind }) => kind === route.exit).points;
+  assert.deepEqual(first[2].centre[0], shared[0]);
+  assert.deepEqual(first[2].centre.at(-1), shared.at(-1));
+  assert.ok(first[2].lanes.every(({ count }) => count === 1));
   const singlePanel = solution.dc[1];
   assert.equal(singlePanel.lengths.links, 0);
-  near(singlePanel.metres, 2 * Math.sqrt(2));
+  near(singlePanel.metres, 2 * (0.25 + 1));
   assert.ok(ac.some(({ inverter }) => inverter === 1));
   near(solution.ac[1].metres, 5);
 });

@@ -808,13 +808,14 @@
               <div class="ly-electrical-fields">
                 <button type="button" class="btn" id="ly-el-axis" data-i18n="ly.el.axis">Ευθεία inverters</button>
                 <label><span data-i18n="ly.el.spacing">Ελάχιστη απόσταση</span><span class="input-unit"><input id="ly-el-spacing" type="text" inputmode="decimal" autocomplete="off"><i>m</i></span></label>
-                <label class="ly-el-wide"><span data-i18n="ly.el.select">Επιλογή inverter</span><select id="ly-el-inverter"></select></label>
+                <label><span data-i18n="ly.el.select">Επιλογή inverter</span><select id="ly-el-inverter"></select></label>
+                <button type="button" class="btn" id="ly-el-pick" aria-pressed="false" data-i18n="ly.el.pick" data-i18n-title="ly.el.pick.title" title="Κλικ σε πάνελ ή inverter · Shift/Ctrl+κλικ προσθήκη ή αφαίρεση · σύρσιμο πλαισίου · Ctrl+A όλα · Esc καθαρισμός">Επιλογή στον χάρτη</button>
                 <button type="button" class="btn" id="ly-el-move" data-i18n="ly.el.move">Μετακίνηση</button>
                 <button type="button" class="btn" id="ly-el-pin" aria-pressed="false" data-i18n="ly.el.pin">Κλείδωμα</button>
               </div>
               <div class="ly-electrical-fields">
                 <label><span data-i18n="ly.el.string">String</span><select id="ly-el-string"></select></label>
-                <label><span data-i18n="ly.el.method">Σύνδεση DC</span><select id="ly-el-method"><option value="">—</option><option value="chain" data-i18n="ly.el.chain">Διαδοχική</option><option value="leapfrog">Leapfrog</option></select></label>
+                <label><span data-i18n="ly.el.method">Σύνδεση DC</span><select id="ly-el-method"><option value="" disabled>—</option><option value="chain" data-i18n="ly.el.chain">Διαδοχική</option><option value="leapfrog">Leapfrog</option><option value="mixed" data-i18n="ly.el.mixed" disabled>Μικτό</option></select></label>
                 <label class="ly-el-wide"><span data-i18n="ly.el.lead">Διαθέσιμο μήκος σύνδεσης</span><span class="input-unit"><input id="ly-el-lead" type="text" inputmode="decimal" autocomplete="off" placeholder="—"><i>m</i></span></label>
               </div>
               <div class="ly-electrical-fields">
@@ -837,7 +838,7 @@
               <p class="ly-msg" id="ly-el-issue" hidden></p>
               <p class="ly-electrical-note" data-i18n="ly.el.note">Εκτίμηση μήκους στην κάτοψη σε μέτρα.</p>
               <p class="ly-electrical-note" data-i18n="ly.el.key">DC ζεύγος αγωγών · AC μωβ ανά inverter</p>
-              <button type="button" class="btn" id="ly-el-csv" data-i18n="ly.el.csv">Μήκη καλωδίων (CSV)</button>
+              <button type="button" class="btn" id="ly-el-csv" data-i18n="ly.el.csv" data-i18n-title="ly.el.csv.title" title="Λήψη πίνακα καλωδίων σε αρχείο Excel (.xlsx)">Μήκη καλωδίων (Excel)</button>
             </details>
           </section>
           <div class="ly-hero">

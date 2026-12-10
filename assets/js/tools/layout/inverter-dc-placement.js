@@ -39,7 +39,9 @@ function* orders(jobs) {
 }
 
 /**
- * Minimize the measured string route cost on a user-drawn metric segment.
+ * Minimize the string route cost on a user-drawn metric segment. A string
+ * choice is { point, cost } or, routed through the corridors, also
+ * axis: { station, gap }: its corridor distance `gap` to the axis at `station`.
  * The smallest arrays search all orders; large projects use the order of the
  * individual DC optima. Dynamic programming fits each order on the station
  * grid, and local refinement improves the result within the feasible gaps.
@@ -52,11 +54,19 @@ export function optimizeDCPositions(axis, entries, routes, spacing) {
   const ux = dx / extent, uy = dy / extent;
   const project = ([x, y]) => (x - a[0]) * ux + (y - a[1]) * uy;
   const lateral = ([x, y]) => Math.abs((y - a[1]) * ux - (x - a[0]) * uy);
+  // Each string: its exit choices. A choice with corridor reach to the axis is
+  // measured along the axis plus that reach, otherwise in a straight line.
   const perInverter = new Map();
   for (const { inverter, choices } of routes) {
     if (!choices.length) continue;
     if (!perInverter.has(inverter)) perInverter.set(inverter, []);
-    perInverter.get(inverter).push(choices.map(({ point, cost }) => ({ x: project(point), y: lateral(point), cost })));
+    const n = choices.length, x = new Float64Array(n), y = new Float64Array(n), cost = new Float64Array(n), along = new Uint8Array(n);
+    choices.forEach((choice, k) => {
+      cost[k] = choice.cost;
+      if (choice.axis) { x[k] = choice.axis.station; y[k] = choice.axis.gap; along[k] = 1; }
+      else { x[k] = project(choice.point); y[k] = lateral(choice.point); }
+    });
+    perInverter.get(inverter).push({ x, y, cost, along });
   }
   const automatic = entries.filter(({ point, locked }) => point && !locked);
   if (!automatic.length || !automatic.some(({ inverter }) => perInverter.has(inverter))) return entries;
@@ -69,7 +79,7 @@ export function optimizeDCPositions(axis, entries, routes, spacing) {
   for (const [a, b] of allowed) values.push(a, b);
   if (automatic.length <= 64) {
     for (const { inverter } of automatic) for (const string of perInverter.get(inverter) || []) {
-      for (const { x } of string) values.push(clamp(x, extent));
+      for (const x of string.x) values.push(clamp(x, extent));
     }
   }
   values.sort((x, y) => x - y);
@@ -93,25 +103,26 @@ export function optimizeDCPositions(axis, entries, routes, spacing) {
     const base = clamp(project(point), extent);
     const costAt = (station) => {
       let total = Math.abs(station - base) * 1e-9;
-      for (const string of strings) {
+      for (const { x, y, cost, along } of strings) {
         let best = Infinity;
-        for (const { x, y, cost } of string) best = Math.min(best, cost + 2 * Math.hypot(station - x, y));
+        for (let k = 0; k < x.length; k++) {
+          const dx = station - x[k];
+          const c = cost[k] + 2 * (along[k] ? Math.abs(dx) + y[k] : Math.hypot(dx, y[k]));
+          if (c < best) best = c;
+        }
         total += best;
       }
       return total;
     };
+    const samples = Float64Array.from(stations, costAt);
     let best = base, min = costAt(base);
-    for (const x of stations) {
-      const score = costAt(x);
-      if (score < min) { min = score; best = x; }
-    }
-    return { inverter, best, costAt };
+    for (let i = 0; i < m; i++) if (samples[i] < min) { min = samples[i]; best = stations[i]; }
+    return { inverter, best, costAt, samples };
   }).sort((x, y) => x.best - y.best || x.inverter - y.inverter);
 
   let fit = bestFit(independent, stations, rank);
   if (independent.length > 1 && independent.length <= 5 && m <= 4096) {
-    const sampled = independent.map((job) => ({ ...job, samples: Float64Array.from(stations, job.costAt) }));
-    for (const order of orders(sampled)) {
+    for (const order of orders(independent)) {
       const next = bestFit(order, stations, rank);
       if (next.cost < fit.cost - EPS) fit = next;
     }

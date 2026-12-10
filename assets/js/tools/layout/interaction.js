@@ -64,7 +64,7 @@ export function createInteraction(app) {
   /* ── modes ───────────────────────────────────────────────────────── */
   function setMode(m) {
     underlay.setPicking(false);
-    app.electricalDrag = null;
+    app.electricalDrag = app.axisDrag = app.electricalBox = null;
     if (m === 'aoi' && state.aoi) m = 'pan';
     if (app.mode !== m || !['draw', 'zone', 'road'].includes(m)) app.drawing = null;
     if (m !== 'road') app.roadEdit = -1;
@@ -111,6 +111,7 @@ export function createInteraction(app) {
     const k = e.key;
     if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z')) { if (e.shiftKey) redo(); else undo(); }
     else if ((e.ctrlKey || e.metaKey) && (k === 'y' || k === 'Y')) redo();
+    else if ((e.ctrlKey || e.metaKey) && (k === 'a' || k === 'A') && electricalControls.picking()) electricalControls.selectInverters(null);
     else if ((e.ctrlKey || e.metaKey) && (k === 'a' || k === 'A')) {
       if (!app.layout) return;
       if (app.mode !== 'select') setMode('select');
@@ -119,7 +120,7 @@ export function createInteraction(app) {
     }
     else if (k === ' ') { if (!app.spaceDown) { app.spaceDown = true; mapEl.dataset.cursor = ''; } }
     else if (current().key?.(e)) { /* handled by the mode */ }
-    else if (k === 'Escape') { app.selectedVertex = null; setMode('pan'); }
+    else if (k === 'Escape') { app.selectedVertex = null; electricalControls.clearSelection(); setMode('pan'); }
     else if ((k === 'Delete' || k === 'Backspace') && app.selectedVertex) app.deleteVertex(app.selectedVertex);
     else if ((k === 'Delete' || k === 'Backspace') && app.selectedZone >= 0) app.deleteZone(app.selectedZone);
     else if ((k === 'Delete' || k === 'Backspace') && app.selectedSite >= 0) app.deleteSite(app.selectedSite);
