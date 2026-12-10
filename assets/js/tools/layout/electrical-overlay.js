@@ -3,7 +3,7 @@ import { acCableShape, offsetCable, trenchCableLanes } from './cable-graphics.js
 
 const TRENCH = '#bfb08c';
 const AC = '#ceadf3';
-const LINK = '#ede5cf';
+const LINK = '#e4e8e6';
 const JACKET = '#1b1f1c';
 const laneCache = new WeakMap();
 const boxCache = new WeakMap();
@@ -85,6 +85,8 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
   const dcActive = ({ inverter, string }) => selected(inverter, string);
   const acActive = ({ inverter }) => selected(inverter);
   const mpp = map.metresPerPixel();
+  // Wiring under the modules: about 4 cm wide on the ground, 1 to 2.4 px.
+  const underWidth = Math.min(2.4, Math.max(1, 0.04 / mpp));
   const [west, north] = map.screenToLonLat ? map.screenToLonLat(-40, -40) : [-Infinity, Infinity];
   const [east, south] = map.screenToLonLat ? map.screenToLonLat(map.width + 40, map.height + 40) : [Infinity, -Infinity];
   const onScreen = (points) => {
@@ -93,12 +95,24 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
   };
   for (const active of hasSelection ? [false, true] : [false]) {
     ctx.globalAlpha = hasSelection && !active ? 0.3 : 1;
-    // Interconnections and returns along the table edges: only once the tables are large enough.
+    // Interconnections and returns under the modules: thin, neutral and dashed, so
+    // that they read as lying under the tables; solid when selected. Only once the
+    // tables are large enough.
+    const alpha = ctx.globalAlpha;
     for (const route of data.dc) {
       if (route.kind === 'pair' || dcActive(route) !== active || (!active && mpp > 0.8) || !onScreen(route.points)) continue;
       const raw = route.points.map(project);
       if (raw.length < 2) continue;
-      cable(raw, LINK, active ? 1.5 : 1, JACKET);
+      const dash = active ? [] : [3 * underWidth, 2.2 * underWidth];
+      const width = active ? 1.4 * underWidth : underWidth;
+      trace(raw);
+      ctx.globalAlpha = alpha * (active ? 0.75 : 0.55);
+      stroke(JACKET, width + 1.6, dash);
+      ctx.stroke();
+      ctx.globalAlpha = alpha * (active ? 1 : 0.9);
+      stroke(LINK, width, dash);
+      ctx.stroke();
+      ctx.globalAlpha = alpha;
       if (active && route.kind === 'links' && mpp < 0.25) {
         ctx.fillStyle = LINK;
         ctx.beginPath();

@@ -1,15 +1,16 @@
 /**
  * DC cable routes in local metres, drawn like a PV plant cable plan.
  *
- * - The module interconnections of a string run along the long edges of the
- *   table, on a lane just outside it, and turn around the table end (or
- *   through the gap to the next table) when the string changes side. They
- *   never cross modules. A leapfrog string goes out on the lane and comes back
- *   on a second lane beside it.
+ * - The module interconnections of a string run under the modules, along the
+ *   centreline of each module row, straight across the small gap to the next
+ *   table of the row, and change level inside the table. A leapfrog string
+ *   goes out on the centreline and comes back on a line beside it. Between
+ *   table rows they follow the corridors.
  * - The two home-run conductors leave together from one string end: the
- *   other conductor first returns along the table on the outer lane. From
- *   there the pair follows the corridor network (aisle centrelines, row-end
- *   crossings, inverter axis, trenches) to the inverter.
+ *   other conductor first returns under the table on its own line. The pair
+ *   leaves the table straight out to the nearer long edge and follows the
+ *   corridor network (aisle centrelines, row-end crossings, inverter axis,
+ *   trenches) to the inverter. It never passes under another table.
  * - Home runs that share a corridor are drawn side by side in bundled lanes.
  * Every length is measured on the routed geometry.
  */
@@ -19,6 +20,7 @@ import { bundleLanes, offsetCable } from './cable-graphics.js?v=__BUILD__';
 const ROW_EPS = 0.01;
 const SQUARE_EPS = 0.01; // m, a smaller offset counts as straight
 const INVERTER_CLEARANCE = 0.6; // m between an inverter and the interconnections and returns
+const UNDER_SPREAD = 0.12;  // m between the parallel cables under a module row
 const DIST_EPS = 1e-8;
 const BUNDLE_GAP = 0.12;    // m between the drawn home runs of a bundle
 const BUNDLE_FILL = 0.6;    // share of a corridor width a bundle may use
@@ -108,59 +110,53 @@ function tablesFromModules(modules) {
   }));
 }
 
-/** Where a module is wired: its table, side (front/back half) and lane depth. */
+/**
+ * Where a module is wired: its table and module row, the long edge its home
+ * run leaves by (the nearer one) and the spacing of the cables under it.
+ */
 function wiringPoint(net, module) {
   const info = net.module(module.key);
   if (!info) return null;
   const { box, stack, stacks } = info;
   const front = stack < stacks / 2;
+  const depth = (box.V2 - box.V1) / stacks;
   return {
-    key: module.key, centre: module.point, u: info.u, v: info.v, box, front,
-    depth: front ? stack : stacks - 1 - stack, aisle: front ? box.frontAisle : box.backAisle,
+    key: module.key, centre: module.point, u: info.u, v: info.v, box, stack, front,
+    aisle: front ? box.frontAisle : box.backAisle, spread: Math.min(UNDER_SPREAD, 0.08 * depth),
   };
 }
 
-/** The lane (or the outer return lane) of a module along its table edge. */
-function laneV(point, outer, lane) {
-  const offset = lane * (1 + 1.6 * point.depth + (outer ? 0.8 : 0));
-  return point.front ? point.box.band.V1 - offset : point.box.band.V2 + offset;
-}
-
-const endOffset = (gap, lane, outer) => Math.min(lane * (outer ? 1.8 : 1), (outer ? 0.45 : 0.3) * gap);
-
-/** u where a cable changes side: around a table end, or through the gap between two tables. */
-function turnAt(a, b, lane, outer) {
-  const left = (box) => box.U1 - endOffset(box.left, lane, outer);
-  const right = (box) => box.U2 + endOffset(box.right, lane, outer);
-  const options = a.box === b.box ? [left(a.box), right(a.box)]
-    : a.box.U1 < b.box.U1 ? [right(a.box), left(b.box)] : [left(a.box), right(b.box)];
-  const cost = (u) => Math.abs(a.u - u) + Math.abs(b.u - u);
-  return cost(options[1]) < cost(options[0]) - DIST_EPS ? options[1] : options[0];
+/**
+ * The cable lines under a module, along its row centreline: 0 the
+ * interconnections, −1 the way back of a leapfrog string, +1 the return
+ * conductor (towards the edge the home run leaves by).
+ */
+function underV(point, line) {
+  return point.v + (point.front ? -1 : 1) * line * point.spread;
 }
 
 /**
- * Orthogonal path between two lane positions of the same table row, or null
- * between rows (that path goes through the corridors). `ta`/`tb` are the
- * lanes travelled on each side of the table.
+ * Path under the tables of one table row, from line va at module a to line vb
+ * at module b: along a's line (across the small gap to the next table) and a
+ * level change inside the table at b. Null between table rows: that path goes
+ * through the corridors.
  */
-function lanePath(a, va, ta, b, vb, tb, lane, outer) {
+function underPath(a, va, b, vb) {
   if (a.box.band !== b.box.band) return null;
-  if (a.front === b.front) return clean([[a.u, va], [a.u, tb], [b.u, tb], [b.u, vb]]);
-  const u = turnAt(a, b, lane, outer);
-  return clean([[a.u, va], [a.u, ta], [u, ta], [u, tb], [b.u, tb], [b.u, vb]]);
+  return clean([[a.u, va], [b.u, va], [b.u, vb]]);
 }
 
-function wiring(lane) {
-  const track = ({ point, outer }) => laneV(point, outer, lane);
+function wiring() {
+  const track = ({ point, outer }) => underV(point, outer ? -1 : 0);
   const estimate = (p, q) => Math.abs(p.point.u - q.point.u) + Math.abs(track(p) - track(q));
   return {
     track,
     /** Module interconnection from p to q. */
-    link: (p, q) => lanePath(p.point, track(p), track(p), q.point, track(q), track(q), lane, false),
-    /** Return conductor from terminal p to the outer lane at terminal q. */
+    link: (p, q) => underPath(p.point, track(p), q.point, track(q)),
+    /** Return conductor from terminal p, under the table, to terminal q. */
     back: (p, q) => {
-      const outerP = laneV(p.point, true, lane), outerQ = laneV(q.point, true, lane);
-      return lanePath(p.point, track(p), outerP, q.point, outerQ, outerQ, lane, true);
+      const path = underPath(p.point, underV(p.point, 1), q.point, underV(q.point, 1));
+      return path && clean([[p.point.u, track(p)], ...path]);
     },
     estimate,
   };
@@ -233,12 +229,11 @@ function rowTraversal(rows, entry, measure, tooLong) {
   return { over, cost, order, first: order[0], last: order.at(-1) };
 }
 
-/** Where a module's cables join the corridors: across from its lane, towards the aisle. */
+/** Where a module's cables join the corridors: straight out from under it to the nearer long edge and its aisle. */
 function attachModule(ctx, point) {
   const key = `${point.key}:${point.front}`;
   if (!ctx.ports.has(key)) {
-    const lane = laneV(point, false, ctx.net.lane);
-    const hit = ctx.net.exitAt(point.u, lane, point.aisle.v) || ctx.net.nearest([point.u, point.aisle.v], 1)[0];
+    const hit = ctx.net.exitAt(point.u, underV(point, 0), point.aisle.v) || ctx.net.nearest([point.u, point.aisle.v], 1)[0];
     if (!hit) ctx.ports.set(key, null);
     else {
       ctx.attachments.push(hit);
@@ -265,7 +260,7 @@ function exitChoices(ctx, variant, measure) {
     const at = attachPoint(port.hit);
     const stub = distance([exit.point.u, measure.track(exit)], at);
     const tail = first === last ? stub : exit.point.box.band === other.point.box.band
-      ? distance([exit.point.u, laneV(exit.point, true, ctx.net.lane)], at) : 0;
+      ? distance([exit.point.u, underV(exit.point, 1)], at) : 0;
     choices.push({
       variant, exit: kind, attach: port.index, uv: at, point: ctx.net.frame.toXY(at), cost: variant.cost + stub + tail,
     });
@@ -327,7 +322,7 @@ export function prepareDCRoutes({
   if (!plan) return [];
   const net = corridorNetwork({ tables: tables || tablesFromModules(modules), axis, trenches });
   const ctx = { net, attachments: [], ports: new Map() };
-  const geometry = wiring(net.lane);
+  const geometry = wiring();
   const measure = {
     ...geometry,
     linkLength: (p, q) => { const path = geometry.link(p, q); return path ? pathLength(path) : geometry.estimate(p, q); },

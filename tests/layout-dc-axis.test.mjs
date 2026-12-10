@@ -48,7 +48,7 @@ function entersBox(points, [x0, y0, x1, y1]) {
 }
 
 function assertRouted({ layout, solution }, label) {
-  const boxes = layout.result.tables.map(boxOf);
+  const tables = layout.result.tables.map((table) => ({ box: boxOf(table), keys: new Set(table.modules.map(({ key }) => key)) }));
   const inverters = solution.inverters.map(({ point }) => frame.toLocal(...point));
   assert.equal(solution.dc.length, 8, label);
   for (const route of solution.dc) {
@@ -72,9 +72,18 @@ function assertRouted({ layout, solution }, label) {
         }
       }
     }
-    for (const { kind, points } of route.paths) {
-      for (const box of boxes) assert.equal(entersBox(local(points), box), false, `${name}: ${kind} enters a table`);
+    // The wiring runs under the string's own tables; nothing passes under another table,
+    // and the home run leaves its own table straight out to the nearer edge.
+    const own = tables.filter(({ keys }) => route.order.some((key) => keys.has(key)));
+    for (const { kind, points, centre } of route.drawing) {
+      for (const { box } of tables) {
+        if (own.some((table) => table.box === box)) continue;
+        assert.equal(entersBox(local(centre || points), box), false, `${name}: ${kind} enters another table`);
+      }
     }
+    const pair = local(route.drawing.find(({ kind }) => kind === 'pair').centre);
+    const inside = pair.slice(2).some((point, i) => own.some(({ box }) => entersBox([pair[i + 1], point], box)));
+    assert.equal(inside, false, `${name}: the home run runs on under its table`);
   }
   return inverters;
 }

@@ -31,26 +31,38 @@ function entersBox(points, [x0, y0, x1, y1]) {
   return false;
 }
 
-test('a row string runs along the table edge and both home runs leave together from the near end', () => {
+// Cables under a module row run on its centreline; a leapfrog way back and the return
+// conductor run on lines beside it, 8 % of the module row depth apart.
+const SPREAD = 0.08 * 0.98;
+
+/** Whether a polyline, after its first segment, enters a box. */
+const leavesThenEnters = (points, box) => points.slice(2).some((point, i) => entersBox([points[i + 1], point], box));
+
+test('a row string runs under the modules and both home runs leave together from the near end', () => {
   const modules = table(6);
   const [route] = buildDCRoutes({
     plan: { inverters: [{ strings: [6] }] }, modules, inverters: [{ inverter: 0, point: [0, -3] }], moduleLead: 1.5,
   });
   const box = [0.51, 0, 6.6, 0.98];
   const links = path(route, 'links');
-  assert.deepEqual(new Set(links.map(([, y]) => +y.toFixed(6))), new Set([-0.25]));
+  // Jumpers on the row centreline, one module pitch each.
+  assert.deepEqual(new Set(links.map(([, y]) => +y.toFixed(6))), new Set([0.49]));
   near(route.lengths.links, 5 * 1.02);
-  assert.equal(entersBox(links, box), false);
-  // The pair leaves at the module nearest the inverter, crosses to the corridor and squares off.
+  assert.equal(entersBox(links, box), true);
+  // The pair starts under the module nearest the inverter, leaves straight out of the
+  // nearer long edge and squares off to the inverter, never back under the table.
   const pair = path(route, route.exit);
   near(pair[0][0], 1);
-  near(pair[0][1], -0.25);
+  near(pair[0][1], 0.49);
+  near(pair[1][0], 1);
+  assert.ok(pair[1][1] < 0);
+  assert.equal(leavesThenEnters(pair, box), false);
   for (let i = 1; i < pair.length; i++) {
     assert.ok(Math.abs(pair[i][0] - pair[i - 1][0]) < 1e-9 || Math.abs(pair[i][1] - pair[i - 1][1]) < 1e-9, 'orthogonal');
   }
-  // The other conductor returns on the outer lane, then shares the pair route.
+  // The other conductor returns under the table on its own line, then shares the pair route.
   const back = drawn(route, 'return').points;
-  assert.ok(back.slice(1).every(([, y]) => Math.abs(y + 0.45) < 1e-9));
+  assert.ok(back.slice(1).every(([, y]) => Math.abs(y - (0.49 - SPREAD)) < 1e-9));
   const other = path(route, route.exit === 'negative' ? 'positive' : 'negative');
   near(length(other) - length(pair), 5 * 1.02);
   assert.deepEqual(other.slice(-2), pair.slice(-2));
@@ -60,41 +72,45 @@ test('a row string runs along the table edge and both home runs leave together f
   assert.deepEqual(route.issues, []);
 });
 
-test('leapfrog goes out and back on two parallel lanes and reports a short declared lead', () => {
+test('leapfrog goes out and back on two close lines under the row and reports a short declared lead', () => {
   const [route] = buildDCRoutes({
     plan: { inverters: [{ strings: [6] }] }, modules: table(6), inverters: [{ inverter: 0, point: [0, -3] }],
     modes: { '0:0': 'leapfrog' }, moduleLead: 1.5,
   });
   assert.deepEqual(route.order, ['1', '3', '5', '6', '4', '2']);
-  const lanes = new Set(path(route, 'links').map(([, y]) => +y.toFixed(6)));
-  assert.deepEqual(lanes, new Set([-0.25, -0.45]));
-  near(route.lengths.links, 4 * 2.04 + 1.02 + 0.2);
+  const lines = new Set(path(route, 'links').map(([, y]) => +y.toFixed(6)));
+  assert.deepEqual(lines, new Set([0.49, +(0.49 + SPREAD).toFixed(6)]));
+  // Jumpers of two module pitches out and back, one pitch at the far end.
+  near(route.lengths.links, 4 * 2.04 + 1.02 + SPREAD);
   near(route.longestLink, 2.04);
   assert.deepEqual(route.issues, ['lead-too-short']);
-  // Both string ends sit at the first two modules: the return is one module long.
-  near(length(drawn(route, 'return').points), 1.02);
+  // Both string ends sit at the first two modules: the return is about one module long.
+  const back = drawn(route, 'return').points;
+  assert.ok(length(back) >= 1.02 && length(back) <= 1.02 + 2 * SPREAD + 1e-9);
+  assert.equal(entersBox(back, [0.51, 0, 6.6, 0.98]), true);
 });
 
-test('a two-high table wires a U along both long edges and turns outside the table end', () => {
+test('a two-high table wires a U under both module rows and changes level inside the table end', () => {
   const modules = table(4, { stack: 2 });
   const [route] = buildDCRoutes({
     plan: { inverters: [{ strings: [8] }] }, modules, inverters: [{ inverter: 0, point: [-3, 4] }],
   });
   const box = [0.51, 0, 4.57, 2];
   const links = path(route, 'links');
-  assert.equal(entersBox(links, box), false);
-  assert.equal(entersBox(drawn(route, 'return').points, box), false);
-  assert.equal(entersBox(path(route, 'positive'), box), false);
-  assert.equal(entersBox(path(route, 'negative'), box), false);
-  // Front row on the front lane, back row on the back lane, one turn beyond a table end.
+  // Each module row on its centreline; the level change is a jumper inside the table at an end module.
   const ys = new Set(links.map(([, y]) => +y.toFixed(6)));
-  assert.deepEqual(ys, new Set([-0.25, 2.25]));
-  const turn = links.filter(([x]) => x < 0.51 || x > 4.57);
-  assert.equal(turn.length, 2);
-  near(turn[0][0], turn[1][0]);
-  // Both ends are at the other table end, so the two home runs leave together there.
+  assert.deepEqual(ys, new Set([0.49, 1.51]));
+  assert.ok(links.every(([x, y]) => x > 0.51 && x < 4.57 && y > 0 && y < 2));
+  const level = links.filter((point, i) => i && Math.abs(point[0] - links[i - 1][0]) < 1e-9);
+  assert.equal(level.length, 1);
+  near(Math.min(Math.abs(level[0][0] - 1), Math.abs(level[0][0] - 4.06)), 0);
+  near(route.lengths.links, 6 * 1.02 + 1.02);
+  // Both ends are at the other table end, so the two home runs leave together there,
+  // straight out of the nearer edge and never back under the table.
   near(links[0][0], links.at(-1)[0]);
-  assert.ok(Math.abs(links[0][0] - turn[0][0]) > 3);
+  assert.ok(Math.abs(links[0][0] - level[0][0]) > 3);
+  assert.equal(leavesThenEnters(path(route, route.exit), box), false);
+  assert.ok(drawn(route, 'return').points.every(([x, y]) => x >= 0.51 && x <= 4.57 && y >= 0 && y <= 2));
 });
 
 test('home runs follow the aisles and row ends around the tables to the inverter', () => {
@@ -122,11 +138,17 @@ test('home runs follow the aisles and row ends around the tables to the inverter
     });
     for (const route of routes) {
       assert.deepEqual(route.issues, []);
+      // Under its own table only: nothing passes under another table, and the home run
+      // does not run on under its own table once it has left it.
+      const own = boxes[route.string];
       for (const kind of ['positive', 'negative', 'links']) {
         const uv = path(route, kind).map(toUV);
-        for (const box of boxes) assert.equal(entersBox(uv, box), false, `${kind} of ${route.string} enters a table`);
+        boxes.forEach((box, i) => {
+          if (i !== route.string) assert.equal(entersBox(uv, box), false, `${kind} of ${route.string} enters another table`);
+        });
       }
       const pair = drawn(route, 'pair').centre.map(toUV);
+      assert.equal(leavesThenEnters(pair, own), false, `the home run of ${route.string} runs on under its table`);
       // Orthogonal in the row frame up to the stub to the inverter.
       for (let i = 1; i < pair.length - 1; i++) {
         const du = Math.abs(pair[i][0] - pair[i - 1][0]), dv = Math.abs(pair[i][1] - pair[i - 1][1]);

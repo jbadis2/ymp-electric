@@ -32,10 +32,11 @@ test('moving an inverter updates both cable lengths and preserves the imported g
   const after = solveElectrical({ project: { ...project, placements: { ...project.placements, 0: ll(9) } }, plan, layout });
   assert.deepEqual(before.dc.map(({ order }) => [...order].sort()), [['a', 'b', 'c'], ['d']]);
   assert.deepEqual(after.dc.map(({ order }) => [...order].sort()), [['a', 'b', 'c'], ['d']]);
-  // Links 2 m on the lane 0.25 m outside the table edge. At the string end one conductor
-  // crosses 0.25 m to the axis; the other returns on the outer lane (0.2 + 2 m) and
-  // crosses the last 0.05 m. Both then follow the axis to the inverter.
-  near(before.dc[0].metres, 2 + 0.25 + 2.25);
+  // Links 2 m under the modules (row centreline, 1 m above the axis). At the string end one
+  // conductor leaves the table straight to the axis (1 m); the other returns under the table
+  // on its own line 0.08 m nearer the edge (0.08 + 2 m) and goes down 0.92 m. Both then
+  // follow the axis to the inverter.
+  near(before.dc[0].metres, 2 + 1 + (0.08 + 2 + 0.92));
   near(after.dc[0].metres, before.dc[0].metres + 2 * 4);
   near(before.ac[0].metres, 15);
   near(after.ac[0].metres, 11);
@@ -43,7 +44,7 @@ test('moving an inverter updates both cable lengths and preserves the imported g
   const [firstLon, firstLat] = after.dc[0].paths[0].points[0];
   const firstInLayout = frame.toLocal(firstLon, firstLat);
   assert.ok(Math.min(Math.abs(firstInLayout[0] - 3), Math.abs(firstInLayout[0] - 5)) < 1e-5);
-  near(firstInLayout[1], 0.25);
+  near(firstInLayout[1], 1);
 });
 
 test('automatic inverter stations minimize the full DC paths for their imported strings', () => {
@@ -51,7 +52,7 @@ test('automatic inverter stations minimize the full DC paths for their imported 
   const positions = automatic.inverters.map(({ point }) => frame.toLocal(...point)[0]);
   assert.ok(Math.min(Math.abs(positions[0] - 3), Math.abs(positions[0] - 5)) < 1e-4);
   near(positions[1], 14);
-  near(automatic.dc[0].metres + automatic.dc[1].metres, 4.5 + 0.5);
+  near(automatic.dc[0].metres + automatic.dc[1].metres, 6 + 2);
   assert.deepEqual(automatic.dc.map(({ order }) => [...order].sort()), [['a', 'b', 'c'], ['d']]);
 });
 
@@ -105,7 +106,7 @@ test('one visible DC approach still counts both conductors, independently from A
   assert.ok(first[2].lanes.every(({ count }) => count === 1));
   const singlePanel = solution.dc[1];
   assert.equal(singlePanel.lengths.links, 0);
-  near(singlePanel.metres, 2 * (0.25 + 1));
+  near(singlePanel.metres, 2 * (1 + 1));
   assert.ok(ac.some(({ inverter }) => inverter === 1));
   near(solution.ac[1].metres, 5);
 });
