@@ -244,6 +244,17 @@ function buildNetwork(tables, axis, trenches) {
     }
   };
 
+  // An aisle with the inverter axis or a trench running along it inside its gap
+  // follows that line: the cables there run in one corridor, not side by side.
+  const along = [axis, ...(trenches || [])].flatMap((line) => (line || []).slice(1)
+    .map((point, i) => [frame.toUV(line[i]), frame.toUV(point)]))
+    .filter(([a, b]) => Math.abs(a[1] - b[1]) < 1e-3 && Math.abs(a[0] - b[0]) > EPS);
+  for (const item of aisles.values()) {
+    const U1 = Math.min(...item.spans.map(([u]) => u)), U2 = Math.max(...item.spans.map(([, u]) => u));
+    const main = along.find(([a, b]) => Math.abs(a[1] - item.v) < item.width / 2 - SHRINK
+      && Math.min(Math.max(a[0], b[0]), U2) - Math.max(Math.min(a[0], b[0]), U1) > EPS);
+    if (main) item.v = main[0][1];
+  }
   // Aisles a few centimetres apart (rows whose edges differ slightly) run on one line.
   for (const group of snapGroups([...aisles.values()], ({ v }) => v)) {
     const v = group.reduce((sum, item) => sum + item.v, 0) / group.length;
@@ -281,6 +292,21 @@ function buildNetwork(tables, axis, trenches) {
     const u = sides.size > 1 ? us.reduce((a, b) => a + b, 0) / us.length : sides.has(1) ? Math.max(...us) : Math.min(...us);
     for (const item of group) item.u = u;
   }
+  // A crossing beside the inverter axis or a trench running the same way, within
+  // its own corridor width, runs on that line: one corridor, not two side by side.
+  const mains = [axis, ...(trenches || [])].flatMap((line) => (line || []).slice(1)
+    .map((point, i) => [frame.toUV(line[i]), frame.toUV(point)]))
+    .filter(([a, b]) => Math.abs(a[0] - b[0]) < 1e-3 && Math.abs(a[1] - b[1]) > EPS);
+  for (const item of crossings) {
+    const lo = Math.min(item.box.frontAisle.v, item.box.backAisle.v), hi = Math.max(item.box.frontAisle.v, item.box.backAisle.v);
+    const main = mains.find(([a, b]) => Math.abs(a[0] - item.u) < item.width / 2
+      && Math.min(Math.max(a[1], b[1]), hi) - Math.max(Math.min(a[1], b[1]), lo) > EPS);
+    if (!main) continue;
+    // Only where the line stays clear of the tables along the whole crossing.
+    const a = [main[0][0], lo], d = [0, 1];
+    const blocked = [...obstacles.query(a[0], lo, a[0], hi)].some((box) => insideBox(a, d, hi - lo, box));
+    if (!blocked) item.u = main[0][0];
+  }
   for (const { u, box, width } of crossings) clipped([u, box.frontAisle.v], [u, box.backAisle.v], 'crossing', width);
 
   const axisLines = [];
@@ -310,7 +336,10 @@ function buildNetwork(tables, axis, trenches) {
     }
     return false;
   };
-  return { frame, boxes, lines, nodes, clearance, lane, axisLines, index, crosses };
+  /** Whether a point lies on a table (its edge included). */
+  const onTable = ([u, v]) => [...obstacles.query(u, v, u, v)]
+    .some((box) => u >= box.U1 - 0.01 && u <= box.U2 + 0.01 && v >= box.V1 - 0.01 && v <= box.V2 + 0.01);
+  return { frame, boxes, lines, nodes, clearance, lane, axisLines, index, crosses, onTable };
 }
 
 /** Distance along a ray to a segment: −1 when it misses, 0 when it already runs along the ray. */
@@ -510,7 +539,7 @@ function createNetwork(tables, axis, trenches) {
   return {
     frame, lane, clearance, lines, axisLines: base.axisLines,
     module: (key) => modules.get(key),
-    exitAt, nearest, crosses: base.crosses,
+    exitAt, nearest, crosses: base.crosses, onTable: base.onTable,
     graph: (attachments) => buildGraph(base, attachments),
   };
 }

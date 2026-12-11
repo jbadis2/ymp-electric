@@ -324,6 +324,31 @@ test('electrical DXF: + and − at the string terminals', () => {
   });
 });
 
+test('electrical DXF opens on shared routes and retains the detailed layers', () => {
+  const { DC_ROUTES, AC_ROUTES, DC_POS, AC, INVERTERS, OUTLET, TERMINALS } = DXF_ELECTRICAL_LAYERS;
+  const [string, inverter, secondInverter, junction, outlet] = LL([[0, 60], [20, 85], [35, 75], [35, 85], [70, 85]]);
+  const electrical = {
+    inverters: [{ inverter: 0, point: inverter }, { inverter: 1, point: secondInverter }],
+    outlet,
+    bundles: [{ points: [string, inverter], count: 2 }],
+    dc: [{ inverter: 0, string: 0, kind: 'positive', points: [string, inverter] }],
+    terminals: [{ inverter: 0, string: 0, polarity: 'positive', point: string }],
+    ac: [{ inverter: 0, points: [inverter, junction, outlet] }, { inverter: 1, points: [secondInverter, junction, outlet] }],
+  };
+  const dxf = parse(buildLayoutDXF(project({ electrical, cableOverview: true })));
+  for (const layer of [DC_ROUTES, AC_ROUTES, INVERTERS, OUTLET]) assert.ok(dxf.layers.get(layer).color > 0, layer);
+  for (const layer of [`${DC_POS}-INV-1`, `${AC}-INV-1`, `${AC}-INV-2`, TERMINALS]) {
+    assert.ok(dxf.layers.get(layer).color < 0 && on(dxf, layer).length, layer);
+  }
+  const [dc] = on(dxf, DC_ROUTES, 'LINE');
+  assert.ok(len(xy(dc), wgsToEgsa(...string)) < 0.001);
+  assert.ok(len(xy(dc, 11), wgsToEgsa(...inverter)) > 1, 'visible route stops at the inverter symbol');
+  const ac = on(dxf, AC_ROUTES, 'LINE');
+  assert.equal(ac.length, 3, 'shared trench is written once');
+  assert.ok(ac.every((line) => [xy(line), xy(line, 11)].every((p) => len(p, wgsToEgsa(...outlet)) > 1)));
+  assert.ok(on(dxf, INVERTERS, 'TEXT').some(({ g }) => g[1][0] === 'INV-2'));
+});
+
 test('electrical DXF: + and − home runs on their own layers, the string wiring under the modules, nothing twice', () => {
   const { DC_POS, DC_NEG, DC_STRING } = DXF_ELECTRICAL_LAYERS;
   const inverter = LL([[20, 90]])[0];

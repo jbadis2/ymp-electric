@@ -80,7 +80,7 @@ export function createExports(app) {
     if (!state.sites.length) { toast(t('ly.err.export')); return; }
     const dxf = buildLayoutDXF({
       sites: state.sites, roads: state.roads, origin: state.origin, ...dxfModules(),
-      electrical: app.electricalDrawing, info: dxfInfo(), labels: { outlet: t('ly.el.outlet') },
+      electrical: app.electricalDrawing, cableOverview: true, info: dxfInfo(), labels: { outlet: t('ly.el.outlet') },
     });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
   });

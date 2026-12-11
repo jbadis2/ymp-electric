@@ -60,9 +60,18 @@ test('a row string runs under the modules and both home runs leave together from
   for (let i = 1; i < pair.length; i++) {
     assert.ok(Math.abs(pair[i][0] - pair[i - 1][0]) < 1e-9 || Math.abs(pair[i][1] - pair[i - 1][1]) < 1e-9, 'orthogonal');
   }
-  // The other conductor returns under the table on its own line, then shares the pair route.
-  const back = drawn(route, 'return').points;
+  // The other conductor is drawn from its own terminal, solid: it returns under the
+  // table on its own line (its `under` part), then leaves beside the first one.
+  const otherKind = route.exit === 'negative' ? 'positive' : 'negative';
+  const drawnOther = drawn(route, otherKind);
+  assert.ok(drawnOther.under >= 2);
+  const back = drawnOther.points.slice(0, drawnOther.under);
+  near(back[0][0], route.terminals[otherKind][0]);
   assert.ok(back.slice(1).every(([, y]) => Math.abs(y - (0.49 - SPREAD)) < 1e-9));
+  assert.equal(drawn(route, 'return'), undefined);
+  // Both conductors end at the inverter centre.
+  assert.deepEqual(drawnOther.points.at(-1), [0, -3]);
+  assert.deepEqual(drawn(route, route.exit).points.at(-1), [0, -3]);
   const other = path(route, route.exit === 'negative' ? 'positive' : 'negative');
   near(length(other) - length(pair), 5 * 1.02);
   assert.deepEqual(other.slice(-2), pair.slice(-2));
@@ -71,7 +80,8 @@ test('a row string runs under the modules and both home runs leave together from
   near(lengths.links, length(links));
   near(lengths.extension, 0);
   near(lengths[route.exit], length(pair));
-  near(lengths.return, length(back));
+  // (drawn on its lane, a decimetre beside the other conductor where they leave together)
+  near(lengths.return, length(back), 0.15);
   near(lengths.return + lengths[route.exit === 'negative' ? 'positive' : 'negative'], length(other));
   near(route.purchased, lengths.extension + lengths.return + lengths.positive + lengths.negative);
   near(route.metres, route.purchased);
@@ -154,7 +164,8 @@ test('a two-high table wires a U under both module rows and changes level inside
   near(links[0][0], links.at(-1)[0]);
   assert.ok(Math.abs(links[0][0] - level[0][0]) > 3);
   assert.equal(leavesThenEnters(path(route, route.exit), box), false);
-  assert.ok(drawn(route, 'return').points.every(([x, y]) => x >= 0.51 && x <= 4.57 && y >= 0 && y <= 2));
+  const other = drawn(route, route.exit === 'negative' ? 'positive' : 'negative');
+  assert.ok(other.points.slice(0, other.under || 1).every(([x, y]) => x >= 0.51 && x <= 4.57 && y >= 0 && y <= 2));
 });
 
 test('home runs follow the aisles and row ends around the tables to the inverter', () => {
@@ -195,8 +206,10 @@ test('home runs follow the aisles and row ends around the tables to the inverter
         const { centre, points } = drawn(route, kind);
         const line = centre.map(toUV);
         if (kind === route.exit) assert.equal(leavesThenEnters(line, own), false, `the home run of ${route.string} runs on under its table`);
-        // Orthogonal in the row frame, on the centreline and on its lane.
-        for (const shape of [line, points.map(toUV)]) {
+        // Orthogonal in the row frame, on the centreline and on its lane up to the
+        // inverter's edge; from there it goes straight into the inverter's centre.
+        near(Math.hypot(points.at(-1)[0] - 55, points.at(-1)[1] - 20), 0, 1e-9);
+        for (const shape of [line, points.slice(0, -1).map(toUV)]) {
           for (let i = 1; i < shape.length; i++) {
             const du = Math.abs(shape[i][0] - shape[i - 1][0]), dv = Math.abs(shape[i][1] - shape[i - 1][1]);
             assert.ok(du < 1e-6 || dv < 1e-6, `segment ${i} of the ${kind} conductor of string ${route.string} is not orthogonal`);
@@ -232,7 +245,7 @@ test('home runs follow the aisles and row ends around the tables to the inverter
     assert.equal(Math.max(...bundles.map(({ count }) => count)), 6);
     assert.ok(bundles.every(({ points, count }) => points.length === 2 && count >= 1 && count <= 6));
     // A comb at the inverter: every conductor ends at its edge, on its own lane.
-    const ends = routes.flatMap((route) => ['positive', 'negative'].map((kind) => toUV(drawn(route, kind).points.at(-1))));
+    const ends = routes.flatMap((route) => ['positive', 'negative'].map((kind) => toUV(drawn(route, kind).points.at(-2))));
     const station = toUV([55, 20]);
     for (let i = 0; i < ends.length; i++) {
       for (let k = i + 1; k < ends.length; k++) {

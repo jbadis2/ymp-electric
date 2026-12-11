@@ -2,6 +2,7 @@ import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { acCableShape, laneShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
 
 const TRENCH = '#bfb08c';
+const DC = '#ffc768';
 const AC = '#ceadf3';
 const LINK = '#e4e8e6';
 const JACKET = '#1b1f1c';
@@ -35,11 +36,11 @@ function laneOffsets(lanes, metresPerPixel) {
     ? offset * Math.min(Math.max(gap / metresPerPixel, 1.5), Math.max((0.7 * width) / metresPerPixel, 10) / (count - 1)) : 0));
 }
 
-export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, trenches = [] }) {
+export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, trenches = [], detail = false }) {
   const project = (point) => map.lonLatToScreen(...point);
-  const trace = (points) => {
+  const trace = (points, newPath = true) => {
     if (points.length < 2) return;
-    ctx.beginPath();
+    if (newPath) ctx.beginPath();
     ctx.moveTo(...points[0]);
     for (let i = 1; i < points.length; i++) ctx.lineTo(...points[i]);
   };
@@ -65,11 +66,6 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     stroke(color, width);
     ctx.stroke();
   };
-  let acLanes = laneCache.get(data.ac);
-  if (!acLanes) {
-    acLanes = trenchCableLanes(data.ac);
-    laneCache.set(data.ac, acLanes);
-  }
   ctx.save();
   ctx.lineJoin = ctx.lineCap = 'round';
   if (axis) {
@@ -107,28 +103,47 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     const [x0, y0, x1, y1] = bounds(points);
     return x1 >= west && x0 <= east && y1 >= south && y0 <= north;
   };
-  for (const active of hasSelection ? [false, true] : [false]) {
-    ctx.globalAlpha = hasSelection && !active ? 0.3 : 1;
+  if (!detail) {
+    ctx.globalAlpha = hasSelection ? 0.35 : 1;
+    for (const { points, count } of data.bundles || []) {
+      if (onScreen(points)) {
+        cable(points.map(project), DC, Math.min(3.8, 1.65 + 0.45 * (count - 1)), JACKET);
+      }
+    }
+
+    // Stroke all the centre lines together so shared AC sections have one opacity.
+    ctx.beginPath();
+    for (const route of data.ac) {
+      if (!acActive(route) && onScreen(route.points)) trace(route.points.map(project), false);
+    }
+    stroke('#30233e', 3.65);
+    ctx.stroke();
+    stroke(AC, 2.3);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  if (detail || hasSelection) {
+    const active = hasSelection;
+    const show = (route) => detail || dcActive(route);
     // Interconnections and returns under the modules: thin, neutral and dashed, so
     // that they read as lying under the tables; solid when selected. Only once the
     // tables are large enough.
-    const alpha = ctx.globalAlpha;
     for (const route of data.dc) {
-      if (route.kind === 'positive' || route.kind === 'negative' || dcActive(route) !== active
+      if (route.kind === 'positive' || route.kind === 'negative' || !show(route)
         || (!active && mpp > 0.8) || !onScreen(route.points)) continue;
       const raw = route.points.map(project);
       if (raw.length < 2) continue;
       const dash = active ? [] : [3 * underWidth, 2.2 * underWidth];
       const width = active ? 1.4 * underWidth : underWidth;
       trace(raw);
-      ctx.globalAlpha = alpha * (active ? 0.75 : 0.55);
+      ctx.globalAlpha = active ? 0.75 : 0.55;
       stroke(JACKET, width + 1.6, dash);
       ctx.stroke();
       // The return conductor is the start of a + or − home run: in its colour.
-      ctx.globalAlpha = alpha * (active ? 1 : 0.9);
+      ctx.globalAlpha = active ? 1 : 0.9;
       stroke(route.kind === 'return' ? (route.polarity === 'positive' ? PLUS_LIGHT : MINUS_LIGHT) : LINK, width, dash);
       ctx.stroke();
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = 1;
       if (active && route.kind === 'links' && mpp < 0.25) {
         ctx.fillStyle = LINK;
         ctx.beginPath();
@@ -140,7 +155,7 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     // thin edge in the inverter colour. All edges first, so every lane stays visible.
     const conductors = [];
     for (const route of data.dc) {
-      if ((route.kind !== 'positive' && route.kind !== 'negative') || dcActive(route) !== active || !onScreen(route.points)) continue;
+      if ((route.kind !== 'positive' && route.kind !== 'negative') || !show(route) || !onScreen(route.points)) continue;
       const raw = (route.centre || route.points).map(project);
       if (raw.length >= 2) conductors.push([route.lanes ? laneShape(raw, laneOffsets(route.lanes, mpp), 3) : raw, route]);
     }
@@ -155,9 +170,13 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
       trace(shape);
       ctx.stroke();
     }
-    ctx.globalAlpha = hasSelection && !active ? 0.48 : 1;
+    let acLanes = laneCache.get(data.ac);
+    if (!acLanes) {
+      acLanes = trenchCableLanes(data.ac);
+      laneCache.set(data.ac, acLanes);
+    }
     for (const route of acLanes) {
-      if (acActive(route) !== active) continue;
+      if (!detail && !acActive(route)) continue;
       const points = acCableShape(route.points.map(project), route.lanes, 3.8, 15);
       if (points.length < 2) continue;
       cable(points, AC, active ? 2.3 : 1.65, '#30233e');
@@ -169,14 +188,14 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     }
   }
   // + / − badges on the terminal modules of the strings, once a module is large enough.
-  if (mpp <= 0.2) {
+  if ((detail || hasSelection) && mpp <= 0.2) {
     ctx.font = '700 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const { inverter, string, polarity, point } of data.terminals || []) {
+      if (!detail && !selected(inverter, string)) continue;
       const [x, y] = project(point);
       if (x < -10 || y < -10 || x > map.width + 10 || y > map.height + 10) continue;
-      ctx.globalAlpha = hasSelection && !selected(inverter, string) ? 0.45 : 1;
       ctx.fillStyle = polarity === 'positive' ? PLUS : MINUS;
       ctx.beginPath();
       ctx.arc(x, y, 6.5, 0, Math.PI * 2);

@@ -466,7 +466,7 @@ export function createOverlay(app) {
       const draft = forExport ? null : drag ? !drag.group && { action: 'move', points: [], point: drag.point }
         : drawing ? electricalControls.draft(elHover, insideAoi) : null;
       drawElectricalOverlay(ctx, m, {
-        data: app.electricalDrawing, focus,
+        data: app.electricalDrawing, focus, detail: forExport,
         axis: !forExport && (app.mode === 'electrical' || drag) ? app.axisDrag?.axis || state.electrical.axis : null,
         draft, trenches: draft?.action === 'trench' ? state.electrical.trenches : [],
       });

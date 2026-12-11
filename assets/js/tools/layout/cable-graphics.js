@@ -48,31 +48,58 @@ export function laneShape(points, offsets, turn) {
   for (let i = 0; i + 1 < points.length; i++) {
     const a = points[i], b = points[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], size = Math.hypot(dx, dy);
     if (size < 1e-9) continue;
-    segments.push({ a, b, size, u: [dx / size, dy / size], o: offsets[i] || 0 });
+    segments.push({ a, size, u: [dx / size, dy / size], o: offsets[i] || 0 });
   }
   if (!segments.length) return points.map((p) => [...p]);
   const at = ({ a, u, o }, along) => [a[0] + u[0] * along - u[1] * o, a[1] + u[1] * along + u[0] * o];
-  const first = segments[0];
-  const shape = [at(first, 0)];
-  for (let i = 1; i < segments.length; i++) {
-    const s1 = segments[i - 1], s2 = segments[i];
-    const cross = s1.u[0] * s2.u[1] - s1.u[1] * s2.u[0], dot = s1.u[0] * s2.u[0] + s1.u[1] * s2.u[1];
-    if (Math.abs(cross) > 1e-6) {
-      // Intersection of the two shifted lines.
-      const p = at(s1, 0), q = at(s2, 0);
-      const t = ((q[0] - p[0]) * s2.u[1] - (q[1] - p[1]) * s2.u[0]) / cross;
-      shape.push([p[0] + s1.u[0] * t, p[1] + s1.u[1] * t]);
-    } else if (dot > 0) {
-      if (Math.abs(s1.o - s2.o) < 1e-9) continue;
-      const half = Math.min(turn / 2, s1.size / 2, s2.size / 2);
-      shape.push(at(s1, s1.size - half), at(s2, half));
-    } else {
-      shape.push(at(s1, s1.size), at(s2, 0));
+  // The shifted lines in order: { p (a point), u (direction) }, a short jog between
+  // two collinear segments on different lanes, and the two ends.
+  const lines = [];
+  segments.forEach((segment, i) => {
+    const previous = segments[i - 1];
+    if (previous && previous.u[0] * segment.u[0] + previous.u[1] * segment.u[1] > 1 - 1e-9
+      && Math.abs(previous.u[0] * segment.u[1] - previous.u[1] * segment.u[0]) < 1e-9) {
+      if (Math.abs(previous.o - segment.o) < 1e-9) return;
+      const half = Math.min(turn / 2, previous.size / 2, segment.size / 2);
+      const p = at(previous, previous.size - half), q = at(segment, half);
+      const size = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      lines.push({ p, u: [(q[0] - p[0]) / size, (q[1] - p[1]) / size] });
+    }
+    lines.push({ p: at(segment, 0), u: segment.u });
+  });
+  const meet = (l1, l2) => {
+    const cross = l1.u[0] * l2.u[1] - l1.u[1] * l2.u[0];
+    if (Math.abs(cross) < 1e-9) return null;
+    const t = ((l2.p[0] - l1.p[0]) * l2.u[1] - (l2.p[1] - l1.p[1]) * l2.u[0]) / cross;
+    return [l1.p[0] + l1.u[0] * t, l1.p[1] + l1.u[1] * t];
+  };
+  const along = (line, point) => (point[0] - line.p[0]) * line.u[0] + (point[1] - line.p[1]) * line.u[1];
+  const start = at(segments[0], 0);
+  const last = segments.at(-1);
+  // Corners where the shifted lines meet; a line that its neighbours' corners
+  // overtake (a short leg beside a wide bundle) drops out, so a lane never folds back.
+  for (let changed = true; changed;) {
+    changed = false;
+    const corners = lines.slice(1).map((line, i) => meet(lines[i], line));
+    for (let i = 1; i + 1 < lines.length; i++) {
+      const from = corners[i - 1], to = corners[i];
+      if (from && to && along(lines[i], to) < along(lines[i], from) - 1e-9 && meet(lines[i - 1], lines[i + 1])) {
+        lines.splice(i, 1);
+        changed = true;
+        break;
+      }
     }
   }
-  const last = segments.at(-1), from = shape.at(-1);
-  const reach = (from[0] - last.a[0]) * last.u[0] + (from[1] - last.a[1]) * last.u[1];
-  shape.push(at(last, Math.max(last.size, reach + turn / 3)));
+  const shape = [start];
+  for (let i = 1; i < lines.length; i++) {
+    const corner = meet(lines[i - 1], lines[i]);
+    // Parallel lines that do not meet (a U-turn): straight across.
+    if (corner) shape.push(corner);
+    else shape.push(lines[i].p);
+  }
+  const end = lines.at(-1), from = shape.at(-1);
+  const reach = along(end, from), stop = along(end, at(last, last.size));
+  shape.push([end.p[0] + end.u[0] * Math.max(stop, reach + turn / 3), end.p[1] + end.u[1] * Math.max(stop, reach + turn / 3)]);
   return shape;
 }
 
@@ -126,7 +153,12 @@ export function bundleLanes(routes) {
       const at = points[vertex(p, step - 1, dir)], from = points[vertex(p, step - 2, dir)];
       const ap = ip < 0 ? 0 : turn(from, at, points[ip]);
       const aq = iq < 0 ? 0 : turn(from, at, routes[q.route].points[iq]);
-      if (Math.abs(ap - aq) < 1e-9) return 0;
+      if (Math.abs(ap - aq) < 1e-9) {
+        // One cable starts (or ends) on the other's straight path: it lies on the
+        // left of it in its direction of travel, the same on every span.
+        if ((ip < 0) === (iq < 0)) return 0;
+        return (ip < 0 ? 1 : -1) * (p.forward ? 1 : -1);
+      }
       return (ap > aq ? 1 : -1) * dir;
     }
   };

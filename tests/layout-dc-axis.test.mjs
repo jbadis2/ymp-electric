@@ -63,7 +63,10 @@ function assertRouted({ layout, solution }, label) {
         assert.ok(du < 0.01 || dv < 0.01, `${name}: ${kind} segment ${i} is diagonal`);
       }
       if (kind === 'positive' || kind === 'negative') {
-        const end = line.at(-1), inverter = inverters[route.inverter];
+        // Every conductor terminates at the inverter's centre.
+        const [hx, hy] = local(points).at(-1), inverter = inverters[route.inverter];
+        assert.ok(Math.hypot(hx - inverter[0], hy - inverter[1]) < 1e-3, `${name}: the ${kind} conductor ends at the inverter centre`);
+        const end = line.at(-1);
         assert.ok(Math.hypot(end[0] - inverter[0], end[1] - inverter[1]) < 2.5, `${name}: the ${kind} conductor ends at its inverter`);
       } else {
         // Interconnections and returns stay at the tables, away from the inverters.
@@ -105,13 +108,15 @@ export function assertNoCrossings(solution, inverters) {
   inverters.forEach((station, inverter) => {
     const segments = [];
     for (const route of solution.dc.filter((item) => item.inverter === inverter)) {
-      for (const { kind, points } of route.drawing) {
+      for (const item of route.drawing) {
+        const { kind, points, under = 0 } = item;
         if (kind !== 'positive' && kind !== 'negative') continue;
-        const line = local(points);
-        for (let i = 1; i < line.length; i++) {
+        // On the corridors: the return under the modules runs on the tables, above the ground.
+        const line = local(points.slice(0, -1));
+        for (let i = Math.max(1, under); i < line.length; i++) {
           const a = line[i - 1], b = line[i];
           if (Math.min(Math.hypot(a[0] - station[0], a[1] - station[1]), Math.hypot(b[0] - station[0], b[1] - station[1])) < 10) {
-            segments.push({ a, b, name: `S${route.string + 1} ${kind}` });
+            segments.push({ a, b, item, name: `S${route.string + 1} ${kind}` });
           }
         }
       }
@@ -119,7 +124,7 @@ export function assertNoCrossings(solution, inverters) {
     for (let i = 0; i < segments.length; i++) {
       for (let k = i + 1; k < segments.length; k++) {
         const p = segments[i], q = segments[k];
-        assert.ok(!crossing(p.a, p.b, q.a, q.b), `INV-${inverter + 1}: ${p.name} crosses ${q.name}`);
+        assert.ok(p.item === q.item || !crossing(p.a, p.b, q.a, q.b), `INV-${inverter + 1}: ${p.name} crosses ${q.name}`);
       }
     }
   });
@@ -131,7 +136,8 @@ function assertLanes(solution) {
   for (const route of solution.dc) {
     for (const { kind, points } of route.drawing) {
       if (kind !== 'positive' && kind !== 'negative') continue;
-      const line = local(points);
+      // Up to the inverter's edge: inside it the conductors fan into its centre.
+      const line = local(points.slice(0, -1));
       for (let i = 1; i < line.length; i++) segments.push({ a: line[i - 1], b: line[i], name: `INV-${route.inverter + 1} S${route.string + 1} ${kind}` });
     }
   }

@@ -11,6 +11,7 @@
  *   PV-DC-STRING-INV-n          string interconnections and returns under the tables
  *   PV-DC-POS-INV-n, PV-DC-NEG-INV-n   + and − home runs, each conductor on its lane
  *   PV-TRENCHES, PV-AC-INV-n    trenches and AC cables per inverter
+ *   PV-DC-ROUTES, PV-AC-ROUTES  shared routes shown when the drawing opens
  *   PV-INVERTERS, PV-AC-PANEL   equipment outlines with their labels
  *   PV-DC-TERMINALS             "+" / "−" at the terminal modules of each string
  *   PV-TITLE, PV-TITLE-GRID, PV-NORTH, PV-SCALE   info block, north arrow, scale bar
@@ -32,6 +33,7 @@ export const DXF_LAYERS = {
 export const DXF_ELECTRICAL_LAYERS = {
   INVERTERS: 'PV-INVERTERS', OUTLET: 'PV-AC-PANEL', TRENCHES: 'PV-TRENCHES', AC: 'PV-AC',
   DC: 'PV-DC', DC_POS: 'PV-DC-POS', DC_NEG: 'PV-DC-NEG', DC_STRING: 'PV-DC-STRING', TERMINALS: 'PV-DC-TERMINALS',
+  DC_ROUTES: 'PV-DC-ROUTES', AC_ROUTES: 'PV-AC-ROUTES',
 };
 const perInverter = (base, inverter) => (Number.isInteger(inverter) && inverter >= 0 ? `${base}-INV-${inverter + 1}` : base);
 export const splitLayer = (layer) => `${layer}-SPLIT`;
@@ -93,8 +95,10 @@ class Drawing {
     for (const p of [a, b, c, d]) this.grow(...p);
   }
   /** align 0 left, 1 centre, 2 right; middle: vertically centred on y, else on the baseline. */
-  text(layer, s, [x, y], h, { align = 0, middle = false, bold = false } = {}) {
-    this.w.g(0, 'TEXT').g(8, layer).pt(x, y).g(40, h).g(1, encodeText(s)).g(50, 0).g(7, bold ? STYLE_BOLD : STYLE);
+  text(layer, s, [x, y], h, { align = 0, middle = false, bold = false, color = null } = {}) {
+    this.w.g(0, 'TEXT').g(8, layer);
+    if (color != null) this.w.g(62, color);
+    this.w.pt(x, y).g(40, h).g(1, encodeText(s)).g(50, 0).g(7, bold ? STYLE_BOLD : STYLE);
     if (align || middle) this.w.g(72, align).pt(x, y, 11).g(73, middle ? 2 : 0);
     const width = textWidth(s, h, bold), left = x - (width * align) / 2, base = middle ? y - h / 2 : y;
     this.grow(left, base - h * 0.3);
@@ -178,7 +182,7 @@ function writeTables(w, [x0, y0, x1, y1], layers, u) {
   w.g(0, 'ENDTAB');
   const names = [['0', { color: 7, ltype: 'CONTINUOUS' }], ...layers];
   w.g(0, 'TABLE').g(2, 'LAYER').g(70, names.length);
-  for (const [name, { color, ltype }] of names) w.g(0, 'LAYER').g(2, name).g(70, 0).g(62, color).g(6, ltype);
+  for (const [name, { color, ltype, off }] of names) w.g(0, 'LAYER').g(2, name).g(70, 0).g(62, off ? -color : color).g(6, ltype);
   w.g(0, 'ENDTAB');
   w.g(0, 'TABLE').g(2, 'STYLE').g(70, 3);
   w.g(0, 'STYLE').g(2, 'STANDARD').g(70, 0).g(40, 0).g(41, 1).g(50, 0).g(71, 0).g(42, 2.5).g(3, 'txt').g(4, '');
@@ -213,30 +217,38 @@ const DC_KINDS = {
 };
 
 /**
- * Cable paths per layer: [{ layer, color, ltype, under, paths }], under = drawn
- * below the module grid. A path that repeats another one on its layer is
- * dropped, so no conductor is written twice.
+ * Collect cable paths per layer and drop repeated geometry within each layer.
+ * Detailed wiring can sit below the module grid or start switched off.
  */
-function cableSets(electrical, E) {
-  const { trenches = [], dc = [], ac = [] } = electrical || {};
+function cableSets(electrical, E, overview) {
+  const { trenches = [], dc = [], ac = [], bundles = [] } = electrical || {};
+  const EL = DXF_ELECTRICAL_LAYERS;
   const ok = (points) => points?.length >= 2;
+  const dcRoutes = overview ? bundles.filter(({ points }) => ok(points)) : [];
+  const acRoutes = ac.filter(({ points }) => ok(points));
   const sets = new Map(), seen = new Set();
-  const add = (layer, color, ltype, points, under = false) => {
+  const add = (layer, color, ltype, points, { under = false, off = false, shared = false } = {}) => {
     const key = (pts) => pts.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join(';');
     const forward = key(points), backward = key([...points].reverse());
     if (seen.has(`${layer}|${forward}`) || seen.has(`${layer}|${backward}`)) return;
     seen.add(`${layer}|${forward}`);
-    if (!sets.has(layer)) sets.set(layer, { layer, color, ltype, under, paths: [] });
+    if (!sets.has(layer)) sets.set(layer, { layer, color, ltype, under, off, shared, paths: [] });
     sets.get(layer).paths.push(points);
   };
-  for (const points of trenches.filter(ok)) add(DXF_ELECTRICAL_LAYERS.TRENCHES, ACI.trench, DASHED, E(points));
+  for (const points of trenches.filter(ok)) add(EL.TRENCHES, ACI.trench, DASHED, E(points));
+  for (const { points } of dcRoutes) add(EL.DC_ROUTES, ACI.dc, 'CONTINUOUS', E(points), { shared: true });
   const byInverter = (a, b) => (a.inverter ?? -1) - (b.inverter ?? -1);
   for (const { inverter, kind, points } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
-    const [base, color] = DC_KINDS[kind] || [DXF_ELECTRICAL_LAYERS.DC, ACI.dc];
-    add(perInverter(base, inverter), color, 'CONTINUOUS', E(points), base === DXF_ELECTRICAL_LAYERS.DC_STRING);
+    const [base, color] = DC_KINDS[kind] || [EL.DC, ACI.dc];
+    add(perInverter(base, inverter), color, 'CONTINUOUS', E(points), { under: base === EL.DC_STRING, off: dcRoutes.length > 0 });
   }
-  for (const { inverter, points } of ac.filter(({ points }) => ok(points)).sort(byInverter)) {
-    add(perInverter(DXF_ELECTRICAL_LAYERS.AC, inverter), ACI.ac, 'CONTINUOUS', E(points));
+  for (const { inverter, points } of acRoutes.sort(byInverter)) {
+    const projected = E(points);
+    add(perInverter(EL.AC, inverter), ACI.ac, 'CONTINUOUS', projected, { off: overview });
+    // The AC router supplies the same graph vertices along a shared trench.
+    if (overview) for (let i = 1; i < projected.length; i++) {
+      add(EL.AC_ROUTES, ACI.ac, 'CONTINUOUS', projected.slice(i - 1, i + 1), { shared: true });
+    }
   }
   return [...sets.values()];
 }
@@ -269,16 +281,64 @@ function conductorEnds(dc, inverter, point, E) {
  * direction, so whatever its lane and direction it never crosses the square.
  * Without conductors: a square of size s.
  */
-function inverterOutline(dw, layer, point, ends, s, rowAngle) {
+function inverterHalfSize(point, ends, s) {
   let half = s / 2;
   if (ends.length) {
     const reach = Math.min(...ends.map(({ at, dir }) => Math.abs((at[0] - point[0]) * dir[0] + (at[1] - point[1]) * dir[1])));
     half = Math.max(reach, 0.05) / Math.SQRT2;
   }
+  return half;
+}
+
+function inverterOutline(dw, layer, point, half, rowAngle) {
   const corners = [[-half, -half], [half, -half], [half, half], [-half, half]].map(framed(point, rowAngle));
   dw.poly(layer, corners);
   dw.line(layer, corners[0], corners[2]);
   return corners;
+}
+
+/** Split visible routes at the edges of the rotated equipment symbols. */
+function cableClipper(shapes, angle) {
+  const sorted = [...shapes].sort((a, b) => a.point[0] - b.point[0]);
+  const reach = sorted.reduce((max, { w, h }) => Math.max(max, Math.hypot(w, h)), 0);
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const local = ([x, y], [cx, cy]) => [(x - cx) * cos + (y - cy) * sin, (y - cy) * cos - (x - cx) * sin];
+  return (a, b) => {
+    const minX = Math.min(a[0], b[0]) - reach, maxX = Math.max(a[0], b[0]) + reach;
+    const minY = Math.min(a[1], b[1]) - reach, maxY = Math.max(a[1], b[1]) + reach;
+    let first = 0, last = sorted.length;
+    while (first < last) {
+      const mid = Math.floor((first + last) / 2);
+      if (sorted[mid].point[0] < minX) first = mid + 1; else last = mid;
+    }
+    let visible = [[0, 1]];
+    for (let i = first; i < sorted.length && sorted[i].point[0] <= maxX && visible.length; i++) {
+      const { point, w, h } = sorted[i];
+      if (point[1] < minY || point[1] > maxY) continue;
+      const start = local(a, point), end = local(b, point);
+      let enter = 0, exit = 1;
+      [w, h].forEach((size, k) => {
+        const step = end[k] - start[k];
+        if (Math.abs(step) < 1e-9) {
+          if (Math.abs(start[k]) >= size) exit = 0;
+        } else {
+          const t1 = (-size - start[k]) / step, t2 = (size - start[k]) / step;
+          enter = Math.max(enter, Math.min(t1, t2));
+          exit = Math.min(exit, Math.max(t1, t2));
+        }
+      });
+      if (enter >= exit) continue;
+      visible = visible.flatMap(([lo, hi]) => {
+        if (exit <= lo || enter >= hi) return [[lo, hi]];
+        const pieces = [];
+        if (lo < enter) pieces.push([lo, enter]);
+        if (exit < hi) pieces.push([exit, hi]);
+        return pieces;
+      });
+    }
+    const at = (t) => a.map((v, k) => v + (b[k] - v) * t);
+    return visible.map(([lo, hi]) => [at(lo), at(hi)]);
+  };
 }
 
 /** AC panel: a 3:2 rectangle with its lower-right half filled, in the frame of the rows. */
@@ -356,7 +416,8 @@ function infoOf(d) {
  *   roads        [{ points: [[lon, lat]], width, offset }], origin [lon, lat]
  *   modules      [[[lon, lat] × 4]] (front-left, front-right, back-right, back-left)
  *   moduleGroups [{ inverter, color, modules: [[[lon, lat] × 4]] }] (optional, replaces modules)
- *   electrical   { inverters, outlet, trenches, dc, ac } as electricalLayers() gives them
+ *   electrical   { inverters, outlet, trenches, dc, ac, bundles, terminals } from electricalLayers()
+ *   cableOverview   enable the shared route layers as the initial view
  *   info         { title, subtitle, rows: [[label, value]] } (or lines: summary text)
  *   labels       { outlet } (optional AC panel label)
  */
@@ -376,14 +437,26 @@ export function buildLayoutDXF(d) {
   const need = Math.max((plan[2] - plan[0]) / 270, (plan[3] - plan[1]) / 250) * 1000;
   const ratio = RATIOS.find((r) => r >= need) || Math.ceil(need / 10000) * 10000;
   const u = ratio / 1000;
-  const cables = cableSets(d.electrical, E);
+  const cables = cableSets(d.electrical, E, d.cableOverview === true);
+  const L = DXF_LAYERS, EL = DXF_ELECTRICAL_LAYERS;
+  const hasSharedDC = cables.some(({ layer }) => layer === EL.DC_ROUTES);
+
+  // Equipment in the frame of the rows (the front edge of the first module).
+  const [fa, fb] = pv.modules[0]?.corners || [[0, 0], [1, 0]];
+  const rowAngle = Math.atan2(fb[1] - fa[1], fb[0] - fa[0]);
+  const symbol = 3.5 * u, label = 2 * u;
+  for (const item of equipment) {
+    const ends = d.cableOverview ? [] : conductorEnds(d.electrical?.dc || [], item.inverter, item.point, E);
+    item.w = item.h = inverterHalfSize(item.point, ends, symbol);
+  }
+  const shapes = panel ? [...equipment, { point: panel, w: 0.9 * symbol, h: 0.6 * symbol }] : equipment;
+  const clip = d.cableOverview ? cableClipper(shapes, rowAngle) : null;
 
   const layers = new Map();
-  const layer = (name, color, ltype = 'CONTINUOUS') => {
-    if (!layers.has(name)) layers.set(name, { color, ltype });
+  const layer = (name, color, ltype = 'CONTINUOUS', off = false) => {
+    if (!layers.has(name)) layers.set(name, { color, ltype, off });
     return name;
   };
-  const L = DXF_LAYERS, EL = DXF_ELECTRICAL_LAYERS;
   const dw = new Drawing();
 
   // Draw order is file order: road fill, road outline, boundary, string wiring, modules, cables, equipment.
@@ -397,9 +470,18 @@ export function buildLayoutDXF(d) {
   }
   for (const ring of sites) dw.poly(layer(L.BOUNDARY, ACI.boundary, DASHDOT), ring, true, 128);
   const drawCables = (under) => {
-    for (const { layer: name, color, ltype, under: below, paths } of cables) {
+    for (const { layer: name, color, ltype, under: below, off, shared, paths } of cables) {
       if (below !== under) continue;
-      for (const pts of paths) dw.poly(layer(name, color, ltype), pts, false, ltype === 'CONTINUOUS' ? 0 : 128);
+      const cableLayer = layer(name, color, ltype, off);
+      for (const pts of paths) {
+        if (shared) {
+          for (let i = 1; i < pts.length; i++) {
+            for (const [a, b] of clip(pts[i - 1], pts[i])) {
+              if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 0.001) dw.line(cableLayer, a, b);
+            }
+          }
+        } else dw.poly(cableLayer, pts, false, ltype === 'CONTINUOUS' ? 0 : 128);
+      }
     }
   };
   drawCables(true);
@@ -415,20 +497,17 @@ export function buildLayoutDXF(d) {
   }
 
   drawCables(false);
-  // Equipment in the frame of the rows (the front edge of the first module).
-  const [fa, fb] = pv.modules[0]?.corners || [[0, 0], [1, 0]];
-  const rowAngle = Math.atan2(fb[1] - fa[1], fb[0] - fa[0]);
-  const symbol = 3.5 * u, label = 2 * u;
-  for (const { inverter, point } of equipment) {
+  for (const { inverter, point, w } of equipment) {
     const name = layer(EL.INVERTERS, ACI.equipment);
-    const ends = conductorEnds(d.electrical?.dc || [], inverter, point, E);
-    const corners = inverterOutline(dw, name, point, ends, symbol, rowAngle);
+    const corners = inverterOutline(dw, name, point, w, rowAngle);
     const top = Math.max(...corners.map(([, y]) => y));
     dw.text(name, `INV-${inverter + 1}`, [point[0], top + 1.2 * u], label, { align: 1, bold: true });
   }
+  // Small "+" / "−" on the terminal modules, in the colour of their conductor.
   for (const { polarity, point } of d.electrical?.terminals || []) {
-    const name = layer(EL.TERMINALS, ACI.dc);
-    dw.text(name, polarity === 'positive' ? '+' : '−', project(point), label, { align: 1, middle: true, bold: true });
+    const name = layer(EL.TERMINALS, ACI.dc, 'CONTINUOUS', hasSharedDC);
+    const positive = polarity === 'positive';
+    dw.text(name, positive ? '+' : '−', project(point), 1.2 * u, { align: 1, middle: true, color: positive ? ACI.dcPos : ACI.dcNeg });
   }
   if (panel) {
     const name = layer(EL.OUTLET, ACI.equipment);

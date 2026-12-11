@@ -104,17 +104,17 @@ test('one visible DC approach still counts both conductors, independently from A
   const solution = solveElectrical({ project, plan, layout });
   const { dc, ac } = electricalLayers(solution);
   const first = dc.filter(({ inverter }) => inverter === 0);
-  assert.deepEqual(first.map(({ kind }) => kind), ['links', 'return', 'positive', 'negative']);
+  assert.deepEqual(first.map(({ kind }) => kind), ['links', 'positive', 'negative']);
   const route = solution.dc[0];
   const other = route.exit === 'positive' ? 'negative' : 'positive';
-  assert.equal(first[1].polarity, other);
-  // The exit conductor starts at its terminal, the other where the return conductor joins;
-  // both end at the inverter, side by side on the two lanes of the string.
+  // Each conductor starts at its own terminal (the other one with its return under the
+  // table) and both terminate together at the inverter centre.
   const own = first.find(({ kind }) => kind === route.exit), joined = first.find(({ kind }) => kind === other);
   assert.deepEqual(own.centre[0], route.paths.find(({ kind }) => kind === route.exit).points[0]);
-  assert.deepEqual(joined.centre[0], first[1].points.at(-1));
-  assert.deepEqual(own.lanes.map(({ offset, count }) => [Math.abs(offset), count]), own.lanes.map(() => [0.5, 2]));
-  assert.notDeepEqual(own.points.at(-1), joined.points.at(-1));
+  assert.deepEqual(joined.points[0], route.terminals[other].map((v) => joined.points[0][route.terminals[other].indexOf(v)]));
+  assert.ok(joined.under >= 2);
+  assert.deepEqual(own.points.at(-1), joined.points.at(-1));
+  near(Math.hypot(...[0, 1].map((k) => own.points.at(-1)[k] - solution.inverters[0].point[k])), 0, 1e-9);
   const singlePanel = solution.dc[1];
   assert.equal(singlePanel.lengths.links, 0);
   near(singlePanel.metres, 2 * (1 + 1));

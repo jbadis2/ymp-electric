@@ -58,6 +58,29 @@ function clean(points, widths = null, keys = null) {
   return widths ? { points: out, widths: kept, keys: ids } : out;
 }
 
+/**
+ * Drop the vertices where a route turns straight back on itself (a return
+ * that comes along the corridor its home run then follows back): the route
+ * goes on directly. With widths, each kept segment keeps its first width.
+ */
+function despike({ points, widths }) {
+  const out = [], kept = [];
+  points.forEach((point, i) => {
+    out.push(point);
+    if (i) kept.push(widths[i - 1]);
+    while (out.length >= 3) {
+      const [a, b, c] = out.slice(-3);
+      const ab = [b[0] - a[0], b[1] - a[1]], bc = [c[0] - b[0], c[1] - b[1]];
+      const cross = ab[0] * bc[1] - ab[1] * bc[0], dot = ab[0] * bc[0] + ab[1] * bc[1];
+      if (dot >= 0 || Math.abs(cross) > 1e-9 * Math.hypot(...ab) * Math.hypot(...bc)) break;
+      out.splice(-2, 1);
+      kept.pop();
+      if (distance(out.at(-2), out.at(-1)) <= DIST_EPS) { out.pop(); kept.pop(); }
+    }
+  });
+  return { points: out, widths: kept };
+}
+
 /** Drop the inner vertices of straight runs. */
 function straighten(points) {
   if (points.length < 3) return points;
@@ -355,6 +378,9 @@ const AXIS_TIE = 0.5;        // m, string ends this much farther from the axis s
  */
 function facingEnds(ends, line) {
   if (!line || ends.length < 2) return null;
+  // A string with ends on both sides of the axis faces it either way.
+  const sides = new Set(ends.map((point) => Math.sign(line.coordinates(point.centre)[1])));
+  if (sides.size > 1) return null;
   const gap = (point) => Math.abs(line.coordinates(point.centre)[1]);
   const nearest = Math.min(...ends.map(gap));
   const keys = new Set(ends.filter((point) => gap(point) <= nearest + AXIS_TIE).map(({ key }) => key));
@@ -376,6 +402,12 @@ function axisReach(ctx, routes, axis) {
   const { dist, origin } = graph.search(sources, targets);
   for (const { choices } of routes) {
     for (const choice of choices) {
+      // An exit straight onto the axis (an aisle that runs on it): there.
+      const [onAxis, lateral] = path.coordinates(choice.uv);
+      if (Math.abs(lateral) < 0.01 && onAxis >= -0.01 && onAxis <= path.length + 0.01) {
+        choice.axis = { station: onAxis, gap: 0 };
+        continue;
+      }
       const node = graph.attached[choice.attach];
       if (!Number.isFinite(dist[node])) continue;
       const root = origin[node];
@@ -603,7 +635,8 @@ function unjog(points) {
     const cross = Math.abs((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) / (ab * step);
     if (parallel < 1 - 1e-9 || cross < 1 - 1e-6) continue;
     const jump = [c[0] - b[0], c[1] - b[1]];
-    const moveFirst = i === 1 || (i + 3 !== points.length && ab <= cd);
+    // The inverter point never moves.
+    const moveFirst = i === 1 || i + 3 === points.length || ab <= cd;
     if (moveFirst) for (const k of [i - 1, i]) points[k] = [points[k][0] + jump[0], points[k][1] + jump[1]];
     else for (const k of [i + 1, i + 2]) points[k] = [points[k][0] - jump[0], points[k][1] - jump[1]];
   }
@@ -689,6 +722,15 @@ export function traceDCRoutes(prepared, inverters) {
       port: graph.N + index, inverter: graph.N + prepared.length + route.inverter, corner,
     });
     const other = otherEnd;
+    // Terminals in different table rows: the other conductor is a home run of its
+    // own, out of its row straight to the inverter, not back past it to the first one.
+    const port = other !== pair.exit && !ctx.measure.back(other, pair.exit) ? attachModule(ctx, other.point) : null;
+    if (port && port.index < graph.ports) {
+      const own = pairGeometry(ctx, graph, result, { variant, end: other === variant.first ? 'first' : 'last', attach: port.index }, source.uv, {
+        port: graph.N + prepared.length + index + 0.5, inverter: graph.N + prepared.length + route.inverter, corner,
+      });
+      return { route: base, links, extension, pair, back: [], own, exit: choice.exit };
+    }
     const back = returnGeometry(ctx, graph, cache, other, pair.exit);
     return { route: base, links, extension, pair, back, exit: choice.exit };
   });
@@ -698,20 +740,28 @@ export function traceDCRoutes(prepared, inverters) {
   // Spans are shared by position: graph nodes that coincide (an axis end and an
   // inverter attachment, say) are one place for the lanes.
   const place = ([u, v]) => `${u.toFixed(3)},${v.toFixed(3)}`;
-  const lanes = bundleLanes(bundled.map(({ route, pair }) => ({ points: pair.points, keys: pair.points.map(place), group: route.inverter })));
-  bundled.forEach((item, i) => {
-    item.lanes = lanes[i].lanes.map((lane, k) => ({ ...lane, width: item.pair.widths[k] }));
+  // The two conductors of each string, each from its own terminal: a daisy
+  // chain's return under the table is the start of the other home run, drawn
+  // and bought with it; in leapfrog it starts at the neighbouring module.
+  const wires = bundled.flatMap((item) => ['positive', 'negative'].map((kind) => {
+    const { pair, back, own } = item;
+    if (kind !== item.exit && own) return { item, kind, points: own.points, widths: own.widths };
+    if (kind === item.exit || !back.length) return { item, kind, points: pair.points, widths: pair.widths };
+    const lead = back.slice(1).map(() => 2 * net.clearance);
+    return { item, kind, ...despike(clean([...back, ...pair.points.slice(1)], [...lead, ...pair.widths])) };
+  }));
+  splitAtJunctions(wires);
+  // Every conductor in its own lane; the strings of an inverter converge.
+  const lanes = bundleLanes(wires.map(({ item, points }) => ({ points, keys: points.map(place), group: item.route.inverter })));
+  wires.forEach((wire, i) => {
+    wire.lanes = lanes[i].lanes.map((lane, k) => ({
+      ...lane, width: wire.widths[k],
+      gap: lane.count > 1 ? Math.min(CONDUCTOR_GAP, (BUNDLE_FILL * wire.widths[k]) / (lane.count - 1)) : 0,
+    }));
   });
-
-  // The two conductors of each string; at each inverter, the comb of every
-  // approach ends clear of the bundles that arrive across it.
-  for (const item of bundled) {
-    const other = item.exit === 'positive' ? 'negative' : 'positive';
-    item.chain = item.route.mode !== 'leapfrog' && item.back.length >= 2;
-    item.conductors = ['positive', 'negative'].map((kind) => conductorBase(
-      kind, kind === item.exit ? [] : item.chain ? [item.back.at(-1)] : item.back, item.pair.points, item.lanes,
-    ));
-  }
+  for (const item of bundled) item.conductors = [];
+  for (const wire of wires) wire.item.conductors.push(conductorBase(wire.kind, wire.points, wire.lanes));
+  // At each inverter, the comb of every approach ends clear of the bundles that arrive across it.
   // The AC cable leaves an inverter along a trench through it: the combs end clear of it.
   const acLines = new Map();
   for (const [inverter, { uv }] of sources) {
@@ -723,8 +773,11 @@ export function traceDCRoutes(prepared, inverters) {
   }
   combEnds(bundled, acLines);
   const toXY = (points) => points.map(net.frame.toXY);
-  const bundles = circuitBundles(bundled.map(({ pair }) => pair.points.map(place))).map(({ points, count }) => ({ points: toXY(points), count }));
-  const output = traced.map(({ route, links, extension, pair, back, exit, chain, conductors }) => {
+  const bundles = circuitBundles(wires
+    .filter(({ item, kind }) => kind === item.exit || item.own)
+    .map(({ item, points }) => ({ circuit: item, keys: points.map(place) })))
+    .map(({ points, count }) => ({ points: toXY(points), count }));
+  const output = traced.map(({ route, links, extension, pair, back, own, exit, conductors }) => {
     if (!links) return route;
     const lengths = { links: pathLength(links), extension, return: 0, positive: 0, negative: 0 };
     const drawing = [{ kind: 'links', points: toXY(links) }];
@@ -733,22 +786,20 @@ export function traceDCRoutes(prepared, inverters) {
       // The pair conductor from the exit; the other one returns under the table first
       // (a daisy chain), or leaves from the adjacent end module (leapfrog: no return).
       const home = pathLength(pair.points), returned = pathLength(back);
-      // The other conductor joins the pair route at its first corridor node.
-      const joined = back.length
+      // The other conductor joins the pair route at its first corridor node, or has its own.
+      const joined = own ? pathLength(own.points) : back.length
         ? returned + distance(back.at(-1), pair.points[1]) + home - distance(pair.points[0], pair.points[1]) : home;
       lengths.return = route.mode === 'leapfrog' ? 0 : returned;
       lengths[exit] = home;
       lengths[exit === 'positive' ? 'negative' : 'positive'] = joined - lengths.return;
       const shared = toXY(straighten(pair.points));
-      const behind = back.length ? toXY(straighten(clean([...back, ...pair.points.slice(1)]))) : shared;
+      const behind = own ? toXY(straighten(own.points))
+        : back.length ? toXY(straighten(clean([...back, ...pair.points.slice(1)]))) : shared;
       paths.push({ kind: 'positive', points: exit === 'positive' ? shared : behind },
         { kind: 'negative', points: exit === 'negative' ? shared : behind });
-      // A daisy chain's other conductor returns under the table (drawn with the
-      // wiring there) and leaves beside the first one; in leapfrog it starts at
-      // the neighbouring module.
-      const other = exit === 'positive' ? 'negative' : 'positive';
-      if (chain) drawing.push({ kind: 'return', polarity: other, points: toXY(back) });
-      for (const conductor of conductors) drawing.push(conductorDrawing(conductor, toXY));
+      // Each conductor is drawn from its own terminal: a daisy chain's other one
+      // first returns under the table, in leapfrog it starts at the neighbouring module.
+      for (const conductor of conductors) drawing.push(conductorDrawing(conductor, toXY, net.onTable));
     }
     const purchased = lengths.extension + lengths.return + lengths.positive + lengths.negative;
     return {
@@ -773,17 +824,17 @@ export const dcBundles = (routes) => bundlesOf.get(routes) || [];
 
 function circuitBundles(routes) {
   const spans = new Map(), at = new Map();
-  for (const keys of routes) {
+  for (const { circuit, keys } of routes) {
     for (let i = 1; i < keys.length; i++) {
       const a = keys[i - 1], b = keys[i];
       if (a === b) continue;
       const key = a < b ? `${a}|${b}` : `${b}|${a}`;
       if (!spans.has(key)) {
-        const span = { key, ends: a < b ? [a, b] : [b, a], count: 0 };
+        const span = { ends: a < b ? [a, b] : [b, a], circuits: new Set() };
         spans.set(key, span);
         for (const end of span.ends) { if (!at.has(end)) at.set(end, []); at.get(end).push(span); }
       }
-      spans.get(key).count++;
+      spans.get(key).circuits.add(circuit);
     }
   }
   const point = (key) => key.split(',').map(Number);
@@ -797,7 +848,7 @@ function circuitBundles(routes) {
     const list = at.get(end);
     if (list.length !== 2) return null;
     const other = list[0] === span ? list[1] : list[0];
-    if (used.has(other) || other.count !== span.count) return null;
+    if (used.has(other) || other.circuits.size !== span.circuits.size) return null;
     const far = other.ends[0] === end ? other.ends[1] : other.ends[0];
     const [dx, dy] = direction(end, far);
     return Math.abs(dx - dir[0]) < 1e-6 && Math.abs(dy - dir[1]) < 1e-6 ? [other, far] : null;
@@ -817,7 +868,7 @@ function circuitBundles(routes) {
         if (forward) chain.push(step[1]); else chain.unshift(step[1]);
       }
     }
-    out.push({ points: [point(chain[0]), point(chain.at(-1))], count: span.count });
+    out.push({ points: [point(chain[0]), point(chain.at(-1))], count: span.circuits.size });
   }
   return out;
 }
@@ -877,16 +928,9 @@ function splitAtJunctions(routes) {
  * plan and DXF; `centre` and `lanes` (in conductor units, with their spacing
  * `gap` in metres) let a screen drawing shift them by pixels.
  */
-function conductorBase(kind, lead, route, routeLanes) {
-  const side = kind === 'positive' ? 0.5 : -0.5;
-  const own = routeLanes.map(({ offset, count, width }) => ({
-    offset: 2 * offset + side, count: 2 * count, width,
-    gap: Math.min(CONDUCTOR_GAP, (BUNDLE_FILL * width) / (2 * count - 1)),
-  }));
-  const free = { offset: 0, count: 1, width: 0, gap: 0 };
-  const raw = lead.length ? [...lead, ...route.slice(1)] : route;
-  const rawLanes = lead.length ? [...lead.slice(1).map(() => free), ...own] : own;
-  const { points, widths: lanes } = clean(raw, rawLanes);
+function conductorBase(kind, route, routeLanes) {
+  const { points, widths: lanes } = clean(route, routeLanes);
+  const hub = points.at(-1);
   // An inverter beside the corridor, closer than its own edge: the conductors end
   // along the corridor instead of turning across the bundle into it.
   const [a, b, c] = points.slice(-3);
@@ -905,7 +949,7 @@ function conductorBase(kind, lead, route, routeLanes) {
     run += distance(points[i - 1], points[i]);
   }
   const { offset, gap } = lanes.at(-1);
-  return { kind, points, lanes, dir, run, side: Math.abs(offset * gap), cut: INVERTER_EDGE };
+  return { kind, points, lanes, dir, run, side: Math.abs(offset * gap), cut: INVERTER_EDGE, hub };
 }
 
 const COMB_MARGIN = 0.25;   // m between a comb and a bundle that arrives across it
@@ -952,7 +996,7 @@ function combEnds(items, acLines = new Map()) {
  * every conductor ending at its cut on its own lane when it arrives on a
  * straight run long enough for that.
  */
-function conductorDrawing({ kind, points: base, lanes: baseLanes, dir: [dx, dy], run, cut: wanted }, toXY) {
+function conductorDrawing({ kind, points: base, lanes: baseLanes, dir: [dx, dy], run, cut: wanted, hub }, toXY, onTable = () => false) {
   const points = [...base], lanes = [...baseLanes];
   for (let cut = run > INVERTER_EDGE + LANE_TURN ? Math.min(wanted, run - LANE_TURN) : 0; cut > 0;) {
     const end = points.at(-1), size = distance(points.at(-2), end);
@@ -961,7 +1005,16 @@ function conductorDrawing({ kind, points: base, lanes: baseLanes, dir: [dx, dy],
   }
   const shifted = laneShape(points, lanes.map(({ offset, gap }) => offset * gap), LANE_TURN);
   const compact = compactLanes(points, lanes);
-  return { kind, points: toXY(straighten(shifted)), centre: toXY(compact.points), lanes: compact.lanes };
+  // From the end of its lane every conductor goes straight into the inverter's
+  // centre, where they all terminate together.
+  const drawn = straighten(despike({ points: clean([...shifted, hub]), widths: [] }).points);
+  // `under`: the leading vertices on the tables, where a daisy chain's return
+  // runs under the modules before its home run leaves the table.
+  let under = 0;
+  while (under < drawn.length - 1 && onTable(drawn[under]) && onTable(drawn[under + 1])) under++;
+  return {
+    kind, points: toXY(drawn), centre: toXY(compact.points), lanes: compact.lanes, ...(under ? { under: under + 1 } : {}),
+  };
 }
 
 export function buildDCRoutes({ inverters = [], ...inputs }) {
