@@ -1,5 +1,6 @@
 import { t } from '../../i18n.js?v=__BUILD__';
 import { manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
+import { autoStringModules } from './manual-stringing.js?v=__BUILD__';
 
 const stringName = (id) => `S${id + 1}`;
 const inverterName = ({ id, name }) => name || `INV-${id + 1}`;
@@ -16,6 +17,9 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   let action = null;
   let selectedStrings = new Set(), selectedInverter = null;
   let routeSelection = '';
+  const WIRING_KEY = 'ymp:ly-wiring';
+  const WIRINGS = ['daisy', 'leapfrog', 'manual'];
+  let wiring = WIRINGS.includes(localStorage.getItem(WIRING_KEY)) ? localStorage.getItem(WIRING_KEY) : 'daisy';
 
   const project = () => state.manualElectrical;
   const solution = () => app.electricalSolution;
@@ -135,11 +139,16 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     el('draft').hidden = !active;
     el('finish').hidden = !action || !['string', 'route', 'trench'].includes(action.type);
     el('finish').disabled = !canFinish();
-    el('clear-draft').hidden = action?.type !== 'string' || !action.modules.length;
-    el('draft-info').textContent = !active ? '' : action.type === 'string'
+    const auto = autoWiring();
+    el('wiring-field').hidden = action?.type !== 'string' || action.id != null;
+    el('wiring').value = wiring;
+    if (auto) el('finish').hidden = true;
+    el('clear-draft').hidden = action?.type !== 'string' || auto || !action.modules.length;
+    const autoHint = auto && t(action.first ? 'ly.manual.hint.endsLast' : 'ly.manual.hint.ends');
+    el('draft-info').textContent = !active ? '' : auto ? autoHint : action.type === 'string'
       ? `${t('ly.manual.hint.string')} ${t('ly.manual.selectedPanels', { n: action.modules.length })}`
       : t(hint(action.type));
-    if (action) status(t(hint(action.type)));
+    if (action) status(auto ? autoHint : t(hint(action.type)));
   }
 
   const hint = (type) => ({
@@ -147,6 +156,8 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     outlet: 'ly.el.hint.outlet', trench: 'ly.el.hint.trench', route: 'ly.manual.hint.route', pick: 'ly.manual.hint.pick',
   })[type];
   const picking = () => action?.type === 'pick';
+  /** A new string from its first and last module, wired by the chosen method. */
+  const autoWiring = () => action?.type === 'string' && action.id == null && wiring !== 'manual';
   const drawing = () => Boolean(action && !picking());
   const reset = () => { action = null; };
   const clearSelection = () => { selectedStrings = new Set(); selectedInverter = null; routeSelection = ''; };
@@ -169,8 +180,48 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     start({ type: 'string', id: item?.id, modules, keys: new Set(modules.map(manualModuleKey)) });
   }
 
+  function ownerOf(module) {
+    const owner = app.layout.manualAssignments?.get(module.key);
+    return owner && owner.string !== action.id ? owner.string : null;
+  }
+
+  function autoEnd(module) {
+    if (!module?.ref) return;
+    const taken = ownerOf(module);
+    if (taken != null) { toast(t('ly.manual.panelTaken', { string: stringName(taken) })); return; }
+    if (!action.first) {
+      action.first = module.ref;
+      refreshDraft();
+      map.redraw();
+      return;
+    }
+    const result = autoStringModules({
+      tables: app.layout.result.tables, start: action.first, end: module.ref, mode: wiring,
+      skip: (tableId, slot) => {
+        const mod = app.layout.moduleByRef.get(manualModuleKey({ tableId, slot, pattern: action.first.pattern }));
+        return !mod || state.removed.has(mod.key);
+      },
+    });
+    if (result.error) { toast(t(result.error === 'lines' ? 'ly.manual.autoLines' : 'ly.manual.routeUnavailable')); return; }
+    const mods = result.modules.map(({ tableId, slot }) => findModule(tableId, slot)).filter(Boolean);
+    const busy = mods.map(ownerOf).find((owner) => owner != null);
+    if (busy != null) { toast(t('ly.manual.panelTaken', { string: stringName(busy) })); return; }
+    const data = project(), id = data.nextString;
+    selectedStrings = new Set([id]);
+    action.first = null;
+    commit({ ...data, nextString: id + 1, strings: [...data.strings, { id, modules: mods.map(({ ref }) => ref), inverter: null, reversed: false }] });
+    toast(t('ly.manual.autoSaved', { string: stringName(id), n: mods.length }));
+    refreshDraft();
+  }
+
+  function findModule(tableId, slot) {
+    for (const mod of app.layout.mods) if (mod.ref.tableId === tableId && mod.ref.slot === slot) return mod;
+    return null;
+  }
+
   function addModules(modules) {
     if (action?.type !== 'string' || !liveLayout()) return;
+    if (autoWiring()) { if (modules.length === 1) autoEnd(modules[0]); return; }
     let updated = false;
     for (const module of modules) {
       if (!module?.ref) continue;
@@ -279,7 +330,10 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   }
 
   function back() {
-    if (action?.type === 'string') {
+    if (autoWiring()) {
+      if (!action.first) return false;
+      action.first = null;
+    } else if (action?.type === 'string') {
       const removed = action.modules.pop();
       if (removed) action.keys.delete(manualModuleKey(removed));
     }
@@ -311,6 +365,20 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   function preview(pt, insideAoi) {
     if (!drawing()) return null;
     const point = pt && insideAoi(pt.lon, pt.lat) ? [pt.lon, pt.lat] : null;
+    if (autoWiring()) {
+      const first = action.first && app.layout?.moduleByRef?.get(manualModuleKey(action.first));
+      if (!first) return { action: 'string', points: [], modules: [] };
+      const hover = pt && app.moduleAt?.(pt);
+      const result = hover?.ref ? autoStringModules({
+        tables: app.layout.result.tables, start: action.first, end: hover.ref, mode: wiring,
+        skip: (tableId, slot) => {
+          const mod = app.layout.moduleByRef.get(manualModuleKey({ tableId, slot, pattern: action.first.pattern }));
+          return !mod || state.removed.has(mod.key);
+        },
+      }) : null;
+      const modules = result?.modules ? result.modules.map(({ tableId, slot }) => findModule(tableId, slot)).filter(Boolean) : [first];
+      return { action: 'string', points: modules.map(({ center }) => center), modules };
+    }
     if (action.type === 'string') {
       const modules = action.modules.map((ref) => app.layout?.moduleByRef?.get(manualModuleKey(ref)))
         .filter((module) => module && !state.removed.has(module.key));
@@ -328,6 +396,11 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   }
 
   el('add-string').addEventListener('click', () => startString());
+  el('wiring').addEventListener('change', ({ target }) => {
+    wiring = WIRINGS.includes(target.value) ? target.value : 'daisy';
+    localStorage.setItem(WIRING_KEY, wiring);
+    if (action?.type === 'string') { action.first = null; refreshDraft(); map.redraw(); }
+  });
   el('edit-string').addEventListener('click', () => {
     const item = oneString();
     if (item) startString(item);
@@ -413,5 +486,6 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     snapRoute: () => action?.type === 'route' || action?.type === 'trench',
     showTrenches: () => panel.open && (el('ac-tools').open || action?.type === 'route' || action?.type === 'trench'),
     selectedModules: () => picked().flatMap(({ modules }) => modules),
+    autoWiring,
   };
 }

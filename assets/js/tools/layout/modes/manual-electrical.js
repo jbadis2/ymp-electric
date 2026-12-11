@@ -15,7 +15,7 @@ export function createManualElectricalMode(app) {
 
   app.modes.electrical = {
     down(pt) {
-      if (controls.type() !== 'string' || !insideAoi(pt.lon, pt.lat) || !moduleAt(pt)) return false;
+      if (controls.type() !== 'string' || controls.autoWiring() || !insideAoi(pt.lon, pt.lat) || !moduleAt(pt)) return false;
       last = pt;
       return true;
     },

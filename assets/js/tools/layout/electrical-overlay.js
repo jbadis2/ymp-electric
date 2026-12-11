@@ -122,29 +122,31 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-  if (detail || hasSelection) {
+  if (detail || hasSelection || data.manual) {
     const active = hasSelection;
     const show = (route) => detail || dcActive(route);
     // Interconnections and returns under the modules: thin, neutral and dashed, so
     // that they read as lying under the tables; solid when selected. Only once the
-    // tables are large enough.
+    // tables are large enough. In the manual design every string stays visible
+    // (dimmed beside a selection), so wired modules can be told apart.
     for (const route of data.dc) {
-      if (route.kind === 'positive' || route.kind === 'negative' || !show(route)
-        || (!active && mpp > 0.8) || !onScreen(route.points)) continue;
+      if (route.kind === 'positive' || route.kind === 'negative') continue;
+      const on = show(route);
+      if ((!on && !data.manual) || (!on && mpp > 0.8) || !onScreen(route.points)) continue;
       const raw = route.points.map(project);
       if (raw.length < 2) continue;
-      const dash = active ? [] : [3 * underWidth, 2.2 * underWidth];
-      const width = active ? 1.4 * underWidth : underWidth;
+      const dash = on && active ? [] : [3 * underWidth, 2.2 * underWidth];
+      const width = on && active ? 1.4 * underWidth : underWidth;
       trace(raw);
-      ctx.globalAlpha = active ? 0.75 : 0.55;
+      ctx.globalAlpha = on && active ? 0.75 : active ? 0.3 : 0.55;
       stroke(JACKET, width + 1.6, dash);
       ctx.stroke();
       // The return conductor is the start of a + or − home run: in its colour.
-      ctx.globalAlpha = active ? 1 : 0.9;
+      ctx.globalAlpha = on && active ? 1 : active ? 0.45 : 0.9;
       stroke(route.kind === 'return' ? (route.polarity === 'positive' ? PLUS_LIGHT : MINUS_LIGHT) : LINK, width, dash);
       ctx.stroke();
       ctx.globalAlpha = 1;
-      if (active && route.kind === 'links' && mpp < 0.25) {
+      if (on && active && route.kind === 'links' && mpp < 0.25) {
         ctx.fillStyle = LINK;
         ctx.beginPath();
         for (const [x, y] of [raw[0], raw.at(-1)]) { ctx.moveTo(x + 2.4, y); ctx.arc(x, y, 2.4, 0, Math.PI * 2); }
