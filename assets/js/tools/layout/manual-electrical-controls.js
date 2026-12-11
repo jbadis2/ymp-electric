@@ -481,6 +481,102 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   }
   const endSegmentDrag = () => { segmentDrag = null; };
 
+/* ── eraser: what lies on top goes first (inverter, cables, string), then the modules ── */
+  /** The project without the given inverters, strings and routes. */
+  function without(data, { inverters = new Set(), strings = new Set(), routes = new Set(), trenches = new Set(), outlet = false }) {
+    return {
+      ...data,
+      inverters: data.inverters.filter(({ id }) => !inverters.has(id)),
+      strings: data.strings.filter(({ id }) => !strings.has(id))
+        .map((entry) => (inverters.has(entry.inverter) ? { ...entry, inverter: null } : entry)),
+      routes: data.routes.filter((route) => !inverters.has(route.inverter) && !strings.has(route.string)
+        && !routes.has(manualRouteKey(route)) && !(outlet && route.kind === 'ac')),
+      trenches: data.trenches.filter((_, i) => !trenches.has(i)),
+      acPoint: outlet ? null : data.acPoint,
+    };
+  }
+  const nearLine = (pt, points, px = 6) => points.some((p, i) => i && screenDistance(pt, points[i - 1], p) < px);
+
+  /** What the eraser would take at the point: one layer, the top one. */
+  function eraseTarget(pt, module) {
+    const data = project(), sol = solution();
+    const inverterId = hitInverter(pt);
+    if (inverterId != null) return { inverters: new Set([inverterId]) };
+    if (data.acPoint && data.visible.ac) {
+      const [x, y] = map.lonLatToScreen(...data.acPoint);
+      if (Math.hypot(x - pt.sx, y - pt.sy) < 10) return { outlet: true };
+    }
+    if (data.visible.ac) {
+      const ac = (sol.ac || []).filter(({ points }) => nearLine(pt, points)).map(manualRouteKey);
+      if (ac.length) return { routes: new Set(ac) };
+    }
+    const cables = cableStrings(pt);
+    if (cables.length) {
+      return { routes: new Set(data.routes.filter(({ kind, string }) => kind !== 'ac' && cables.includes(string)).map(manualRouteKey)) };
+    }
+    if (data.visible.ac) {
+      const trench = data.trenches.findIndex((line) => nearLine(pt, line));
+      if (trench >= 0) return { trenches: new Set([trench]) };
+    }
+    const owner = module && app.layout?.manualAssignments?.get(module.key);
+    if (owner) return { strings: new Set([owner.string]) };
+    return null;
+  }
+  function eraseAt(pt, module) {
+    const target = eraseTarget(pt, module);
+    if (!target) return false;
+    selectedStrings = new Set();
+    commit(without(project(), target));
+    return true;
+  }
+  /** A box: every inverter, cable and string in it (or crossing it). False when there is none. */
+  function eraseIn(x0, y0, x1, y1) {
+    const [lx, hx, ly, hy] = [Math.min(x0, x1), Math.max(x0, x1), Math.min(y0, y1), Math.max(y0, y1)];
+    const inside = (p) => { const [x, y] = map.lonLatToScreen(...p); return x >= lx && x <= hx && y >= ly && y <= hy; };
+    const crosses = (points) => {
+      const screen = points.map((p) => map.lonLatToScreen(...p));
+      return screen.some(([x, y], i) => {
+        if (x >= lx && x <= hx && y >= ly && y <= hy) return true;
+        if (!i) return false;
+        // a straight run through the box: sample it
+        const [ax, ay] = screen[i - 1];
+        for (let k = 1; k < 16; k++) {
+          const t = k / 16, sx = ax + (x - ax) * t, sy = ay + (y - ay) * t;
+          if (sx >= lx && sx <= hx && sy >= ly && sy <= hy) return true;
+        }
+        return false;
+      });
+    };
+    const data = project(), sol = solution();
+    const target = {
+      inverters: new Set(data.visible.inverters ? data.inverters.filter(({ point }) => inside(point)).map(({ id }) => id) : []),
+      strings: new Set(), routes: new Set(), trenches: new Set(),
+      outlet: Boolean(data.acPoint && data.visible.ac && inside(data.acPoint)),
+    };
+    if (app.layout && !app.stale) {
+      for (const mod of app.layout.mods) {
+        const owner = app.layout.manualAssignments?.get(mod.key);
+        if (owner && inside(mod.center)) target.strings.add(owner.string);
+      }
+    }
+    if (data.visible.dc) {
+      for (const { string, drawing: lines } of sol.dc || []) {
+        if (lines.some(({ kind, points }) => (kind === 'positive' || kind === 'negative') && crosses(points))) {
+          for (const route of data.routes) if (route.string === string && route.kind !== 'ac') target.routes.add(manualRouteKey(route));
+        }
+      }
+    }
+    if (data.visible.ac) {
+      for (const route of sol.ac || []) if (crosses(route.points)) target.routes.add(manualRouteKey(route));
+      data.trenches.forEach((line, i) => { if (crosses(line)) target.trenches.add(i); });
+    }
+    const count = target.inverters.size + target.strings.size + target.routes.size + target.trenches.size + Number(target.outlet);
+    if (!count) return false;
+    selectedStrings = new Set();
+    commit(without(data, target));
+    return true;
+  }
+
   function pick(pt, module) {
     const id = hitInverter(pt);
     const toggle = pt.e.shiftKey || pt.e.ctrlKey || pt.e.metaKey;
@@ -725,7 +821,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     snapRoute: () => action?.type === 'route' || action?.type === 'trench',
     showTrenches: () => panel.open && (el('ac-tools').open || action?.type === 'route' || action?.type === 'trench'),
     selectedModules: () => picked().flatMap(({ modules }) => modules),
-    autoWiring, pickBox, cableStrings, segmentHandles, segmentAt, startSegmentDrag, dragSegment, endSegmentDrag,
+    autoWiring, pickBox, cableStrings, eraseTarget, eraseAt, eraseIn, segmentHandles, segmentAt, startSegmentDrag, dragSegment, endSegmentDrag,
     open: () => panel.open && liveLayout(),
   };
 }

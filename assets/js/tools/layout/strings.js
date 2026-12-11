@@ -324,7 +324,7 @@ registerStrings({
     'ly.t.pan': 'Μετακίνηση',
     'ly.t.draw': 'Σχεδίαση περιγράμματος',
     'ly.t.zone': 'Ζώνη αποκλεισμού',
-    'ly.t.erase': 'Αφαίρεση πάνελ',
+    'ly.t.erase': 'Γόμα',
     'ly.t.measure': 'Μέτρηση αποστάσεων',
     'ly.t.select': 'Επιλογή τραπεζιών',
     'ly.t.selMove': 'Μετακίνηση επιλογής (M)',
@@ -371,7 +371,7 @@ registerStrings({
     'ly.map.aria': 'Χάρτης χωροθέτησης',
 
     'ly.st.draw': 'Κλικ: κορυφή · Κλικ στην πρώτη κορυφή ή διπλό κλικ: κλείσιμο · Esc: ακύρωση',
-    'ly.st.erase': 'Κλικ ή σύρσιμο: αφαίρεση πάνελ · Shift + σύρσιμο: επαναφορά',
+    'ly.st.erase': 'Κλικ ή κουτί: σβήνει inverter, καλώδια, strings, μετά πάνελ · Shift: επαναφορά πάνελ',
     'ly.st.measure': 'Κλικ: σημείο · Διπλό κλικ: τέλος · Δεξί κλικ: αναίρεση σημείου · Esc: καθαρισμός',
 
     'ly.dlg.title': 'Συντεταγμένες κορυφών',
@@ -743,7 +743,7 @@ registerStrings({
     'ly.t.pan': 'Pan',
     'ly.t.draw': 'Draw boundary',
     'ly.t.zone': 'Keep-out zone',
-    'ly.t.erase': 'Remove modules',
+    'ly.t.erase': 'Eraser',
     'ly.t.measure': 'Measure distance',
     'ly.t.select': 'Select tables',
     'ly.t.selMove': 'Move selection (M)',
@@ -790,7 +790,7 @@ registerStrings({
     'ly.map.aria': 'Layout map',
 
     'ly.st.draw': 'Click: add a corner · Click the first corner or double-click: close · Esc: cancel',
-    'ly.st.erase': 'Click or drag: remove modules · Shift + drag: restore',
+    'ly.st.erase': 'Click or box: erases inverters, cables, strings, then modules · Shift: restore modules',
     'ly.st.measure': 'Click: point · Double-click: finish · Right-click: undo point · Esc: clear',
 
     'ly.dlg.title': 'Corner coordinates',
