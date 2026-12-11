@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>YMP Electric</title>
   <meta name="description" content="Εργαλεία μελέτης φωτοβολταϊκών της YMP Electric: απόσταση σειρών χωρίς σκίαση (pitch) και διαστασιολόγηση πλαισίων, inverters και strings.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://server.arcgisonline.com https://gis.ktimanet.gr; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; base-uri 'self'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://server.arcgisonline.com https://gis.ktimanet.gr; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://tiles.mapterhorn.com; frame-src https://*.firebaseapp.com https://accounts.google.com; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f4f5f2" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0a0b0a" media="(prefers-color-scheme: dark)">
@@ -778,6 +778,7 @@
               <button type="button" class="ly-tool" id="ly-zoom-in" data-i18n-title="ly.t.zoomin" data-i18n-aria="ly.t.zoomin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
               <button type="button" class="ly-tool" id="ly-zoom-out" data-i18n-title="ly.t.zoomout" data-i18n-aria="ly.t.zoomout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
               <button type="button" class="ly-tool" id="ly-fit" data-i18n-title="ly.t.fit" data-i18n-aria="ly.t.fit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+              <button type="button" class="ly-tool ly-3d-trigger" id="ly-3d-open" data-i18n-title="ly.3d.title" data-i18n-aria="ly.3d.title">3D</button>
             </div>
             <div class="ly-north" aria-hidden="true"><svg viewBox="0 0 24 32"><path d="M12 2l7 18-7-4.5L5 20z"/><text x="12" y="31">N</text></svg></div>
             <div class="ly-scale" aria-hidden="true"><span class="ly-scale-bar" id="ly-scale-bar"></span><b id="ly-scale-txt"></b></div>
@@ -908,6 +909,34 @@
         </div>
         <div class="ly-print-stage"><svg id="ly-sheet" xmlns="http://www.w3.org/2000/svg"></svg></div>
       </div>
+      <dialog class="ly-dlg ly-3d-dialog" id="ly-3d-dialog" aria-labelledby="ly-3d-title">
+        <div class="ly-3d-bar">
+          <h3 id="ly-3d-title" data-i18n="ly.3d.title">Προβολή 3D</h3>
+          <label class="ly-3d-height">
+            <span data-i18n="ly.3d.height">Ελάχιστο διάκενο πάνελ</span>
+            <span class="input-unit"><input id="ly-3d-height" type="number" inputmode="decimal" min="0" max="20" step="0.01"><i>m</i></span>
+          </label>
+          <button type="button" class="btn" id="ly-3d-close" data-i18n="ly.p.close">Κλείσιμο</button>
+        </div>
+        <div class="ly-3d-stage">
+          <canvas id="ly-3d-canvas" tabindex="0" data-i18n-aria="ly.3d.title" aria-describedby="ly-3d-help"></canvas>
+          <div class="ly-3d-controls">
+            <button type="button" class="btn" id="ly-3d-plus" data-i18n-aria="ly.3d.zoomIn">+</button>
+            <button type="button" class="btn" id="ly-3d-minus" data-i18n-aria="ly.3d.zoomOut">−</button>
+            <button type="button" class="btn" id="ly-3d-reset" data-i18n="ly.3d.reset">Επαναφορά όψης</button>
+          </div>
+        </div>
+        <div class="ly-3d-footer">
+          <p class="ly-3d-pending" id="ly-3d-pending" data-i18n="ly.3d.stale" hidden>Εμφανίζεται η τελευταία χωροθέτηση. Για να εφαρμοστούν οι νέες ρυθμίσεις, υπολογίστε ξανά τη χωροθέτηση.</p>
+          <div class="ly-3d-feedback">
+            <span id="ly-3d-status" role="status"></span>
+            <button type="button" class="btn" id="ly-3d-retry" data-i18n="ly.3d.retry" hidden>Νέα προσπάθεια</button>
+            <button type="button" class="btn" id="ly-3d-flat" data-i18n="ly.3d.flat" hidden>Επίπεδη προεπισκόπηση</button>
+          </div>
+          <p id="ly-3d-help" data-i18n="ly.3d.help">Περιστροφή με σύρσιμο ή βέλη. Ενδεικτικά υψόμετρα.</p>
+          <a href="https://mapterhorn.com/attribution/" target="_blank" rel="noopener" data-i18n="ly.3d.source">Υψόμετρα · Mapterhorn</a>
+        </div>
+      </dialog>
       <dialog class="ly-dlg" id="ly-new-dialog" aria-labelledby="ly-new-title">
         <form method="dialog" class="ly-dlg-body">
           <h3 id="ly-new-title" data-i18n="ly.new.confirm">Να διαγραφεί το τρέχον έργο;</h3>

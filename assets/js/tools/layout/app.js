@@ -47,6 +47,7 @@ import { createExports } from './exports.js?v=__BUILD__';
 import { createPrint } from './print.js?v=__BUILD__';
 import { createBetaGate } from './beta.js?v=__BUILD__';
 import { createShare } from './share.js?v=__BUILD__';
+import { createTerrainView } from './terrain-view.js?v=__BUILD__';
 import './strings.js?v=__BUILD__';
 
 export function createLayoutTool({ root, toast, changed }) {
@@ -177,6 +178,7 @@ export function createLayoutTool({ root, toast, changed }) {
   Object.assign(app, createPrint(app));
   Object.assign(app, createBetaGate(app));
   Object.assign(app, createShare(app));
+  Object.assign(app, createTerrainView(app));
 
   /* ── boot ────────────────────────────────────────────────────────── */
   app.afterLoad();
@@ -189,6 +191,7 @@ export function createLayoutTool({ root, toast, changed }) {
     onHide() {
       app.betaReset();
       app.closePreview();
+      app.closeTerrain();
     },
     onLangChange() {
       const vals = {};

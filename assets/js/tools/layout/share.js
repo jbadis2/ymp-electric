@@ -6,6 +6,7 @@ import { DEFAULTS } from './fill.js?v=__BUILD__';
 import { parseRoad } from './roads.js?v=__BUILD__';
 import { parseNum } from '../../i18n.js?v=__BUILD__';
 import { URL_KEYS, CONFIGS } from './state.js?v=__BUILD__';
+import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD__';
 
 export function createShare(app) {
   const { F, projectDefaults, state, siteCentre } = app;
@@ -41,6 +42,7 @@ export function createShare(app) {
       if (Number.isFinite(v) && v !== DEFAULTS[f]) p.set(key, String(v));
     }
     if (state.sites.length) p.set('sites', state.sites.map(ringStr).join('|'));
+    if (state.mountHeight !== DEFAULT_MOUNT_HEIGHT) p.set('h3d', String(state.mountHeight));
     if (state.filled && !state.inverterPlan) p.set('f', '1');
     if (state.zones.length) p.set('zones', state.zones.map(ringStr).join('|'));
     if (state.roads.length) p.set('roads', state.roads.map(roadStr).join('|'));
@@ -74,6 +76,7 @@ export function createShare(app) {
       if (p.has(key) && Number.isFinite(n)) state.inputs[f] = F.plain.format(n);
     }
     state.sites = sites;
+    state.mountHeight = heightFromProject(parseNum(p.get('h3d')));
     state.origin = siteCentre(sites[0]);
     const roads = p.has('roads') ? p.get('roads').split('|').map(parseSharedRoad) : [];
     state.roads = roads.filter(Boolean);

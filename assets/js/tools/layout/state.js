@@ -9,6 +9,7 @@ import { emptyEdits, parseEdits } from './edit.js?v=__BUILD__';
 import { parseRoad } from './roads.js?v=__BUILD__';
 import { parseElectrical } from './electrical.js?v=__BUILD__';
 import { parseInverterPlan } from '../inverter-plan.js?v=__BUILD__';
+import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:layout:v1';
 export const NUM_FIELDS = ['setback', 'keepout', 'modLen', 'modWid', 'wp', 'cols', 'gapTable', 'tilt', 'azimuth', 'gapMod', 'pitch'];
@@ -37,6 +38,7 @@ export function createStore(app) {
     autoPitch: DEFAULTS.autoPitch,
     filled: false,
     inverterPlan: null,
+    mountHeight: DEFAULT_MOUNT_HEIGHT,
     electrical: parseElectrical(),
     removed: new Set(),
     edits: emptyEdits(),     // manual table edits on top of the fill (edit.js)
@@ -66,6 +68,7 @@ export function createStore(app) {
     if (s.align === 'grid' || s.align === 'free' || s.align === 'opt') state.align = s.align;
     if (typeof s.autoPitch === 'boolean') state.autoPitch = s.autoPitch;
     state.inverterPlan = parseInverterPlan(s.inverterPlan);
+    state.mountHeight = heightFromProject(s.mountHeight);
     state.electrical = parseElectrical(s.electrical);
     const roads = Array.isArray(s.roads) ? s.roads.map(parseRoad) : [];
     state.roads = roads.filter(Boolean);
@@ -86,7 +89,7 @@ export function createStore(app) {
     view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
     inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
     autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
-    inverterPlan: state.inverterPlan, electrical: state.electrical,
+    inverterPlan: state.inverterPlan, electrical: state.electrical, mountHeight: state.mountHeight,
     project: state.project, sheet: state.sheet, aoi: state.aoi, underlay: state.underlay,
   });
   try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }

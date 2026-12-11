@@ -81,7 +81,7 @@ export function createResults(app) {
   }
   function siteChanged() {
     app.renderZones();
-    recompute();
+    recompute(false, { geometryChanged: true });
   }
   function afterEdit() {
     renderResults();
@@ -97,7 +97,7 @@ export function createResults(app) {
    * (the "Fill" button); after any change an existing layout stays on the map,
    * marked as out of date, until the next fill.
    */
-  function recompute(doFill = false) {
+  function recompute(doFill = false, { geometryChanged = false } = {}) {
     const p = readParams();
     const lat = state.origin ? state.origin[1] : state.view.lat;
     if (state.autoPitch) {
@@ -166,7 +166,9 @@ export function createResults(app) {
         state.filled = true;
         app.stale = false;
       }
-    } else if (app.layout) app.stale = true;
+    } else if (app.layout && (geometryChanged || Object.keys(p).some((key) => p[key] !== app.layout.params[key]))) {
+      app.stale = true;
+    }
     if (doFill && lastError && app.layout) app.stale = true;
 
     const canFill = !!(lastParams && siteLocal);

@@ -173,6 +173,7 @@ export function createProject(app) {
     $('#ly-search').value = dlgText.value = '';
     $('#ly-search-err').textContent = $('#ly-site-err').textContent = '';
     app.closePreview();
+    app.closeTerrain();
   }
 
   return { addSite, afterLoad, clearProjectSession };
