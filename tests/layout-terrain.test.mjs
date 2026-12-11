@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTerrain, tableSurface, heightFromProject } from '../assets/js/tools/layout/terrain.js';
 import { DEFAULTS, fill } from '../assets/js/tools/layout/fill.js';
+import { terrainScene, TERRAIN_VERTEX_BYTES } from '../assets/js/tools/layout/terrain-scene.js';
+import { terrainRenderer } from '../assets/js/tools/layout/terrain-render.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} vs ${b}`);
 
@@ -43,4 +45,52 @@ test('mount height is backward compatible and accepts zero', () => {
   assert.equal(heightFromProject(-1), 0.8);
   assert.equal(heightFromProject(0), 0);
   assert.equal(heightFromProject(1.2), 1.2);
+});
+
+test('packed mesh lifts the panels and support tops while leaving the ground and feet fixed', () => {
+  const corners = [[0, 0], [2, 0], [2, 2], [0, 2]];
+  const terrain = createTerrain([-1, -1, 3, 3], 1, 1, [5, 5, 5, 5]);
+  const scene = terrainScene(terrain, {
+    roads: [], sites: [], equipment: [], tilt: 0, removed: new Set(['removed']),
+    tables: [{ corners, modules: [{ key: 'preview', corners }, { key: 'removed', corners }] }],
+  });
+  const isLifted = (bytes, i) => bytes[i * TERRAIN_VERTEX_BYTES + 15];
+  const faceCount = scene.triangles.length / TERRAIN_VERTEX_BYTES;
+  assert.equal(faceCount, 36);
+  assert.equal(isLifted(scene.triangles, 0), 0);
+  for (let i = faceCount - 6; i < faceCount; i++) assert.equal(isLifted(scene.triangles, i), 255);
+  for (let i = 8; i < 16; i += 2) {
+    assert.equal(isLifted(scene.lines, i), 0);
+    assert.equal(isLifted(scene.lines, i + 1), 255);
+  }
+});
+
+test('the renderer changes clearance without uploading either mesh buffer again', (context) => {
+  const events = [];
+  const gl = new Proxy({
+    getShaderParameter: () => true,
+    getProgramParameter: () => true,
+    getUniformLocation: (_, name) => name,
+    isContextLost: () => false,
+    bufferData: (...args) => events.push(['buffer', args[1].length]),
+    uniform1f: (...args) => events.push(args),
+    drawArrays: (...args) => events.push(['vertices', args[2]]),
+  }, {
+    get: (target, key) => target[key] ?? (() => {}),
+  });
+  globalThis.window = { devicePixelRatio: 1 };
+  context.after(() => { delete globalThis.window; });
+  const canvas = {
+    getContext: () => gl,
+    getBoundingClientRect: () => ({ width: 600, height: 400 }),
+  };
+  const renderer = terrainRenderer(canvas);
+  const triangles = new Uint8Array(3 * TERRAIN_VERTEX_BYTES), lines = new Uint8Array(2 * TERRAIN_VERTEX_BYTES);
+  renderer.setScene({ triangles, lines, width: 8, height: 6, low: -2, high: 1, raisedHigh: 3 });
+  const camera = { azimuth: 0, pitch: 0.6, zoom: 1 };
+  renderer.draw(camera, 0.8);
+  renderer.draw(camera, 1.4);
+  assert.deepEqual(events.filter(([key]) => key === 'buffer'), [['buffer', 48], ['buffer', 32]]);
+  assert.deepEqual(events.filter(([key]) => key === 'clearance'), [['clearance', 0.8], ['clearance', 1.4]]);
+  assert.deepEqual(events.filter(([key]) => key === 'vertices').map(([, count]) => count), [3, 2, 3, 2]);
 });

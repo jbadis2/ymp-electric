@@ -13,14 +13,18 @@ export function createTerrainView(app) {
   const pending = $('#ly-3d-pending');
   const camera = { ...initialView };
   let renderer = null, design = null, terrain = null, request = null, cache = null, pointer = null, paint = 0;
-  let frame = null, flatMode = false, heightRender = 0;
+  let frame = null, flatMode = false;
   const draw = () => {
-    if (!paint) paint = requestAnimationFrame(() => { paint = 0; renderer?.draw(camera); });
+    if (!paint) paint = requestAnimationFrame(() => { paint = 0; renderer?.draw(camera, state.mountHeight); });
   };
-  const observer = new ResizeObserver(draw);
+  const observer = new ResizeObserver(([entry]) => {
+    const { width, height } = entry.contentRect;
+    renderer?.resize(width, height);
+    draw();
+  });
   const updateScene = () => {
     if (!renderer || !terrain) return;
-    const scene = terrainScene(terrain, design, state.mountHeight);
+    const scene = terrainScene(terrain, design);
     renderer.setScene(scene);
     status.textContent = flatMode ? t('ly.3d.flatNotice') : t('ly.3d.relief', { m: app.F.m1.format(scene.relief) });
     draw();
@@ -59,8 +63,7 @@ export function createTerrainView(app) {
     renderer?.destroy();
     renderer = terrain = design = frame = pointer = null;
     if (paint) cancelAnimationFrame(paint);
-    if (heightRender) cancelAnimationFrame(heightRender);
-    paint = heightRender = 0;
+    paint = 0;
   }
   function closeTerrain() {
     if (dialog.open) dialog.close();
@@ -112,7 +115,7 @@ export function createTerrainView(app) {
     state.mountHeight = input.valueAsNumber;
     app.save();
     app.changed();
-    if (!heightRender) heightRender = requestAnimationFrame(() => { heightRender = 0; updateScene(); });
+    draw();
   });
   input.addEventListener('blur', () => { if (!validHeight()) input.value = state.mountHeight; });
   const orbit = (x, y) => {
