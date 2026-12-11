@@ -423,7 +423,10 @@ export function createOverlay(app) {
       }
     }
     const drawing = !forExport && app.mode === 'electrical' && electricalControls.drawing();
-    const focus = forExport || drawing ? null : electricalControls.focus();
+    const tool = drawing ? electricalControls.type() : null;
+    // the + / − and table stringing tools keep the selection and show every + and −
+    const keepFocus = tool === 'terminals' || tool === 'tables';
+    const focus = forExport || (drawing && !keepFocus) ? null : electricalControls.focus();
     let elHover = drawing ? app.hoverPt : null;
     if (elHover && electricalControls.snapRoute() && !elHover.e.altKey) elHover = snapDraw(elHover);
     if (elHover) drawSnap(ctx, elHover);
@@ -436,7 +439,7 @@ export function createOverlay(app) {
     const data = app.electricalDrawing;
     const trenches = forExport || electricalControls.showTrenches() ? data.trenches : [];
     if (data.inverters.length || data.outlet || data.dc.length || data.ac.length || draft || trenches?.length) {
-      drawElectricalOverlay(ctx, m, { data, focus, detail: forExport, draft, trenches });
+      drawElectricalOverlay(ctx, m, { data, focus, detail: forExport, draft, trenches, terminals: tool === 'terminals' });
     }
     if (showHandles) {
       const rings = [];

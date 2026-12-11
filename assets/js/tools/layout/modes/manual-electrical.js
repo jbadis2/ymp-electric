@@ -16,7 +16,7 @@ export function createManualElectricalMode(app) {
   app.electricalBox = null;
   app.modes.electrical = {
     down(pt) {
-      if (controls.type() === 'pick' && !pt.e.altKey && controls.hitInverter(pt) == null) {
+      if ((controls.type() === 'pick' && controls.hitInverter(pt) == null || controls.type() === 'tables') && !pt.e.altKey) {
         app.electricalBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, add: pt.e.shiftKey || pt.e.ctrlKey || pt.e.metaKey };
         return true;
       }
@@ -32,7 +32,9 @@ export function createManualElectricalMode(app) {
       const box = app.electricalBox;
       app.electricalBox = null;
       if (box) {
-        if (moved && Math.hypot(pt.sx - box.x0, pt.sy - box.y0) > 4) controls.pickBox(box.x0, box.y0, pt.sx, pt.sy, box.add);
+        const far = moved && Math.hypot(pt.sx - box.x0, pt.sy - box.y0) > 4;
+        if (far && controls.type() === 'tables') controls.tablesBox(box.x0, box.y0, pt.sx, pt.sy);
+        else if (far) controls.pickBox(box.x0, box.y0, pt.sx, pt.sy, box.add);
         else app.map.redraw();
         return;
       }
@@ -44,6 +46,8 @@ export function createManualElectricalMode(app) {
       if (!insideAoi(pt.lon, pt.lat)) return;
       const type = controls.type();
       if (type === 'string') controls.addModules([moduleAt(pt)]);
+      else if (type === 'tables') controls.tableClick(moduleAt(pt));
+      else if (type === 'terminals') controls.terminalClick(moduleAt(pt));
       else if (type === 'pick') controls.pick(pt, moduleAt(pt));
       else {
         const point = pointFor(pt);
@@ -61,7 +65,7 @@ export function createManualElectricalMode(app) {
       if (e.key === 'Escape' && controls.drawing()) { controls.cancel(); return true; }
       return false;
     },
-    cursor: (pt) => (controls.picking() && (controls.hitInverter(pt) != null || moduleAt(pt)) ? 'pointer' : 'crosshair'),
+    cursor: (pt) => ((controls.picking() && controls.hitInverter(pt) != null) || (['pick', 'tables', 'terminals'].includes(controls.type()) && moduleAt(pt)) ? 'pointer' : 'crosshair'),
     live: true,
   };
 }

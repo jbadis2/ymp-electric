@@ -6,6 +6,7 @@ const DC = '#ffc768';
 const AC = '#ceadf3';
 const LINK = '#e4e8e6';
 const JACKET = '#1b1f1c';
+const STRING = '#c8f03c';   // manual strings on the plan: YMP lime
 const PLUS = '#c8102e';     // + terminal: a warm red
 const MINUS = '#14213d';    // − terminal: a dark blue
 const PLUS_LIGHT = '#f08a96';   // + and − conductors under the tables, lighter on the dark jacket
@@ -36,7 +37,7 @@ function laneOffsets(lanes, metresPerPixel) {
     ? offset * Math.min(Math.max(gap / metresPerPixel, 1.5), Math.max((0.7 * width) / metresPerPixel, 10) / (count - 1)) : 0));
 }
 
-export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, trenches = [], detail = false }) {
+export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, trenches = [], detail = false, terminals: allTerminals = false }) {
   const project = (point) => map.lonLatToScreen(...point);
   const trace = (points, newPath = true) => {
     if (points.length < 2) return;
@@ -136,14 +137,16 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
       const raw = route.points.map(project);
       if (raw.length < 2) continue;
       const dash = on && active ? [] : [3 * underWidth, 2.2 * underWidth];
-      const width = on && active ? 1.4 * underWidth : underWidth;
+      // manual strings in the brand lime, so they stand out from the module grid
+      const overview = data.manual && !(on && active);
+      const width = on && active ? 1.4 * underWidth : overview ? 1.3 * underWidth : underWidth;
       trace(raw);
       ctx.globalAlpha = on && active ? 0.75 : active ? 0.3 : 0.55;
       stroke(JACKET, width + 1.6, dash);
       ctx.stroke();
       // The return conductor is the start of a + or − home run: in its colour.
       ctx.globalAlpha = on && active ? 1 : active ? 0.45 : 0.9;
-      stroke(route.kind === 'return' ? (route.polarity === 'positive' ? PLUS_LIGHT : MINUS_LIGHT) : LINK, width, dash);
+      stroke(route.kind === 'return' ? (route.polarity === 'positive' ? PLUS_LIGHT : MINUS_LIGHT) : overview ? STRING : LINK, width, dash);
       ctx.stroke();
       ctx.globalAlpha = 1;
       if (on && active && route.kind === 'links' && mpp < 0.25) {
@@ -194,12 +197,12 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     }
   }
   // + / − badges on the terminal modules of the strings, once a module is large enough.
-  if ((detail || hasSelection) && mpp <= 0.2) {
+  if ((detail || hasSelection || allTerminals) && mpp <= 0.2) {
     ctx.font = '700 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const { inverter, string, polarity, point } of data.terminals || []) {
-      if (!detail && !selected(inverter, string)) continue;
+      if (!detail && !allTerminals && !selected(inverter, string)) continue;
       const [x, y] = project(point);
       if (x < -10 || y < -10 || x > map.width + 10 || y > map.height + 10) continue;
       ctx.fillStyle = polarity === 'positive' ? PLUS : MINUS;

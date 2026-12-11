@@ -797,9 +797,21 @@
           </div>
           <details class="ly-electrical" id="ly-electrical">
             <summary data-i18n="ly.manual.title">Ηλεκτρολογική διάταξη</summary>
+            <details class="ly-electrical-more" id="ly-el-strings" open>
+              <summary data-i18n="ly.manual.strings">Strings</summary>
+              <div class="ly-electrical-fields">
+                <label><span data-i18n="ly.manual.type">Τύπος</span><select id="ly-el-type"><option value="leapfrog" data-i18n="ly.manual.type.leapfrog">Leapfrog</option><option value="single" data-i18n="ly.manual.type.single">Μονή σειρά (daisy chain)</option><option value="u" data-i18n="ly.manual.type.u">U</option></select></label>
+                <label><span data-i18n="ly.manual.size">Πάνελ ανά string</span><input id="ly-el-size" type="number" min="1" max="200" step="1" inputmode="numeric"></label>
+                <label class="ly-el-wide"><span data-i18n="ly.manual.leftover">Υπόλοιπα πάνελ</span><select id="ly-el-leftover"><option value="leave" data-i18n="ly.manual.leftover.leave">Μένουν ελεύθερα</option><option value="u" data-i18n="ly.manual.leftover.u">String σε U</option><option value="row" data-i18n="ly.manual.leftover.row">Άλμα στην επόμενη γραμμή</option><option value="frame" data-i18n="ly.manual.leftover.frame">Συνέχεια στο επόμενο τραπέζι</option></select></label>
+                <label class="ly-el-check ly-el-wide"><input type="checkbox" id="ly-el-string-mirror"> <span data-i18n="ly.manual.mirror">Καθρέφτισμα</span></label>
+                <button type="button" class="btn" id="ly-el-string-tables" aria-pressed="false" data-i18n="ly.manual.stringTables" data-i18n-title="ly.manual.stringTables.title" title="Κλικ σε τραπέζι ή κουτί γύρω από τραπέζια">Σε τραπέζια</button>
+                <button type="button" class="btn" id="ly-el-string-all" data-i18n="ly.manual.stringAll">Σε όλα</button>
+                <button type="button" class="btn" id="ly-el-terminals" aria-pressed="false" data-i18n="ly.manual.terminals">Θέση + και −</button>
+                <button type="button" class="btn" id="ly-el-add-string" data-i18n="ly.manual.addString">Χειροκίνητο</button>
+              </div>
+            </details>
             <div class="ly-electrical-fields">
-              <button type="button" class="btn" id="ly-el-add-string" data-i18n="ly.manual.addString">Νέο string</button>
-              <button type="button" class="btn" id="ly-el-add-inverter" data-i18n="ly.manual.addInverter">Νέος inverter</button>
+              <button type="button" class="btn ly-el-wide" id="ly-el-add-inverter" data-i18n="ly.manual.addInverter">Νέος inverter</button>
               <button type="button" class="link-btn ly-el-wide" id="ly-el-pick" aria-pressed="false" data-i18n="ly.el.pick">Επιλογή στον χάρτη</button>
             </div>
             <div class="ly-electrical-fields" id="ly-el-draft" hidden>
@@ -817,6 +829,7 @@
                 <button type="button" class="btn" id="ly-el-assign" data-i18n="ly.manual.assign" hidden>Σύνδεση</button>
                 <button type="button" class="btn" id="ly-el-detach" data-i18n="ly.manual.detach" hidden>Αποσύνδεση</button>
                 <button type="button" class="btn ly-el-wide" id="ly-el-auto-route" data-i18n="ly.manual.autoRoute" data-i18n-title="ly.manual.autoRoute.title" title="Καλώδια + και − από κάθε string ως τον inverter, κατά μήκος των διαδρόμων" hidden>Αυτόματα καλώδια</button>
+                <button type="button" class="btn ly-el-wide" id="ly-el-copy-terminals" data-i18n="ly.manual.copyTerminals" hidden>Ίδια + και − στα όμοια strings</button>
                 <button type="button" class="btn ly-el-wide" id="ly-el-pattern" data-i18n="ly.manual.pattern" data-i18n-title="ly.manual.pattern.title" title="Τα ίδια strings σε κάθε τραπέζι ίδιου μεγέθους" hidden>Ίδια strings σε όλα τα τραπέζια</button>
                 <label class="ly-el-check" id="ly-el-mirror-field" hidden><input type="checkbox" id="ly-el-mirror"> <span data-i18n="ly.manual.mirror">Καθρέφτισμα</span></label>
                 <button type="button" class="link-btn" id="ly-el-delete-strings" data-i18n="ly.manual.deleteStrings" hidden>Διαγραφή επιλεγμένων</button>

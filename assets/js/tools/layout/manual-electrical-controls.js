@@ -1,6 +1,6 @@
 import { t } from '../../i18n.js?v=__BUILD__';
 import { manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
-import { applyStringPattern, autoHomeRuns, autoStringModules } from './manual-stringing.js?v=__BUILD__';
+import { applyStringPattern, autoHomeRuns, autoStringModules, copyTerminals, orderStringFromTerminals, stringTables } from './manual-stringing.js?v=__BUILD__';
 
 const stringName = (id) => `S${id + 1}`;
 const inverterName = ({ id, name }) => name || `INV-${id + 1}`;
@@ -20,6 +20,11 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   const WIRING_KEY = 'ymp:ly-wiring';
   const WIRINGS = ['daisy', 'leapfrog', 'manual'];
   let wiring = WIRINGS.includes(localStorage.getItem(WIRING_KEY)) ? localStorage.getItem(WIRING_KEY) : 'daisy';
+  // PVcase stringing settings: type, modules per string, leftovers, mirror
+  const STRINGING_KEY = 'ymp:ly-stringing';
+  const stringing = (() => {
+    try { return JSON.parse(localStorage.getItem(STRINGING_KEY)) || {}; } catch { return {}; }
+  })();
 
   const project = () => state.manualElectrical;
   const solution = () => app.electricalSolution;
@@ -64,6 +69,97 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     });
     if (!routeRecord(route)) return name;
     return t(manualRouteAnchors(solution(), route) ? 'ly.manual.route.saved' : 'ly.manual.route.pending', { route: name });
+  }
+
+  function stringSize() {
+    const saved = Number(stringing.size);
+    if (Number.isInteger(saved) && saved >= 1) return saved;
+    return app.layout?.result?.tables?.[0]?.cols || 14;
+  }
+
+  const freeModule = (tableId, slot) => {
+    const mod = findModule(tableId, slot);
+    return Boolean(mod) && !state.removed.has(mod.key) && !app.layout.manualAssignments?.has(mod.key);
+  };
+
+  /** PVcase "String frames": the chosen tables cut into strings of the set type. */
+  function stringOn(ids) {
+    if (!liveLayout() || !ids.size) return;
+    const type = stringing.type || 'leapfrog', size = stringSize();
+    if (type === 'u' && size % 2) { toast(t('ly.manual.uOdd')); return; }
+    const tables = app.layout.result.tables.filter(({ id }) => ids.has(id));
+    const made = stringTables({ tables, size, type, leftover: stringing.leftover || 'leave', mirror: Boolean(stringing.mirror), free: freeModule });
+    if (!made.length) { toast(t('ly.manual.stringsNone')); return; }
+    const data = project();
+    let next = data.nextString;
+    const added = made.map((cells) => ({ id: next++, inverter: null, reversed: false, modules: cells.map(({ tableId, slot }) => findModule(tableId, slot).ref) }));
+    selectedStrings = new Set(added.map(({ id }) => id));
+    commit({ ...data, nextString: next, strings: [...data.strings, ...added] });
+    toast(t('ly.manual.stringsMade', { n: added.length }));
+  }
+
+  function tablesBox(x0, y0, x1, y1) {
+    const [lx, hx, ly, hy] = [Math.min(x0, x1), Math.max(x0, x1), Math.min(y0, y1), Math.max(y0, y1)];
+    const ids = new Set();
+    for (const mod of app.layout?.mods || []) {
+      const [x, y] = map.lonLatToScreen(...mod.center);
+      if (x >= lx && x <= hx && y >= ly && y <= hy) ids.add(mod.ref.tableId);
+    }
+    stringOn(ids);
+  }
+
+  const cellOf = ({ tableId, slot }) => ({ tableId, slot });
+  const terminalErrors = { line: 'ly.manual.terminalError.line', column: 'ly.manual.terminalError.column', shape: 'ly.manual.terminalError.shape', other: 'ly.manual.hint.minus' };
+
+  /** PVcase custom stringing: the + and − of a string, clicked on its modules. */
+  function terminalClick(module) {
+    if (action?.type !== 'terminals' || !module?.ref) return;
+    const owner = app.layout.manualAssignments?.get(module.key);
+    if (owner == null) return;
+    if (action.plus == null || owner.string !== action.string) {
+      action.plus = module.ref;
+      action.string = owner.string;
+      selectedStrings = new Set([owner.string]);
+      refreshMap();
+      return;
+    }
+    const data = project(), string = data.strings.find(({ id }) => id === owner.string);
+    if (!string) return;
+    const result = orderStringFromTerminals({
+      tables: app.layout.result.tables, modules: string.modules.map(cellOf), plus: cellOf(action.plus), minus: cellOf(module.ref),
+    });
+    if (result.error) {
+      if (result.error === 'same') return;
+      toast(t(terminalErrors[result.error] || terminalErrors.shape));
+      return;
+    }
+    action.plus = null;
+    action.string = null;
+    reorder([{ id: string.id, modules: result.modules }]);
+  }
+
+  function reorder(changes) {
+    if (!changes.length) return;
+    const data = project(), byId = new Map(changes.map(({ id, modules }) => [id, modules]));
+    commit({
+      ...data,
+      strings: data.strings.map((string) => (byId.has(string.id)
+        ? { ...string, reversed: false, modules: byId.get(string.id).map(({ tableId, slot }) => findModule(tableId, slot).ref) } : string)),
+      routes: withoutRoutes(new Set(byId.keys())),
+    });
+  }
+
+  function copyTerminalsToSimilar() {
+    const source = oneString();
+    if (!source || !liveLayout()) return;
+    const others = project().strings.filter(({ id }) => id !== source.id);
+    const copies = copyTerminals({
+      tables: app.layout.result.tables, source: source.modules.map(cellOf),
+      targets: others.map(({ modules }) => modules.map(cellOf)), mirror: el('mirror').checked,
+    });
+    const changed = copies.filter(({ index, modules }) => JSON.stringify(modules) !== JSON.stringify(others[index].modules.map(cellOf)));
+    reorder(changed.map(({ index, modules }) => ({ id: others[index].id, modules })));
+    toast(t('ly.manual.terminalsCopied', { n: changed.length }));
   }
 
   /** The one table that every module of the selected strings lies on. */
@@ -189,8 +285,19 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     el('assign').hidden = !target || !strings.some(({ inverter: id }) => id !== target.id);
     el('detach').hidden = !strings.some(({ inverter: id }) => id != null);
     el('auto-route').hidden = !autoRouteTargets().length;
+    el('copy-terminals').hidden = !one || !liveLayout();
     const table = patternTable();
-    el('pattern').hidden = el('mirror-field').hidden = !table || !liveLayout();
+    el('pattern').hidden = !table || !liveLayout();
+    el('mirror-field').hidden = el('pattern').hidden && el('copy-terminals').hidden;
+    el('string-tables').setAttribute('aria-pressed', String(action?.type === 'tables'));
+    el('terminals').setAttribute('aria-pressed', String(action?.type === 'terminals'));
+    for (const name of ['string-tables', 'string-all', 'terminals']) el(name).disabled = !liveLayout() || (active && !['tables', 'terminals'].includes(action?.type));
+    el('terminals').disabled ||= !data.strings.length;
+    const size = el('size');
+    if (size !== document.activeElement) size.value = String(stringSize());
+    el('type').value = stringing.type || 'leapfrog';
+    el('leftover').value = stringing.leftover || 'leave';
+    el('string-mirror').checked = Boolean(stringing.mirror);
     el('delete-strings').hidden = strings.length < 2;
 
     el('object-tools').hidden = !one && !target;
@@ -245,6 +352,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   const hint = (type) => ({
     string: 'ly.manual.hint.string', inverter: 'ly.manual.hint.inverter', move: 'ly.el.hint.move',
     outlet: 'ly.el.hint.outlet', trench: 'ly.el.hint.trench', route: 'ly.manual.hint.route', pick: 'ly.manual.hint.pick',
+    tables: 'ly.manual.hint.tables', terminals: action?.plus ? 'ly.manual.hint.minus' : 'ly.manual.hint.plus',
   })[type];
   const picking = () => action?.type === 'pick';
   /** A new string from its first and last module, wired by the chosen method. */
@@ -467,6 +575,13 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   function preview(pt, insideAoi) {
     if (!drawing()) return null;
     const point = pt && insideAoi(pt.lon, pt.lat) ? [pt.lon, pt.lat] : null;
+    if (action.type === 'terminals') {
+      const string = project().strings.find(({ id }) => id === action.string);
+      const modules = (string?.modules || []).map((ref) => app.layout?.moduleByRef?.get(manualModuleKey(ref))).filter(Boolean);
+      const plus = action.plus && app.layout?.moduleByRef?.get(manualModuleKey(action.plus));
+      return { action: 'string', points: plus ? [plus.center] : [], modules };
+    }
+    if (action.type === 'tables') return null;
     if (autoWiring()) {
       const first = action.first && app.layout?.moduleByRef?.get(manualModuleKey(action.first));
       if (!first) return { action: 'string', points: [], modules: [] };
@@ -544,6 +659,23 @@ export function createManualElectricalControls(app, { commit, begin, end, status
       routes: withoutRoutes(new Set([item.id])) });
   });
   el('auto-route').addEventListener('click', autoRoute);
+  const saveStringing = () => localStorage.setItem(STRINGING_KEY, JSON.stringify(stringing));
+  el('type').addEventListener('change', ({ target }) => { stringing.type = target.value; saveStringing(); });
+  el('leftover').addEventListener('change', ({ target }) => { stringing.leftover = target.value; saveStringing(); });
+  el('string-mirror').addEventListener('change', ({ target }) => { stringing.mirror = target.checked; saveStringing(); });
+  el('size').addEventListener('change', ({ target }) => {
+    const value = Math.round(Number(target.value));
+    if (value >= 1 && value <= 200) { stringing.size = value; saveStringing(); }
+    target.value = String(stringSize());
+  });
+  el('string-tables').addEventListener('click', () => {
+    if (action?.type === 'tables') stop(); else if (liveLayout()) { if (action) reset(); start({ type: 'tables' }); }
+  });
+  el('string-all').addEventListener('click', () => stringOn(new Set(app.layout?.result?.tables?.map(({ id }) => id) || [])));
+  el('terminals').addEventListener('click', () => {
+    if (action?.type === 'terminals') stop(); else if (liveLayout()) { if (action) reset(); start({ type: 'terminals', plus: null, string: null }); }
+  });
+  el('copy-terminals').addEventListener('click', copyTerminalsToSimilar);
   el('pattern').addEventListener('click', applyPattern);
   el('delete-strings').addEventListener('click', () => {
     const gone = new Set(picked().map(({ id }) => id)), data = project();
@@ -597,7 +729,8 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     snapRoute: () => action?.type === 'route' || action?.type === 'trench',
     showTrenches: () => panel.open && (el('ac-tools').open || action?.type === 'route' || action?.type === 'trench'),
     selectedModules: () => picked().flatMap(({ modules }) => modules),
-    autoWiring, pickBox,
+    autoWiring, pickBox, tablesBox, terminalClick,
+    tableClick: (module) => { if (module?.ref) stringOn(new Set([module.ref.tableId])); },
     open: () => panel.open && liveLayout(),
   };
 }

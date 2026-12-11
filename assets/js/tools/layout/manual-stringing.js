@@ -229,3 +229,234 @@ export function autoHomeRuns({ tables, ends, inverter, lane = 0.2 }) {
   }
   return result;
 }
+
+/* ── strings from a module count, and + / − placed by the user ───────────── */
+
+/** Module centres of the given cells in one common frame: u along the rows, v across. */
+function project(tables, cells) {
+  const byId = new Map(tables.map((tb) => [tb.id, tb]));
+  const first = byId.get(cells[0]?.tableId);
+  if (!first) return null;
+  const { d, n } = tableAxes(first.corners);
+  const probe = first.modules[0].corners;
+  const across = Math.max(...probe.map((p) => dot(p, n))) - Math.min(...probe.map((p) => dot(p, n)));
+  const out = [];
+  for (const cell of cells) {
+    const md = byId.get(cell.tableId)?.modules[cell.slot];
+    if (!md) return null;
+    const c = centre(md.corners);
+    out.push({ ...cell, u: dot(c, d), v: dot(c, n) });
+  }
+  return { cells: out, tol: across * 0.45 };
+}
+
+/** The module lines of a string: arrays of cells sorted along the row, lines sorted across. */
+function linesOf(cells, tol) {
+  const lines = [];
+  for (const cell of [...cells].sort((a, b) => a.v - b.v)) {
+    const line = lines.find((l) => Math.abs(l.v - cell.v) < tol);
+    if (line) line.cells.push(cell); else lines.push({ v: cell.v, cells: [cell] });
+  }
+  for (const line of lines) line.cells.sort((a, b) => a.u - b.u);
+  return lines.map(({ cells: c }) => c);
+}
+
+const same = (a, b) => a.tableId === b.tableId && a.slot === b.slot;
+const strip = ({ tableId, slot }) => ({ tableId, slot });
+
+/**
+ * The wiring order of a string from where its + and − are:
+ *  − next to + on one line → leapfrog (also from the middle of the line);
+ *  − at the other end of the line → daisy chain;
+ *  + and − in one column of two lines → U (also from the middle).
+ * @returns {{modules:{tableId,slot}[], wiring:string} | {error:string}}
+ */
+export function orderStringFromTerminals({ tables, modules, plus, minus }) {
+  if (same(plus, minus)) return { error: 'same' };
+  const projected = project(tables, modules);
+  if (!projected) return { error: 'missing' };
+  const lines = linesOf(projected.cells, projected.tol);
+  const where = (ref) => {
+    for (let l = 0; l < lines.length; l++) {
+      const i = lines[l].findIndex((cell) => same(cell, ref));
+      if (i >= 0) return [l, i];
+    }
+    return null;
+  };
+  const p = where(plus), q = where(minus);
+  if (!p || !q) return { error: 'other' };
+  if (lines.length === 1) {
+    const line = lines[0], k = line.length, [, a] = p, [, b] = q;
+    if (Math.abs(a - b) === k - 1) {
+      const order = a < b ? line : [...line].reverse();
+      return { modules: order.map(strip), wiring: 'daisy' };
+    }
+    if (Math.abs(a - b) === 1) {
+      const step = b > a ? -1 : 1;     // the + side, away from the −
+      const left = [], right = [];
+      for (let i = a + step; i >= 0 && i < k; i += step) left.push(line[i]);
+      for (let i = b - step; i >= 0 && i < k; i -= step) right.push(line[i]);
+      const odd = (list) => list.filter((_, i) => i % 2 === 1);
+      const even = (list) => list.filter((_, i) => i % 2 === 0);
+      const order = [line[a], ...odd(left), ...even(left).reverse(), ...even(right), ...odd(right).reverse(), line[b]];
+      return { modules: order.map(strip), wiring: 'leapfrog' };
+    }
+    return { error: 'line' };
+  }
+  if (lines.length === 2 && p[0] !== q[0] && p[1] === q[1] && lines[0].length === lines[1].length) {
+    const A = lines[p[0]], B = lines[q[0]], c = p[1], k = A.length;
+    // from an end: the classic U; from the middle: one side, across, the other side, back
+    const order = c === 0 ? [...A, ...[...B].reverse()]
+      : c === k - 1 ? [...[...A].reverse(), ...B]
+        : [A[c], ...A.slice(0, c).reverse(), ...B.slice(0, c), ...B.slice(c + 1), ...A.slice(c + 1).reverse(), B[c]];
+    return { modules: order.map(strip), wiring: 'u' };
+  }
+  return { error: lines.length === 2 ? 'column' : 'shape' };
+}
+
+/** Where + and − sit in a string's shape: [line, index] of each, and the shape. */
+export function terminalShape({ tables, modules }) {
+  const projected = project(tables, modules);
+  if (!projected) return null;
+  const lines = linesOf(projected.cells, projected.tol);
+  const at = (ref) => {
+    for (let l = 0; l < lines.length; l++) {
+      const i = lines[l].findIndex((cell) => same(cell, ref));
+      if (i >= 0) return [l, i];
+    }
+    return null;
+  };
+  return { key: lines.map((l) => l.length).join('x'), lines, plus: at(modules[0]), minus: at(modules.at(-1)) };
+}
+
+/**
+ * The + and − of one string copied onto strings of the same shape (same
+ * module count per line), optionally mirrored along the row.
+ * @returns {Array<{index:number, modules:{tableId,slot}[]}>} reordered targets
+ */
+export function copyTerminals({ tables, source, targets, mirror = false }) {
+  const from = terminalShape({ tables, modules: source });
+  if (!from?.plus || !from.minus) return [];
+  const out = [];
+  targets.forEach((modules, index) => {
+    const shape = terminalShape({ tables, modules });
+    if (!shape || shape.key !== from.key) return;
+    const pick = ([l, i]) => {
+      const line = shape.lines[l];
+      return line[mirror ? line.length - 1 - i : i];
+    };
+    const result = orderStringFromTerminals({ tables, modules, plus: pick(from.plus), minus: pick(from.minus) });
+    if (result.modules) out.push({ index, modules: result.modules });
+  });
+  return out;
+}
+
+/**
+ * PVcase Ground Mount stringing of whole tables ("String frames" / "String area").
+ *  type 'single'   single-row: each module line cut into strings, + at the start, − at the far end;
+ *  type 'leapfrog' each line cut into strings, + and − side by side at the start;
+ *  type 'u'        two lines per string, + and − one above the other at the start.
+ * The start is the beginning of the row (the end with `mirror`). What is left at
+ * the end of a line follows `leftover`:
+ *  'leave' unstrung;  'u' the rest of two lines as one U string when it has `size`;
+ *  'row'   jump to the next line of the table (S shape);  'frame' continue on the
+ *  next table of the same row.
+ * Only modules for which `free` holds are used; a string never jumps over others.
+ * @returns {{tableId:string, slot:number}[][]} strings in wiring order (+ first)
+ */
+export function stringTables({ tables, size, type = 'leapfrog', leftover = 'leave', mirror = false, free = () => true }) {
+  if (!(size >= 1) || !tables.length) return [];
+  if (type === 'u' && size % 2) return [];
+  const { d, n } = tableAxes(tables[0].corners);
+  // units: one table, or all the tables of one row when strings continue between tables
+  let units;
+  if (leftover === 'frame') {
+    const rows = [];
+    for (const tb of tables) {
+      const vs = tb.corners.map((p) => dot(p, n)), us = tb.corners.map((p) => dot(p, d));
+      const item = { tb, v0: Math.min(...vs), u0: Math.min(...us), lines: gridOf(tb).lines };
+      const row = rows.find((r) => Math.abs(r.v0 - item.v0) < 0.3 && r.lines === item.lines);
+      if (row) row.items.push(item); else rows.push({ v0: item.v0, lines: item.lines, items: [item] });
+    }
+    units = rows.map((r) => r.items.sort((a, b) => a.u0 - b.u0).map(({ tb }) => tb));
+  } else units = tables.map((tb) => [tb]);
+
+  const out = [];
+  const order = (cells, plus, minus) => orderStringFromTerminals({ tables, modules: cells, plus, minus }).modules || cells;
+  // runs of free modules in a sequence, in sequence order
+  const runsOf = (seq) => {
+    const runs = [];
+    let run = [];
+    for (const cell of seq) { if (free(cell.tableId, cell.slot)) run.push(cell); else { if (run.length) runs.push(run); run = []; } }
+    if (run.length) runs.push(run);
+    return runs;
+  };
+  for (const unit of units) {
+    const lineCount = Math.max(...unit.map((tb) => gridOf(tb).lines));
+    const line = (l) => {
+      const cells = unit.flatMap((tb) => {
+        const g = gridOf(tb), row = [];
+        for (let c = 0; c < g.cols; c++) {
+          const slot = g.at.get(`${l}:${c}`);
+          if (slot != null) row.push({ tableId: tb.id, slot });
+        }
+        return row;
+      });
+      return mirror ? cells.reverse() : cells;     // from the terminal side on
+    };
+    const lines = Array.from({ length: lineCount }, (_, l) => line(l));
+
+    if (type === 'u') {
+      const half = size / 2;
+      for (let l = 0; l + 1 < lineCount; l += 2) {
+        const A = lines[l], B = lines[l + 1];
+        const width = Math.min(A.length, B.length);
+        for (let c = 0; c + half <= width; c += half) {
+          const a = A.slice(c, c + half), b = B.slice(c, c + half);
+          if (![...a, ...b].every((cell) => free(cell.tableId, cell.slot))) continue;
+          out.push(order([...a, ...b], a[0], b[0]));
+        }
+      }
+      continue;
+    }
+    const single = (cells) => (type === 'single' || cells.length < 3 ? cells : order(cells, cells[0], cells[1]));
+    if (leftover === 'row') {
+      // an S through the lines of the table; strings within one line keep the type
+      const snake = lines.flatMap((cells, l) => (l % 2 ? [...cells].reverse() : cells));
+      for (const run of runsOf(snake)) {
+        for (let i = 0; i + size <= run.length; i += size) {
+          const cells = run.slice(i, i + size);
+          const oneLine = lines.some((ln) => cells.every((cell) => ln.some((x) => same(x, cell))));
+          out.push(oneLine ? single(cells) : cells);
+        }
+      }
+      continue;
+    }
+    const rests = [];
+    for (const cells of lines) {
+      const runs = runsOf(cells);
+      let rest = [];
+      runs.forEach((run, r) => {
+        let i = 0;
+        for (; i + size <= run.length; i += size) out.push(single(run.slice(i, i + size)));
+        if (r === runs.length - 1) rest = run.slice(i);
+      });
+      rests.push(rest);
+    }
+    if (leftover === 'u') {
+      for (let l = 0; l + 1 < rests.length; l += 2) {
+        const a = rests[l], b = rests[l + 1];
+        if (a.length + b.length !== size || a.length !== b.length) continue;
+        out.push(order([...a, ...b], a[0], b[0]));
+      }
+    }
+  }
+  return out;
+}
+
+const gridCache = new WeakMap();
+function gridOf(table) {
+  let g = gridCache.get(table);
+  if (!g) { g = tableGrid(table); gridCache.set(table, g); }
+  return g;
+}
