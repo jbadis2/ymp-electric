@@ -246,6 +246,27 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     }
   }
   ctx.globalAlpha = 1;
+  // STR n on every string, once the tables are large enough to read it
+  if ((detail || mpp <= 0.45) && data.stringLabels?.length) {
+    ctx.font = '700 10px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const placed = [];
+    for (const { string, inverter, point } of data.stringLabels) {
+      const [x, y] = project(point);
+      if (x < -30 || y < -10 || x > map.width + 30 || y > map.height + 10) continue;
+      const text = `STR ${string + 1}`, half = text.length * 3.2 + 4;
+      if (placed.some((item) => Math.abs(item.x - x) < item.half + half && Math.abs(item.y - y) < 14)) continue;
+      placed.push({ x, y, half });
+      const on = selected(inverter, string);
+      ctx.fillStyle = on ? '#c8f03c' : 'rgba(23, 29, 25, 0.82)';
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(x - half, y - 7, half * 2, 14, 7) : ctx.rect(x - half, y - 7, half * 2, 14);
+      ctx.fill();
+      ctx.fillStyle = on ? '#171d19' : '#ffffff';
+      ctx.fillText(text, x, y + 0.5);
+    }
+  }
   const labels = [];
   for (const { inverter, point, color, name } of data.inverters) {
     const [x, y] = project(point);

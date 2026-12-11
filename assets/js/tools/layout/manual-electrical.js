@@ -195,5 +195,11 @@ export function manualElectricalLayers(solution, visible = {}) {
     ac: visible.ac === false ? [] : solution.ac,
     acBundles: visible.ac === false ? [] : solution.acBundles,
     trenches: visible.ac === false ? [] : solution.trenches,
+    // the number of each string, in the middle of its modules
+    stringLabels: visible.dc === false ? [] : solution.strings.filter(({ pending, points }) => !pending && points.length)
+      .map(({ id, inverter, points }) => ({
+        string: id, inverter,
+        point: [points.reduce((s, p) => s + p[0], 0) / points.length, points.reduce((s, p) => s + p[1], 0) / points.length],
+      })),
   };
 }

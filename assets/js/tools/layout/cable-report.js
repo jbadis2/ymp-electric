@@ -107,7 +107,7 @@ function dcSheet(solution, name, footer) {
       const values = dcLengths(route);
       rows.push([
         { v: inverterId(solution, inverter), s: cellStyle(kind, 'center') },
-        { v: `S${route.string + 1}`, s: cellStyle(kind, 'center') },
+        { v: `STR ${route.string + 1}`, s: cellStyle(kind, 'center') },
         { v: t(route.mode === 'manual' ? 'ly.el.xlsx.manual' : route.mode === 'leapfrog' ? 'ly.el.xlsx.leapfrog' : 'ly.el.chain'), s: cellStyle(kind) },
         { v: `${route.placed} / ${route.expected}`, s: cellStyle(kind, 'center') },
         ...LENGTHS.map((key) => ({

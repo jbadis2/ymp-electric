@@ -3,7 +3,7 @@ import { manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-el
 import { applyStringPattern, stringFromTerminals } from './manual-stringing.js?v=__BUILD__';
 import { routeStringCables } from './cable-router.js?v=__BUILD__';
 
-const stringName = (id) => `S${id + 1}`;
+const stringName = (id) => `STR ${id + 1}`;
 const inverterName = ({ id, name }) => name || `INV-${id + 1}`;
 const selectedId = (value) => value === '' ? null : Number(value);
 const samePoint = (a, b) => a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-10;

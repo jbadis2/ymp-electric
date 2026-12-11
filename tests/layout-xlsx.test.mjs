@@ -226,9 +226,9 @@ test('DC strings are grouped per inverter with subtotal formulas and cached sums
   const [, dc] = cableReportWorkbook(solution, project).sheets;
   const rows = values(dc);
   assert.deepEqual(rows.slice(2).map((r) => [r[0], r[1]]), [
-    ['INV-1', 'S1'], ['INV-1', 'S2'], ['INV-1', 'S3'], ['INV-1', 'Σύνολο'],
-    ['INV-2', 'S1'], ['INV-2', 'S2'], ['INV-2', 'Σύνολο'],
-    ['INV-3', 'S1'], ['INV-3', 'Σύνολο'],
+    ['INV-1', 'STR 1'], ['INV-1', 'STR 2'], ['INV-1', 'STR 3'], ['INV-1', 'Σύνολο'],
+    ['INV-2', 'STR 1'], ['INV-2', 'STR 2'], ['INV-2', 'Σύνολο'],
+    ['INV-3', 'STR 1'], ['INV-3', 'Σύνολο'],
     [undefined, undefined], ['Γενικό σύνολο', undefined],
   ]);
   // columns: module leads (not bought), extensions, return, +, −, DC to buy
