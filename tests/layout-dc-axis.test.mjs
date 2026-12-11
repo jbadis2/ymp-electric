@@ -54,7 +54,7 @@ function assertRouted({ layout, solution }, label) {
   for (const route of solution.dc) {
     const name = `${label} INV-${route.inverter + 1} S${route.string + 1}`;
     assert.deepEqual(route.issues, [], name);
-    assert.deepEqual(route.drawing.map(({ kind }) => kind).filter((kind) => kind !== 'return'), ['links', 'pair'], name);
+    assert.deepEqual(route.drawing.map(({ kind }) => kind).filter((kind) => kind !== 'return'), ['links', 'positive', 'negative'], name);
     for (const { kind, points, centre } of route.drawing) {
       const line = local(centre || points);
       // Square in the row frame, the stub into the inverter included.
@@ -62,9 +62,9 @@ function assertRouted({ layout, solution }, label) {
         const du = Math.abs(line[i][0] - line[i - 1][0]), dv = Math.abs(line[i][1] - line[i - 1][1]);
         assert.ok(du < 0.01 || dv < 0.01, `${name}: ${kind} segment ${i} is diagonal`);
       }
-      if (kind === 'pair') {
+      if (kind === 'positive' || kind === 'negative') {
         const end = line.at(-1), inverter = inverters[route.inverter];
-        assert.ok(Math.hypot(end[0] - inverter[0], end[1] - inverter[1]) < 0.01, `${name}: the pair ends at its inverter`);
+        assert.ok(Math.hypot(end[0] - inverter[0], end[1] - inverter[1]) < 2.5, `${name}: the ${kind} conductor ends at its inverter`);
       } else {
         // Interconnections and returns stay at the tables, away from the inverters.
         for (const inverter of inverters) {
@@ -81,11 +81,73 @@ function assertRouted({ layout, solution }, label) {
         assert.equal(entersBox(local(centre || points), box), false, `${name}: ${kind} enters another table`);
       }
     }
-    const pair = local(route.drawing.find(({ kind }) => kind === 'pair').centre);
-    const inside = pair.slice(2).some((point, i) => own.some(({ box }) => entersBox([pair[i + 1], point], box)));
-    assert.equal(inside, false, `${name}: the home run runs on under its table`);
+    for (const kind of ['positive', 'negative']) {
+      const line = local(route.drawing.find((item) => item.kind === kind).centre);
+      const out = line.findIndex((point) => !own.some(({ box }) => entersBox([point, point], box)));
+      const inside = line.slice(out + 1).some((point, i) => own.some(({ box }) => entersBox([line[out + i], point], box)));
+      assert.equal(inside, false, `${name}: the ${kind} home run runs on under its table`);
+    }
   }
+  assertLanes(solution);
+  assertNoCrossings(solution, inverters);
   return inverters;
+}
+
+/** Whether segments p1–p2 and q1–q2 cross at a point inside both (touching ends do not count). */
+function crossing(p1, p2, q1, q2) {
+  const d = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const d1 = d(q1, q2, p1), d2 = d(q1, q2, p2), d3 = d(p1, p2, q1), d4 = d(p1, p2, q2);
+  return ((d1 > 1e-6 && d2 < -1e-6) || (d1 < -1e-6 && d2 > 1e-6)) && ((d3 > 1e-6 && d4 < -1e-6) || (d3 < -1e-6 && d4 > 1e-6));
+}
+
+/** Within 10 m of an inverter, no two of its DC conductors cross. */
+export function assertNoCrossings(solution, inverters) {
+  inverters.forEach((station, inverter) => {
+    const segments = [];
+    for (const route of solution.dc.filter((item) => item.inverter === inverter)) {
+      for (const { kind, points } of route.drawing) {
+        if (kind !== 'positive' && kind !== 'negative') continue;
+        const line = local(points);
+        for (let i = 1; i < line.length; i++) {
+          const a = line[i - 1], b = line[i];
+          if (Math.min(Math.hypot(a[0] - station[0], a[1] - station[1]), Math.hypot(b[0] - station[0], b[1] - station[1])) < 10) {
+            segments.push({ a, b, name: `S${route.string + 1} ${kind}` });
+          }
+        }
+      }
+    }
+    for (let i = 0; i < segments.length; i++) {
+      for (let k = i + 1; k < segments.length; k++) {
+        const p = segments[i], q = segments[k];
+        assert.ok(!crossing(p.a, p.b, q.a, q.b), `INV-${inverter + 1}: ${p.name} crosses ${q.name}`);
+      }
+    }
+  });
+}
+
+/** No two drawn home-run conductors share a stretch: each one keeps its own lane. */
+function assertLanes(solution) {
+  const segments = [];
+  for (const route of solution.dc) {
+    for (const { kind, points } of route.drawing) {
+      if (kind !== 'positive' && kind !== 'negative') continue;
+      const line = local(points);
+      for (let i = 1; i < line.length; i++) segments.push({ a: line[i - 1], b: line[i], name: `INV-${route.inverter + 1} S${route.string + 1} ${kind}` });
+    }
+  }
+  for (let i = 0; i < segments.length; i++) {
+    const { a, b } = segments[i];
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (length < 0.05) continue;
+    const ux = (b[0] - a[0]) / length, uy = (b[1] - a[1]) / length;
+    for (let k = i + 1; k < segments.length; k++) {
+      const { a: c, b: d } = segments[k];
+      const off = (p) => (p[0] - a[0]) * -uy + (p[1] - a[1]) * ux, at = (p) => (p[0] - a[0]) * ux + (p[1] - a[1]) * uy;
+      if (Math.abs(off(c)) > 0.02 || Math.abs(off(d)) > 0.02) continue;
+      const shared = Math.min(length, Math.max(at(c), at(d))) - Math.max(0, Math.min(at(c), at(d)));
+      assert.ok(shared < 0.05, `${segments[i].name} runs on top of ${segments[k].name} for ${shared.toFixed(2)} m`);
+    }
+  }
 }
 
 test('a single row with an inverter axis through the gap between two sites: both inverters at the row, all routes square', () => {

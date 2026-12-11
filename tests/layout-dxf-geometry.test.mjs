@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  aciRgb, lighterAci, moduleGrid, nearestAci, parseColor, triangulate, unionOutline,
+  aciRgb, lighterAci, moduleGrid, nearestAci, parseColor, simplifyPath, triangulate, unionOutline,
 } from '../assets/js/tools/layout/dxf-geometry.js';
 
 const area = (pts) => Math.abs(pts.reduce((s, [x, y], i) => {
@@ -83,4 +83,30 @@ test('module grid shares the edges of neighbouring modules and keeps real gaps',
     { ...mod(1.12, 0), corners: mod(1.12, 0).corners.map(tilt(2e-5)) },
   ]);
   assert.equal(grid.edges.length, 5);
+});
+
+test('paths lose repeated and collinear vertices, but keep turns and turn-backs', () => {
+  assert.deepEqual(simplifyPath([[0, 0], [1, 0], [1, 0], [2, 0.000001], [3, 0], [3, 2]]), [[0, 0], [3, 0], [3, 2]]);
+  // out and back along the same line is not a straight run
+  assert.deepEqual(simplifyPath([[0, 0], [5, 0], [2, 0]]), [[0, 0], [5, 0], [2, 0]]);
+  // closed: the seam on a straight side and a closing duplicate go
+  assert.deepEqual(simplifyPath([[1, 0], [2, 0], [2, 2], [0, 2], [0, 0], [1, 0]], true), [[2, 0], [2, 2], [0, 2], [0, 0]]);
+});
+
+test('module grid: a table turned against its neighbours keeps straight edges, without steps', () => {
+  const mod = (x, y, angle) => {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const at = ([u, v]) => [100 + u * c - v * s, 50 + u * s + v * c];
+    return { corners: [[x, y], [x + 1.1, y], [x + 1.1, y + 2.2], [x, y + 2.2]].map(at), group: 0 };
+  };
+  // two tables of 20 modules: one straight, one turned by 0.3° (0.005 rad)
+  const mods = [];
+  for (let i = 0; i < 20; i++) mods.push(mod(i * 1.12, 0, 0), mod(i * 1.12, 10, 0.005));
+  const { edges } = moduleGrid(mods);
+  const long = edges.filter(({ a, b }) => Math.hypot(b[0] - a[0], b[1] - a[1]) > 20);
+  assert.equal(long.length, 4, 'top and bottom of each table are one line');
+  for (const { a, b } of long) {
+    const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    assert.ok(Math.abs(angle) < 1e-9 || Math.abs(angle - 0.005) < 1e-9, `${angle}`);
+  }
 });

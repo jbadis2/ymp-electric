@@ -1,7 +1,7 @@
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
 import { placeInverters } from './electrical.js?v=__BUILD__';
-import { pickStringEnds, prepareDCRoutes, traceDCRoutes } from './dc-routes.js?v=__BUILD__';
+import { dcBundles, pickStringEnds, prepareDCRoutes, traceDCRoutes } from './dc-routes.js?v=__BUILD__';
 import { optimizeDCPositions } from './inverter-dc-placement.js?v=__BUILD__';
 import { buildACRoutes } from './ac-routes.js?v=__BUILD__';
 
@@ -45,7 +45,7 @@ export function solveElectrical({ project, plan, layout, removed, origin, stale 
     .map((item) => ({ ...item, color: inverterColor(item.inverter) }));
   let positioned = inverters.map(({ inverter, point }) => ({ inverter, point: toLocal(point), locked: Object.hasOwn(placements, inverter) }));
   const assignments = layout?.allocation?.assignments;
-  let dc = [];
+  let dc = [], bundles = [];
   if (plan && (axis || positioned.some(({ point }) => point)) && assignments && !stale) {
     const modules = [];
     for (const { id, modules: tableModules } of layout.result.tables) {
@@ -68,7 +68,9 @@ export function solveElectrical({ project, plan, layout, removed, origin, stale 
       ...entry, point: positioned[i].point ? toLonLat(positioned[i].point) : null,
     }));
     const line = gridConverter(toLonLat);
-    dc = traceDCRoutes(prepared, positioned).map((route) => ({
+    const traced = traceDCRoutes(prepared, positioned);
+    bundles = dcBundles(traced).map(({ points, count }) => ({ points: line(points), count }));
+    dc = traced.map((route) => ({
       ...route,
       paths: route.paths.map(({ kind, points }) => ({ kind, points: line(points) })),
       drawing: route.drawing.map((item) => ({
@@ -85,7 +87,7 @@ export function solveElectrical({ project, plan, layout, removed, origin, stale 
   });
   const ac = buildACRoutes({ trenches: trenches.map((line) => line.map(toLocal)), inverters: positioned, acPoint: toLocal(acPoint), approaches: true, acTrenches })
     .map((route) => ({ ...route, points: route.points.map(toLonLat) }));
-  return { inverters, dc, ac, trenches, outlet: acPoint, endResets };
+  return { inverters, dc, ac, trenches, outlet: acPoint, endResets, bundles };
 }
 
 /** Project route and marker data into the layers selected for display/export. */
@@ -95,12 +97,12 @@ export function electricalLayers(solution, visible = {}) {
     inverters: visible.inverters === false ? [] : solution.inverters
       .filter(({ point }) => point).map(({ inverter, point, color }) => ({ inverter, point, color })),
     outlet: visible.ac === false ? null : solution.outlet,
-    // Interconnections and the return along the tables, then each string's
-    // home-run pair (both conductors share it) in its bundled lane.
-    dc: visible.dc === false ? [] : solution.dc.flatMap(({ inverter, string, paths, drawing }) => drawing
-      ? drawing.map((item) => ({ inverter, string, ...item }))
-      : paths.filter(({ kind }) => kind !== 'positive').map(({ kind, points }) =>
-        ({ inverter, string, kind: kind === 'negative' ? 'pair' : kind, points }))),
+    // Interconnections and the return conductor (with its `polarity`) under the
+    // tables, then the + and − home runs of each string, each on its own lane.
+    dc: visible.dc === false ? [] : solution.dc.flatMap(({ inverter, string, paths, drawing }) => (drawing || paths)
+      .map((item) => ({ inverter, string, ...item }))),
+    // Corridor stretches of the home runs with the number of string circuits on each.
+    bundles: visible.dc === false ? [] : solution.bundles || [],
     ac: visible.ac === false ? [] : solution.ac.filter(({ points }) => points.length >= 2)
       .map(({ inverter, points }) => ({ inverter, points })),
     // The + and − terminal modules of each wired string.

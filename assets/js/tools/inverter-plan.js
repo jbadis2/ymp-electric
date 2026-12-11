@@ -1,5 +1,6 @@
 /** Portable electrical plan shared by PV Sizing and PV Layout. */
 import { LIMITS } from './layout/fill.js?v=__BUILD__';
+import { polylineGeometry } from './layout/polyline.js?v=__BUILD__';
 
 export const MAX_PLAN_INVERTERS = 10_000;
 export const MAX_PLAN_MODULES = 1_000_000;
@@ -46,15 +47,15 @@ export function inverterPlanPanelCount(plan) {
  *  - the tables are swept in a serpentine so that every inverter gets one
  *    compact block of neighbouring tables, and inverter n + 1 is next to n;
  *    with an inverter line (options.axis) the blocks are slabs across the line,
- *    in order from its first point to its second, and a plan smaller than the
- *    layout takes the tables nearest the line;
+ *    in order from its first point to its last (along a polyline: by station),
+ *    and a plan smaller than the layout takes the tables nearest the line;
  *  - a string fills a whole table when the sizes allow, runs along one level
  *    of the table and turns at the table end; only odd tables and the table
  *    shared by two inverters carry strings that continue on another table.
  * Panels that do not fit stay unplaced, even when the last string is
  * incomplete. The output reuses the original module keys and coordinates.
  * @param {object} [options]
- * @param {number[][]} [options.axis]  inverter line [[x, y], [x, y]] in the tables' local metres
+ * @param {number[][]} [options.axis]  inverter line [[x, y], [x, y], …] (two points or more) in the tables' local metres
  * @returns {{ tables, assignments: Map<string, {inverter, string}>, target, placed }}
  */
 export function assignInverterPlan(tables, plan, options = {}) {
@@ -122,7 +123,8 @@ function allocate(tables, plan, options) {
   const frame = rowFrame(tables);
   const units = structureUnits(tables, frame, modalSize(plan));
   const line = axisDirection(options.axis, frame);
-  const route = sweep(nearLine(units, line, target), frame, target / plan.inverters.length, line);
+  const kept = nearLine(units, line, target), perInverter = target / plan.inverters.length;
+  const route = line?.path ? sweepAlong(kept, perInverter, line.path) : sweep(kept, frame, perInverter, line);
   const assignments = new Map();
   const slots = route.map(({ unit, dir }) => ({ order: serpentine(unit.levels, dir), used: 0 }));
   const free = (slot) => slot.order.length - slot.used;
@@ -362,15 +364,34 @@ function modalSize(plan) {
   return best;
 }
 
-/** Inverter line in the row frame: end points [u, v] and direction { du, dv }, or null without a usable line. */
+/**
+ * Inverter line in the row frame: end points [u, v] and direction { du, dv }, or null without a
+ * usable line. A line with corners also has `path`, its polyline geometry in the row frame.
+ */
 function axisDirection(axis, frame) {
-  if (!Array.isArray(axis) || axis.length !== 2) return null;
+  if (!Array.isArray(axis) || axis.length < 2) return null;
+  const toFrame = ([x, y]) => [x * frame.r[0] + y * frame.r[1], x * frame.b[0] + y * frame.b[1]];
+  if (axis.length > 2) {
+    const path = polylineGeometry(axis.map((point) => (Array.isArray(point) ? toFrame(point) : null)));
+    if (!path || !(path.length > EPS)) return null;
+    if (path.vertices.length > 2) {
+      const [start, end] = [path.vertices[0], path.vertices.at(-1)];
+      return { start, end, du: end[0] - start[0], dv: end[1] - start[1], path };
+    }
+    axis = [axis[0], axis.at(-1)];
+  }
   const [a, b] = axis;
   const dx = b?.[0] - a?.[0], dy = b?.[1] - a?.[1];
   if (!Number.isFinite(dx) || !Number.isFinite(dy) || !(Math.hypot(dx, dy) > EPS)) return null;
-  const toFrame = ([x, y]) => [x * frame.r[0] + y * frame.r[1], x * frame.b[0] + y * frame.b[1]];
   const [start, end] = [toFrame(a), toFrame(b)];
   return { start, end, du: end[0] - start[0], dv: end[1] - start[1] };
+}
+
+/** Distance from [u, v] to the segment a–b. */
+function segmentGap(u, v, [au, av], [bu, bv]) {
+  const du = bu - au, dv = bv - av, length2 = du * du + dv * dv;
+  const t = length2 ? Math.min(1, Math.max(0, ((u - au) * du + (v - av) * dv) / length2)) : 0;
+  return Math.hypot(u - au - t * du, v - av - t * dv);
 }
 
 /**
@@ -381,10 +402,11 @@ function nearLine(units, line, target) {
   let capacity = 0;
   for (const { size } of units) capacity += size;
   if (!line || capacity <= target) return units;
-  const { start: [u0, v0], du, dv } = line, length2 = du * du + dv * dv;
+  const corners = line.path?.vertices || [line.start, line.end];
   const distance = ({ u, v }) => {
-    const t = Math.min(1, Math.max(0, ((u - u0) * du + (v - v0) * dv) / length2));
-    return Math.hypot(u - u0 - t * du, v - v0 - t * dv);
+    let best = Infinity;
+    for (let i = 1; i < corners.length; i++) best = Math.min(best, segmentGap(u, v, corners[i - 1], corners[i]));
+    return best;
   };
   const ranked = units.map((unit) => ({ unit, d: distance(unit) }))
     .sort((a, b) => a.d - b.d || a.unit.v - b.unit.v || a.unit.u - b.unit.u);
@@ -396,6 +418,35 @@ function nearLine(units, line, target) {
     room += unit.size;
   }
   return kept;
+}
+
+/**
+ * Visiting order along an inverter line with corners: the structures in order of their station on
+ * the line (their projection on it), cut into slabs of about one inverter each. The slabs are
+ * visited across the line, alternately one way and back, so that consecutive inverters stay next
+ * to each other; each structure is strung in the direction of the line there.
+ */
+function sweepAlong(units, perInverter, path) {
+  const items = units.map((unit) => {
+    const [station, lateral] = path.coordinates([unit.u, unit.v]);
+    return { unit, station, lateral };
+  }).sort((a, b) => a.station - b.station || a.lateral - b.lateral);
+  const route = [];
+  let slab = [], room = 0, forward = true;
+  const flush = () => {
+    slab.sort((a, b) => (forward ? a.lateral - b.lateral : b.lateral - a.lateral) || a.station - b.station);
+    for (const { unit, station } of slab) route.push({ unit, dir: path.tangentAt(station)[0] < 0 ? -1 : 1 });
+    slab = [];
+    room = 0;
+    forward = !forward;
+  };
+  for (const item of items) {
+    slab.push(item);
+    room += item.unit.size;
+    if (room >= perInverter - EPS) flush();
+  }
+  if (slab.length) flush();
+  return route;
 }
 
 /**

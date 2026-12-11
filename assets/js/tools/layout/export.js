@@ -8,10 +8,13 @@
  *   PV-ROADS, PV-ROADS-FILL     road outline and its grey fill (SOLID triangles)
  *   PV-MODULES[-INV-n]          module grid in the app's colour, one layer per inverter
  *   PV-MODULES[-INV-n]-SPLIT    half-cut lines, a lighter shade of the same hue
- *   PV-TRENCHES, PV-DC-INV-n, PV-AC-INV-n   trenches and cables per inverter
- *   PV-INVERTERS, PV-AC-PANEL   equipment symbols with their labels
+ *   PV-DC-STRING-INV-n          string interconnections and returns under the tables
+ *   PV-DC-POS-INV-n, PV-DC-NEG-INV-n   + and − home runs, each conductor on its lane
+ *   PV-TRENCHES, PV-AC-INV-n    trenches and AC cables per inverter
+ *   PV-INVERTERS, PV-AC-PANEL   equipment outlines with their labels
  *   PV-DC-TERMINALS             "+" / "−" at the terminal modules of each string
  *   PV-TITLE, PV-TITLE-GRID, PV-NORTH, PV-SCALE   info block, north arrow, scale bar
+ * Straight runs are single segments (no repeated or collinear vertices).
  * Text, symbols and linetypes are sized for a plot scale chosen from the
  * plant's extent (A3). Opens zoomed on the plan ($TILEMODE 1, VPORT *ACTIVE).
  * Greek text as \U+XXXX escapes.
@@ -19,7 +22,7 @@
  */
 import { wgsToEgsa } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
-import { lighterAci, moduleGrid, nearestAci, triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
+import { lighterAci, moduleGrid, nearestAci, simplifyPath, triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 
 export const DXF_LAYERS = {
@@ -27,8 +30,8 @@ export const DXF_LAYERS = {
   TITLE: 'PV-TITLE', TITLE_GRID: 'PV-TITLE-GRID', NORTH: 'PV-NORTH', SCALE: 'PV-SCALE',
 };
 export const DXF_ELECTRICAL_LAYERS = {
-  INVERTERS: 'PV-INVERTERS', OUTLET: 'PV-AC-PANEL', TRENCHES: 'PV-TRENCHES', DC: 'PV-DC', AC: 'PV-AC',
-  TERMINALS: 'PV-DC-TERMINALS',
+  INVERTERS: 'PV-INVERTERS', OUTLET: 'PV-AC-PANEL', TRENCHES: 'PV-TRENCHES', AC: 'PV-AC',
+  DC: 'PV-DC', DC_POS: 'PV-DC-POS', DC_NEG: 'PV-DC-NEG', DC_STRING: 'PV-DC-STRING', TERMINALS: 'PV-DC-TERMINALS',
 };
 const perInverter = (base, inverter) => (Number.isInteger(inverter) && inverter >= 0 ? `${base}-INV-${inverter + 1}` : base);
 export const splitLayer = (layer) => `${layer}-SPLIT`;
@@ -36,7 +39,8 @@ export const splitLayer = (layer) => `${layer}-SPLIT`;
 // AutoCAD colour index per role: the app's colours, calm greys for roads and the title grid.
 const ACI = {
   boundary: nearestAci('#c8f03c'), glass: 150, road: 253, roadFill: 252, trench: 252,
-  dc: nearestAci('#f3d16f'), ac: nearestAci('#ceadf3'), equipment: 7, text: 7, grid: 8,
+  dc: nearestAci('#f3d16f'), dcPos: 10, dcNeg: 172, dcString: 9, ac: nearestAci('#ceadf3'),
+  equipment: 7, text: 7, grid: 8,
 };
 const STYLE = 'PV', STYLE_BOLD = 'PV-BOLD';
 const DASHED = 'PV-DASHED', DASHDOT = 'PV-DASHDOT';
@@ -72,7 +76,9 @@ class Drawing {
     b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y);
   }
   /** flags 128: the linetype pattern runs on around the vertices. */
-  poly(layer, pts, closed = true, flags = 0) {
+  poly(layer, points, closed = true, flags = 0) {
+    const pts = simplifyPath(points, closed);
+    if (pts.length < 2) return;
     this.w.g(0, 'POLYLINE').g(8, layer).g(66, 1).pt(0, 0).g(70, (closed ? 1 : 0) | flags);
     for (const [x, y] of pts) { this.w.g(0, 'VERTEX').g(8, layer).pt(x, y); this.grow(x, y); }
     this.w.g(0, 'SEQEND').g(8, layer);
@@ -200,19 +206,34 @@ function moduleSets(d, E) {
   };
 }
 
-/** Trenches, then DC and AC paths per inverter: [{ layer, color, ltype, paths }]. */
+// DC drawing kinds → layer and colour; any other kind (the shared 'pair' route) goes on PV-DC.
+const DC_KINDS = {
+  positive: [DXF_ELECTRICAL_LAYERS.DC_POS, ACI.dcPos], negative: [DXF_ELECTRICAL_LAYERS.DC_NEG, ACI.dcNeg],
+  links: [DXF_ELECTRICAL_LAYERS.DC_STRING, ACI.dcString], return: [DXF_ELECTRICAL_LAYERS.DC_STRING, ACI.dcString],
+};
+
+/**
+ * Cable paths per layer: [{ layer, color, ltype, under, paths }], under = drawn
+ * below the module grid. A path that repeats another one on its layer is
+ * dropped, so no conductor is written twice.
+ */
 function cableSets(electrical, E) {
   const { trenches = [], dc = [], ac = [] } = electrical || {};
   const ok = (points) => points?.length >= 2;
-  const sets = new Map();
-  const add = (layer, color, ltype, points) => {
-    if (!sets.has(layer)) sets.set(layer, { layer, color, ltype, paths: [] });
+  const sets = new Map(), seen = new Set();
+  const add = (layer, color, ltype, points, under = false) => {
+    const key = (pts) => pts.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join(';');
+    const forward = key(points), backward = key([...points].reverse());
+    if (seen.has(`${layer}|${forward}`) || seen.has(`${layer}|${backward}`)) return;
+    seen.add(`${layer}|${forward}`);
+    if (!sets.has(layer)) sets.set(layer, { layer, color, ltype, under, paths: [] });
     sets.get(layer).paths.push(points);
   };
   for (const points of trenches.filter(ok)) add(DXF_ELECTRICAL_LAYERS.TRENCHES, ACI.trench, DASHED, E(points));
   const byInverter = (a, b) => (a.inverter ?? -1) - (b.inverter ?? -1);
-  for (const { inverter, points } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
-    add(perInverter(DXF_ELECTRICAL_LAYERS.DC, inverter), ACI.dc, 'CONTINUOUS', E(points));
+  for (const { inverter, kind, points } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
+    const [base, color] = DC_KINDS[kind] || [DXF_ELECTRICAL_LAYERS.DC, ACI.dc];
+    add(perInverter(base, inverter), color, 'CONTINUOUS', E(points), base === DXF_ELECTRICAL_LAYERS.DC_STRING);
   }
   for (const { inverter, points } of ac.filter(({ points }) => ok(points)).sort(byInverter)) {
     add(perInverter(DXF_ELECTRICAL_LAYERS.AC, inverter), ACI.ac, 'CONTINUOUS', E(points));
@@ -220,23 +241,50 @@ function cableSets(electrical, E) {
   return [...sets.values()];
 }
 
-/** Inverter: a square with a diagonal, "=" above and "~" below it (IEC 60617 style). */
-function inverterSymbol(dw, layer, [x, y], s) {
-  const h = s / 2;
-  dw.poly(layer, [[x - h, y - h], [x + h, y - h], [x + h, y + h], [x - h, y + h]]);
-  dw.line(layer, [x - h, y - h], [x + h, y + h]);
-  const cx = x - h * 0.45, cy = y + h * 0.45, l = h * 0.28;
-  dw.line(layer, [cx - l, cy + h * 0.09], [cx + l, cy + h * 0.09]);
-  dw.line(layer, [cx - l, cy - h * 0.09], [cx + l, cy - h * 0.09]);
-  const sx = x + h * 0.45, sy = y - h * 0.45, wave = [];
-  for (let i = 0; i <= 12; i++) wave.push([sx - l + (2 * l * i) / 12, sy + h * 0.13 * Math.sin((i / 12) * 2 * Math.PI)]);
-  dw.poly(layer, wave, false);
+/** A shape in the frame of angle θ (radians) around centre c: local [u, v] → drawing [x, y]. */
+const framed = ([cx, cy], angle) => {
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  return ([u, v]) => [cx + u * cos - v * sin, cy + u * sin + v * cos];
+};
+
+/**
+ * Where the + / − home runs of an inverter end: their last points and arrival
+ * directions, for the conductors that reach it.
+ */
+function conductorEnds(dc, inverter, point, E) {
+  const ends = [];
+  for (const item of dc) {
+    if (item.inverter !== inverter || !['positive', 'negative', 'pair'].includes(item.kind) || item.points?.length < 2) continue;
+    const pts = E(item.points.slice(-2)), [a, b] = pts, len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 1e-9 || Math.hypot(b[0] - point[0], b[1] - point[1]) > 6) continue;
+    ends.push({ at: b, dir: [(b[0] - a[0]) / len, (b[1] - a[1]) / len] });
+  }
+  return ends;
 }
 
-/** AC panel: a 3:2 rectangle with its lower-right half filled. */
-function panelSymbol(dw, layer, [x, y], s) {
+/**
+ * Inverter: a square with the inverter's diagonal, in the frame of the rows.
+ * Where home runs reach it, the square sits inside the circle on which the
+ * nearest conductor ends: a conductor stops at that distance along its own
+ * direction, so whatever its lane and direction it never crosses the square.
+ * Without conductors: a square of size s.
+ */
+function inverterOutline(dw, layer, point, ends, s, rowAngle) {
+  let half = s / 2;
+  if (ends.length) {
+    const reach = Math.min(...ends.map(({ at, dir }) => Math.abs((at[0] - point[0]) * dir[0] + (at[1] - point[1]) * dir[1])));
+    half = Math.max(reach, 0.05) / Math.SQRT2;
+  }
+  const corners = [[-half, -half], [half, -half], [half, half], [-half, half]].map(framed(point, rowAngle));
+  dw.poly(layer, corners);
+  dw.line(layer, corners[0], corners[2]);
+  return corners;
+}
+
+/** AC panel: a 3:2 rectangle with its lower-right half filled, in the frame of the rows. */
+function panelSymbol(dw, layer, point, s, angle) {
   const w = s * 0.75, h = s * 0.5;
-  const c = [[x - w, y - h], [x + w, y - h], [x + w, y + h], [x - w, y + h]];
+  const c = [[-w, -h], [w, -h], [w, h], [-w, h]].map(framed(point, angle));
   dw.solid(layer, [c[0], c[1], c[2]]);
   dw.poly(layer, c);
 }
@@ -338,7 +386,7 @@ export function buildLayoutDXF(d) {
   const L = DXF_LAYERS, EL = DXF_ELECTRICAL_LAYERS;
   const dw = new Drawing();
 
-  // Draw order is file order: road fill, road outline, boundary, modules, cables, equipment.
+  // Draw order is file order: road fill, road outline, boundary, string wiring, modules, cables, equipment.
   for (const rings of roads) {
     const fill = layer(L.ROADS_FILL, ACI.roadFill);
     for (const ring of rings) for (const tri of triangulate(ring)) dw.solid(fill, tri);
@@ -348,6 +396,13 @@ export function buildLayoutDXF(d) {
     for (const { points, closed } of unionOutline(rings)) dw.poly(edge, points, closed);
   }
   for (const ring of sites) dw.poly(layer(L.BOUNDARY, ACI.boundary, DASHDOT), ring, true, 128);
+  const drawCables = (under) => {
+    for (const { layer: name, color, ltype, under: below, paths } of cables) {
+      if (below !== under) continue;
+      for (const pts of paths) dw.poly(layer(name, color, ltype), pts, false, ltype === 'CONTINUOUS' ? 0 : 128);
+    }
+  };
+  drawCables(true);
 
   const grid = moduleGrid(pv.modules);
   for (const { a, b, group } of grid.edges) {
@@ -359,14 +414,17 @@ export function buildLayoutDXF(d) {
     dw.line(layer(splitLayer(name), lighterAci(color)), a, b);
   }
 
-  for (const { layer: name, color, ltype, paths } of cables) {
-    for (const pts of paths) dw.poly(layer(name, color, ltype), pts, false, ltype === 'CONTINUOUS' ? 0 : 128);
-  }
+  drawCables(false);
+  // Equipment in the frame of the rows (the front edge of the first module).
+  const [fa, fb] = pv.modules[0]?.corners || [[0, 0], [1, 0]];
+  const rowAngle = Math.atan2(fb[1] - fa[1], fb[0] - fa[0]);
   const symbol = 3.5 * u, label = 2 * u;
   for (const { inverter, point } of equipment) {
     const name = layer(EL.INVERTERS, ACI.equipment);
-    inverterSymbol(dw, name, point, symbol);
-    dw.text(name, `INV-${inverter + 1}`, [point[0], point[1] + symbol / 2 + 1.2 * u], label, { align: 1, bold: true });
+    const ends = conductorEnds(d.electrical?.dc || [], inverter, point, E);
+    const corners = inverterOutline(dw, name, point, ends, symbol, rowAngle);
+    const top = Math.max(...corners.map(([, y]) => y));
+    dw.text(name, `INV-${inverter + 1}`, [point[0], top + 1.2 * u], label, { align: 1, bold: true });
   }
   for (const { polarity, point } of d.electrical?.terminals || []) {
     const name = layer(EL.TERMINALS, ACI.dc);
@@ -374,7 +432,7 @@ export function buildLayoutDXF(d) {
   }
   if (panel) {
     const name = layer(EL.OUTLET, ACI.equipment);
-    panelSymbol(dw, name, panel, symbol * 1.2);
+    panelSymbol(dw, name, panel, symbol * 1.2, rowAngle);
     dw.text(name, d.labels?.outlet || 'AC', [panel[0], panel[1] + symbol * 0.6 + 1.2 * u], label, { align: 1, bold: true });
   }
 

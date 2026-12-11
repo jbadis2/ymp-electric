@@ -1,5 +1,5 @@
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
-import { snapInverterToAxis } from './electrical.js?v=__BUILD__';
+import { snapInverterToAxis, axisGeometry } from './electrical.js?v=__BUILD__';
 import {
   stringKey, keyString, planKeys, updateSelection, selectionFocus, commonValue, dcModeOf, applyDcMode, applyAcTrench,
   segmentDistance, shiftAlongAxis, DC_SIDES, dcEndsOf, dcSwapOf, applyDcSide, applyDcPoint, toggleDcSwap, resetDcEnds,
@@ -113,7 +113,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     fields.csv.disabled = !solution.dc.length && !solution.ac.some(({ issue }) => !issue);
     for (const layer of layers) layer.checked = project.visible[layer.dataset.electricalLayer];
     for (const name of ACTIONS) $(name).setAttribute('aria-pressed', String(action === name));
-    fields.finish.hidden = action !== 'trench';
+    fields.finish.hidden = action !== 'trench' && action !== 'axis';
     fields.finish.disabled = points.length < 2;
     fields.cancel.hidden = !action || TOOLS.includes(action);
 
@@ -222,24 +222,30 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     return shifted && moving.map((inverter, i) => [inverter, frame.toLonLat(...shifted[i])]);
   }
 
-  /** The inverter line under the pointer: { end: 0 | 1 } at an end, { end: -1 } on the line. */
+  /**
+   * The inverter line under the pointer: { vertex } on a corner (or end), { vertex: -1, segment }
+   * on a segment (the segment after vertex `segment`).
+   */
   function hitAxis(pt) {
     const { project } = context();
     if (!project.axis) return null;
-    const ends = project.axis.map((point) => map.lonLatToScreen(...point));
-    const end = ends.findIndex(([x, y]) => Math.hypot(x - pt.sx, y - pt.sy) < 9);
-    if (end >= 0) return { end };
-    return segmentDistance([pt.sx, pt.sy], ...ends) < 6 ? { end: -1 } : null;
+    const corners = project.axis.map((point) => map.lonLatToScreen(...point));
+    const vertex = corners.findIndex(([x, y]) => Math.hypot(x - pt.sx, y - pt.sy) < 9);
+    if (vertex >= 0) return { vertex };
+    for (let i = 1; i < corners.length; i++) {
+      if (segmentDistance([pt.sx, pt.sy], corners[i - 1], corners[i]) < 6) return { vertex: -1, segment: i - 1 };
+    }
+    return null;
   }
 
   /**
-   * The inverter line while it is dragged from `from` to `point`: one end, or the whole line; then
-   * `ghosts` are the automatic inverters carried along.
+   * The inverter line while it is dragged from `from` to `point`: one vertex, or the whole line;
+   * then `ghosts` are the automatic inverters carried along.
    */
-  function movedAxis(end, from, point) {
+  function movedAxis(vertex, from, point) {
     const { project, solution, frame } = context();
     if (!project.axis) return null;
-    if (end >= 0) return { axis: project.axis.map((p, i) => (i === end ? point : p)), ghosts: [] };
+    if (vertex >= 0) return { axis: project.axis.map((p, i) => (i === vertex ? point : p)), ghosts: [] };
     const [fx, fy] = frame.toLocal(...from), [tx, ty] = frame.toLocal(...point);
     const shift = (p) => {
       const [x, y] = frame.toLocal(...p);
@@ -249,17 +255,33 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     return { axis: project.axis.map(shift), ghosts };
   }
 
+  /** Save the inverter line (two points or more) after a check; false when it has no length. */
   function setAxis(axis) {
     const { project, frame } = context();
-    if (samePoint(...axis) || !snapInverterToAxis(axis[1], axis, frame)) { toast(t('ly.el.badAxis')); return false; }
-    commit({ ...project, axis });
+    const line = axis.filter((point, i) => !i || !samePoint(point, axis[i - 1]));
+    if (line.length < 2 || !axisGeometry(line, frame)) { toast(t('ly.el.badAxis')); return false; }
+    commit({ ...project, axis: line });
     return true;
+  }
+  /** A new corner on segment `segment` of the inverter line, at the point of it nearest to `point`. */
+  function insertAxisVertex(segment, point) {
+    const { project, frame } = context();
+    const a = project.axis[segment], b = project.axis[segment + 1];
+    const on = a && b && snapInverterToAxis(point, [a, b], frame);
+    if (!on || samePoint(on, a) || samePoint(on, b)) return false;
+    return setAxis([...project.axis.slice(0, segment + 1), on, ...project.axis.slice(segment + 1)]);
+  }
+  /** Remove a corner of the inverter line, keeping two points at least. */
+  function removeAxisVertex(vertex) {
+    const { project } = context();
+    if (!project.axis || project.axis.length <= 2) return false;
+    return setAxis(project.axis.filter((_, i) => i !== vertex));
   }
 
   /* ── panel ───────────────────────────────────────────────────────── */
   for (const name of ACTIONS) $(name).addEventListener('click', () => start(name));
   fields.cancel.addEventListener('click', end);
-  fields.finish.addEventListener('click', finishTrench);
+  fields.finish.addEventListener('click', finishLine);
   fields.inverter.addEventListener('change', () => {
     if (action === 'move') end();
     const value = fields.inverter.value;
@@ -377,10 +399,12 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     return closest || point;
   }
 
-  function finishTrench() {
-    if (action !== 'trench' || points.length < 2) return;
+  /** Enter, double click or the Finish button: the trench or the inverter line being drawn. */
+  function finishLine() {
+    if (points.length < 2) return;
     const { project } = context();
-    commit({ ...project, trenches: [...project.trenches, points] });
+    if (action === 'trench') commit({ ...project, trenches: [...project.trenches, points] });
+    else if (action !== 'axis' || !setAxis(points)) return;
     end();
   }
 
@@ -388,7 +412,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     if (!action || TOOLS.includes(action)) return;
     const point = pick(pt);
     if (!point || !inside(...point)) return;
-    const { project, frame } = context();
+    const { project } = context();
     if (action === 'move') {
       lockPosition(point);
       end();
@@ -396,13 +420,6 @@ export function createElectricalControls({ root, map, context, commit, begin, en
     }
     if (action === 'outlet') {
       commit({ ...project, acPoint: point });
-      end();
-      return;
-    }
-    if (action === 'axis' && points.length) {
-      const axis = [points[0], point];
-      if (samePoint(...axis) || !snapInverterToAxis(point, axis, frame)) { toast(t('ly.el.badAxis')); return; }
-      commit({ ...project, axis });
       end();
       return;
     }
@@ -417,7 +434,7 @@ export function createElectricalControls({ root, map, context, commit, begin, en
   }
 
   return {
-    refresh, reset, click, back, finishTrench, hitInverter, hitAxis, setSelection, lockPosition, lockPositions,
+    refresh, reset, click, back, finishLine, hitInverter, hitAxis, insertAxisVertex, removeAxisVertex, setSelection, lockPosition, lockPositions,
     select, selectInverters, clearSelection, moveGroup, movedAxis, setAxis, setConnection,
     picking: () => action === 'pick',
     tool: () => action,

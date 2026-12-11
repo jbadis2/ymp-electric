@@ -85,10 +85,12 @@ test('export layers follow visibility while CSV retains the full length inventor
   assert.equal(all.inverters.length, 2);
   assert.equal(all.outlet, project.acPoint);
   assert.equal(all.ac.length, 2);
-  assert.deepEqual(all.dc.map(({ kind }) => kind), ['pair']);
+  assert.deepEqual(all.dc.map(({ kind }) => kind), ['positive', 'negative']);
+  assert.deepEqual(all.bundles.map(({ count }) => count), all.bundles.map(() => 1));
+  assert.ok(all.bundles.length > 0);
   assert.equal(Object.hasOwn(all, 'trenches'), false);
   assert.deepEqual(electricalLayers(solution, { inverters: false, ac: false, dc: false }), {
-    inverters: [], outlet: null, ac: [], dc: [], terminals: [],
+    inverters: [], outlet: null, ac: [], dc: [], terminals: [], bundles: [],
   });
   const lines = electricalCsv(solution).trim().split('\r\n');
   assert.equal(lines.length, 5);
@@ -102,12 +104,17 @@ test('one visible DC approach still counts both conductors, independently from A
   const solution = solveElectrical({ project, plan, layout });
   const { dc, ac } = electricalLayers(solution);
   const first = dc.filter(({ inverter }) => inverter === 0);
-  assert.deepEqual(first.map(({ kind }) => kind), ['links', 'return', 'pair']);
+  assert.deepEqual(first.map(({ kind }) => kind), ['links', 'return', 'positive', 'negative']);
   const route = solution.dc[0];
-  const shared = route.paths.find(({ kind }) => kind === route.exit).points;
-  assert.deepEqual(first[2].centre[0], shared[0]);
-  assert.deepEqual(first[2].centre.at(-1), shared.at(-1));
-  assert.ok(first[2].lanes.every(({ count }) => count === 1));
+  const other = route.exit === 'positive' ? 'negative' : 'positive';
+  assert.equal(first[1].polarity, other);
+  // The exit conductor starts at its terminal, the other where the return conductor joins;
+  // both end at the inverter, side by side on the two lanes of the string.
+  const own = first.find(({ kind }) => kind === route.exit), joined = first.find(({ kind }) => kind === other);
+  assert.deepEqual(own.centre[0], route.paths.find(({ kind }) => kind === route.exit).points[0]);
+  assert.deepEqual(joined.centre[0], first[1].points.at(-1));
+  assert.deepEqual(own.lanes.map(({ offset, count }) => [Math.abs(offset), count]), own.lanes.map(() => [0.5, 2]));
+  assert.notDeepEqual(own.points.at(-1), joined.points.at(-1));
   const singlePanel = solution.dc[1];
   assert.equal(singlePanel.lengths.links, 0);
   near(singlePanel.metres, 2 * (1 + 1));

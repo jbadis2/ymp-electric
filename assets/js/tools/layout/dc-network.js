@@ -15,6 +15,7 @@ const MIN_CROSSING = 1;     // m, the narrowest gap inside a row that a home run
 const MAX_EXTENSION = 150;  // m of open ground bridged from the end of a corridor
 const CELL = 16;            // m, spatial index cell
 const SHRINK = 1e-3;        // m, a corridor may touch a table edge but not enter the table
+const ALIGN = 0.3;          // m, corridors closer than this across rows become one straight line
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const cellOf = (x) => Math.floor(x / CELL);
@@ -165,6 +166,22 @@ function moduleRows(table, box, frame) {
   });
 }
 
+/** Items whose position lies within ALIGN of the first of their group, in groups of two or more. */
+function snapGroups(items, position) {
+  const sorted = [...items].sort((a, b) => position(a) - position(b));
+  const groups = [];
+  let group = [];
+  for (const item of sorted) {
+    if (group.length && position(item) - position(group[0]) > ALIGN) {
+      if (group.length > 1) groups.push(group);
+      group = [];
+    }
+    group.push(item);
+  }
+  if (group.length > 1) groups.push(group);
+  return groups;
+}
+
 /** Static network of a layout, cached per table list, axis and trenches. */
 function buildNetwork(tables, axis, trenches) {
   const frame = tableFrame(tables);
@@ -227,6 +244,11 @@ function buildNetwork(tables, axis, trenches) {
     }
   };
 
+  // Aisles a few centimetres apart (rows whose edges differ slightly) run on one line.
+  for (const group of snapGroups([...aisles.values()], ({ v }) => v)) {
+    const v = group.reduce((sum, item) => sum + item.v, 0) / group.length;
+    for (const item of group) item.v = v;
+  }
   for (const item of aisles.values()) {
     const spans = item.spans.sort((a, b) => a[0] - b[0]);
     const merged = [];
@@ -237,22 +259,38 @@ function buildNetwork(tables, axis, trenches) {
     for (const [U1, U2] of merged) clipped([U1, item.v], [U2, item.v], 'aisle', item.width);
   }
 
-  // Row crossings at the row ends and through wide gaps inside a row.
-  const crossing = (u, box, width = 2 * clearance) => clipped([u, box.frontAisle.v], [u, box.backAisle.v], 'crossing', width);
+  // Row crossings at the row ends and through wide gaps inside a row. Row ends a
+  // few centimetres apart from one row to the next cross on one straight line:
+  // outwards for the ends of rows, in between when ends and starts meet.
+  const crossings = [];
+  const crossing = (u, box, side, width = 2 * clearance) => crossings.push({ u, box, side, width });
   for (const band of bands) {
     band.tables.forEach((box, i) => {
-      if (!i) crossing(box.U1 - clearance, box);
+      if (!i) crossing(box.U1 - clearance, box, -1);
       const gap = box.right;
-      if (gap === Infinity) crossing(box.U2 + clearance, box);
+      if (gap === Infinity) crossing(box.U2 + clearance, box, 1);
       else if (gap >= 2 * clearance) {
-        crossing(box.U2 + clearance, box);
-        crossing(band.tables[i + 1].U1 - clearance, band.tables[i + 1]);
-      } else if (gap >= MIN_CROSSING) crossing((box.U2 + band.tables[i + 1].U1) / 2, box, gap);
+        crossing(box.U2 + clearance, box, 1);
+        crossing(band.tables[i + 1].U1 - clearance, band.tables[i + 1], -1);
+      } else if (gap >= MIN_CROSSING) crossing((box.U2 + band.tables[i + 1].U1) / 2, box, 0, gap);
     });
   }
+  for (const group of snapGroups(crossings.filter(({ side }) => side), ({ u }) => u)) {
+    const sides = new Set(group.map(({ side }) => side));
+    const us = group.map(({ u }) => u);
+    const u = sides.size > 1 ? us.reduce((a, b) => a + b, 0) / us.length : sides.has(1) ? Math.max(...us) : Math.min(...us);
+    for (const item of group) item.u = u;
+  }
+  for (const { u, box, width } of crossings) clipped([u, box.frontAisle.v], [u, box.backAisle.v], 'crossing', width);
 
   const axisLines = [];
-  if (axis?.length === 2) clipped(frame.toUV(axis[0]), frame.toUV(axis[1]), 'axis', 2 * clearance, (piece) => axisLines.push(piece));
+  // The inverter line (a polyline): every segment; only its two ends are open for extensions.
+  for (let i = 1; i < (axis?.length || 0); i++) {
+    clipped(frame.toUV(axis[i - 1]), frame.toUV(axis[i]), 'axis', 2 * clearance, (piece) => {
+      piece.open = [piece.open[0] && i === 1, piece.open[1] && i === axis.length - 1];
+      axisLines.push(piece);
+    });
+  }
   for (const trench of trenches || []) {
     for (let i = 1; i < (trench?.length || 0); i++) clipped(frame.toUV(trench[i - 1]), frame.toUV(trench[i]), 'trench', 2 * clearance);
   }

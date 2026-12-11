@@ -65,6 +65,32 @@ export function lighterAci(index) {
   return k % 2 ? (k >= 3 ? index - 2 : index) : index + 1;
 }
 
+/* ── paths ─────────────────────────────────────────────────────────── */
+/**
+ * A path without repeated vertices and without the inner vertices of straight
+ * runs (deviation up to eps metres): every straight stretch becomes one
+ * segment. Closed rings also lose a closing duplicate and a straight seam.
+ */
+export function simplifyPath(points, closed = false, eps = 1e-5) {
+  const out = [];
+  for (const p of points) if (!out.length || Math.hypot(p[0] - out.at(-1)[0], p[1] - out.at(-1)[1]) > eps) out.push(p);
+  if (closed && out.length > 1 && Math.hypot(out[0][0] - out.at(-1)[0], out[0][1] - out.at(-1)[1]) <= eps) out.pop();
+  const straight = (a, b, c) => {
+    const ux = c[0] - a[0], uy = c[1] - a[1], len = Math.hypot(ux, uy);
+    if (len <= eps) return false;
+    const along = ((b[0] - a[0]) * ux + (b[1] - a[1]) * uy) / len;
+    return along > 0 && along < len && Math.abs((b[0] - a[0]) * uy - (b[1] - a[1]) * ux) / len <= eps;
+  };
+  for (let changed = true; changed && out.length > (closed ? 3 : 2);) {
+    changed = false;
+    for (let i = closed ? 0 : 1; i < (closed ? out.length : out.length - 1); i++) {
+      const n = out.length;
+      if (straight(out[(i + n - 1) % n], out[i], out[(i + 1) % n])) { out.splice(i, 1); changed = true; i--; }
+    }
+  }
+  return out;
+}
+
 /* ── triangulation ───────────────────────────────────────────────────── */
 const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
 const signedArea = (ring) => ring.reduce((s, p, i) => {
@@ -249,10 +275,13 @@ function mergeRuns(segs, eps) {
 
 /**
  * Modules grouped by the direction of their front edge (a line direction,
- * 0…π). The projection turns tables slightly across a site, so directions
- * within tol radians share one axis; 0 and π are the same direction.
+ * 0…π); each group gets the mean direction as its axis. Within a site the
+ * projection turns parallel rows by a few µrad, so tol only has to absorb
+ * that; a table turned by more keeps its own axis instead of being boxed
+ * into a neighbour's (which would turn its edges into steps). 0 and π are
+ * the same direction.
  */
-function orientations(modules, tol = 1e-3) {
+function orientations(modules, tol = 1e-4) {
   const items = modules.filter((m) => m.corners.length === 4).map((m) => {
     const [a, b] = m.corners;
     const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
@@ -261,12 +290,17 @@ function orientations(modules, tol = 1e-3) {
   const groups = [];
   for (const it of items) {
     const g = groups.at(-1);
-    if (g && it.ang - g.angle <= tol) g.mods.push(it.m); else groups.push({ angle: it.ang, mods: [it.m] });
+    if (g && it.ang - g.items.at(-1).ang <= tol && it.ang - g.items[0].ang <= 10 * tol) g.items.push(it);
+    else groups.push({ items: [it] });
   }
-  if (groups.length > 1 && Math.PI - items.at(-1).ang + groups[0].angle <= tol) {
-    groups[0].mods = groups.pop().mods.concat(groups[0].mods);
+  if (groups.length > 1 && Math.PI - items.at(-1).ang + items[0].ang <= tol) {
+    const wrap = groups.pop().items.map((it) => ({ ...it, ang: it.ang - Math.PI }));
+    groups[0].items = wrap.concat(groups[0].items);
   }
-  return groups;
+  return groups.map(({ items: list }) => ({
+    angle: list.reduce((sum, it) => sum + it.ang, 0) / list.length,
+    mods: list.map((it) => it.m),
+  }));
 }
 
 /**

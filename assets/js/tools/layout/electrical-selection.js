@@ -4,6 +4,7 @@
  * under a selection box and the shift of a group of inverters along the inverter line.
  */
 import { quadHitsBox } from './edit.js?v=__BUILD__';
+import { polylineGeometry } from './polyline.js?v=__BUILD__';
 
 const EPS = 1e-9;
 
@@ -135,18 +136,17 @@ function closestAllowed(wanted, lo, hi, blocked) {
 }
 
 /**
- * Move a group of inverters along the inverter line (local metres). The group keeps its own
- * stations, stays on the line [a, b] and keeps `spacing` from the fixed inverters; when the pointer
+ * Move a group of inverters along the inverter line (a polyline in local metres). The group keeps
+ * its own stations, stays on the line and keeps `spacing` from the fixed inverters; when the pointer
  * asks for a blocked position the group stops at the nearest allowed one (it may jump past a fixed
  * inverter). Returns the new points on the line, or null without a line or room.
  */
 export function shiftAlongAxis({ axis, points, fixed = [], spacing, from, to }) {
-  const [a, b] = axis;
-  const dx = b[0] - a[0], dy = b[1] - a[1], length = Math.hypot(dx, dy);
-  if (!(length > EPS) || !points.length) return null;
-  const ux = dx / length, uy = dy / length;
-  const station = ([x, y]) => (x - a[0]) * ux + (y - a[1]) * uy;
-  const lateral = ([x, y]) => (y - a[1]) * ux - (x - a[0]) * uy;
+  const line = polylineGeometry(axis);
+  if (!line || !(line.length > EPS) || !points.length) return null;
+  const { length } = line;
+  const station = (point) => line.coordinates(point)[0];
+  const lateral = (point) => line.coordinates(point)[1];
   const stations = points.map((point) => Math.min(length, Math.max(0, station(point))));
   const blocked = [];
   for (const point of fixed) {
@@ -157,7 +157,7 @@ export function shiftAlongAxis({ axis, points, fixed = [], spacing, from, to }) 
   }
   const shift = closestAllowed(station(to) - station(from), -Math.min(...stations), length - Math.max(...stations), blocked);
   if (shift === null) return null;
-  return stations.map((s) => [a[0] + (s + shift) * ux, a[1] + (s + shift) * uy]);
+  return stations.map((s) => line.pointAt(s + shift));
 }
 
 /* ── DC connection points: project.dcEnds['inv:string'] = { at: [lon, lat] } | { side }, optional swap ── */

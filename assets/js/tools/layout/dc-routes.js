@@ -6,19 +6,24 @@
  *   table of the row, and change level inside the table. A leapfrog string
  *   goes out on the centreline and comes back on a line beside it. Between
  *   table rows they follow the corridors.
- * - The two home-run conductors leave together from one string end: the
- *   other conductor first returns under the table on its own line. The pair
- *   leaves the table straight out to the nearer long edge and follows the
- *   corridor network (aisle centrelines, row-end crossings, inverter axis,
- *   trenches) to the inverter. It never passes under another table.
- * - Home runs that share a corridor are drawn side by side in bundled lanes.
+ * - The two home-run conductors, + and −, leave from one string end: in a
+ *   daisy chain the other one first returns under the table on its own line,
+ *   in leapfrog it starts at the neighbouring module. They leave the table
+ *   straight out to the nearer long edge and follow the corridor network
+ *   (aisle centrelines, row-end crossings, inverter axis, trenches) to the
+ *   inverter, never under another table.
+ * - Every conductor is drawn on its own lane: the strings that share a
+ *   corridor side by side in one order, the + and − of a string next to each
+ *   other (+ on the left towards the inverter), a few decimetres apart, and
+ *   they end at the inverter's edge like the teeth of a comb.
  * Every length is measured on the routed geometry. The cable to buy (`purchased`,
  * also `metres`) leaves out the module leads: jumper extensions where the leads do
  * not reach, the daisy-chain return conductor and both home runs. `lengths.links`
  * keeps the whole interconnection length for information.
  */
 import { corridorNetwork } from './dc-network.js?v=__BUILD__';
-import { bundleLanes, offsetCable } from './cable-graphics.js?v=__BUILD__';
+import { polylineGeometry } from './polyline.js?v=__BUILD__';
+import { bundleLanes, laneShape } from './cable-graphics.js?v=__BUILD__';
 
 const ROW_EPS = 0.01;
 const SQUARE_EPS = 0.01; // m, a smaller offset counts as straight
@@ -26,8 +31,10 @@ const INVERTER_CLEARANCE = 0.6; // m between an inverter and the interconnection
 const UNDER_SPREAD = 0.12;  // m between the parallel cables under a module row
 const ADJACENT_GAP = 1;     // m, module leads span a smaller gap to the next table of the row
 const DIST_EPS = 1e-8;
-const BUNDLE_GAP = 0.12;    // m between the drawn home runs of a bundle
+const CONDUCTOR_GAP = 0.2;  // m between the drawn conductors of a bundle
 const BUNDLE_FILL = 0.6;    // share of a corridor width a bundle may use
+const LANE_TURN = 0.3;      // m, length of the shift when a conductor changes lane
+const INVERTER_EDGE = 0.4;  // m from the inverter centre, where the conductors end
 const contexts = new WeakMap();
 
 const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -70,7 +77,7 @@ function compactLanes(points, lanes) {
   const out = [points[0]], kept = [];
   for (let i = 0; i < lanes.length; i++) {
     const a = out.at(-1), b = points[i + 1], lane = lanes[i], last = kept.at(-1);
-    if (last && last.offset === lane.offset && last.count === lane.count && last.width === lane.width) {
+    if (last && last.offset === lane.offset && last.count === lane.count && last.width === lane.width && last.gap === lane.gap) {
       const p = out.at(-2);
       const cross = (a[0] - p[0]) * (b[1] - a[1]) - (a[1] - p[1]) * (b[0] - a[0]);
       const dot = (a[0] - p[0]) * (b[0] - a[0]) + (a[1] - p[1]) * (b[1] - a[1]);
@@ -177,17 +184,10 @@ function orderedRows(points) {
   return rows.map((row) => row.sort((a, b) => a.u - b.u));
 }
 
-/**
- * 3SUN B60 installation manual §5.4.2.2: go out on alternating modules and
- * return through the rest of the same row, on the outer lane. The series
- * count stays unchanged.
- */
-function rowOptions(row, mode, measure, tooLong) {
+/** A module row wired in series, in either direction. */
+function rowOptions(row, measure, tooLong) {
   return [row, [...row].reverse()].map((ordered) => {
-    const order = mode === 'leapfrog'
-      ? [...ordered.filter((_, i) => i % 2 === 0).map((point) => ({ point, outer: false })),
-        ...ordered.filter((_, i) => i % 2 === 1).reverse().map((point) => ({ point, outer: true }))]
-      : ordered.map((point) => ({ point, outer: false }));
+    const order = ordered.map((point) => ({ point, outer: false }));
     let links = 0, over = 0;
     for (let i = 1; i < order.length; i++) {
       links += measure.linkLength(order[i - 1], order[i]);
@@ -233,6 +233,25 @@ function rowTraversal(rows, entry, measure, tooLong) {
   return { over, cost, order, first: order[0], last: order.at(-1) };
 }
 
+/**
+ * 3SUN B60 installation manual §5.4.2.2, over the whole daisy chain: go out on
+ * alternating modules and come back through the rest, on the outer line. The
+ * two terminals are neighbours in the chain, side by side at the same end of
+ * one module row, also when the string spans several rows or levels.
+ */
+function leapfrog(chain, measure, tooLong) {
+  const points = chain.order.map(({ point }) => point);
+  const order = [...points.filter((_, i) => i % 2 === 0).map((point) => ({ point, outer: false })),
+    ...points.filter((_, i) => i % 2 === 1).reverse().map((point) => ({ point, outer: true }))];
+  let cost = 0, over = 0;
+  for (let i = 1; i < order.length; i++) {
+    cost += measure.linkLength(order[i - 1], order[i]);
+    over += tooLong(order[i - 1].point, order[i].point);
+  }
+  cost += measure.backLength(order.at(-1), order[0]);
+  return { over, cost, order, first: order[0], last: order.at(-1) };
+}
+
 /** Where a module's cables join the corridors: straight out from under it to the nearer long edge and its aisle. */
 function attachModule(ctx, point) {
   const key = `${point.key}:${point.front}`;
@@ -262,7 +281,7 @@ function exitChoices(ctx, variant, measure, want = null, swap = false) {
     if (want && !want.keys.has(exit.point.key)) continue;
     // The pair leaves from this end: by default the − of the first module or the + of
     // the last; a chosen string end carries the polarity the user gave it.
-    const kind = want ? want.polarity : (end === 'first') !== swap ? 'negative' : 'positive';
+    const kind = want?.polarity ?? ((end === 'first') !== swap ? 'negative' : 'positive');
     const port = attachModule(ctx, exit.point);
     if (!port) continue;
     const at = attachPoint(port.hit);
@@ -327,15 +346,29 @@ export function pickStringEnds(ends, entry) {
   return gap(nearest) <= END_SNAP ? new Set([nearest.key]) : new Set();
 }
 
+const AXIS_TIE = 0.5;        // m, string ends this much farther from the axis still face it
+
+/**
+ * The string ends that face the inverter axis (module keys): the ones nearest
+ * to it, so that a string west of the axis leaves east and one east of it
+ * leaves west. Null when every end is as near (rows along the axis).
+ */
+function facingEnds(ends, line) {
+  if (!line || ends.length < 2) return null;
+  const gap = (point) => Math.abs(line.coordinates(point.centre)[1]);
+  const nearest = Math.min(...ends.map(gap));
+  const keys = new Set(ends.filter((point) => gap(point) <= nearest + AXIS_TIE).map(({ key }) => key));
+  return keys.size < ends.length ? keys : null;
+}
+
 /** Network distance from each exit to the inverter axis, for the inverter optimizer. */
 function axisReach(ctx, routes, axis) {
   const { net } = ctx;
   if (!axis || !net.axisLines.length) return;
   const graph = net.graph(ctx.attachments);
-  const a = net.frame.toUV(axis[0]), b = net.frame.toUV(axis[1]);
-  const length = distance(a, b);
-  if (!(length > DIST_EPS)) return;
-  const d = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+  // stations along the inverter line (a polyline), in the table frame
+  const path = polylineGeometry(axis.map(net.frame.toUV));
+  if (!path || !(path.length > DIST_EPS)) return;
   const sources = [];
   for (const line of net.axisLines) for (const { node } of line.entries) sources.push([graph.root(node), 0]);
   ctx.attachments.forEach(({ line }, i) => { if (line.kind === 'axis') sources.push([graph.attached[i], 0]); });
@@ -346,7 +379,7 @@ function axisReach(ctx, routes, axis) {
       const node = graph.attached[choice.attach];
       if (!Number.isFinite(dist[node])) continue;
       const root = origin[node];
-      const station = (graph.xs[root] - a[0]) * d[0] + (graph.ys[root] - a[1]) * d[1];
+      const [station] = path.coordinates([graph.xs[root], graph.ys[root]]);
       choice.axis = { station, gap: dist[node] };
     }
   }
@@ -379,6 +412,7 @@ export function prepareDCRoutes({
     if (!groups.has(key)) groups.set(key, new Map());
     groups.get(key).set(module.key, module);
   }
+  const axisLine = axis ? polylineGeometry(axis) : null;
   const tooLong = Number.isFinite(moduleLead)
     ? (a, b) => Number(distance(a.centre, b.centre) > moduleLead + DIST_EPS)
     : () => 0;
@@ -389,12 +423,13 @@ export function prepareDCRoutes({
     const points = assigned.map((module) => wiringPoint(net, module));
     const variants = [];
     if (assigned.length === expected && expected > 0 && points.every(Boolean)) {
-      const rows = orderedRows(points).map((row) => rowOptions(row, mode, measure, tooLong));
-      variants.push(rowTraversal(rows, 0, measure, tooLong), rowTraversal(rows, 1, measure, tooLong));
+      const rows = orderedRows(points).map((row) => rowOptions(row, measure, tooLong));
+      const chains = [rowTraversal(rows, 0, measure, tooLong), rowTraversal(rows, 1, measure, tooLong)];
       if (rows.length > 1) {
         const reversed = [...rows].reverse();
-        variants.push(rowTraversal(reversed, 0, measure, tooLong), rowTraversal(reversed, 1, measure, tooLong));
+        chains.push(rowTraversal(reversed, 0, measure, tooLong), rowTraversal(reversed, 1, measure, tooLong));
       }
+      variants.push(...(mode === 'leapfrog' ? chains.map((chain) => leapfrog(chain, measure, tooLong)) : chains));
     }
     const over = Math.min(...variants.map((variant) => variant.over));
     const kept = variants.filter((variant) => variant.over === over);
@@ -404,7 +439,9 @@ export function prepareDCRoutes({
     const located = !!(entry?.at || entry?.side);
     let swap = entry?.swap === true;
     const keys = located ? pickStringEnds(valid, entry) : new Set();
-    const want = keys.size ? { keys, polarity: swap ? 'negative' : 'positive' } : null;
+    // Without one, the terminals face the inverter axis.
+    const facing = located ? null : facingEnds(valid, axisLine);
+    const want = keys.size ? { keys, polarity: swap ? 'negative' : 'positive' } : facing ? { keys: facing, polarity: null } : null;
     const collect = (filter) => {
       const choices = [];
       for (const variant of kept) {
@@ -419,9 +456,9 @@ export function prepareDCRoutes({
       return choices;
     };
     // A saved end that no longer matches is ignored as a whole, its swap included.
-    const endReset = located && !want;
+    const endReset = located && !keys.size;
     if (endReset) swap = false;
-    let choices = collect(want), endSource = want ? 'user' : 'auto';
+    let choices = collect(want), endSource = keys.size ? 'user' : 'auto';
     if (want && !choices.length) { choices = collect(null); endSource = 'auto'; }
     return {
       inverter, string, expected, placed: assigned.length, mode, variants: kept, choices,
@@ -537,13 +574,39 @@ function pairGeometry(ctx, graph, result, choice, inverterUV, ids) {
     if (!along) corners.reverse();
     const clear = corners.find((corner) => !ctx.net.crosses(last, corner) && !ctx.net.crosses(corner, inverterUV)) || corners[0];
     points.push(clear);
-    keys.push(ids.inverter + 0.5);
+    // One corner per inverter and approach: cables that share it share its lanes.
+    keys.push(ids.corner(`${ids.inverter}:${keys.at(-1)}:${clear.map((c) => c.toFixed(3))}`));
     widths.push(2 * ctx.net.clearance);
   }
   points.push(inverterUV);
   keys.push(ids.inverter);
   widths.push(2 * ctx.net.clearance);
+  unjog(points);
   return { ...clean(points, widths, keys), exit };
+}
+
+/**
+ * Remove the short sideways steps (under LANE_TURN) between two parallel legs
+ * of a route, a port a few centimetres beside a corridor say: one of the two
+ * legs moves over, the first or last leg (out of the table, into the
+ * inverter) before a corridor, else the shorter one. Every run is then one
+ * straight segment. In place; the step leaves a repeated vertex.
+ */
+function unjog(points) {
+  for (let i = 1; i + 2 < points.length; i++) {
+    const a = points[i - 1], b = points[i], c = points[i + 1], d = points[i + 2];
+    const step = distance(b, c);
+    if (step < DIST_EPS || step >= LANE_TURN) continue;
+    const ab = distance(a, b), cd = distance(c, d);
+    if (ab < DIST_EPS || cd < DIST_EPS) continue;
+    const parallel = ((b[0] - a[0]) * (d[0] - c[0]) + (b[1] - a[1]) * (d[1] - c[1])) / (ab * cd);
+    const cross = Math.abs((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) / (ab * step);
+    if (parallel < 1 - 1e-9 || cross < 1 - 1e-6) continue;
+    const jump = [c[0] - b[0], c[1] - b[1]];
+    const moveFirst = i === 1 || (i + 3 !== points.length && ab <= cd);
+    if (moveFirst) for (const k of [i - 1, i]) points[k] = [points[k][0] + jump[0], points[k][1] + jump[1]];
+    else for (const k of [i + 1, i + 2]) points[k] = [points[k][0] - jump[0], points[k][1] - jump[1]];
+  }
 }
 
 function chooseExit(route, result, graph, inverterUV) {
@@ -583,6 +646,11 @@ export function traceDCRoutes(prepared, inverters) {
   graph.avoid = () => (blocked ??= stations.length ? graph.near(stations, INVERTER_CLEARANCE) : null);
   const cache = new Map();
   const results = new Map();
+  const corners = new Map(), firstCorner = graph.N + prepared.length + 1e6;
+  const corner = (name) => {
+    if (!corners.has(name)) corners.set(name, firstCorner + corners.size);
+    return corners.get(name);
+  };
   for (const [inverter, { hits }] of sources) {
     const targets = new Set(prepared.filter((route) => route.inverter === inverter)
       .flatMap(({ choices }) => choices.map(({ attach }) => graph.attached[attach])));
@@ -618,7 +686,7 @@ export function traceDCRoutes(prepared, inverters) {
     const base = { ...empty, order: variant.order.map(({ point }) => point.key), longestLink, terminals };
     if (!choice) return { route: base, links, extension };
     const pair = pairGeometry(ctx, graph, result, choice, source.uv, {
-      port: graph.N + index, inverter: graph.N + prepared.length + route.inverter,
+      port: graph.N + index, inverter: graph.N + prepared.length + route.inverter, corner,
     });
     const other = otherEnd;
     const back = returnGeometry(ctx, graph, cache, other, pair.exit);
@@ -626,13 +694,37 @@ export function traceDCRoutes(prepared, inverters) {
   });
 
   const bundled = traced.filter(({ pair }) => pair);
-  const lanes = bundleLanes(bundled.map(({ route, pair }) => ({ points: pair.points, keys: pair.keys, group: route.inverter })));
+  splitAtJunctions(bundled.map(({ pair }) => pair));
+  // Spans are shared by position: graph nodes that coincide (an axis end and an
+  // inverter attachment, say) are one place for the lanes.
+  const place = ([u, v]) => `${u.toFixed(3)},${v.toFixed(3)}`;
+  const lanes = bundleLanes(bundled.map(({ route, pair }) => ({ points: pair.points, keys: pair.points.map(place), group: route.inverter })));
   bundled.forEach((item, i) => {
     item.lanes = lanes[i].lanes.map((lane, k) => ({ ...lane, width: item.pair.widths[k] }));
   });
 
+  // The two conductors of each string; at each inverter, the comb of every
+  // approach ends clear of the bundles that arrive across it.
+  for (const item of bundled) {
+    const other = item.exit === 'positive' ? 'negative' : 'positive';
+    item.chain = item.route.mode !== 'leapfrog' && item.back.length >= 2;
+    item.conductors = ['positive', 'negative'].map((kind) => conductorBase(
+      kind, kind === item.exit ? [] : item.chain ? [item.back.at(-1)] : item.back, item.pair.points, item.lanes,
+    ));
+  }
+  // The AC cable leaves an inverter along a trench through it: the combs end clear of it.
+  const acLines = new Map();
+  for (const [inverter, { uv }] of sources) {
+    acLines.set(inverter, net.lines.filter(({ kind, a, d, length }) => {
+      if (kind !== 'trench') return false;
+      const t = Math.min(length, Math.max(0, (uv[0] - a[0]) * d[0] + (uv[1] - a[1]) * d[1]));
+      return distance(uv, [a[0] + d[0] * t, a[1] + d[1] * t]) < 0.05;
+    }).map(({ d }) => ({ dir: d, half: 0, end: uv })));
+  }
+  combEnds(bundled, acLines);
   const toXY = (points) => points.map(net.frame.toXY);
-  return traced.map(({ route, links, extension, pair, back, exit, lanes: pairLanes }) => {
+  const bundles = circuitBundles(bundled.map(({ pair }) => pair.points.map(place))).map(({ points, count }) => ({ points: toXY(points), count }));
+  const output = traced.map(({ route, links, extension, pair, back, exit, chain, conductors }) => {
     if (!links) return route;
     const lengths = { links: pathLength(links), extension, return: 0, positive: 0, negative: 0 };
     const drawing = [{ kind: 'links', points: toXY(links) }];
@@ -651,14 +743,12 @@ export function traceDCRoutes(prepared, inverters) {
       const behind = back.length ? toXY(straighten(clean([...back, ...pair.points.slice(1)]))) : shared;
       paths.push({ kind: 'positive', points: exit === 'positive' ? shared : behind },
         { kind: 'negative', points: exit === 'negative' ? shared : behind });
-      const offsets = pairLanes.map(({ offset, count, width }) => (count > 1
-        ? offset * Math.min(BUNDLE_GAP, (BUNDLE_FILL * width) / (count - 1)) : 0));
-      if (back.length >= 2) drawing.push({ kind: 'return', points: toXY(back) });
-      const compact = compactLanes(pair.points, pairLanes);
-      drawing.push({
-        kind: 'pair', points: toXY(straighten(offsetCable(pair.points, offsets, 0.3))),
-        centre: toXY(compact.points), lanes: compact.lanes,
-      });
+      // A daisy chain's other conductor returns under the table (drawn with the
+      // wiring there) and leaves beside the first one; in leapfrog it starts at
+      // the neighbouring module.
+      const other = exit === 'positive' ? 'negative' : 'positive';
+      if (chain) drawing.push({ kind: 'return', polarity: other, points: toXY(back) });
+      for (const conductor of conductors) drawing.push(conductorDrawing(conductor, toXY));
     }
     const purchased = lengths.extension + lengths.return + lengths.positive + lengths.negative;
     return {
@@ -668,6 +758,210 @@ export function traceDCRoutes(prepared, inverters) {
       lengths, purchased, metres: purchased,
     };
   });
+  bundlesOf.set(output, bundles);
+  return output;
+}
+
+const bundlesOf = new WeakMap();
+
+/**
+ * The corridor stretches the home runs of the routes use, with the number of
+ * string circuits each carries: [{ points (local metres), count }], straight
+ * runs that carry one count merged. For labels such as "8×".
+ */
+export const dcBundles = (routes) => bundlesOf.get(routes) || [];
+
+function circuitBundles(routes) {
+  const spans = new Map(), at = new Map();
+  for (const keys of routes) {
+    for (let i = 1; i < keys.length; i++) {
+      const a = keys[i - 1], b = keys[i];
+      if (a === b) continue;
+      const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+      if (!spans.has(key)) {
+        const span = { key, ends: a < b ? [a, b] : [b, a], count: 0 };
+        spans.set(key, span);
+        for (const end of span.ends) { if (!at.has(end)) at.set(end, []); at.get(end).push(span); }
+      }
+      spans.get(key).count++;
+    }
+  }
+  const point = (key) => key.split(',').map(Number);
+  const direction = (from, to) => {
+    const [ax, ay] = point(from), [bx, by] = point(to), size = Math.hypot(bx - ax, by - ay);
+    return [(bx - ax) / size, (by - ay) / size];
+  };
+  const used = new Set(), out = [];
+  // From node `end` of a run arriving along `dir`: the single span that goes on straight with the same count.
+  const next = (span, end, dir) => {
+    const list = at.get(end);
+    if (list.length !== 2) return null;
+    const other = list[0] === span ? list[1] : list[0];
+    if (used.has(other) || other.count !== span.count) return null;
+    const far = other.ends[0] === end ? other.ends[1] : other.ends[0];
+    const [dx, dy] = direction(end, far);
+    return Math.abs(dx - dir[0]) < 1e-6 && Math.abs(dy - dir[1]) < 1e-6 ? [other, far] : null;
+  };
+  for (const span of spans.values()) {
+    if (used.has(span)) continue;
+    used.add(span);
+    const chain = [...span.ends];
+    for (const forward of [true, false]) {
+      let current = span;
+      for (;;) {
+        const end = forward ? chain.at(-1) : chain[0], before = forward ? chain.at(-2) : chain[1];
+        const step = next(current, end, direction(before, end));
+        if (!step) break;
+        used.add(step[0]);
+        current = step[0];
+        if (forward) chain.push(step[1]); else chain.unshift(step[1]);
+      }
+    }
+    out.push({ points: [point(chain[0]), point(chain.at(-1))], count: span.count });
+  }
+  return out;
+}
+
+/**
+ * Add to every straight segment of the routes the vertices of the other routes
+ * that lie on it, so that routes running together share the same spans (and
+ * lanes) whatever junctions they pass or end at.
+ */
+function splitAtJunctions(routes) {
+  const CELL_SIZE = 8, ON = 1e-3;
+  const cells = new Map();
+  const cell = (x, y) => `${Math.floor(x / CELL_SIZE)},${Math.floor(y / CELL_SIZE)}`;
+  for (const { points } of routes) {
+    for (const point of points) {
+      const key = cell(...point);
+      if (!cells.has(key)) cells.set(key, new Map());
+      cells.get(key).set(`${point[0].toFixed(3)},${point[1].toFixed(3)}`, point);
+    }
+  }
+  const onSegment = (a, b) => {
+    const size = distance(a, b), ux = (b[0] - a[0]) / size, uy = (b[1] - a[1]) / size, found = [];
+    const steps = Math.ceil(size / CELL_SIZE) + 1, seen = new Set();
+    for (let k = 0; k <= steps; k++) {
+      const x = a[0] + ((b[0] - a[0]) * k) / steps, y = a[1] + ((b[1] - a[1]) * k) / steps;
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const key = cell(x + i * CELL_SIZE, y + j * CELL_SIZE);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        for (const point of cells.get(key)?.values() || []) {
+          const along = (point[0] - a[0]) * ux + (point[1] - a[1]) * uy;
+          const off = Math.abs((point[1] - a[1]) * ux - (point[0] - a[0]) * uy);
+          if (off < ON && along > ON && along < size - ON) found.push([along, point]);
+        }
+      }
+    }
+    found.sort((p, q) => p[0] - q[0]);
+    return found.filter(([along], i) => !i || along - found[i - 1][0] > ON).map(([, point]) => point);
+  };
+  for (const route of routes) {
+    const points = [route.points[0]], widths = [];
+    for (let i = 1; i < route.points.length; i++) {
+      const a = route.points[i - 1], b = route.points[i];
+      const extra = distance(a, b) > 2 * ON ? onSegment(a, b) : [];
+      for (const point of [...extra, b]) { points.push(point); widths.push(route.widths[i - 1]); }
+    }
+    route.points = points;
+    route.widths = widths;
+  }
+}
+
+/**
+ * One home-run conductor on its own lane: along the string's bundle lane, on
+ * the left (+) or the right (−) of it towards the inverter, ending at the
+ * inverter's edge. `lead` replaces the start of the route when the conductor
+ * does not start at the exit module. `points` are shifted by metres for the
+ * plan and DXF; `centre` and `lanes` (in conductor units, with their spacing
+ * `gap` in metres) let a screen drawing shift them by pixels.
+ */
+function conductorBase(kind, lead, route, routeLanes) {
+  const side = kind === 'positive' ? 0.5 : -0.5;
+  const own = routeLanes.map(({ offset, count, width }) => ({
+    offset: 2 * offset + side, count: 2 * count, width,
+    gap: Math.min(CONDUCTOR_GAP, (BUNDLE_FILL * width) / (2 * count - 1)),
+  }));
+  const free = { offset: 0, count: 1, width: 0, gap: 0 };
+  const raw = lead.length ? [...lead, ...route.slice(1)] : route;
+  const rawLanes = lead.length ? [...lead.slice(1).map(() => free), ...own] : own;
+  const { points, widths: lanes } = clean(raw, rawLanes);
+  // An inverter beside the corridor, closer than its own edge: the conductors end
+  // along the corridor instead of turning across the bundle into it.
+  const [a, b, c] = points.slice(-3);
+  const turns = c && Math.abs((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) > DIST_EPS;
+  if (turns && distance(b, c) <= INVERTER_EDGE + LANE_TURN) {
+    points.pop();
+    lanes.pop();
+  }
+  // The final straight run, its direction and the conductor's distance from its centreline.
+  const along = (i) => { const size = distance(points[i - 1], points[i]); return [(points[i][0] - points[i - 1][0]) / size, (points[i][1] - points[i - 1][1]) / size]; };
+  const dir = along(points.length - 1);
+  let run = 0;
+  for (let i = points.length - 1; i > 0; i--) {
+    const [ex, ey] = along(i);
+    if (Math.abs(ex - dir[0]) > 1e-6 || Math.abs(ey - dir[1]) > 1e-6) break;
+    run += distance(points[i - 1], points[i]);
+  }
+  const { offset, gap } = lanes.at(-1);
+  return { kind, points, lanes, dir, run, side: Math.abs(offset * gap), cut: INVERTER_EDGE };
+}
+
+const COMB_MARGIN = 0.25;   // m between a comb and a bundle that arrives across it
+
+/**
+ * Where the conductors end at each inverter: at its edge, and when bundles
+ * arrive from several sides, each comb short of the bundles that arrive across
+ * it, so that no bundle cuts through another one.
+ */
+function combEnds(items, acLines = new Map()) {
+  const byInverter = new Map();
+  for (const { route, conductors } of items) {
+    if (!byInverter.has(route.inverter)) byInverter.set(route.inverter, []);
+    byInverter.get(route.inverter).push(...conductors);
+  }
+  for (const [inverter, conductors] of byInverter) {
+    // The half width of each approach: all teeth of one comb end on one line.
+    const near = (a, b) => distance(a.points.at(-1), b.points.at(-1)) < 1;
+    for (const conductor of conductors) {
+      conductor.half = Math.max(...conductors.filter((other) => near(conductor, other)
+        && conductor.dir[0] * other.dir[0] + conductor.dir[1] * other.dir[1] > 1 - 1e-6).map(({ side }) => side));
+    }
+    for (const conductor of conductors) {
+      const end = conductor.points.at(-1);
+      for (const other of conductors) {
+        // Clear of the other bundle's lane at any angle between the two approaches.
+        const sin = Math.abs(conductor.dir[0] * other.dir[1] - conductor.dir[1] * other.dir[0]);
+        if (sin < 0.3 || distance(end, other.points.at(-1)) >= 1) continue;
+        const cos = Math.abs(conductor.dir[0] * other.dir[0] + conductor.dir[1] * other.dir[1]);
+        conductor.cut = Math.max(conductor.cut, (other.half + COMB_MARGIN) / sin + (conductor.half * cos) / sin);
+      }
+      for (const { dir, end: at } of acLines.get(inverter) || []) {
+        const sin = Math.abs(conductor.dir[0] * dir[1] - conductor.dir[1] * dir[0]);
+        if (sin < 0.3 || distance(end, at) >= 1) continue;
+        const cos = Math.abs(conductor.dir[0] * dir[0] + conductor.dir[1] * dir[1]);
+        conductor.cut = Math.max(conductor.cut, COMB_MARGIN / sin + (conductor.half * cos) / sin);
+      }
+    }
+  }
+}
+
+/**
+ * The drawing of one conductor (from conductorBase): the comb at the inverter,
+ * every conductor ending at its cut on its own lane when it arrives on a
+ * straight run long enough for that.
+ */
+function conductorDrawing({ kind, points: base, lanes: baseLanes, dir: [dx, dy], run, cut: wanted }, toXY) {
+  const points = [...base], lanes = [...baseLanes];
+  for (let cut = run > INVERTER_EDGE + LANE_TURN ? Math.min(wanted, run - LANE_TURN) : 0; cut > 0;) {
+    const end = points.at(-1), size = distance(points.at(-2), end);
+    if (size > cut + DIST_EPS) { points[points.length - 1] = [end[0] - dx * cut, end[1] - dy * cut]; cut = 0; }
+    else { points.pop(); lanes.pop(); cut -= size; }
+  }
+  const shifted = laneShape(points, lanes.map(({ offset, gap }) => offset * gap), LANE_TURN);
+  const compact = compactLanes(points, lanes);
+  return { kind, points: toXY(straighten(shifted)), centre: toXY(compact.points), lanes: compact.lanes };
 }
 
 export function buildDCRoutes({ inverters = [], ...inputs }) {

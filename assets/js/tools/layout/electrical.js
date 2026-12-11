@@ -1,7 +1,11 @@
 import { MAX_PLAN_INVERTERS, MAX_PLAN_MODULES } from '../inverter-plan.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
+import { polylineGeometry, clearStation } from './polyline.js?v=__BUILD__';
+
+export { polylineGeometry };
 
 const DEFAULT_SPACING = 2;
+const MAX_AXIS_POINTS = 500;
 const EPS = 1e-5;
 const LAYERS = ['inverters', 'dc', 'ac'];
 const positive = (value) => Number.isFinite(value) && value > 0;
@@ -56,7 +60,7 @@ export function parseElectrical(value) {
     if (index(inverter, MAX_PLAN_INVERTERS) && remap.has(trench)) connections[inverter] = remap.get(trench);
   }
   return {
-    axis: Array.isArray(axis) && axis.length === 2 ? parseLine(axis) : null,
+    axis: Array.isArray(axis) && axis.length >= 2 && axis.length <= MAX_AXIS_POINTS ? parseLine(axis) : null,
     spacing: positive(spacing) ? spacing : DEFAULT_SPACING,
     placements: positions,
     trenches: lines,
@@ -69,25 +73,24 @@ export function parseElectrical(value) {
   };
 }
 
-/** Express inverter positions as metres (station) along the axis. */
-function axisGeometry(axis, frame) {
-  if (!Array.isArray(axis) || axis.length !== 2 || !lonLat(axis[0]) || !lonLat(axis[1])) return null;
+/**
+ * The inverter line (a polyline of [lon, lat], two points or more) measured in metres: stations
+ * along it (see polyline.js). `line` is the same polyline in the local metres of `frame`.
+ */
+export function axisGeometry(axis, frame) {
+  if (!Array.isArray(axis) || axis.length < 2 || !axis.every(lonLat)) return null;
   const local = frame || localFrame(...axis[0]);
-  const [a, b] = axis.map((point) => local.toLocal(...point));
-  const vx = b[0] - a[0], vy = b[1] - a[1], length = Math.hypot(vx, vy);
-  if (!(length > EPS) || !Number.isFinite(length)) return null;
-  const dx = vx / length, dy = vy / length;
+  const line = polylineGeometry(axis.map((point) => local.toLocal(...point)));
+  if (!line || !(line.length > EPS) || !Number.isFinite(line.length)) return null;
   return {
-    length,
-    coordinates(point) {
-      const [x, y] = local.toLocal(...point);
-      return [(x - a[0]) * dx + (y - a[1]) * dy, (y - a[1]) * dx - (x - a[0]) * dy];
-    },
+    length: line.length, line, vertices: line.vertices, stations: line.stations, tangentAt: line.tangentAt,
+    coordinates: (point) => line.coordinates(local.toLocal(...point)),
     pointAt(station) {
       if (station <= 0) return [...axis[0]];
-      if (station >= length) return [...axis[1]];
-      return local.toLonLat(a[0] + station * dx, a[1] + station * dy);
+      if (station >= line.length) return [...axis.at(-1)];
+      return local.toLonLat(...line.pointAt(station));
     },
+    toLocal: (point) => local.toLocal(...point),
   };
 }
 
@@ -119,12 +122,37 @@ export function availableInverterSpans(length, spacing, fixed) {
   return gaps;
 }
 
-/** Automatic positions that fit on the axis at a spacing, outside the circles of the fixed inverters. */
-function axisCapacity(length, spacing, fixed, limit) {
+/**
+ * Stations of up to `limit` inverters packed from `a` within [a, b] of a polyline: `spacing` apart
+ * along it and in a straight line too (after a sharp corner the next one moves on), clear of the
+ * points `fixed`. On a straight line: a, a + spacing, …
+ */
+export function packInverterRun(line, a, b, spacing, limit, fixed = []) {
+  const run = [], points = [];
+  let next = a;
+  while (run.length < limit) {
+    const station = clearStation(line, next, spacing, [...points.slice(-3), ...fixed], b);
+    if (station === null) break;
+    run.push(station);
+    points.push(line.pointAt(station));
+    next = station + spacing;
+  }
+  return run;
+}
+
+/**
+ * Automatic positions that fit on the axis at a spacing, outside the circles of the fixed inverters.
+ * With `shape` = { line, points } (the polyline and the fixed inverters in its metres) the corners
+ * of the line count too.
+ */
+function axisCapacity(length, spacing, fixed, limit, shape) {
   const tolerance = Math.min(EPS, spacing / 1000);
   let capacity = 0;
   for (const [a, b] of availableInverterSpans(length, spacing, fixed)) {
-    if (a <= b + tolerance) capacity += Math.min(limit, Math.floor((b - a + tolerance) / spacing) + 1);
+    if (a > b + tolerance) continue;
+    capacity += shape?.line ? packInverterRun(shape.line, a, b, spacing, limit - capacity, shape.points).length
+      : Math.min(limit, Math.floor((b - a + tolerance) / spacing) + 1);
+    if (capacity >= limit) break;
   }
   return capacity;
 }
@@ -135,13 +163,14 @@ function axisCapacity(length, spacing, fixed, limit) {
  * (evenly spread along the whole axis when none is fixed). Shared by the
  * placement and the cable optimizer.
  */
-export function effectiveInverterSpacing(length, spacing, fixed, count) {
-  if (!(count > 1) || !(length > EPS) || axisCapacity(length, spacing, fixed, count) >= count) return spacing;
-  if (!fixed.length) return Math.min(spacing, length / (count - 1));
+export function effectiveInverterSpacing(length, spacing, fixed, count, shape = null) {
+  if (!(count > 1) || !(length > EPS) || axisCapacity(length, spacing, fixed, count, shape) >= count) return spacing;
+  const straight = !shape?.line || shape.line.vertices.length === 2;
+  if (!fixed.length && straight) return Math.min(spacing, length / (count - 1));
   let lo = 0, hi = spacing;
   for (let i = 0; i < 60 && hi - lo > spacing * 1e-12; i++) {
     const mid = (lo + hi) / 2;
-    if (axisCapacity(length, mid, fixed, count) >= count) lo = mid;
+    if (axisCapacity(length, mid, fixed, count, shape) >= count) lo = mid;
     else hi = mid;
   }
   return lo > 0 ? lo : spacing;
@@ -157,24 +186,25 @@ export function placeInverters(count, axis, spacing, placements = {}, frame) {
   if (!Number.isInteger(count) || count < 0 || count > MAX_PLAN_INVERTERS) return [];
   const result = Array.from({ length: count }, (_, inverter) => ({ inverter, point: null, reason: 'axis' }));
   const geometry = axisGeometry(axis, frame);
-  const fixed = [], automatic = [];
+  const fixed = [], fixedPoints = [], automatic = [];
   for (const entry of result) {
     const point = lonLat(placements?.[entry.inverter]);
     if (point) {
       entry.point = point;
       delete entry.reason;
-      if (geometry) fixed.push(geometry.coordinates(point));
+      if (geometry) { fixed.push(geometry.coordinates(point)); fixedPoints.push(geometry.toLocal(point)); }
     } else automatic.push(entry);
   }
   if (!geometry || !positive(spacing)) return result;
+  const shape = { line: geometry.line, points: fixedPoints };
   const chosen = spacing;
-  spacing = effectiveInverterSpacing(geometry.length, chosen, fixed, automatic.length);
+  spacing = effectiveInverterSpacing(geometry.length, chosen, fixed, automatic.length, shape);
   const tight = spacing < chosen - Math.min(EPS, chosen / 1000);
   const tolerance = Math.min(EPS, spacing / 1000);
   for (const entry of automatic) entry.reason = 'capacity';
   const gaps = availableInverterSpans(geometry.length, spacing, fixed);
   const slots = gaps.filter(([a, b]) => a <= b + tolerance).map(([a, b]) => ({
-    a, b, capacity: Math.min(automatic.length, Math.floor((b - a + tolerance) / spacing) + 1),
+    a, b, capacity: packInverterRun(geometry.line, a, b, spacing, automatic.length, fixedPoints).length,
   }));
   const capacity = slots.reduce((sum, gap) => sum + gap.capacity, 0);
   if (!capacity) return result;
@@ -191,10 +221,14 @@ export function placeInverters(count, axis, spacing, placements = {}, frame) {
 
   let next = 0;
   for (const { a, b, count: size } of slots) {
-    const first = (a + b - (size - 1) * spacing) / 2;
+    if (!size) continue;
+    // centred in the gap: packed from its start, then moved by half the room left
+    const packed = packInverterRun(geometry.line, a, b, spacing, size, fixedPoints);
+    const centred = packInverterRun(geometry.line, a + (b - packed.at(-1)) / 2, b, spacing, size, fixedPoints);
+    const run = centred.length === size ? centred : packed;
     for (let i = 0; i < size; i++) {
       const entry = automatic[next++];
-      entry.point = geometry.pointAt(first + i * spacing);
+      entry.point = geometry.pointAt(run[i]);
       delete entry.reason;
       if (tight) entry.tight = true;
     }

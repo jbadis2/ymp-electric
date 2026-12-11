@@ -36,6 +36,46 @@ export function offsetCable(points, offsets, transition) {
   return shape;
 }
 
+/**
+ * A cable on its own lane: each segment shifted by its offset (left of the
+ * direction of travel), corners mitred so that parallel lanes turn as
+ * concentric right angles and never cross, a short jog of `turn` where the
+ * lane changes on a straight run. Both ends are shifted too; the last segment
+ * keeps at least `turn / 3` so that a lane never folds back at its end.
+ */
+export function laneShape(points, offsets, turn) {
+  const segments = [];
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = points[i], b = points[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], size = Math.hypot(dx, dy);
+    if (size < 1e-9) continue;
+    segments.push({ a, b, size, u: [dx / size, dy / size], o: offsets[i] || 0 });
+  }
+  if (!segments.length) return points.map((p) => [...p]);
+  const at = ({ a, u, o }, along) => [a[0] + u[0] * along - u[1] * o, a[1] + u[1] * along + u[0] * o];
+  const first = segments[0];
+  const shape = [at(first, 0)];
+  for (let i = 1; i < segments.length; i++) {
+    const s1 = segments[i - 1], s2 = segments[i];
+    const cross = s1.u[0] * s2.u[1] - s1.u[1] * s2.u[0], dot = s1.u[0] * s2.u[0] + s1.u[1] * s2.u[1];
+    if (Math.abs(cross) > 1e-6) {
+      // Intersection of the two shifted lines.
+      const p = at(s1, 0), q = at(s2, 0);
+      const t = ((q[0] - p[0]) * s2.u[1] - (q[1] - p[1]) * s2.u[0]) / cross;
+      shape.push([p[0] + s1.u[0] * t, p[1] + s1.u[1] * t]);
+    } else if (dot > 0) {
+      if (Math.abs(s1.o - s2.o) < 1e-9) continue;
+      const half = Math.min(turn / 2, s1.size / 2, s2.size / 2);
+      shape.push(at(s1, s1.size - half), at(s2, half));
+    } else {
+      shape.push(at(s1, s1.size), at(s2, 0));
+    }
+  }
+  const last = segments.at(-1), from = shape.at(-1);
+  const reach = (from[0] - last.a[0]) * last.u[0] + (from[1] - last.a[1]) * last.u[1];
+  shape.push(at(last, Math.max(last.size, reach + turn / 3)));
+  return shape;
+}
+
 export function acCableShape(projected, lanes, gap, maxWidth) {
   return offsetCable(projected, lanes.map(({ offset, count }) => count > 1 ? offset * Math.min(gap, maxWidth / (count - 1)) : 0), gap);
 }
@@ -75,7 +115,8 @@ export function bundleLanes(routes) {
     return index >= 0 && index < keys[route].length ? index : -1;
   };
   const part = (p, q, dir) => {
-    if (dir > 0 && routes[p.route].group != null && routes[p.route].group === routes[q.route].group) return 0;
+    // Routes of one group converge: ahead in their direction of travel they never part.
+    if ((dir > 0) === p.forward && routes[p.route].group != null && routes[p.route].group === routes[q.route].group) return 0;
     const kp = keys[p.route], kq = keys[q.route];
     for (let step = 1; ; step++) {
       const ip = vertex(p, step, dir), iq = vertex(q, step, dir);
@@ -92,7 +133,7 @@ export function bundleLanes(routes) {
   for (const cables of spans.values()) {
     if (cables.length > 1) cables.sort((p, q) => part(p, q, 1) || part(p, q, -1) || q.route - p.route);
   }
-  for (const corridor of corridors(spans, routes).values()) {
+  for (const corridor of [...corridors(spans, routes).values()].flatMap(stretches)) {
     const order = corridorOrder(corridor);
     const count = order.size;
     for (const { cables, flip } of corridor) {
@@ -120,9 +161,36 @@ function corridors(spans, routes) {
     if (flip) { dx = -dx; dy = -dy; }
     const key = `${Math.round(Math.atan2(dy, dx) * 1e6)}:${Math.round((dx * from[1] - dy * from[0]) * 1e3)}`;
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ cables, flip, at: ((from[0] + to[0]) * dx + (from[1] + to[1]) * dy) / 2 });
+    const a = from[0] * dx + from[1] * dy, b = to[0] * dx + to[1] * dy;
+    groups.get(key).push({ cables, flip, at: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b) });
   }
   return groups;
+}
+
+/**
+ * The stretches of a straight corridor that cables run through: spans that
+ * overlap, and spans end to end while some cable goes on from one to the
+ * next, belong together. Cables that meet head-on at a junction keep their
+ * own lanes.
+ */
+function stretches(corridor) {
+  const parent = corridor.map((_, i) => i);
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const routes = corridor.map(({ cables }) => new Set(cables.map(({ route }) => route)));
+  for (let i = 0; i < corridor.length; i++) {
+    for (let j = i + 1; j < corridor.length; j++) {
+      const p = corridor[i], q = corridor[j];
+      const shared = Math.min(p.hi, q.hi) - Math.max(p.lo, q.lo);
+      if (shared > 1e-6 || (shared > -1e-6 && [...routes[i]].some((route) => routes[j].has(route)))) parent[find(j)] = find(i);
+    }
+  }
+  const groups = new Map();
+  corridor.forEach((span, i) => {
+    const root = find(i);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(span);
+  });
+  return [...groups.values()];
 }
 
 /**

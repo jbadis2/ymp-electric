@@ -1,5 +1,5 @@
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
-import { acCableShape, offsetCable, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
+import { acCableShape, laneShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
 
 const TRENCH = '#bfb08c';
 const AC = '#ceadf3';
@@ -7,6 +7,8 @@ const LINK = '#e4e8e6';
 const JACKET = '#1b1f1c';
 const PLUS = '#c8102e';     // + terminal: a warm red
 const MINUS = '#14213d';    // − terminal: a dark blue
+const PLUS_LIGHT = '#f08a96';   // + and − conductors under the tables, lighter on the dark jacket
+const MINUS_LIGHT = '#8ea2cf';
 const laneCache = new WeakMap();
 const boxCache = new WeakMap();
 
@@ -24,11 +26,13 @@ function bounds(points) {
   return box;
 }
 
-/** Screen offsets of a bundled DC pair: lanes a few pixels apart, the bundle within its corridor. */
-function pairOffsets(lanes, metresPerPixel) {
-  const gap = Math.min(3.2, Math.max(1.4, 0.12 / metresPerPixel));
-  return lanes.map(({ offset, count, width }) => (count > 1
-    ? offset * Math.min(gap, Math.min(18, (0.7 * width) / metresPerPixel) / (count - 1)) : 0));
+/**
+ * Screen offsets of a home-run conductor: its lane in metres once that is
+ * wide enough to see, else a pixel and a half, the bundle within its corridor.
+ */
+function laneOffsets(lanes, metresPerPixel) {
+  return lanes.map(({ offset, count, width, gap = 0 }) => (count > 1
+    ? offset * Math.min(Math.max(gap / metresPerPixel, 1.5), Math.max((0.7 * width) / metresPerPixel, 10) / (count - 1)) : 0));
 }
 
 export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, trenches = [] }) {
@@ -71,6 +75,14 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
   if (axis) {
     stroke('#d8e6e1', 1, [4, 5]);
     path(axis);
+    // the corners of the inverter line (its ends included): handles to drag
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#171d19';
+    for (const point of axis) {
+      const [x, y] = project(point);
+      ctx.fillRect(x - 3, y - 3, 6, 6);
+      ctx.strokeRect(x - 3, y - 3, 6, 6);
+    }
   }
   for (const line of trenches) {
     stroke('#392c22', 7);
@@ -102,7 +114,8 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     // tables are large enough.
     const alpha = ctx.globalAlpha;
     for (const route of data.dc) {
-      if (route.kind === 'pair' || dcActive(route) !== active || (!active && mpp > 0.8) || !onScreen(route.points)) continue;
+      if (route.kind === 'positive' || route.kind === 'negative' || dcActive(route) !== active
+        || (!active && mpp > 0.8) || !onScreen(route.points)) continue;
       const raw = route.points.map(project);
       if (raw.length < 2) continue;
       const dash = active ? [] : [3 * underWidth, 2.2 * underWidth];
@@ -111,8 +124,9 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
       ctx.globalAlpha = alpha * (active ? 0.75 : 0.55);
       stroke(JACKET, width + 1.6, dash);
       ctx.stroke();
+      // The return conductor is the start of a + or − home run: in its colour.
       ctx.globalAlpha = alpha * (active ? 1 : 0.9);
-      stroke(LINK, width, dash);
+      stroke(route.kind === 'return' ? (route.polarity === 'positive' ? PLUS_LIGHT : MINUS_LIGHT) : LINK, width, dash);
       ctx.stroke();
       ctx.globalAlpha = alpha;
       if (active && route.kind === 'links' && mpp < 0.25) {
@@ -122,19 +136,22 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
         ctx.fill();
       }
     }
-    // Home-run pairs in their bundled lanes, in the inverter colour. All jackets
-    // first, so that each lane of a bundle stays visible.
-    const pairs = [];
+    // The + and − home runs, each on its own lane: red and dark blue, over a
+    // thin edge in the inverter colour. All edges first, so every lane stays visible.
+    const conductors = [];
     for (const route of data.dc) {
-      if (route.kind !== 'pair' || dcActive(route) !== active || !onScreen(route.points)) continue;
+      if ((route.kind !== 'positive' && route.kind !== 'negative') || dcActive(route) !== active || !onScreen(route.points)) continue;
       const raw = (route.centre || route.points).map(project);
-      if (raw.length >= 2) pairs.push([route.lanes ? offsetCable(raw, pairOffsets(route.lanes, mpp), 3) : raw, route.inverter]);
+      if (raw.length >= 2) conductors.push([route.lanes ? laneShape(raw, laneOffsets(route.lanes, mpp), 3) : raw, route]);
     }
-    const width = active ? 1.9 : 1.3;
-    stroke(JACKET, width + 1.35);
-    for (const [shape] of pairs) { trace(shape); ctx.stroke(); }
-    for (const [shape, inverter] of pairs) {
-      stroke(inverterColor(inverter), width);
+    const width = Math.min(2.2, Math.max(1, 0.05 / mpp)) * (active ? 1.3 : 1);
+    for (const [shape, { inverter }] of conductors) {
+      stroke(inverterColor(inverter), width + 1.4);
+      trace(shape);
+      ctx.stroke();
+    }
+    for (const [shape, { kind }] of conductors) {
+      stroke(kind === 'positive' ? PLUS : MINUS, width);
       trace(shape);
       ctx.stroke();
     }

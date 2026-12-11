@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDCRoutes } from '../assets/js/tools/layout/dc-routes.js';
+import { buildDCRoutes, dcBundles } from '../assets/js/tools/layout/dc-routes.js';
 import { DEFAULTS, fill } from '../assets/js/tools/layout/fill.js';
 
 const near = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} vs ${b}`);
@@ -96,10 +96,42 @@ test('leapfrog goes out and back on two close lines under the row and reports a 
   near(route.lengths.extension, 4 * (2.04 - 1.5));
   near(route.lengths.return, 0);
   near(route.metres, route.lengths.extension + route.lengths.positive + route.lengths.negative);
-  // Both string ends sit at the first two modules: the return is about one module long.
-  const back = drawn(route, 'return').points;
-  assert.ok(length(back) >= 1.02 && length(back) <= 1.02 + 2 * SPREAD + 1e-9);
-  assert.equal(entersBox(back, [0.51, 0, 6.6, 0.98]), true);
+  // Both terminals sit side by side at the first two modules: no return conductor is
+  // drawn, the second conductor starts at its own module, about one module away.
+  assert.equal(drawn(route, 'return'), undefined);
+  assert.deepEqual(Object.values(route.terminals).map(([x]) => x).sort(), [1, 2.02]);
+  const second = drawn(route, route.exit === 'negative' ? 'positive' : 'negative').centre;
+  near(second[0][0], route.terminals[route.exit === 'negative' ? 'positive' : 'negative'][0]);
+  const back = path(route, route.exit === 'negative' ? 'positive' : 'negative');
+  near(length(back) - length(path(route, route.exit)), 1.02 + SPREAD, 1e-6);
+});
+
+test('leapfrog keeps + and − on neighbouring modules of one row when the string spans levels or tables', () => {
+  const adjacent = (route) => {
+    const { positive, negative } = route.terminals;
+    near(positive[1], negative[1]);
+    near(Math.abs(positive[0] - negative[0]), 1.02);
+  };
+  // A U over the two levels of a 2P table.
+  const [u] = buildDCRoutes({
+    plan: { inverters: [{ strings: [8] }] }, modules: table(4, { stack: 2 }), inverters: [{ inverter: 0, point: [-3, 4] }],
+    modes: { '0:0': 'leapfrog' },
+  });
+  adjacent(u);
+  assert.deepEqual(u.issues, []);
+  // 22 modules on a 20-module table and the next table of the row (here 5 + 3).
+  const [spill] = buildDCRoutes({
+    plan: { inverters: [{ strings: [8] }] }, modules: [...table(5), ...table(3, { x0: 0.51 + 5 * 1.02 + 0.5, prefix: 's' })],
+    inverters: [{ inverter: 0, point: [0, -3] }], modes: { '0:0': 'leapfrog' },
+  });
+  adjacent(spill);
+  // Two table rows: still both terminals at one end of one row.
+  const [rows] = buildDCRoutes({
+    plan: { inverters: [{ strings: [6] }] }, modules: [...table(3), ...table(3, { y0: 5, prefix: 's' })],
+    inverters: [{ inverter: 0, point: [0, -3] }], modes: { '0:0': 'leapfrog' },
+  });
+  adjacent(rows);
+  assert.deepEqual(rows.issues, []);
 });
 
 test('a two-high table wires a U under both module rows and changes level inside the table end', () => {
@@ -159,19 +191,55 @@ test('home runs follow the aisles and row ends around the tables to the inverter
           if (i !== route.string) assert.equal(entersBox(uv, box), false, `${kind} of ${route.string} enters another table`);
         });
       }
-      const pair = drawn(route, 'pair').centre.map(toUV);
-      assert.equal(leavesThenEnters(pair, own), false, `the home run of ${route.string} runs on under its table`);
-      // Orthogonal in the row frame up to the stub to the inverter.
-      for (let i = 1; i < pair.length - 1; i++) {
-        const du = Math.abs(pair[i][0] - pair[i - 1][0]), dv = Math.abs(pair[i][1] - pair[i - 1][1]);
-        assert.ok(du < 1e-6 || dv < 1e-6, `segment ${i} of string ${route.string} is not orthogonal`);
+      for (const kind of ['positive', 'negative']) {
+        const { centre, points } = drawn(route, kind);
+        const line = centre.map(toUV);
+        if (kind === route.exit) assert.equal(leavesThenEnters(line, own), false, `the home run of ${route.string} runs on under its table`);
+        // Orthogonal in the row frame, on the centreline and on its lane.
+        for (const shape of [line, points.map(toUV)]) {
+          for (let i = 1; i < shape.length; i++) {
+            const du = Math.abs(shape[i][0] - shape[i - 1][0]), dv = Math.abs(shape[i][1] - shape[i - 1][1]);
+            assert.ok(du < 1e-6 || dv < 1e-6, `segment ${i} of the ${kind} conductor of string ${route.string} is not orthogonal`);
+          }
+        }
       }
       near(route.metres, route.lengths.extension + route.lengths.return + route.lengths.positive + route.lengths.negative);
+      // No staircase: never a short sideways step between two parallel legs.
+      for (const { points, centre } of route.drawing) {
+        for (const line of [points, centre].filter(Boolean)) {
+          for (let i = 1; i + 2 < line.length; i++) {
+            const [a, b, c, d] = line.slice(i - 1, i + 3);
+            const ab = Math.hypot(b[0] - a[0], b[1] - a[1]), bc = Math.hypot(c[0] - b[0], c[1] - b[1]), cd = Math.hypot(d[0] - c[0], d[1] - c[1]);
+            const parallel = ((b[0] - a[0]) * (d[0] - c[0]) + (b[1] - a[1]) * (d[1] - c[1])) / (ab * cd);
+            assert.ok(!(bc < 0.3 && ab > 3 * bc && cd > 3 * bc && parallel > 0.999), `a ${bc.toFixed(3)} m step in string ${route.string}`);
+          }
+        }
+      }
     }
-    // Two strings of the same row share the aisle in separate lanes.
-    const shared = routes.flatMap((route) => drawn(route, 'pair').lanes).filter(({ count }) => count > 1);
-    assert.ok(shared.length > 0);
-    assert.ok(shared.every(({ offset, count }) => Math.abs(offset) <= (count - 1) / 2 + 1e-9));
+    // The strings of a row share the aisle, every conductor in its own lane, + left of −.
+    for (const route of routes) {
+      const plus = drawn(route, 'positive').lanes, minus = drawn(route, 'negative').lanes;
+      for (const lane of [...plus, ...minus]) {
+        assert.equal(lane.count % 2, 0);
+        assert.ok(Math.abs(lane.offset) <= (lane.count - 1) / 2 + 1e-9);
+        assert.ok(lane.gap <= 0.2 + 1e-9);
+      }
+      assert.ok(plus.at(-1).offset - minus.at(-1).offset === 1, 'the + and − of a string are neighbours');
+    }
+    assert.ok(routes.some((route) => drawn(route, 'positive').lanes.some(({ count }) => count > 2)));
+    // Circuits per corridor stretch, for labels: all six strings on the last one.
+    const bundles = dcBundles(routes);
+    assert.equal(Math.max(...bundles.map(({ count }) => count)), 6);
+    assert.ok(bundles.every(({ points, count }) => points.length === 2 && count >= 1 && count <= 6));
+    // A comb at the inverter: every conductor ends at its edge, on its own lane.
+    const ends = routes.flatMap((route) => ['positive', 'negative'].map((kind) => toUV(drawn(route, kind).points.at(-1))));
+    const station = toUV([55, 20]);
+    for (let i = 0; i < ends.length; i++) {
+      for (let k = i + 1; k < ends.length; k++) {
+        assert.ok(Math.hypot(ends[i][0] - ends[k][0], ends[i][1] - ends[k][1]) > 0.05, 'two conductors end on top of each other');
+      }
+      assert.ok(Math.hypot(ends[i][0] - station[0], ends[i][1] - station[1]) < 3, 'the comb is at the inverter');
+    }
   }
 });
 
@@ -284,4 +352,20 @@ test('on a two-high table the chosen side picks among the outer level ends', () 
   assert.deepEqual(route.terminals.positive, [1, 1.51]);
   assert.equal(route.ends.length, 4);
   assert.deepEqual(route.issues, []);
+});
+
+test('without a chosen end the string terminals face the inverter axis', () => {
+  const run = (axis) => buildDCRoutes({
+    plan: { inverters: [{ strings: [6] }] }, modules: table(6), inverters: [{ inverter: 0, point: [3, -3] }], axis,
+  })[0];
+  // West of the axis: the + and the home runs at the east end; east of it, at the west end.
+  const west = run([[12, 10], [12, -10]]);
+  near(path(west, west.exit)[0][0], 6.1);
+  assert.equal(west.endSource, 'auto');
+  const east = run([[-6, 10], [-6, -10]]);
+  near(path(east, east.exit)[0][0], 1);
+  // Rows along the axis: no side faces it, the shorter cable decides.
+  const along = run([[-10, -8], [20, -8]]);
+  assert.equal(along.endSource, 'auto');
+  assert.deepEqual(along.issues, []);
 });

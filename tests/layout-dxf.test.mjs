@@ -282,7 +282,9 @@ test('electrical DXF: equipment symbols with labels, cables per inverter on thei
   assert.equal(dxf.layers.get(TRENCHES).ltype, 'PV-DASHED');
   for (const layer of [`${DC}-INV-3`, `${AC}-INV-3`, `${AC}-INV-8`, TRENCHES]) {
     const records = on(dxf, layer);
-    assert.deepEqual(records.map(({ type }) => type), ['POLYLINE', 'VERTEX', 'VERTEX', 'VERTEX', 'SEQEND']);
+    // the DC path is one straight run: its middle vertex goes
+    const vertices = layer.startsWith(DC) ? ['VERTEX', 'VERTEX'] : ['VERTEX', 'VERTEX', 'VERTEX'];
+    assert.deepEqual(records.map(({ type }) => type), ['POLYLINE', ...vertices, 'SEQEND']);
     assert.equal(Number(records[0].g[70][0]) & 1, 0, 'conductor is an open polyline');
     const [x, y] = wgsToEgsa(...(layer.startsWith(DC) ? dcPath : tail)[0]);
     assert.ok(len(xy(records[1]), [x, y]) < 0.0001);
@@ -320,4 +322,63 @@ test('electrical DXF: + and − at the string terminals', () => {
     const [tx, ty] = xy(text, 11);
     assert.ok(Math.abs(tx - x) < 1e-3 && Math.abs(ty - y) < 1e-3, 'centred on the module');
   });
+});
+
+test('electrical DXF: + and − home runs on their own layers, the string wiring under the modules, nothing twice', () => {
+  const { DC_POS, DC_NEG, DC_STRING } = DXF_ELECTRICAL_LAYERS;
+  const inverter = LL([[20, 90]])[0];
+  // a straight run with inner vertices on it, and a repeated link path
+  const links = LL([[0, 61], [5, 61], [10, 61], [15, 61]]);
+  const electrical = {
+    inverters: [{ inverter: 0, point: inverter }],
+    dc: [
+      { inverter: 0, string: 0, kind: 'links', points: links },
+      { inverter: 0, string: 0, kind: 'links', points: [...links].reverse() },
+      { inverter: 0, string: 0, kind: 'return', polarity: 'negative', points: LL([[15, 61.1], [0, 61.1]]) },
+      { inverter: 0, string: 0, kind: 'positive', points: LL([[0, 61], [0, 80], [5, 80], [12, 80], [19.6, 80], [19.6, 90]]) },
+      { inverter: 0, string: 0, kind: 'negative', points: LL([[0.2, 61], [0.2, 80.2], [19.4, 80.2], [19.4, 89.6]]) },
+    ],
+  };
+  const dxf = parse(buildLayoutDXF(project({ electrical })));
+  const pos = `${DC_POS}-INV-1`, neg = `${DC_NEG}-INV-1`, wiring = `${DC_STRING}-INV-1`;
+  assert.equal(dxf.layers.get(pos).color, 10, 'red');
+  assert.equal(dxf.layers.get(neg).color, 172, 'dark blue');
+  assert.ok([8, 9].includes(dxf.layers.get(wiring).color), 'neutral grey');
+  assert.ok(!dxf.layers.has('PV-DC-INV-1'));
+  const lines = polylines(dxf);
+  // the link path once (its reverse is the same conductor), the return beside it
+  assert.equal(lines.filter(({ layer }) => layer === wiring).length, 2);
+  // straight runs are single segments: [0,61] → [0,80] → [19.6,80] → [19.6,90]
+  const plus = lines.find(({ layer }) => layer === pos);
+  assert.equal(plus.points.length, 4);
+  assert.equal(lines.find(({ layer }) => layer === wiring).points.length, 2);
+  // the string wiring lies under the module grid, the home runs above it
+  const first = (layer) => dxf.entities.findIndex((e) => e.g[8]?.[0] === layer);
+  assert.ok(first(wiring) < first(DXF_LAYERS.MODULES) && first(DXF_LAYERS.MODULES) < first(pos));
+});
+
+test('electrical DXF: the inverter square is never crossed by the conductors that end at it', () => {
+  const { INVERTERS, DC_POS, DC_NEG } = DXF_ELECTRICAL_LAYERS;
+  const centre = [20, 90];
+  // conductors from two directions on side-by-side lanes, ending 0.4 m before the centre
+  const dc = [];
+  for (const [k, lane] of [-0.3, -0.1, 0.1, 0.3].entries()) {
+    dc.push({ inverter: 0, string: k, kind: k % 2 ? 'negative' : 'positive', points: LL([[0, 90 + lane], [19.6, 90 + lane]]) });
+    dc.push({ inverter: 0, string: 4 + k, kind: k % 2 ? 'negative' : 'positive', points: LL([[20 + lane, 70], [20 + lane, 89.6]]) });
+  }
+  const dxf = parse(buildLayoutDXF(project({ electrical: { inverters: [{ inverter: 0, point: LL([centre])[0] }], dc } })));
+  const [square] = polylines(dxf).filter(({ layer }) => layer === INVERTERS);
+  assert.equal(square.points.length, 4);
+  const [cx, cy] = wgsToEgsa(...LL([centre])[0]);
+  const half = Math.max(...square.points.map(([x, y]) => Math.hypot(x - cx, y - cy)));
+  assert.ok(half > 0.2 && half <= 0.4 + 1e-6, `${half}`);
+  // no conductor vertex or segment comes inside the circle around the square
+  const distance = (p, a, b) => {
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)));
+    return Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
+  };
+  for (const { layer, points } of polylines(dxf)) {
+    if (![DC_POS, DC_NEG].some((base) => layer.startsWith(base))) continue;
+    for (let i = 1; i < points.length; i++) assert.ok(distance([cx, cy], points[i - 1], points[i]) >= half - 1e-6);
+  }
 });

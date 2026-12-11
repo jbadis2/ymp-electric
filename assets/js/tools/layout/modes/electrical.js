@@ -2,7 +2,8 @@
  * PV Layout — Electrical mode: the map clicks of the electrical tools (inverter line, trenches,
  * AC panel, inverter moves), handled by electrical-controls.js, and the selection tool ("pick"):
  * click a module or an inverter, Shift / Ctrl + click to add or remove, drag a box over strings,
- * drag inverters (a selection of several moves together along the line) or the inverter line; and the
+ * drag inverters (a selection of several moves together along the line), the inverter line or one
+ * of its corners (double click on it: a new corner; right click on a corner: delete it); and the
  * connection point tool ("end"): a click on a module sets where its string's DC home run connects.
  * The inverter press / drag / click handlers here are shared with the Pan mode (modes/pan.js).
  */
@@ -12,7 +13,7 @@ import { resolveStringEnd } from '../electrical-layout.js?v=__BUILD__';
 
 export function createElectricalMode(app) {
   const { state, map, electricalControls: controls, snapDraw, insideAoi, moduleAt } = app;
-  app.axisDrag = null;          // { end: -1 (line) | 0 | 1, start: [lon, lat], axis, ghosts } while dragging the inverter line
+  app.axisDrag = null;          // { vertex: -1 (whole line) | index, start: [lon, lat], axis, ghosts } while dragging the inverter line
   app.electricalBox = null;     // { x0, y0, x1, y1, how } while dragging a selection box
 
   const how = (e) => (e.shiftKey || e.ctrlKey || e.metaKey ? 'toggle' : 'replace');
@@ -117,7 +118,7 @@ export function createElectricalMode(app) {
       if (!picking()) return false;
       if (inverterDown(pt)) return true;
       const axis = controls.hitAxis(pt);
-      if (axis) { app.axisDrag = { end: axis.end, start: [pt.lon, pt.lat], axis: null, ghosts: [] }; return true; }
+      if (axis) { app.axisDrag = { vertex: axis.vertex, start: [pt.lon, pt.lat], axis: null, ghosts: [] }; return true; }
       if (pt.e.pointerType === 'touch') return false;
       app.electricalBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, how: pt.e.shiftKey || pt.e.ctrlKey || pt.e.metaKey ? 'add' : 'replace' };
       return true;
@@ -125,8 +126,8 @@ export function createElectricalMode(app) {
     drag(pt) {
       if (app.electricalDrag) { inverterDrag(pt); return; }
       if (app.axisDrag) {
-        const point = app.axisDrag.end >= 0 ? snapDraw(pt) : pt;
-        Object.assign(app.axisDrag, controls.movedAxis(app.axisDrag.end, app.axisDrag.start, [point.lon, point.lat]));
+        const point = app.axisDrag.vertex >= 0 ? snapDraw(pt) : pt;
+        Object.assign(app.axisDrag, controls.movedAxis(app.axisDrag.vertex, app.axisDrag.start, [point.lon, point.lat]));
         map.redraw();
         return;
       }
@@ -161,8 +162,21 @@ export function createElectricalMode(app) {
       if (key) controls.select([key], how(pt.e));
       else if (how(pt.e) === 'replace') controls.clearSelection();
     },
-    dblclick() { controls.finishTrench(); return true; },
-    context() { if (controls.drawing()) controls.back(); },
+    dblclick(pt) {
+      if (picking()) {
+        const axis = controls.hitAxis(pt);
+        if (axis?.vertex !== -1) return !!axis;
+        controls.insertAxisVertex(axis.segment, [pt.lon, pt.lat]);
+        return true;
+      }
+      controls.finishLine();
+      return true;
+    },
+    context(pt) {
+      if (controls.drawing()) { controls.back(); return; }
+      const axis = picking() && controls.hitAxis(pt);
+      if (axis?.vertex >= 0) controls.removeAxisVertex(axis.vertex);
+    },
     cursor(pt) {
       if (placingEnd()) return connectionAt(pt) ? 'pointer' : 'default';
       if (!picking()) return 'crosshair';
@@ -176,7 +190,7 @@ export function createElectricalMode(app) {
         else if (!picking() || !controls.clearSelection()) app.setMode('pan');
         return true;
       }
-      if (e.key === 'Enter') { controls.finishTrench(); return true; }
+      if (e.key === 'Enter') { controls.finishLine(); return true; }
       if (e.key === 'Backspace') { if (controls.drawing()) controls.back(); return true; }
       return false;
     },

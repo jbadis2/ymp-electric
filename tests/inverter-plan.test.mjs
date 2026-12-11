@@ -169,6 +169,20 @@ test('an inverter line orders the blocks along the line, in its direction', () =
   assert.deepEqual(assignInverterPlan(tables, plan6, { axis: [[1, 1], [1, 1]] }), assignInverterPlan(tables, plan6));
 });
 
+test('an inverter line with a corner orders the blocks by station along it', () => {
+  const tables = fullField(8, 6);
+  const plan6 = planOf(...repeat(6, repeat(8, 28)));
+  // L: along the front of the rows, then up the right-hand side
+  const axis = [[-5, -5], [100, -5], [100, 70]];
+  const nearest = ([x, y]) => (Math.abs(y + 5) <= Math.abs(x - 100) ? x + 5 : 105 + (y + 5));
+  const { inverters, strings } = analyse(assignInverterPlan(tables, plan6, { axis }));
+  assert.equal(inverters.size, 6);
+  const stations = [...inverters].sort((a, b) => a[0] - b[0])
+    .map(([, block]) => [...block].reduce((sum, { corners }) => sum + nearest(centre(corners)), 0) / block.size);
+  assert.ok(stations.every((s, i) => !i || s > stations[i - 1]), `blocks along the line: ${stations.map(Math.round)}`);
+  for (const { tables: held } of strings.values()) assert.ok(held.size <= 2);
+});
+
 /** Distance from a point to the segment a–b. */
 function segmentDistance([x, y], [a, b]) {
   const dx = b[0] - a[0], dy = b[1] - a[1];
