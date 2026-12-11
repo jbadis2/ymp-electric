@@ -422,11 +422,25 @@ export function createOverlay(app) {
         if (md) { ctx.beginPath(); quad(md.m); ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke(); }
       }
     }
+    // modules still without a string, light, so the rest of the work shows
+    if (!forExport && app.layout && !app.stale && state.manualElectrical.strings.length && electricalControls.open()) {
+      const owners = app.layout.manualAssignments;
+      ctx.beginPath();
+      for (const mod of app.layout.mods) {
+        if (state.removed.has(mod.key) || owners?.has(mod.key)) continue;
+        const q = mod.m;
+        let [x, y] = m.mercToScreen(q[0], q[1]);
+        ctx.moveTo(x, y);
+        for (let i = 1; i < 4; i++) { [x, y] = m.mercToScreen(q[i * 2], q[i * 2 + 1]); ctx.lineTo(x, y); }
+        ctx.closePath();
+      }
+      ctx.fillStyle = 'rgba(236, 241, 245, 0.5)';
+      ctx.fill();
+    }
     const drawing = !forExport && app.mode === 'electrical' && electricalControls.drawing();
-    const tool = drawing ? electricalControls.type() : null;
-    // the + / − and table stringing tools keep the selection and show every + and −
-    const keepFocus = tool === 'terminals' || tool === 'tables';
-    const focus = forExport || (drawing && !keepFocus) ? null : electricalControls.focus();
+    // while stringing, every + and − stays on the plan
+    const stringing = drawing && electricalControls.autoWiring();
+    const focus = forExport || drawing ? null : electricalControls.focus();
     let elHover = drawing ? app.hoverPt : null;
     if (elHover && electricalControls.snapRoute() && !elHover.e.altKey) elHover = snapDraw(elHover);
     if (elHover) drawSnap(ctx, elHover);
@@ -439,7 +453,7 @@ export function createOverlay(app) {
     const data = app.electricalDrawing;
     const trenches = forExport || electricalControls.showTrenches() ? data.trenches : [];
     if (data.inverters.length || data.outlet || data.dc.length || data.ac.length || draft || trenches?.length) {
-      drawElectricalOverlay(ctx, m, { data, focus, detail: forExport, draft, trenches, terminals: tool === 'terminals' });
+      drawElectricalOverlay(ctx, m, { data, focus, detail: forExport, draft, trenches, terminals: stringing });
     }
     if (showHandles) {
       const rings = [];

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyStringPattern, autoHomeRuns, autoStringModules, copyTerminals, orderStringFromTerminals, stringTables } from '../assets/js/tools/layout/manual-stringing.js';
+import { applyStringPattern, autoHomeRuns, stringFromTerminals } from '../assets/js/tools/layout/manual-stringing.js';
 
 // A 2P table: 2 module lines × `cols` modules, 1.1 m wide, 2.3 m tall, rows along x.
 function table(id, x0, y0, cols) {
@@ -16,45 +16,54 @@ function table(id, x0, y0, cols) {
 }
 const slots = (r) => r.modules.map(({ slot }) => slot);
 
-test('daisy chain: every module between first and last on one line, in order', () => {
-  const tables = [table('A', 0, 0, 10)];
-  const r = autoStringModules({ tables, start: { tableId: 'A', slot: 2 }, end: { tableId: 'A', slot: 7 }, mode: 'daisy' });
+const at = (tableId, slot) => ({ tableId, slot });
+const make = (tables, plus, minus, size, free) => stringFromTerminals({ tables, plus, minus, size, free });
+
+test('− beside +: leapfrog of the set size, away from + toward −', () => {
+  const tables = [table('A', 0, 0, 14)];              // line 0: slots 0–13, line 1: 14–27
+  const r = make(tables, at('A', 0), at('A', 1), 6);
+  assert.equal(r.wiring, 'leapfrog');
+  assert.deepEqual(slots(r), [0, 2, 4, 5, 3, 1]);
+  const back = make(tables, at('A', 13), at('A', 12), 6);
+  assert.deepEqual(slots(back), [13, 11, 9, 8, 10, 12]);
+  // no room toward −: the string goes the other way, + and − still at its end
+  const end = make(tables, at('A', 12), at('A', 13), 6);
+  assert.equal(slots(end)[0], 12); assert.equal(slots(end).at(-1), 13); assert.equal(end.modules.length, 6);
+});
+
+test('− further along the line: daisy chain; longer than the string is refused', () => {
+  const tables = [table('A', 0, 0, 14)];
+  const r = make(tables, at('A', 2), at('A', 7), 6);
+  assert.equal(r.wiring, 'daisy');
   assert.deepEqual(slots(r), [2, 3, 4, 5, 6, 7]);
-  const back = autoStringModules({ tables, start: { tableId: 'A', slot: 7 }, end: { tableId: 'A', slot: 2 }, mode: 'daisy' });
-  assert.deepEqual(slots(back), [7, 6, 5, 4, 3, 2]);
+  assert.equal(r.short, false);
+  assert.equal(make(tables, at('A', 0), at('A', 9), 6).error, 'long');
+  assert.equal(make(tables, at('A', 0), at('A', 3), 6).short, true, 'leftovers make a shorter string');
 });
 
-test('leapfrog: out on every other module, back on the rest; + and − neighbours', () => {
-  const tables = [table('A', 0, 0, 10)];
-  const r = autoStringModules({ tables, start: { tableId: 'A', slot: 0 }, end: { tableId: 'A', slot: 9 }, mode: 'leapfrog' });
-  assert.deepEqual(slots(r), [0, 2, 4, 6, 8, 9, 7, 5, 3, 1]);
-  assert.equal(new Set(slots(r)).size, 10);
+test('+ and − one above the other: a U, away from what is beside them', () => {
+  const tables = [table('A', 0, 0, 14)];
+  const r = make(tables, at('A', 0), at('A', 14), 8);
+  assert.equal(r.wiring, 'u');
+  assert.deepEqual(slots(r), [0, 1, 2, 3, 17, 16, 15, 14]);
+  const right = make(tables, at('A', 13), at('A', 27), 8);
+  assert.deepEqual(slots(right), [13, 12, 11, 10, 24, 25, 26, 27]);
+  assert.equal(make(tables, at('A', 0), at('A', 15), 8).error, 'shape');
+  assert.equal(make(tables, at('A', 0), at('A', 14), 7).error, 'odd');
 });
 
-test('a line continues across the tables of the same row', () => {
-  const tables = [table('A', 0, 0, 4), table('B', 4 * 1.12 + 0.5, 0, 4)];
-  const r = autoStringModules({ tables, start: { tableId: 'A', slot: 1 }, end: { tableId: 'B', slot: 2 }, mode: 'daisy' });
-  assert.deepEqual(r.modules, [
-    { tableId: 'A', slot: 1 }, { tableId: 'A', slot: 2 }, { tableId: 'A', slot: 3 },
-    { tableId: 'B', slot: 0 }, { tableId: 'B', slot: 1 }, { tableId: 'B', slot: 2 },
-  ]);
-});
-
-test('first and last on the two lines of one table: a U to the far end', () => {
-  const tables = [table('A', 0, 0, 5)];
-  // top line slots 0–4, bottom line 5–9; first top-left, last bottom-left
-  const r = autoStringModules({ tables, start: { tableId: 'A', slot: 0 }, end: { tableId: 'A', slot: 5 }, mode: 'daisy' });
-  assert.deepEqual(slots(r), [0, 1, 2, 3, 4, 9, 8, 7, 6, 5]);
-});
-
-test('different lines on different tables are refused; erased modules are skipped', () => {
-  const tables = [table('A', 0, 0, 4), table('B', 0, 10, 4)];
-  const r = autoStringModules({ tables, start: { tableId: 'A', slot: 0 }, end: { tableId: 'B', slot: 2 } });
-  assert.equal(r.error, 'lines');
-  const skipped = autoStringModules({
-    tables, start: { tableId: 'A', slot: 0 }, end: { tableId: 'A', slot: 3 }, skip: (id, slot) => id === 'A' && slot === 1,
-  });
-  assert.deepEqual(slots(skipped), [0, 2, 3]);
+test('lines run on into the next table of the row; wired and erased modules are not used', () => {
+  const tables = [table('A', 0, 0, 4), table('B', 4.6, 0, 4), table('Far', 30, 0, 4)];
+  const r = make(tables, at('A', 2), at('A', 3), 6);
+  assert.deepEqual(r.modules.map(({ tableId, slot }) => `${tableId}${slot}`), ['A2', 'B0', 'B2', 'B3', 'B1', 'A3']);
+  const daisy = make(tables, at('A', 1), at('B', 2), 8);
+  assert.equal(daisy.modules.length, 6);
+  const u = make(tables, at('A', 3), at('A', 7), 8);
+  assert.ok(u.modules.every(({ tableId }) => tableId === 'A'), 'a U from the end of a table stays on it');
+  assert.equal(make(tables, at('B', 3), at('Far', 0), 8).error, 'row', 'a road gap ends the row');
+  const busy = make(tables, at('A', 0), at('A', 1), 6, (id, slot) => !(id === 'B' && slot === 1));
+  assert.ok(busy.modules.every(({ tableId, slot }) => !(tableId === 'B' && slot === 1)));
+  assert.equal(make(tables, at('A', 0), at('A', 1), 6, (id, slot) => slot !== 0).error, 'taken');
 });
 
 test('pattern: the strings of one table copied onto every table of the same size', () => {
@@ -91,53 +100,4 @@ test('home runs: out to the aisle, along it, into the inverter; lanes side by si
   }
   const lanes = new Set([...runs.values()].map((pts) => pts[0][1].toFixed(3)));
   assert.equal(lanes.size, 3, 'each conductor on its own lane');
-});
-
-const cells = (id, list) => list.map((slot) => ({ tableId: id, slot }));
-
-test('+ and − decide the wiring: leapfrog, daisy chain, U, also from the middle', () => {
-  const tables = [table('A', 0, 0, 6)];       // line 0: slots 0–5, line 1: 6–11
-  const line = cells('A', [0, 1, 2, 3, 4, 5]);
-  const order = (plus, minus, modules = line) => orderStringFromTerminals({ tables, modules, plus: { tableId: 'A', slot: plus }, minus: { tableId: 'A', slot: minus } });
-  assert.deepEqual(slots(order(0, 1)), [0, 2, 4, 5, 3, 1]);
-  assert.equal(order(0, 1).wiring, 'leapfrog');
-  assert.deepEqual(slots(order(5, 0)), [5, 4, 3, 2, 1, 0]);
-  assert.equal(order(5, 0).wiring, 'daisy');
-  const middle = slots(order(2, 3));
-  assert.equal(middle[0], 2); assert.equal(middle.at(-1), 3); assert.equal(new Set(middle).size, 6);
-  assert.ok(order(0, 3).error, '− neither beside + nor at the far end');
-  const both = cells('A', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-  assert.deepEqual(slots(order(0, 6, both)), [0, 1, 2, 3, 4, 5, 11, 10, 9, 8, 7, 6]);
-  const mid = slots(order(2, 8, both));
-  assert.equal(mid[0], 2); assert.equal(mid.at(-1), 8); assert.equal(new Set(mid).size, 12);
-});
-
-test('copy + and − onto strings of the same shape, mirrored on request', () => {
-  const tables = [table('A', 0, 0, 6), table('B', 8, 0, 6)];
-  const source = cells('A', [0, 2, 4, 5, 3, 1]);
-  const [copy] = copyTerminals({ tables, source, targets: [cells('B', [0, 1, 2, 3, 4, 5])] });
-  assert.deepEqual(copy.modules.map(({ slot }) => slot), [0, 2, 4, 5, 3, 1]);
-  const [mirrored] = copyTerminals({ tables, source, targets: [cells('B', [0, 1, 2, 3, 4, 5])], mirror: true });
-  assert.deepEqual(mirrored.modules.map(({ slot }) => slot), [5, 3, 1, 0, 2, 4]);
-});
-
-test('stringing tables: single row, leapfrog, U and the leftovers', () => {
-  const tables = [table('A', 0, 0, 7), table('B', 8, 0, 7)];   // 7 modules per line
-  const leap = stringTables({ tables: [tables[0]], size: 3, type: 'leapfrog' });
-  assert.equal(leap.length, 4, 'two strings per line, one module left over on each');
-  assert.deepEqual(leap[0].map(({ slot }) => slot), [0, 2, 1]);
-  const single = stringTables({ tables: [tables[0]], size: 3, type: 'single', mirror: true });
-  assert.deepEqual(single[0].map(({ slot }) => slot), [6, 5, 4]);
-  const u = stringTables({ tables: [tables[0]], size: 6, type: 'u' });
-  assert.equal(u.length, 2);
-  assert.deepEqual(u[0].map(({ slot }) => slot), [0, 1, 2, 9, 8, 7]);
-  const restU = stringTables({ tables: [tables[0]], size: 2, type: 'single', leftover: 'u' });
-  assert.equal(restU.length, 7, 'three per line and the two last modules as one U');
-  const frame = stringTables({ tables, size: 7, type: 'single', leftover: 'frame' });
-  assert.equal(frame.length, 4);
-  const jump = stringTables({ tables: [tables[0]], size: 5, type: 'single', leftover: 'row' });
-  assert.equal(jump.length, 2);
-  assert.deepEqual(jump[1].map(({ slot }) => slot), [5, 6, 13, 12, 11], 'the rest of line 0 jumps to line 1');
-  const busy = stringTables({ tables: [tables[0]], size: 3, type: 'single', free: (id, slot) => slot !== 1 });
-  assert.ok(busy.every((s) => !s.some(({ slot }) => slot === 1)));
 });

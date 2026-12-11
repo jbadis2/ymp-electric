@@ -1,10 +1,6 @@
 /**
- * Stringing from two chosen modules: the first and the last of the string.
- * The modules in between follow the wiring the user picked, as in PVcase:
- *  - daisy:    one module line, in order from the first module to the last.
- *  - leapfrog: one module line, out on every other module and back on the
- *              rest, so + and − finish on neighbouring modules.
- *  - first and last on two module lines of one table: a U through the table.
+ * Stringing geometry, as in PVcase: a string from its + and − module, the
+ * strings of one table copied onto the tables like it, and the home runs.
  * Pure geometry in the local metric frame.
  */
 
@@ -20,67 +16,6 @@ function tableAxes(corners) {
   const len = Math.hypot(...e) || 1;
   const d = [e[0] / len, e[1] / len];
   return { d, n: [-d[1], d[0]] };
-}
-
-/**
- * @param {object} o
- * @param {Array<{id:string, corners:number[][], modules:{corners:number[][]}[]}>} o.tables local frame
- * @param {{tableId:string, slot:number}} o.start first module (+)
- * @param {{tableId:string, slot:number}} o.end   last module
- * @param {'daisy'|'leapfrog'} o.mode
- * @param {(tableId:string, slot:number) => boolean} [o.skip] modules that do not exist (erased)
- * @returns {{modules: {tableId:string, slot:number}[]} | {error:string}}
- */
-export function autoStringModules({ tables, start, end, mode = 'daisy', skip = () => false }) {
-  const startTable = tables.find(({ id }) => id === start.tableId);
-  const endTable = tables.find(({ id }) => id === end.tableId);
-  if (!startTable?.modules[start.slot] || !endTable?.modules[end.slot]) return { error: 'missing' };
-  if (start.tableId === end.tableId && start.slot === end.slot) return { modules: [{ ...start }] };
-
-  const { d, n } = tableAxes(startTable.corners);
-  const probe = startTable.modules[start.slot].corners;
-  const across = Math.max(...probe.map((p) => dot(p, n))) - Math.min(...probe.map((p) => dot(p, n)));
-  const along = Math.max(...probe.map((p) => dot(p, d))) - Math.min(...probe.map((p) => dot(p, d)));
-  const tolV = across * 0.45, tolU = along * 0.45;
-
-  const all = [];
-  for (const tb of tables) {
-    tb.modules.forEach((md, slot) => {
-      if (skip(tb.id, slot)) return;
-      const c = centre(md.corners);
-      all.push({ tableId: tb.id, slot, u: dot(c, d), v: dot(c, n) });
-    });
-  }
-  const find = (ref) => all.find((m) => m.tableId === ref.tableId && m.slot === ref.slot);
-  const s = find(start), e = find(end);
-  if (!s || !e) return { error: 'missing' };
-  const strip = ({ tableId, slot }) => ({ tableId, slot });
-
-  if (Math.abs(e.v - s.v) < tolV) {
-    // One module line: every module between the two, across tables of the same row.
-    const lo = Math.min(s.u, e.u) - tolU, hi = Math.max(s.u, e.u) + tolU;
-    const sign = e.u >= s.u ? 1 : -1;
-    const run = all.filter((m) => Math.abs(m.v - s.v) < tolV && m.u >= lo && m.u <= hi)
-      .sort((a, b) => sign * (a.u - b.u));
-    if (mode !== 'leapfrog' || run.length < 3) return { modules: run.map(strip) };
-    const out = run.filter((_, i) => i % 2 === 0);
-    const back = run.filter((_, i) => i % 2 === 1).reverse();
-    return { modules: [...out, ...back].map(strip) };
-  }
-
-  // Two module lines: a U through the table of the first module.
-  if (start.tableId !== end.tableId) return { error: 'lines' };
-  const own = all.filter((m) => m.tableId === start.tableId);
-  const lineOf = (ref) => own.filter((m) => Math.abs(m.v - ref.v) < tolV);
-  const first = lineOf(s), last = lineOf(e);
-  const us = own.map((m) => m.u);
-  const min = Math.min(...us), max = Math.max(...us);
-  const mid = (s.u + e.u) / 2;
-  const far = mid - min <= max - mid ? max : min;
-  const toward = far >= s.u ? 1 : -1;
-  const leg1 = first.filter((m) => toward * (m.u - s.u) >= -tolU).sort((a, b) => toward * (a.u - b.u));
-  const leg2 = last.filter((m) => toward * (m.u - e.u) >= -tolU).sort((a, b) => toward * (b.u - a.u));
-  return { modules: [...leg1, ...leg2].map(strip) };
 }
 
 /** Module slot → [line, column] of a table, by the module centres in the table axes. */
@@ -230,52 +165,51 @@ export function autoHomeRuns({ tables, ends, inverter, lane = 0.2 }) {
   return result;
 }
 
-/* ── strings from a module count, and + / − placed by the user ───────────── */
-
-/** Module centres of the given cells in one common frame: u along the rows, v across. */
-function project(tables, cells) {
-  const byId = new Map(tables.map((tb) => [tb.id, tb]));
-  const first = byId.get(cells[0]?.tableId);
-  if (!first) return null;
-  const { d, n } = tableAxes(first.corners);
-  const probe = first.modules[0].corners;
-  const across = Math.max(...probe.map((p) => dot(p, n))) - Math.min(...probe.map((p) => dot(p, n)));
-  const out = [];
-  for (const cell of cells) {
-    const md = byId.get(cell.tableId)?.modules[cell.slot];
-    if (!md) return null;
-    const c = centre(md.corners);
-    out.push({ ...cell, u: dot(c, d), v: dot(c, n) });
-  }
-  return { cells: out, tol: across * 0.45 };
-}
-
-/** The module lines of a string: arrays of cells sorted along the row, lines sorted across. */
-function linesOf(cells, tol) {
-  const lines = [];
-  for (const cell of [...cells].sort((a, b) => a.v - b.v)) {
-    const line = lines.find((l) => Math.abs(l.v - cell.v) < tol);
-    if (line) line.cells.push(cell); else lines.push({ v: cell.v, cells: [cell] });
-  }
-  for (const line of lines) line.cells.sort((a, b) => a.u - b.u);
-  return lines.map(({ cells: c }) => c);
-}
+/* ── one string from its + and − module, with the set module count ─────── */
 
 const same = (a, b) => a.tableId === b.tableId && a.slot === b.slot;
-const strip = ({ tableId, slot }) => ({ tableId, slot });
+
+/** The tables of the row of `table`, in order along it; a gap over `gap` metres ends the row. */
+function rowOf(tables, table, gap = 5) {
+  const { d, n } = tableAxes(table.corners);
+  const span = (tb) => {
+    const us = tb.corners.map((p) => dot(p, d)), vs = tb.corners.map((p) => dot(p, n));
+    return { tb, u0: Math.min(...us), u1: Math.max(...us), v0: Math.min(...vs) };
+  };
+  const own = span(table), lines = gridOf(table).lines;
+  const row = tables.filter((tb) => dot(tableAxes(tb.corners).d, d) > 0.999 && gridOf(tb).lines === lines)
+    .map(span).filter(({ v0 }) => Math.abs(v0 - own.v0) < 0.3).sort((a, b) => a.u0 - b.u0);
+  const i = row.findIndex(({ tb }) => tb === table);
+  let lo = i, hi = i;
+  while (lo > 0 && row[lo].u0 - row[lo - 1].u1 < gap) lo--;
+  while (hi < row.length - 1 && row[hi + 1].u0 - row[hi].u1 < gap) hi++;
+  return { tables: row.slice(lo, hi + 1).map(({ tb }) => tb), lines };
+}
 
 /**
- * The wiring order of a string from where its + and − are:
- *  − next to + on one line → leapfrog (also from the middle of the line);
- *  − at the other end of the line → daisy chain;
- *  + and − in one column of two lines → U (also from the middle).
- * @returns {{modules:{tableId,slot}[], wiring:string} | {error:string}}
+ * PVcase-style manual stringing: the user clicks the + module and the − module,
+ * the string takes `size` modules and the wiring follows from where they are:
+ *  - − beside + on the same line: leapfrog, away from + toward −
+ *    (the other way round when there is no room);
+ *  - − further along the same line: daisy chain of every module in between;
+ *  - − on another line, in the same column: a U, away from what lies beside them.
+ * Lines run on across the neighbouring tables of the row. Where the free modules
+ * are fewer than `size` (the end of a row) the string takes what is there.
+ * @returns {{modules:{tableId:string, slot:number}[], wiring:string, short:boolean} | {error:string}}
  */
-export function orderStringFromTerminals({ tables, modules, plus, minus }) {
+export function stringFromTerminals({ tables, plus, minus, size, free = () => true }) {
+  const table = tables.find(({ id }) => id === plus.tableId);
+  if (!table?.modules[plus.slot] || !tables.some(({ id, modules }) => id === minus.tableId && modules[minus.slot])) return { error: 'missing' };
   if (same(plus, minus)) return { error: 'same' };
-  const projected = project(tables, modules);
-  if (!projected) return { error: 'missing' };
-  const lines = linesOf(projected.cells, projected.tol);
+  const row = rowOf(tables, table);
+  const lines = Array.from({ length: row.lines }, (_, l) => row.tables.flatMap((tb) => {
+    const g = gridOf(tb), cells = [];
+    for (let c = 0; c < g.cols; c++) {
+      const slot = g.at.get(`${l}:${c}`);
+      if (slot != null) cells.push({ tableId: tb.id, slot });
+    }
+    return cells;
+  }));
   const where = (ref) => {
     for (let l = 0; l < lines.length; l++) {
       const i = lines[l].findIndex((cell) => same(cell, ref));
@@ -284,174 +218,39 @@ export function orderStringFromTerminals({ tables, modules, plus, minus }) {
     return null;
   };
   const p = where(plus), q = where(minus);
-  if (!p || !q) return { error: 'other' };
-  if (lines.length === 1) {
-    const line = lines[0], k = line.length, [, a] = p, [, b] = q;
-    if (Math.abs(a - b) === k - 1) {
-      const order = a < b ? line : [...line].reverse();
-      return { modules: order.map(strip), wiring: 'daisy' };
-    }
-    if (Math.abs(a - b) === 1) {
-      const step = b > a ? -1 : 1;     // the + side, away from the −
-      const left = [], right = [];
-      for (let i = a + step; i >= 0 && i < k; i += step) left.push(line[i]);
-      for (let i = b - step; i >= 0 && i < k; i -= step) right.push(line[i]);
-      const odd = (list) => list.filter((_, i) => i % 2 === 1);
-      const even = (list) => list.filter((_, i) => i % 2 === 0);
-      const order = [line[a], ...odd(left), ...even(left).reverse(), ...even(right), ...odd(right).reverse(), line[b]];
-      return { modules: order.map(strip), wiring: 'leapfrog' };
-    }
-    return { error: 'line' };
-  }
-  if (lines.length === 2 && p[0] !== q[0] && p[1] === q[1] && lines[0].length === lines[1].length) {
-    const A = lines[p[0]], B = lines[q[0]], c = p[1], k = A.length;
-    // from an end: the classic U; from the middle: one side, across, the other side, back
-    const order = c === 0 ? [...A, ...[...B].reverse()]
-      : c === k - 1 ? [...[...A].reverse(), ...B]
-        : [A[c], ...A.slice(0, c).reverse(), ...B.slice(0, c), ...B.slice(c + 1), ...A.slice(c + 1).reverse(), B[c]];
-    return { modules: order.map(strip), wiring: 'u' };
-  }
-  return { error: lines.length === 2 ? 'column' : 'shape' };
-}
-
-/** Where + and − sit in a string's shape: [line, index] of each, and the shape. */
-export function terminalShape({ tables, modules }) {
-  const projected = project(tables, modules);
-  if (!projected) return null;
-  const lines = linesOf(projected.cells, projected.tol);
-  const at = (ref) => {
-    for (let l = 0; l < lines.length; l++) {
-      const i = lines[l].findIndex((cell) => same(cell, ref));
-      if (i >= 0) return [l, i];
-    }
-    return null;
+  if (!p || !q) return { error: 'row' };
+  const ok = (cell) => Boolean(cell) && free(cell.tableId, cell.slot);
+  if (!ok(lines[p[0]][p[1]]) || !ok(lines[q[0]][q[1]])) return { error: 'taken' };
+  // up to `count` free modules of line l from index `from` on, stepping `dir`
+  const run = (l, from, dir, count) => {
+    const out = [];
+    for (let k = 0; k < count && ok(lines[l][from + dir * k]); k++) out.push(lines[l][from + dir * k]);
+    return out;
   };
-  return { key: lines.map((l) => l.length).join('x'), lines, plus: at(modules[0]), minus: at(modules.at(-1)) };
-}
+  const leapfrog = (cells) => [...cells.filter((_, k) => k % 2 === 0), ...cells.filter((_, k) => k % 2 === 1).reverse()];
+  const done = (modules, wiring) => ({ modules, wiring, short: modules.length < size });
 
-/**
- * The + and − of one string copied onto strings of the same shape (same
- * module count per line), optionally mirrored along the row.
- * @returns {Array<{index:number, modules:{tableId,slot}[]}>} reordered targets
- */
-export function copyTerminals({ tables, source, targets, mirror = false }) {
-  const from = terminalShape({ tables, modules: source });
-  if (!from?.plus || !from.minus) return [];
-  const out = [];
-  targets.forEach((modules, index) => {
-    const shape = terminalShape({ tables, modules });
-    if (!shape || shape.key !== from.key) return;
-    const pick = ([l, i]) => {
-      const line = shape.lines[l];
-      return line[mirror ? line.length - 1 - i : i];
-    };
-    const result = orderStringFromTerminals({ tables, modules, plus: pick(from.plus), minus: pick(from.minus) });
-    if (result.modules) out.push({ index, modules: result.modules });
-  });
-  return out;
-}
-
-/**
- * PVcase Ground Mount stringing of whole tables ("String frames" / "String area").
- *  type 'single'   single-row: each module line cut into strings, + at the start, − at the far end;
- *  type 'leapfrog' each line cut into strings, + and − side by side at the start;
- *  type 'u'        two lines per string, + and − one above the other at the start.
- * The start is the beginning of the row (the end with `mirror`). What is left at
- * the end of a line follows `leftover`:
- *  'leave' unstrung;  'u' the rest of two lines as one U string when it has `size`;
- *  'row'   jump to the next line of the table (S shape);  'frame' continue on the
- *  next table of the same row.
- * Only modules for which `free` holds are used; a string never jumps over others.
- * @returns {{tableId:string, slot:number}[][]} strings in wiring order (+ first)
- */
-export function stringTables({ tables, size, type = 'leapfrog', leftover = 'leave', mirror = false, free = () => true }) {
-  if (!(size >= 1) || !tables.length) return [];
-  if (type === 'u' && size % 2) return [];
-  const { d, n } = tableAxes(tables[0].corners);
-  // units: one table, or all the tables of one row when strings continue between tables
-  let units;
-  if (leftover === 'frame') {
-    const rows = [];
-    for (const tb of tables) {
-      const vs = tb.corners.map((p) => dot(p, n)), us = tb.corners.map((p) => dot(p, d));
-      const item = { tb, v0: Math.min(...vs), u0: Math.min(...us), lines: gridOf(tb).lines };
-      const row = rows.find((r) => Math.abs(r.v0 - item.v0) < 0.3 && r.lines === item.lines);
-      if (row) row.items.push(item); else rows.push({ v0: item.v0, lines: item.lines, items: [item] });
+  if (p[0] === q[0]) {
+    const gap = Math.abs(q[1] - p[1]), dir = Math.sign(q[1] - p[1]);
+    if (gap === 1 && size > 2) {
+      const ahead = run(p[0], p[1], dir, size), back = run(q[0], q[1], -dir, size);
+      if (ahead.length === size || ahead.length >= back.length) return done(leapfrog(ahead), 'leapfrog');
+      return done(leapfrog(back).reverse(), 'leapfrog');
     }
-    units = rows.map((r) => r.items.sort((a, b) => a.u0 - b.u0).map(({ tb }) => tb));
-  } else units = tables.map((tb) => [tb]);
-
-  const out = [];
-  const order = (cells, plus, minus) => orderStringFromTerminals({ tables, modules: cells, plus, minus }).modules || cells;
-  // runs of free modules in a sequence, in sequence order
-  const runsOf = (seq) => {
-    const runs = [];
-    let run = [];
-    for (const cell of seq) { if (free(cell.tableId, cell.slot)) run.push(cell); else { if (run.length) runs.push(run); run = []; } }
-    if (run.length) runs.push(run);
-    return runs;
-  };
-  for (const unit of units) {
-    const lineCount = Math.max(...unit.map((tb) => gridOf(tb).lines));
-    const line = (l) => {
-      const cells = unit.flatMap((tb) => {
-        const g = gridOf(tb), row = [];
-        for (let c = 0; c < g.cols; c++) {
-          const slot = g.at.get(`${l}:${c}`);
-          if (slot != null) row.push({ tableId: tb.id, slot });
-        }
-        return row;
-      });
-      return mirror ? cells.reverse() : cells;     // from the terminal side on
-    };
-    const lines = Array.from({ length: lineCount }, (_, l) => line(l));
-
-    if (type === 'u') {
-      const half = size / 2;
-      for (let l = 0; l + 1 < lineCount; l += 2) {
-        const A = lines[l], B = lines[l + 1];
-        const width = Math.min(A.length, B.length);
-        for (let c = 0; c + half <= width; c += half) {
-          const a = A.slice(c, c + half), b = B.slice(c, c + half);
-          if (![...a, ...b].every((cell) => free(cell.tableId, cell.slot))) continue;
-          out.push(order([...a, ...b], a[0], b[0]));
-        }
-      }
-      continue;
-    }
-    const single = (cells) => (type === 'single' || cells.length < 3 ? cells : order(cells, cells[0], cells[1]));
-    if (leftover === 'row') {
-      // an S through the lines of the table; strings within one line keep the type
-      const snake = lines.flatMap((cells, l) => (l % 2 ? [...cells].reverse() : cells));
-      for (const run of runsOf(snake)) {
-        for (let i = 0; i + size <= run.length; i += size) {
-          const cells = run.slice(i, i + size);
-          const oneLine = lines.some((ln) => cells.every((cell) => ln.some((x) => same(x, cell))));
-          out.push(oneLine ? single(cells) : cells);
-        }
-      }
-      continue;
-    }
-    const rests = [];
-    for (const cells of lines) {
-      const runs = runsOf(cells);
-      let rest = [];
-      runs.forEach((run, r) => {
-        let i = 0;
-        for (; i + size <= run.length; i += size) out.push(single(run.slice(i, i + size)));
-        if (r === runs.length - 1) rest = run.slice(i);
-      });
-      rests.push(rest);
-    }
-    if (leftover === 'u') {
-      for (let l = 0; l + 1 < rests.length; l += 2) {
-        const a = rests[l], b = rests[l + 1];
-        if (a.length + b.length !== size || a.length !== b.length) continue;
-        out.push(order([...a, ...b], a[0], b[0]));
-      }
-    }
+    if (gap + 1 > size) return { error: 'long' };
+    const cells = run(p[0], p[1], dir, gap + 1);
+    return cells.length === gap + 1 ? done(cells, 'daisy') : { error: 'taken' };
   }
-  return out;
+  if (p[1] !== q[1]) return { error: 'shape' };
+  if (size % 2) return { error: 'odd' };
+  const half = size / 2;
+  const options = [1, -1].map((dir) => {
+    const k = Math.min(run(p[0], p[1], dir, half).length, run(q[0], q[1], dir, half).length);
+    const own = run(p[0], p[1], dir, k).filter(({ tableId }) => tableId === plus.tableId).length;
+    return { dir, k, own, snug: !ok(lines[p[0]][p[1] - dir]) };
+  }).sort((a, b) => (b.k - a.k) || (b.own - a.own) || (b.snug - a.snug));
+  const { dir, k } = options[0];
+  return done([...run(p[0], p[1], dir, k), ...run(q[0], q[1], dir, k).reverse()], 'u');
 }
 
 const gridCache = new WeakMap();
