@@ -1,6 +1,6 @@
 import { t } from '../../i18n.js?v=__BUILD__';
 import { manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
-import { autoStringModules } from './manual-stringing.js?v=__BUILD__';
+import { applyStringPattern, autoHomeRuns, autoStringModules } from './manual-stringing.js?v=__BUILD__';
 
 const stringName = (id) => `S${id + 1}`;
 const inverterName = ({ id, name }) => name || `INV-${id + 1}`;
@@ -66,6 +66,92 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     return t(manualRouteAnchors(solution(), route) ? 'ly.manual.route.saved' : 'ly.manual.route.pending', { route: name });
   }
 
+  /** The one table that every module of the selected strings lies on. */
+  function patternTable() {
+    const strings = picked();
+    if (!strings.length) return null;
+    const ids = new Set(strings.flatMap(({ modules }) => modules.map(({ tableId }) => tableId)));
+    return ids.size === 1 ? [...ids][0] : null;
+  }
+
+  /** Strings to cable automatically: the selected ones on an inverter, or all of the selected inverter. */
+  function autoRouteTargets() {
+    const sol = solution();
+    const strings = picked().length ? picked() : selectedInverter != null
+      ? project().strings.filter(({ inverter: id }) => id === selectedInverter) : [];
+    return strings.filter(({ id, inverter: owner }) => owner != null && sol.stringById.get(id)?.terminals);
+  }
+
+  function autoRoute() {
+    const targets = autoRouteTargets();
+    if (!targets.length || !liveLayout()) return;
+    const sol = solution(), frame = app.layout.frame, data = project();
+    const local = (p) => frame.toLocal(...p);
+    const routes = [];
+    for (const inverterId of new Set(targets.map(({ inverter: id }) => id))) {
+      const device = sol.inverterById.get(inverterId);
+      if (!device) continue;
+      const ends = [];
+      for (const string of targets.filter(({ inverter: id }) => id === inverterId)) {
+        const solved = sol.stringById.get(string.id);
+        for (const kind of ['positive', 'negative']) {
+          const ref = (kind === 'positive') !== string.reversed ? string.modules[0] : string.modules.at(-1);
+          ends.push({ key: `${kind}:${string.id}`, kind, string: string.id, tableId: ref.tableId, point: local(solved.terminals[kind]) });
+        }
+      }
+      const runs = autoHomeRuns({ tables: app.layout.result.tables, ends, inverter: local(device.point) });
+      for (const { key, kind, string } of ends) {
+        routes.push({ kind, string, inverter: inverterId, waypoints: (runs.get(key) || []).map((p) => frame.toLonLat(...p)) });
+      }
+    }
+    const replaced = new Set(routes.map(manualRouteKey));
+    commit({ ...data, routes: [...data.routes.filter((route) => !replaced.has(manualRouteKey(route))), ...routes] });
+    toast(t('ly.manual.autoRouted', { n: routes.length }));
+  }
+
+  function applyPattern() {
+    const source = patternTable();
+    if (!source || !liveLayout()) return;
+    const data = project();
+    const owners = app.layout.manualAssignments;
+    const busy = (tableId, slot) => {
+      const mod = findModule(tableId, slot);
+      return !mod || owners?.has(mod.key);
+    };
+    const copies = applyStringPattern({
+      tables: app.layout.result.tables, source, strings: picked().map(({ modules }) => modules),
+      mirror: el('mirror').checked, taken: busy,
+      skip: (tableId, slot) => { const mod = findModule(tableId, slot); return !mod || state.removed.has(mod.key); },
+    });
+    if (!copies.length) { toast(t('ly.manual.patternNone')); return; }
+    let next = data.nextString;
+    const added = copies.map((cells) => ({
+      id: next++, inverter: null, reversed: false,
+      modules: cells.map(({ tableId, slot }) => findModule(tableId, slot).ref),
+    }));
+    selectedStrings = new Set([...selectedStrings, ...added.map(({ id }) => id)]);
+    commit({ ...data, nextString: next, strings: [...data.strings, ...added] });
+    toast(t('ly.manual.patternDone', { n: added.length }));
+  }
+
+  /** Box selection on screen: every string with a module centre inside. */
+  function pickBox(x0, y0, x1, y1, add) {
+    if (!liveLayout()) return;
+    const [lx, hx, ly, hy] = [Math.min(x0, x1), Math.max(x0, x1), Math.min(y0, y1), Math.max(y0, y1)];
+    if (!add) { selectedStrings = new Set(); }
+    for (const mod of app.layout.mods) {
+      const owner = app.layout.manualAssignments?.get(mod.key);
+      if (owner == null || selectedStrings.has(owner.string)) continue;
+      const [x, y] = map.lonLatToScreen(...mod.center);
+      if (x >= lx && x <= hx && y >= ly && y <= hy) selectedStrings.add(owner.string);
+    }
+    for (const { id, point } of project().inverters) {
+      const [x, y] = map.lonLatToScreen(...point);
+      if (x >= lx && x <= hx && y >= ly && y <= hy) { selectedInverter = id; break; }
+    }
+    refreshMap();
+  }
+
   function refresh() {
     const data = project(), active = drawing(), strings = picked(), one = oneString(), target = inverter();
     if (strings.length !== selectedStrings.size) selectedStrings = new Set(strings.map(({ id }) => id));
@@ -82,9 +168,10 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     el('string-field').hidden = !data.strings.length;
     el('inverter-field').hidden = !data.inverters.length;
     const stringOptions = [['', t('ly.manual.chooseStrings')]];
-    if (strings.length > 1) stringOptions.push(['multiple', t('ly.manual.manyStrings', { n: strings.length })]);
+    if (data.strings.length > 1) stringOptions.push(['all', t('ly.manual.allStrings')]);
+    if (strings.length > 1 && strings.length < data.strings.length) stringOptions.push(['multiple', t('ly.manual.manyStrings', { n: strings.length })]);
     for (const item of data.strings) stringOptions.push([item.id, stringName(item.id)]);
-    setOptions(el('string'), stringOptions, strings.length > 1 ? 'multiple' : one?.id);
+    setOptions(el('string'), stringOptions, strings.length > 1 ? (strings.length === data.strings.length ? 'all' : 'multiple') : one?.id);
     setOptions(el('inverter'), [['', t('ly.manual.chooseInverter')], ...data.inverters.map((item) => [item.id, inverterName(item)])], target?.id);
 
     const info = [];
@@ -101,6 +188,10 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     el('selection-info').hidden = !info.length;
     el('assign').hidden = !target || !strings.some(({ inverter: id }) => id !== target.id);
     el('detach').hidden = !strings.some(({ inverter: id }) => id != null);
+    el('auto-route').hidden = !autoRouteTargets().length;
+    const table = patternTable();
+    el('pattern').hidden = el('mirror-field').hidden = !table || !liveLayout();
+    el('delete-strings').hidden = strings.length < 2;
 
     el('object-tools').hidden = !one && !target;
     el('string-tools').hidden = !one;
@@ -214,9 +305,14 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     refreshDraft();
   }
 
+  const slotIndex = new WeakMap();
   function findModule(tableId, slot) {
-    for (const mod of app.layout.mods) if (mod.ref.tableId === tableId && mod.ref.slot === slot) return mod;
-    return null;
+    let index = slotIndex.get(app.layout);
+    if (!index) {
+      index = new Map(app.layout.mods.map((mod) => [`${mod.ref.tableId}|${mod.ref.slot}`, mod]));
+      slotIndex.set(app.layout, index);
+    }
+    return index.get(`${tableId}|${slot}`) || null;
   }
 
   function addModules(modules) {
@@ -274,7 +370,13 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     const data = project();
     if (action.type === 'inverter') {
       selectedInverter = data.nextInverter;
-      stop({ ...data, nextInverter: data.nextInverter + 1, inverters: [...data.inverters, { id: selectedInverter, point }] });
+      // PVcase semi-auto: the strings selected beforehand go to the new inverter.
+      const taking = new Set(picked().map(({ id }) => id));
+      stop({
+        ...data, nextInverter: data.nextInverter + 1, inverters: [...data.inverters, { id: selectedInverter, point }],
+        strings: data.strings.map((string) => (taking.has(string.id) ? { ...string, inverter: selectedInverter } : string)),
+        routes: taking.size ? withoutRoutes(taking) : data.routes,
+      });
     } else if (action.type === 'move') {
       stop({ ...data, inverters: data.inverters.map((item) => (item.id === action.id ? { ...item, point } : item)) });
     } else if (action.type === 'outlet') {
@@ -422,6 +524,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   });
   el('string').addEventListener('change', ({ target }) => {
     if (target.value === 'multiple') return;
+    if (target.value === 'all') { selectedStrings = new Set(project().strings.map(({ id }) => id)); refreshMap(); return; }
     const id = selectedId(target.value);
     selectedStrings = new Set(id == null ? [] : [id]);
     refreshMap();
@@ -439,6 +542,14 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     const item = oneString(), data = project();
     if (item) commit({ ...data, strings: data.strings.map((entry) => (entry.id === item.id ? { ...entry, reversed: !entry.reversed } : entry)),
       routes: withoutRoutes(new Set([item.id])) });
+  });
+  el('auto-route').addEventListener('click', autoRoute);
+  el('pattern').addEventListener('click', applyPattern);
+  el('delete-strings').addEventListener('click', () => {
+    const gone = new Set(picked().map(({ id }) => id)), data = project();
+    if (!gone.size) return;
+    selectedStrings = new Set();
+    commit({ ...data, strings: data.strings.filter(({ id }) => !gone.has(id)), routes: withoutRoutes(gone) });
   });
   el('delete-string').addEventListener('click', () => {
     const item = oneString(), data = project();
@@ -486,6 +597,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     snapRoute: () => action?.type === 'route' || action?.type === 'trench',
     showTrenches: () => panel.open && (el('ac-tools').open || action?.type === 'route' || action?.type === 'trench'),
     selectedModules: () => picked().flatMap(({ modules }) => modules),
-    autoWiring,
+    autoWiring, pickBox,
+    open: () => panel.open && liveLayout(),
   };
 }

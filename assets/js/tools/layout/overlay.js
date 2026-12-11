@@ -523,6 +523,13 @@ export function createOverlay(app) {
     if (!forExport && app.layout && app.mode === 'select') drawEditPreview(ctx, m);
     if (!forExport && app.selBox) drawSelBox(ctx, app.selBox);
     // erase box
+    if (!forExport && app.electricalBox) {
+      const b = app.electricalBox;
+      ctx.beginPath();
+      ctx.rect(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1), Math.abs(b.x1 - b.x0), Math.abs(b.y1 - b.y0));
+      ctx.fillStyle = 'rgba(200, 240, 60, 0.12)'; ctx.fill();
+      ctx.setLineDash([5, 4]); ctx.lineWidth = 1.4; ctx.strokeStyle = C.sel; ctx.stroke(); ctx.setLineDash([]);
+    }
     if (!forExport && app.eraseBox) {
       ctx.beginPath();
       ctx.rect(Math.min(app.eraseBox.x0, app.eraseBox.x1), Math.min(app.eraseBox.y0, app.eraseBox.y1), Math.abs(app.eraseBox.x1 - app.eraseBox.x0), Math.abs(app.eraseBox.y1 - app.eraseBox.y0));

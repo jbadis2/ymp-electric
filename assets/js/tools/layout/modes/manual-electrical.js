@@ -13,18 +13,33 @@ export function createManualElectricalMode(app) {
     last = pt;
   }
 
+  app.electricalBox = null;
   app.modes.electrical = {
     down(pt) {
+      if (controls.type() === 'pick' && !pt.e.altKey && controls.hitInverter(pt) == null) {
+        app.electricalBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, add: pt.e.shiftKey || pt.e.ctrlKey || pt.e.metaKey };
+        return true;
+      }
       if (controls.type() !== 'string' || controls.autoWiring() || !insideAoi(pt.lon, pt.lat) || !moduleAt(pt)) return false;
       last = pt;
       return true;
     },
-    drag,
+    drag(pt) {
+      if (app.electricalBox) { app.electricalBox.x1 = pt.sx; app.electricalBox.y1 = pt.sy; app.map.redraw(); return; }
+      drag(pt);
+    },
     up(pt, moved) {
+      const box = app.electricalBox;
+      app.electricalBox = null;
+      if (box) {
+        if (moved && Math.hypot(pt.sx - box.x0, pt.sy - box.y0) > 4) controls.pickBox(box.x0, box.y0, pt.sx, pt.sy, box.add);
+        else app.map.redraw();
+        return;
+      }
       if (last && moved) drag(pt);
       last = null;
     },
-    cancel() { last = null; },
+    cancel() { last = null; app.electricalBox = null; },
     click(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return;
       const type = controls.type();

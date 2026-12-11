@@ -59,6 +59,15 @@ export function createPanMode(app) {
     click(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return;
       const h = hitHandle(pt);
+      // With the electrical panel open, a click on a string or an inverter selects it.
+      const controls = app.electricalControls;
+      if (!h && controls?.open?.()) {
+        const module = app.moduleAt(pt);
+        if (controls.hitInverter(pt) != null || (module && app.layout?.manualAssignments?.has(module.key))) {
+          controls.pick(pt, module);
+          return;
+        }
+      }
       app.selectedVertex = h?.kind === 'vertex' ? { ring: h.ring, index: h.index } : null;
       const z = app.selectedVertex ? (typeof app.selectedVertex.ring === 'number' ? app.selectedVertex.ring : -1) : zoneAt(pt);
       const st = app.selectedVertex ? (typeof app.selectedVertex.ring === 'string' ? Number(app.selectedVertex.ring.slice(1)) : -1) : (z < 0 ? siteAt(pt) : -1);
