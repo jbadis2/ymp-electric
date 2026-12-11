@@ -59,3 +59,15 @@ test('the overview shows shared routes and inverter labels, with details for the
   assert.ok(exported.strokes.includes('#14213d'));
   assert.ok(exported.labels.includes('+') && exported.labels.includes('−'));
 });
+
+test('a selected manual string exposes its terminals before being assigned to an inverter', () => {
+  const drawing = {
+    manual: true, inverters: [], ac: [], bundles: [],
+    dc: [{ inverter: null, string: 0, kind: 'links', points }],
+    terminals: [{ inverter: null, string: 0, polarity: 'positive', point: points[0] }],
+  };
+  const overview = render({ data: drawing });
+  assert.deepEqual(overview.labels, []);
+  const selected = render({ data: drawing, focus: { size: 1, has: (inverter, string) => string === 0 } });
+  assert.deepEqual(selected.labels, ['+']);
+});

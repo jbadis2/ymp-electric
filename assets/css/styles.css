@@ -1281,29 +1281,21 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-res .metrics .accent dd { font-size: 14px; }
 .ly-res.stale .ly-kwp, .ly-res.stale .metrics dd { color: var(--ink-3); }
 .ly-removed { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; padding: 6px 10px; border: 1px dashed var(--line-strong); border-radius: 8px; color: var(--ink-2); }
-.ly-plan-import { justify-content: center; width: 100%; }
-.ly-inverter-plan { padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; }
-.ly-plan-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; }
-.ly-plan-heading .ly-res-head { margin: 0; }
-.ly-plan-heading .link-btn { font-size: 11px; }
-.ly-plan-info { font-size: 12px; color: var(--ink-2); margin: 6px 0; }
-.ly-plan-list { display: grid; gap: 0; list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; }
-.ly-plan-row { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; gap: 7px; align-items: start; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; }
-.ly-plan-swatch { display: block; width: 9px; height: 9px; margin-top: 4px; border-radius: 2px; }
-.ly-plan-row small { display: block; color: var(--ink-2); font-size: 11px; overflow-wrap: anywhere; }
-.ly-plan-count { color: var(--ink); font-family: var(--font-mono); font-weight: 600; }
-.ly-electrical { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+.ly-electrical { padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; font-size: 13px; }
 .ly-electrical > summary { cursor: pointer; color: var(--ink); font-weight: 650; }
+.ly-electrical-more { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 7px; }
+.ly-electrical-more > summary { cursor: pointer; color: var(--ink-2); font-size: 12px; }
 .ly-electrical-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; align-items: end; margin-top: 8px; }
+.ly-electrical [hidden] { display: none; }
 .ly-electrical-fields label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
 .ly-electrical-fields .btn { padding: 6px; min-height: 34px; font-size: 12px; }
-.ly-electrical-fields select { width: 100%; min-width: 0; min-height: 34px; }
+.ly-electrical-fields select, .ly-electrical-fields input { width: 100%; min-width: 0; min-height: 34px; }
 .ly-electrical-fields .ly-el-wide { grid-column: 1 / -1; }
-.ly-electrical-fields .btn[aria-pressed="true"] { border-color: var(--sun); background: var(--sun-soft); color: var(--ink); box-shadow: inset 0 0 0 1px var(--sun); }
-.ly-electrical-fields .btn[aria-pressed="mixed"] { border-color: var(--sun); border-style: dashed; color: var(--ink); }
+.ly-electrical-fields .link-btn { justify-self: start; text-align: left; }
+.ly-electrical-fields .link-btn[aria-pressed="true"] { color: var(--sun-strong); }
 .ly-electrical-layers { display: flex; flex-wrap: wrap; gap: 3px 8px; border: 0; padding: 4px 0; margin: 8px 0 0; font-size: 12px; }
 .ly-electrical-layers label { display: inline-flex; gap: 3px; align-items: center; }
-.ly-electrical-note { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+.ly-electrical-note { margin: 0; color: var(--muted); font-size: 12px; }
 .ly-res-head { margin-top: 4px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
 .ly-export { display: grid; gap: 6px; }
 .ly-export .btn { justify-content: flex-start; width: 100%; }

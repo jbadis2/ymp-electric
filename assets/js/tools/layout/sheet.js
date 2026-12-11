@@ -143,12 +143,14 @@ export function renderSheet(d) {
   const project = ([lon, lat]) => P(...lonLatToMerc(lon, lat));
   const paperPath = (points) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`).join('');
   const linePath = (points) => paperPath(points.map(project));
-  const { inverters = [], outlet, trenches = [], dc = [], ac = [] } = d.electrical || {};
+  const { inverters = [], outlet, trenches = [], dc = [], ac = [], manual, bundles = [], acBundles = [] } = d.electrical || {};
+  const dcPaths = manual ? bundles : dc;
+  const acPaths = manual ? acBundles : ac;
   const equipment = inverters.filter(({ point }) => point);
   const cableLayers = [
     ['trenches', 'trench', trenches],
-    ['dc', 'dc', dc.map(({ points }) => points)],
-    ['ac', 'ac', ac.map(({ points }) => points)],
+    ['dc', 'dc', dcPaths.map(({ points }) => points)],
+    ['ac', 'ac', acPaths.map(({ points }) => points)],
   ].filter(([, , paths]) => paths.some((points) => points?.length >= 2));
   const ringPath = (ring) => linePath(ring) + 'Z';
   const visible = (q) => Math.min(q[0], q[2], q[4], q[6]) < clipEast && Math.max(q[0], q[2], q[4], q[6]) > clipWest
@@ -182,7 +184,7 @@ export function renderSheet(d) {
   });
   // modules as on the map: glass, aluminium frame, cell columns and the half-cut line
   const lerp = (p, q, k) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
-  for (const { color, modules } of d.pvGroups || [{ color: PV, modules: d.pv }]) {
+  for (const { color = PV, modules } of d.pvGroups || [{ color: PV, modules: d.pv }]) {
     const bodies = [], seams = [], cells = [];
     let short = 0;
     for (const q of modules) {
@@ -212,7 +214,9 @@ export function renderSheet(d) {
   for (const [key, , paths] of cableLayers) {
     const path = paths.filter((points) => points?.length >= 2).map(linePath).join('');
     o.push(`<g data-layer="electrical-${key}">`);
-    if (key === 'dc') {
+    if (manual && (key === 'dc' || key === 'ac')) {
+      o.push(cableStroke(path, { colour: '#fff', width: 0.55 }), cableStroke(path, CABLE[key]));
+    } else if (key === 'dc') {
       o.push(cableStroke(path, { colour: '#fff', width: 0.55 }), cableStroke(path, CABLE.dc));
     } else if (key === 'ac') {
       for (const { inverter, points, lanes } of trenchCableLanes(ac.filter(({ points }) => points?.length >= 2))) {
@@ -223,10 +227,10 @@ export function renderSheet(d) {
     } else o.push(cableStroke(path, CABLE[key]));
     o.push('</g>');
   }
-  for (const { inverter, point, color } of equipment) {
+  for (const { inverter, point, color, name } of equipment) {
     const [x, y] = P(...lonLatToMerc(...point));
     o.push(inverterMark(x, y, color || INK),
-      text(x + 1.9, y + 0.58, `INV-${inverter + 1}`, { fs: fs * 0.78, mono: true, bold: true, halo: true }));
+      text(x + 1.9, y + 0.58, name || `INV-${inverter + 1}`, { fs: fs * 0.78, mono: true, bold: true, halo: true }));
   }
   if (outlet) {
     const [x, y] = P(...lonLatToMerc(...outlet));

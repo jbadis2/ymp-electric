@@ -22,10 +22,8 @@
  *   underlay.js     the DXF topographic underlay (own module; created here and shared as app.underlay)
  */
 import { createMap } from './map.js?v=__BUILD__';
-import { localFrame } from './geo.js?v=__BUILD__';
-import { parseElectrical } from './electrical.js?v=__BUILD__';
-import { solveElectrical, electricalLayers } from './electrical-layout.js?v=__BUILD__';
-import { createElectricalControls } from './electrical-controls.js?v=__BUILD__';
+import { parseManualElectrical, solveManualElectrical, manualElectricalLayers } from './manual-electrical.js?v=__BUILD__';
+import { createManualElectricalControls } from './manual-electrical-controls.js?v=__BUILD__';
 import { createUnderlay } from './underlay.js?v=__BUILD__';
 import { numberFormat, t, parseNum } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS, createStore } from './state.js?v=__BUILD__';
@@ -40,7 +38,7 @@ import { createRoadMode } from './modes/road.js?v=__BUILD__';
 import { createEraseMode } from './modes/erase.js?v=__BUILD__';
 import { createAoiMode } from './modes/aoi.js?v=__BUILD__';
 import { createMeasureMode } from './modes/measure.js?v=__BUILD__';
-import { createElectricalMode } from './modes/electrical.js?v=__BUILD__';
+import { createManualElectricalMode } from './modes/manual-electrical.js?v=__BUILD__';
 import { createSidebar } from './sidebar.js?v=__BUILD__';
 import { createProject } from './project.js?v=__BUILD__';
 import { createExports } from './exports.js?v=__BUILD__';
@@ -103,9 +101,8 @@ export function createLayoutTool({ root, toast, changed }) {
   app.cmd = null;            // { kind: 'move' | 'copy' | 'paste', ids, base: [lon, lat] | null }
   app.clipboard = null;      // { ids, base: [lon, lat] } after Ctrl+C
   app.spaceDown = false;     // Space held: dragging pans
-  app.electricalDrag = null;
-  app.electricalSolution = solveElectrical({ project: parseElectrical() });
-  app.electricalDrawing = electricalLayers(app.electricalSolution, state.electrical.visible);
+  app.electricalSolution = solveManualElectrical({ project: state.manualElectrical });
+  app.electricalDrawing = manualElectricalLayers(app.electricalSolution, state.manualElectrical.visible);
 
   /* ── map ─────────────────────────────────────────────────────────── */
   const map = createMap(mapEl, {
@@ -135,29 +132,22 @@ export function createLayoutTool({ root, toast, changed }) {
       else { state.zones.push(ring); app.selectedZone = state.zones.length - 1; app.selectedSite = -1; app.siteChanged(); }
     },
   });
-  const electricalControls = createElectricalControls({
-    root, map, toast, length: fmtLen, format: (n) => F.plain.format(n),
-    context: () => ({
-      project: state.electrical, plan: state.inverterPlan, solution: app.electricalSolution, stale: app.stale,
-      frame: app.layout?.frame || localFrame(...(state.origin || state.electrical.axis?.[0] || state.electrical.acPoint || map.center())),
-    }),
+  Object.assign(app, { form, mapEl, statusMsg, cursorEl, map, underlay });
+  const electricalControls = createManualElectricalControls(app, {
     commit: (next, history = true) => {
+      const parsed = parseManualElectrical(next);
+      if (JSON.stringify(parsed) === JSON.stringify(state.manualElectrical)) return;
       if (history) pushHistory();
-      state.electrical = parseElectrical(next);
-      if (history) app.refreshElectrical();
-      else {
-        app.electricalDrawing = electricalLayers(app.electricalSolution, state.electrical.visible);
-        electricalControls.refresh();
-      }
+      state.manualElectrical = parsed;
+      app.refreshElectrical();
       map.redraw();
       save();
     },
     begin: () => { app.setMode('electrical'); mapEl.focus(); },
     end: () => { app.setMode('pan'); mapEl.focus(); },
     status: (text) => { statusMsg.textContent = text; },
-    redraw: () => map.redraw(),
   });
-  Object.assign(app, { form, mapEl, statusMsg, cursorEl, map, underlay, electricalControls });
+  app.electricalControls = electricalControls;
 
   /* ── modules: each adds its functions to app; app.x() calls are resolved when they run ── */
   Object.assign(app, createHitTest(app));
@@ -170,7 +160,7 @@ export function createLayoutTool({ root, toast, changed }) {
   Object.assign(app, createEraseMode(app));
   Object.assign(app, createAoiMode(app));
   Object.assign(app, createMeasureMode(app));
-  Object.assign(app, createElectricalMode(app));
+  createManualElectricalMode(app);
   Object.assign(app, createInteraction(app));
   Object.assign(app, createSidebar(app));
   Object.assign(app, createProject(app));

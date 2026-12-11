@@ -1,19 +1,16 @@
 /**
- * PV Layout — computation and results: inputs → fill → the layout shown (with the manual table
- * edits and the inverter plan), the results panel, the inverter plan list, the electrical solution,
- * and the summary lines / sheet data used by the exports and the print sheet.
+ * PV Layout — computation and results: inputs, fill, table edits, manual electrical
+ * design, and the summary lines / sheet data used by exports and print.
  */
-import { localFrame, lonLatToMerc, wgsToEgsa } from './geo.js?v=__BUILD__';
+import { localFrame, lonLatToMerc, mercToLonLat, wgsToEgsa } from './geo.js?v=__BUILD__';
 import {
   DEFAULTS, autoPitch, validate, tableGeom, area, selfIntersects, sitesOverlap, fill, carryRemoved, summary,
   tableBreakdown, edgeLengths,
 } from './fill.js?v=__BUILD__';
 import { assignIds, fitChecker, applyEdits, hasEdits, findConflicts, emptyEdits } from './edit.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
-import { solveElectrical, electricalLayers } from './electrical-layout.js?v=__BUILD__';
-import {
-  assignEditedInverterPlan, assignInverterPlan, inverterPlanPanelCount, inverterColor,
-} from '../inverter-plan.js?v=__BUILD__';
+import { manualElectricalLayers, manualModuleKey, solveManualElectrical } from './manual-electrical.js?v=__BUILD__';
+import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS } from './state.js?v=__BUILD__';
 
@@ -26,18 +23,32 @@ export function createResults(app) {
     removed: $('#ly-removed'), removedN: $('#ly-removed-n'), dims: $('#ly-table-dims'),
   };
 
-  const axisKey = () => JSON.stringify(state.electrical.axis || null);
   function refreshElectrical() {
-    // a new or moved inverter line regroups the tables of the inverter plan
-    if (app.layout?.allocation && app.layoutBase && app.layout.axisKey !== axisKey()) {
-      rebuildLayout();
-      renderResults();
-      return;
-    }
-    app.electricalSolution = solveElectrical({
-      project: state.electrical, plan: state.inverterPlan, layout: app.layout, removed: state.removed, origin: state.origin, stale: app.stale,
+    const solution = solveManualElectrical({
+      project: state.manualElectrical, layout: app.layout, removed: state.removed, origin: state.origin, stale: app.stale,
     });
-    app.electricalDrawing = electricalLayers(app.electricalSolution, state.electrical.visible);
+    app.electricalSolution = solution;
+    app.electricalDrawing = manualElectricalLayers(solution, state.manualElectrical.visible);
+    const layout = app.layout;
+    if (layout) {
+      const assignments = new Map(), groups = new Map();
+      const unassigned = [];
+      for (const [ref, mod] of layout.moduleByRef) {
+        const string = solution.stringById.get(solution.stringByModule.get(ref));
+        if (string && !app.stale && !state.removed.has(mod.key)) {
+          assignments.set(mod.key, { inverter: string.inverter, string: string.id });
+        }
+        const inverter = assignments.get(mod.key)?.inverter;
+        if (inverter == null) unassigned.push(mod);
+        else {
+          if (!groups.has(inverter)) groups.set(inverter, []);
+          groups.get(inverter).push(mod);
+        }
+      }
+      if (groups.size && unassigned.length) groups.set(null, unassigned);
+      layout.manualAssignments = assignments;
+      layout.inverterGroups = groups.size ? groups : null;
+    }
     electricalControls.refresh();
   }
 
@@ -52,7 +63,6 @@ export function createResults(app) {
   const readParams = () => {
     const p = { ...DEFAULTS };
     for (const f of NUM_FIELDS) p[f] = parseNum(state.inputs[f]);
-    if (state.inverterPlan) p.wp = state.inverterPlan.moduleWp;
     p.orient = state.orient; p.stack = state.stack; p.tableMode = state.tableMode; p.align = state.align; p.autoPitch = state.autoPitch;
     return p;
   };
@@ -60,19 +70,6 @@ export function createResults(app) {
 
   /* ── computation ─────────────────────────────────────────────────── */
   let calcTimer;
-  function setInverterPlan(plan) {
-    clearTimeout(calcTimer);
-    if (plan && state.inverterPlan && JSON.stringify(plan) !== JSON.stringify(state.inverterPlan)) {
-      state.electrical = { ...state.electrical, placements: {}, dcModes: {}, acTrenches: {} };
-    }
-    if (app.mode === 'electrical') app.setMode('pan');
-    state.inverterPlan = plan;
-    state.filled = false;
-    app.layout = null;
-    app.stale = false;
-    recompute();
-    save(true);
-  }
   const cancelCalc = () => clearTimeout(calcTimer);
   function schedule(now = false) {
     app.syncControls();
@@ -183,8 +180,9 @@ export function createResults(app) {
     changed();
   }
   /**
-   * The layout shown: the fill (layoutBase) with the manual edits applied, then the
-   * inverter plan, in Mercator for drawing. Unchanged tables reuse their quads.
+   * The fill with manual edits, in Mercator for drawing. The table and position
+   * in the table identify a module after a move. Its mounting pattern protects
+   * a saved string if the same table centre is reused by a different fill.
    */
   const quadCache = new WeakMap();     // corners array → Float64Array(8) Mercator quad
   function buildLayout(lb) {
@@ -198,35 +196,28 @@ export function createResults(app) {
       }
       return q;
     };
-    const { tables: edited, edited: editedIds } = applyEdits(lb.tables, state.edits);
-    // the inverter blocks follow the inverter line when there is one
-    const axis = state.electrical.axis;
-    const options = { axis: axis && axis.map((point) => f.toLocal(...point)) };
-    const allocation = state.inverterPlan && (hasEdits(state.edits)
-      ? assignEditedInverterPlan(lb.tables, edited, state.inverterPlan, options)
-      : assignInverterPlan(edited, state.inverterPlan, options));
-    const tables = allocation ? allocation.tables : edited;
+    const { tables, edited: editedIds } = applyEdits(lb.tables, state.edits);
     const mods = [], tabs = [], tq = [];
-    const inverterGroups = allocation ? new Map() : null;
+    const moduleByRef = new Map();
+    const { modLen, modWid, orient, stack, gapMod, tilt, azimuth } = lb.params;
+    const mounting = [modLen, modWid, orient, stack, gapMod, tilt, azimuth].join(':');
     for (const tb of tables) {
       const q = quad(tb.corners);
       tq.push({ id: tb.id, q, box: [Math.min(q[0], q[2], q[4], q[6]), Math.min(q[1], q[3], q[5], q[7]), Math.max(q[0], q[2], q[4], q[6]), Math.max(q[1], q[3], q[5], q[7])] });
-      if (!allocation) tabs.push(q);
-      for (const md of tb.modules) {
-        const mod = { key: md.key, m: quad(md.corners) };
+      tabs.push(q);
+      const pattern = `${mounting}:${tb.modules.length}`;
+      for (const [slot, md] of tb.modules.entries()) {
+        const m = quad(md.corners);
+        const ref = { tableId: tb.id, slot, pattern };
+        const center = mercToLonLat((m[0] + m[4]) / 2, (m[1] + m[5]) / 2);
+        const mod = { key: md.key, m, ref, center };
         mods.push(mod);
-        if (allocation) {
-          const { inverter } = allocation.assignments.get(md.key);
-          if (!inverterGroups.has(inverter)) inverterGroups.set(inverter, []);
-          inverterGroups.get(inverter).push(mod);
-          tabs.push(mod.m);
-        }
+        moduleByRef.set(manualModuleKey(ref), mod);
       }
     }
     const conflicts = findConflicts(tables, editedIds, lb.fits);
     return {
-      result: { tables, geom: lb.geom }, mods, tabs, tq, frame: f, params: lb.params, allocation, inverterGroups, conflicts,
-      axisKey: axisKey(),
+      result: { tables, geom: lb.geom }, mods, tabs, tq, frame: f, params: lb.params, moduleByRef, conflicts,
     };
   }
   /** After an edit, undo or redo: the shown layout again from the same fill (no new fill). */
@@ -254,53 +245,6 @@ export function createResults(app) {
   $('#ly-fill').addEventListener('click', runFill);
   $('#ly-unfill').addEventListener('click', () => { pushHistory(); app.layout = null; state.filled = false; state.removed.clear(); state.edits = emptyEdits(); recompute(); });
 
-  function renderPlan() {
-    const plan = state.inverterPlan;
-    $('#ly-inverter-plan').hidden = !plan;
-    if (!plan) return;
-    const info = $('#ly-plan-info');
-    const missing = $('#ly-plan-missing');
-    const fmt = (n) => F.int.format(n);
-    const target = inverterPlanPanelCount(plan);
-    const placed = new Array(plan.inverters.length).fill(0);
-    if (app.layout?.inverterGroups) for (const [inverter, mods] of app.layout.inverterGroups) {
-      for (const mod of mods) if (!state.removed.has(mod.key)) placed[inverter]++;
-    }
-    info.textContent = app.layout
-      ? t('ly.plan.placed', { placed: fmt(lastSummary.modules), target: fmt(target) })
-      : t('ly.plan.ready', { target: fmt(target) });
-    const short = app.layout?.allocation ? target - app.layout.allocation.placed : 0;
-    missing.hidden = short <= 0;
-    missing.textContent = short > 0 ? t('ly.plan.short', { n: fmt(short) }) : '';
-    const fragment = document.createDocumentFragment();
-    plan.inverters.forEach(({ strings }, i) => {
-      const counts = new Map();
-      let panels = 0;
-      for (const n of strings) { counts.set(n, (counts.get(n) || 0) + 1); panels += n; }
-      const sizes = [...counts].map(([n, count]) => `${fmt(count)} × ${fmt(n)}`).join(' + ');
-      const li = document.createElement('li');
-      li.className = 'ly-plan-row';
-      const swatch = document.createElement('span');
-      swatch.className = 'ly-plan-swatch';
-      swatch.style.backgroundColor = inverterColor(i);
-      swatch.setAttribute('aria-hidden', 'true');
-      const detail = document.createElement('span');
-      const name = document.createElement('b');
-      name.textContent = t('ly.plan.inverter', { n: fmt(i + 1) });
-      const stringSizes = document.createElement('small');
-      stringSizes.textContent = t('ly.plan.strings', { n: fmt(strings.length), sizes });
-      detail.append(name, stringSizes);
-      const count = document.createElement('span');
-      count.className = 'ly-plan-count';
-      count.textContent = app.layout ? `${fmt(placed[i])}/${fmt(panels)}` : fmt(panels);
-      count.setAttribute('aria-label', app.layout
-        ? t('ly.plan.placed', { placed: fmt(placed[i]), target: fmt(panels) }) : t('ly.plan.target', { n: fmt(panels) }));
-      li.append(swatch, detail, count);
-      fragment.append(li);
-    });
-    $('#ly-plan-list').replaceChildren(fragment);
-  }
-
   function renderResults() {
     const p = lastParams;
     const s = app.layout ? summary(app.layout.result, app.layout.params, state.removed) : null;
@@ -321,13 +265,12 @@ export function createResults(app) {
     out.removedN.textContent = t('ly.removed', { n: F.int.format(gone) });
     const res = root.querySelector('.ly-res');
     res.classList.toggle('stale', !s || app.stale);
-    renderPlan();
     refreshElectrical();
   }
 
   /** "96 × 28 + 6 × 14" (tables × modules per table), or '' when it would not help. */
   function tableSizesText(s) {
-    if (!s || app.layout?.allocation || !s.tableSizes?.length || s.tableSizes.length > 3) return '';
+    if (!s?.tableSizes?.length || s.tableSizes.length > 3) return '';
     return tableBreakdown(s.tableSizes, (n) => F.int.format(n));
   }
   function summaryLines() {
@@ -371,7 +314,7 @@ export function createResults(app) {
       const count = s ? F.int.format(s.tables) : dash;
       // "tables × modules per table" (by table length, e.g. 96 × 28 + 6 × 14), so it adds up to the module count
       const sizes = tableSizesText(s);
-      const structure = p.tableMode === 'row' ? t('ly.rows') : !s && !app.layout?.allocation ? `${count} × ${g.cols * p.stack}`
+      const structure = p.tableMode === 'row' ? t('ly.rows') : !s ? `${count} × ${g.cols * p.stack}`
         : sizes || `${count} ${t('ly.x.tables').toLowerCase()}`;
       rows.push([t('ly.x.layout'), `${p.stack}${p.orient} · ${structure}`]);
       rows.push([t('ly.p.tiltaz'), `${F.plain.format(p.tilt)}° / ${F.plain.format(p.azimuth)}°`]);
@@ -384,7 +327,7 @@ export function createResults(app) {
     const printedModules = (mods) => mods.filter((md) => !state.removed.has(md.key)).map((md) => md.m);
     const pv = printedModules(app.layout?.mods || []);
     const pvGroups = app.layout?.inverterGroups && [...app.layout.inverterGroups].map(([inverter, mods]) => ({
-      color: inverterColor(inverter), modules: printedModules(mods),
+      color: inverter == null ? undefined : inverterColor(inverter), modules: printedModules(mods),
     }));
     return {
       size: state.sheet.size, orient: state.sheet.orient,
@@ -409,7 +352,7 @@ export function createResults(app) {
   }
 
   return {
-    refreshElectrical, roadsChanged, setInverterPlan, cancelCalc, schedule, siteChanged, afterEdit, recompute,
+    refreshElectrical, roadsChanged, cancelCalc, schedule, siteChanged, afterEdit, recompute,
     rebuildLayout, summaryLines, sheetData,
   };
 }

@@ -106,8 +106,6 @@ export function createSidebar(app) {
   function syncControls() {
     // an automatic pitch is shown even in the focused field (typing turns Auto off first)
     for (const f of NUM_FIELDS) if (document.activeElement !== inputs[f] || (f === 'pitch' && state.autoPitch)) inputs[f].value = state.inputs[f];
-    inputs.wp.readOnly = !!state.inverterPlan;
-    if (state.inverterPlan) inputs.wp.value = F.plain.format(state.inverterPlan.moduleWp);
     const tilt = parseNum(state.inputs.tilt);
     if (Number.isFinite(tilt)) tiltRange.value = String(Math.round(tilt));
     for (const b of configsEl.children) b.setAttribute('aria-pressed', String(b.dataset.config === `${state.stack}${state.orient}`));

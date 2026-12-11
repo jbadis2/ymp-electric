@@ -1,11 +1,10 @@
 /**
  * PV Layout — project actions: search, coordinates dialog, file open / import (project, KML,
- * GeoJSON, inverter plan), clear, restore, new project; load and session reset.
+ * GeoJSON), clear, restore, new project; load and session reset.
  */
 import { localFrame, parsePoint, parsePointList, parseKmlRings, parseGeoJson } from './geo.js?v=__BUILD__';
 import { area } from './fill.js?v=__BUILD__';
 import { emptyEdits } from './edit.js?v=__BUILD__';
-import { parseInverterPlan } from '../inverter-plan.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
 export function createProject(app) {
@@ -72,23 +71,14 @@ export function createProject(app) {
   });
 
   const fileInput = $('#ly-file');
-  const projectFileTypes = fileInput.accept;
   let fileRead = 0;
-  let planOnly = false;
-  function chooseFile(inverterPlanOnly = false) {
-    planOnly = inverterPlanOnly;
-    fileInput.accept = planOnly ? '.json,application/json' : projectFileTypes;
-    fileInput.click();
-  }
-  $('#ly-btn-file').addEventListener('click', () => chooseFile());
-  $('#ly-x-open').addEventListener('click', () => chooseFile());
-  $('#ly-import-plan').addEventListener('click', () => chooseFile(true));
+  $('#ly-btn-file').addEventListener('click', () => fileInput.click());
+  $('#ly-x-open').addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', async () => {
-    const expectPlan = planOnly;
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
-    if (!expectPlan && /\.(dxf|dwg)$/i.test(file.name)) { $('#ly-site-err').textContent = ''; underlay.importFile(file); return; }
+    if (/\.(dxf|dwg)$/i.test(file.name)) { $('#ly-site-err').textContent = ''; underlay.importFile(file); return; }
     const reading = ++fileRead;
     const text = await file.text().catch(() => '');
     if (reading !== fileRead) return;
@@ -96,13 +86,6 @@ export function createProject(app) {
     errEl.textContent = '';
     let data;
     try { data = JSON.parse(text); } catch { /* may be KML */ }
-    if (expectPlan || data?.ymp === 'pv-inverter-plan') {
-      const plan = parseInverterPlan(data);
-      if (!plan) { toast(t('ly.plan.invalid')); return; }
-      app.setInverterPlan(plan);
-      toast(t('ly.plan.imported'));
-      return;
-    }
     if (data?.ymp === 'layout') {
       clearProjectSession();
       Object.assign(state, projectDefaults());
@@ -120,7 +103,6 @@ export function createProject(app) {
     for (const r of rings) addSite(r);
     map.fitLonLat(rings.flat());
   });
-  $('#ly-remove-plan').addEventListener('click', () => app.setInverterPlan(null));
   $('#ly-btn-clear').addEventListener('click', () => {
     if (!state.sites.length && !state.zones.length && !state.roads.length) return;
     pushHistory();

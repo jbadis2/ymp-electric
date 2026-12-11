@@ -45,6 +45,47 @@ export function createHitTest(app) {
     for (const md of app.layout.mods) if (!state.removed.has(md.key) && inQuad(mx, my, md.m)) return md;
     return null;
   }
+  /** Modules crossed by a pointer drag, in travel order even when pointer events skip a module. */
+  function modulesAlong(from, to) {
+    const layout = app.layout;
+    if (!layout) return [];
+    const [x, y] = map.screenToMerc(from.sx, from.sy);
+    const [endX, endY] = map.screenToMerc(to.sx, to.sy);
+    const dx = endX - x, dy = endY - y;
+    const lowX = Math.min(x, endX), highX = Math.max(x, endX);
+    const lowY = Math.min(y, endY), highY = Math.max(y, endY);
+    const hits = [];
+    const entry = (q) => {
+      if (inQuad(x, y, q)) return 0;
+      let first = Infinity;
+      for (let i = 0; i < 8; i += 2) {
+        const j = (i + 2) % 8;
+        const ex = q[j] - q[i], ey = q[j + 1] - q[i + 1];
+        const denom = dx * ey - dy * ex;
+        if (Math.abs(denom) < 1e-10) continue;
+        const ax = q[i] - x, ay = q[i + 1] - y;
+        const travel = (ax * ey - ay * ex) / denom;
+        const edge = (ax * dy - ay * dx) / denom;
+        if (travel >= 0 && travel <= 1 && edge >= 0 && edge <= 1) first = Math.min(first, travel);
+      }
+      return first;
+    };
+    let start = 0;
+    for (let i = 0; i < layout.tq.length; i++) {
+      const { box } = layout.tq[i];
+      const stop = start + layout.result.tables[i].modules.length;
+      if (box[0] <= highX && box[2] >= lowX && box[1] <= highY && box[3] >= lowY) {
+        for (let j = start; j < stop; j++) {
+          const module = layout.mods[j];
+          if (state.removed.has(module.key)) continue;
+          const travel = entry(module.m);
+          if (Number.isFinite(travel)) hits.push({ travel, module });
+        }
+      }
+      start = stop;
+    }
+    return hits.sort((a, b) => a.travel - b.travel).map(({ module }) => module);
+  }
   /* Tables on the map: layout.tq[i] = { id, q, box } (Mercator), in the order of layout.result.tables. */
   const liveTable = (i) => app.layout.result.tables[i].modules.some((md) => !state.removed.has(md.key));
   function tableAt(pt) {
@@ -91,16 +132,16 @@ export function createHitTest(app) {
 
   /* ── snapping ────────────────────────────────────────────────────── */
   /*
-   * Snap for every drawing tool: corners first (sites, zones, roads, trenches,
-   * inverter line, AC panel, the line being drawn and, zoomed in, table corners)
+   * Snap for every drawing tool: corners first (sites, zones, roads, the line
+   * being drawn and, zoomed in, table corners). Cable tools see manual guides.
    * within 12 px, then the nearest point on a site / zone edge or trench within 9 px.
    */
   function snapPt(pt) {
     let best = null, bd = 12;
     const tryLL = (lon, lat) => { const [x, y] = scr(lon, lat); const d = Math.hypot(x - pt.sx, y - pt.sy); if (d < bd) { bd = d; best = [lon, lat]; } };
-    const el = state.electrical || {};
-    const lines = [...state.sites, ...state.zones, ...state.roads.map(({ points }) => points), ...(el.trenches || []),
-      ...(el.axis ? [el.axis] : []), ...(el.acPoint ? [[el.acPoint]] : []), ...(app.drawing?.length ? [app.drawing] : [])];
+    const guides = app.mode === 'electrical' && app.electricalControls?.snapRoute() ? state.manualElectrical.trenches : [];
+    const lines = [...state.sites, ...state.zones, ...state.roads.map(({ points }) => points), ...guides,
+      ...(app.drawing?.length ? [app.drawing] : [])];
     for (const r of lines) for (const [lon, lat] of r) tryLL(lon, lat);
     if (app.layout && Math.min(app.layout.result.geom.mw, app.layout.result.geom.ml) / map.metresPerPixel() > 4) {
       for (const q of (state.removed.size ? app.layout.mods.filter((md) => !state.removed.has(md.key)).map((md) => md.m) : app.layout.tabs)) {
@@ -126,7 +167,7 @@ export function createHitTest(app) {
         }
       };
       for (const r of [...state.sites, ...state.zones]) if (r.length > 2) edges(r, true);
-      for (const r of el.trenches || []) edges(r, false);
+      for (const r of guides) edges(r, false);
       const ue = underlay.snapEdge(pt, ed);
       if (ue) { ed = ue.d; best = [ue.sx, ue.sy]; }
       if (best) return { ...mercToLL(map.screenToMerc(...best)), sx: best[0], sy: best[1], snapped: true, edge: true };
@@ -148,7 +189,12 @@ export function createHitTest(app) {
     return insideAoi(...point) ? point : null;
   }
 
-  const allPoints = () => [...state.sites.flat(), ...state.zones.flat(), ...state.roads.flatMap(({ points }) => points)];
+  const allPoints = () => [
+    ...state.sites.flat(), ...state.zones.flat(), ...state.roads.flatMap(({ points }) => points),
+    ...state.manualElectrical.inverters.map(({ point }) => point),
+    ...(state.manualElectrical.acPoint ? [state.manualElectrical.acPoint] : []),
+    ...state.manualElectrical.trenches.flat(),
+  ];
 
   /* ── work area (AOI) ─────────────────────────────────────────────── */
   const insideAoi = (lon, lat) => !state.aoi
@@ -157,7 +203,7 @@ export function createHitTest(app) {
     ? [...lonLatToMerc(state.aoi[0], state.aoi[1]), ...lonLatToMerc(state.aoi[2], state.aoi[3])] : null;
 
   return {
-    ringRef, scr, hitHandle, moduleAt, liveTable, tableAt, tablesInBox, localDelta, zoneAt, siteAt, snapPt,
+    ringRef, scr, hitHandle, moduleAt, modulesAlong, liveTable, tableAt, tablesInBox, localDelta, zoneAt, siteAt, snapPt,
     snapDraw, snapRoadPoint, allPoints, insideAoi, aoiMercator,
   };
 }

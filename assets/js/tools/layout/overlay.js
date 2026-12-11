@@ -6,6 +6,7 @@
 import { lonLatToMerc, localFrame } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
 import { drawElectricalOverlay } from './electrical-overlay.js?v=__BUILD__';
+import { manualModuleKey } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 
 // Map overlay colours: the map is always a dark photo, so these do not follow the theme.
@@ -97,7 +98,7 @@ export function createOverlay(app) {
   /** Per-layout constants in Mercator: extent of the panels, shadow offset and cell grid. */
   function pvLook(lay) {
     let look = pvLooks.get(lay);
-    if (look) return look;
+    if (look && look.inverterGroups === lay.inverterGroups) return look;
     const g = lay.result.geom, p = lay.params;
     look = { box: null, shadow: [0, 0], grid: null };
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -116,10 +117,11 @@ export function createOverlay(app) {
     // fill colours: the glass, or one per inverter
     look.colors = [null];
     look.group = null;
+    look.inverterGroups = lay.inverterGroups;
     if (lay.inverterGroups) {
-      look.colors = [];
       look.group = new Map();
       for (const [inverter, mods] of lay.inverterGroups) {
+        if (inverter == null) continue;
         for (const md of mods) look.group.set(md, look.colors.length);
         look.colors.push(inverterColor(inverter));
       }
@@ -169,7 +171,7 @@ export function createOverlay(app) {
     const frameA = ramp(px, 4, 20);
     const useTables = (app.layout.params.gapMod || 0) / mpp < 0.5;
     const bodies = look.colors.map(() => new Path2D()), edges = frameA > 0 ? new Path2D() : null;
-    const groupOf = (md) => (look.group ? look.group.get(md) : 0);
+    const groupOf = (md) => look.group?.get(md) ?? 0;
     for (const tb of look.tables) {
       if (!tb.mods.length || !visible(tb.q)) continue;
       const g0 = groupOf(tb.mods[0]);
@@ -333,7 +335,6 @@ export function createOverlay(app) {
   }
   /**
    * Selection box: left → right a window (blue, solid), right → left a crossing (green, dashed), as AutoCAD.
-   * The electrical selection box always selects what it touches: a crossing.
    */
   function drawSelBox(ctx, b, window = b.x1 >= b.x0) {
     const x = Math.min(b.x0, b.x1), y = Math.min(b.y0, b.y1), w = Math.abs(b.x1 - b.x0), h = Math.abs(b.y1 - b.y0);
@@ -345,54 +346,20 @@ export function createOverlay(app) {
     ctx.strokeRect(x, y, w, h);
     ctx.restore();
   }
-  /** The modules of the selected strings (electrical selection), outlined; only those on screen. */
-  function drawStringSelection(ctx, m, focus) {
-    const { inverterGroups, allocation } = app.layout;
+  /** Draw the operator's string selection or the panels in a draft. */
+  function drawStringSelection(ctx, m, modules) {
+    if (!modules.length) return;
     const [west, north] = m.screenToMerc(-4, -4), [east, south] = m.screenToMerc(m.width + 4, m.height + 4);
-    ctx.beginPath();
-    for (const inverter of focus.inverters) {
-      for (const { key, m: q } of inverterGroups.get(inverter) || []) {
-        if (state.removed.has(key) || Math.max(q[0], q[2], q[4], q[6]) < west || Math.min(q[0], q[2], q[4], q[6]) > east
-          || Math.max(q[1], q[3], q[5], q[7]) < south || Math.min(q[1], q[3], q[5], q[7]) > north) continue;
-        if (!focus.has(inverter, allocation.assignments.get(key)?.string)) continue;
-        ctx.moveTo(...m.mercToScreen(q[0], q[1]));
-        for (let i = 2; i < 8; i += 2) ctx.lineTo(...m.mercToScreen(q[i], q[i + 1]));
-        ctx.lineTo(...m.mercToScreen(q[0], q[1]));
-      }
-    }
-    ctx.lineWidth = 1.1; ctx.strokeStyle = C.sel; ctx.stroke();
-  }
-  /** Connection point tool: the module under the pointer and a "+" (or "−" when swapped) on the string end it snaps to. */
-  function drawConnectionPreview(ctx, m, hit) {
-    if (!hit) return;
-    const q = hit.quad;
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(...m.mercToScreen(q[0], q[1]));
-    for (let i = 2; i < 8; i += 2) ctx.lineTo(...m.mercToScreen(q[i], q[i + 1]));
-    ctx.closePath();
-    ctx.lineWidth = 3.5; ctx.strokeStyle = C.halo; ctx.stroke();
-    ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke();
-    if (hit.end) {
-      const [x, y] = m.lonLatToScreen(...hit.end);
-      ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2);
-      ctx.fillStyle = '#0a0b0a'; ctx.fill(); ctx.lineWidth = 1.6; ctx.strokeStyle = C.site; ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(x - 4, y); ctx.lineTo(x + 4, y);
-      if (!hit.swap) { ctx.moveTo(x, y - 4); ctx.lineTo(x, y + 4); }
-      ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.stroke();
+    for (const { key, m: q } of modules) {
+      if (state.removed.has(key) || Math.max(q[0], q[2], q[4], q[6]) < west || Math.min(q[0], q[2], q[4], q[6]) > east
+        || Math.max(q[1], q[3], q[5], q[7]) < south || Math.min(q[1], q[3], q[5], q[7]) > north) continue;
+      ctx.moveTo(...m.mercToScreen(q[0], q[1]));
+      for (let i = 2; i < 8; i += 2) ctx.lineTo(...m.mercToScreen(q[i], q[i + 1]));
+      ctx.lineTo(...m.mercToScreen(q[0], q[1]));
     }
-    ctx.restore();
-  }
-  /** Where dragged inverters will go: outlined markers. */
-  function drawInverterGhosts(ctx, m, points) {
-    if (!points.length) return;
-    ctx.save();
-    ctx.setLineDash([3, 2]);
-    for (const point of points) {
-      const [x, y] = m.lonLatToScreen(...point);
-      ctx.lineWidth = 3.5; ctx.strokeStyle = C.halo; ctx.strokeRect(x - 7, y - 5, 14, 10);
-      ctx.lineWidth = 1.6; ctx.strokeStyle = C.sel; ctx.strokeRect(x - 7, y - 5, 14, 10);
-    }
+    ctx.lineWidth = 1.4; ctx.strokeStyle = C.sel; ctx.stroke();
     ctx.restore();
   }
 
@@ -455,25 +422,21 @@ export function createOverlay(app) {
         if (md) { ctx.beginPath(); quad(md.m); ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke(); }
       }
     }
-    // handles
-    if (state.inverterPlan) {
-      const focus = forExport ? null : electricalControls.focus();
-      if (focus?.size && app.layout?.inverterGroups) drawStringSelection(ctx, m, focus);
-      const drawing = app.mode === 'electrical' && electricalControls.drawing();
-      const elHover = !forExport && drawing && app.hoverPt ? snapDraw(app.hoverPt) : null;
-      if (elHover) drawSnap(ctx, elHover);
-      const drag = forExport ? null : app.electricalDrag;
-      const draft = forExport ? null : drag ? !drag.group && { action: 'move', points: [], point: drag.point }
-        : drawing ? electricalControls.draft(elHover, insideAoi) : null;
-      drawElectricalOverlay(ctx, m, {
-        data: app.electricalDrawing, focus, detail: forExport,
-        axis: !forExport && (app.mode === 'electrical' || drag) ? app.axisDrag?.axis || state.electrical.axis : null,
-        draft, trenches: draft?.action === 'trench' ? state.electrical.trenches : [],
-      });
-      if (!forExport) drawInverterGhosts(ctx, m, drag?.points?.map(([, point]) => point) || app.axisDrag?.ghosts || []);
-      if (!forExport && app.mode === 'electrical' && electricalControls.tool() === 'end' && app.hoverPt) {
-        drawConnectionPreview(ctx, m, app.connectionAt(app.hoverPt));
-      }
+    const drawing = !forExport && app.mode === 'electrical' && electricalControls.drawing();
+    const focus = forExport || drawing ? null : electricalControls.focus();
+    let elHover = drawing ? app.hoverPt : null;
+    if (elHover && electricalControls.snapRoute() && !elHover.e.altKey) elHover = snapDraw(elHover);
+    if (elHover) drawSnap(ctx, elHover);
+    const draft = drawing ? electricalControls.preview(elHover, insideAoi) : null;
+    if (draft?.modules) drawStringSelection(ctx, m, draft.modules);
+    else if (focus && app.layout && !app.stale) {
+      const modules = electricalControls.selectedModules().map((ref) => app.layout.moduleByRef.get(manualModuleKey(ref))).filter(Boolean);
+      drawStringSelection(ctx, m, modules);
+    }
+    const data = app.electricalDrawing;
+    const trenches = forExport || electricalControls.showTrenches() ? data.trenches : [];
+    if (data.inverters.length || data.outlet || data.dc.length || data.ac.length || draft || trenches?.length) {
+      drawElectricalOverlay(ctx, m, { data, focus, detail: forExport, draft, trenches });
     }
     if (showHandles) {
       const rings = [];
@@ -559,7 +522,6 @@ export function createOverlay(app) {
     // table editing: move / copy preview and the selection box
     if (!forExport && app.layout && app.mode === 'select') drawEditPreview(ctx, m);
     if (!forExport && app.selBox) drawSelBox(ctx, app.selBox);
-    if (!forExport && app.electricalBox) drawSelBox(ctx, app.electricalBox, false);
     // erase box
     if (!forExport && app.eraseBox) {
       ctx.beginPath();

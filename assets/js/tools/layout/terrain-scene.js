@@ -17,7 +17,7 @@ export function terrainDesign(state, layout, electrical, frame) {
   return {
     sites, roads, equipment, tables, bounds: [w - pad, s - pad, e + pad, n + pad],
     projectBounds: [w, s, e, n], tilt: layout?.params.tilt ?? 0,
-    removed: state.removed, assignments: layout?.allocation?.assignments,
+    removed: state.removed, assignments: layout?.manualAssignments,
   };
 }
 

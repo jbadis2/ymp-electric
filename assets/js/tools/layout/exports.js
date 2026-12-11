@@ -25,23 +25,24 @@ export function createExports(app) {
 
   const liveModules = () => (app.layout ? app.layout.result.tables.flatMap((tb) => tb.modules.filter((md) => !state.removed.has(md.key))) : []);
   const toLL = (c) => c.map(([x, y]) => app.layout.frame.toLonLat(x, y));
-  $('#ly-el-csv').addEventListener('click', () => {
+  $('#ly-el-csv')?.addEventListener('click', () => {
+    if (!app.electricalSolution?.dc.length && !app.electricalSolution?.ac.length) return;
     const live = app.layout ? summary(app.layout.result, app.layout.params, state.removed) : null;
     const xlsx = cableReportXlsx(app.electricalSolution, {
       name: state.project?.name?.trim(), modules: live?.modules, kwp: live?.kwp,
-      wp: app.layout?.params.wp ?? state.inverterPlan?.moduleWp,
+      wp: app.layout?.params.wp,
     });
     download(`pv-cables-${stamp()}.xlsx`, xlsx, XLSX_MIME);
   });
 
-  /** Live modules for the DXF: one group per inverter when a plan colours them. */
+  /** Live modules for DXF, including the default layer for unassigned panels. */
   function dxfModules() {
     const live = liveModules();
     if (!app.layout?.inverterGroups) return { modules: live.map((md) => toLL(md.corners)) };
     const corners = new Map(live.map((md) => [md.key, md.corners]));
     return {
       moduleGroups: [...app.layout.inverterGroups].map(([inverter, mods]) => ({
-        inverter, color: inverterColor(inverter),
+        inverter, color: inverter == null ? undefined : inverterColor(inverter),
         modules: mods.filter((md) => corners.has(md.key)).map((md) => toLL(corners.get(md.key))),
       })),
     };

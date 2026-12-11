@@ -221,11 +221,12 @@ const DC_KINDS = {
  * Detailed wiring can sit below the module grid or start switched off.
  */
 function cableSets(electrical, E, overview) {
-  const { trenches = [], dc = [], ac = [], bundles = [] } = electrical || {};
+  const { trenches = [], dc = [], ac = [], bundles = [], acBundles } = electrical || {};
   const EL = DXF_ELECTRICAL_LAYERS;
   const ok = (points) => points?.length >= 2;
   const dcRoutes = overview ? bundles.filter(({ points }) => ok(points)) : [];
   const acRoutes = ac.filter(({ points }) => ok(points));
+  const acOverview = overview && (acBundles?.length ?? acRoutes.length) > 0;
   const sets = new Map(), seen = new Set();
   const add = (layer, color, ltype, points, { under = false, off = false, shared = false } = {}) => {
     const key = (pts) => pts.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join(';');
@@ -237,6 +238,9 @@ function cableSets(electrical, E, overview) {
   };
   for (const points of trenches.filter(ok)) add(EL.TRENCHES, ACI.trench, DASHED, E(points));
   for (const { points } of dcRoutes) add(EL.DC_ROUTES, ACI.dc, 'CONTINUOUS', E(points), { shared: true });
+  if (acOverview && acBundles) for (const { points } of acBundles) {
+    if (ok(points)) add(EL.AC_ROUTES, ACI.ac, 'CONTINUOUS', E(points), { shared: true });
+  }
   const byInverter = (a, b) => (a.inverter ?? -1) - (b.inverter ?? -1);
   for (const { inverter, kind, points } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
     const [base, color] = DC_KINDS[kind] || [EL.DC, ACI.dc];
@@ -244,9 +248,9 @@ function cableSets(electrical, E, overview) {
   }
   for (const { inverter, points } of acRoutes.sort(byInverter)) {
     const projected = E(points);
-    add(perInverter(EL.AC, inverter), ACI.ac, 'CONTINUOUS', projected, { off: overview });
+    add(perInverter(EL.AC, inverter), ACI.ac, 'CONTINUOUS', projected, { off: acOverview });
     // The AC router supplies the same graph vertices along a shared trench.
-    if (overview) for (let i = 1; i < projected.length; i++) {
+    if (acOverview && !acBundles) for (let i = 1; i < projected.length; i++) {
       add(EL.AC_ROUTES, ACI.ac, 'CONTINUOUS', projected.slice(i - 1, i + 1), { shared: true });
     }
   }
@@ -428,7 +432,7 @@ export function buildLayoutDXF(d) {
   const roads = geographicRoads(d.roads, d.sites, d.origin).map(({ body }) => body.map(E)).filter((b) => b.length);
   const pv = moduleSets(d, E);
   const { inverters = [], outlet } = d.electrical || {};
-  const equipment = inverters.filter(({ point }) => point).map(({ inverter, point }) => ({ inverter, point: project(point) }));
+  const equipment = inverters.filter(({ point }) => point).map(({ inverter, name, point }) => ({ inverter, name, point: project(point) }));
   const panel = outlet ? project(outlet) : null;
 
   // Plot scale from the plan's extent: u is drawing metres per paper millimetre.
@@ -497,11 +501,11 @@ export function buildLayoutDXF(d) {
   }
 
   drawCables(false);
-  for (const { inverter, point, w } of equipment) {
-    const name = layer(EL.INVERTERS, ACI.equipment);
-    const corners = inverterOutline(dw, name, point, w, rowAngle);
+  for (const { inverter, name, point, w } of equipment) {
+    const equipmentLayer = layer(EL.INVERTERS, ACI.equipment);
+    const corners = inverterOutline(dw, equipmentLayer, point, w, rowAngle);
     const top = Math.max(...corners.map(([, y]) => y));
-    dw.text(name, `INV-${inverter + 1}`, [point[0], top + 1.2 * u], label, { align: 1, bold: true });
+    dw.text(equipmentLayer, name || `INV-${inverter + 1}`, [point[0], top + 1.2 * u], label, { align: 1, bold: true });
   }
   // Small "+" / "−" on the terminal modules, in the colour of their conductor.
   for (const { polarity, point } of d.electrical?.terminals || []) {

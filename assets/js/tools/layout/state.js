@@ -7,8 +7,7 @@ import { localFrame } from './geo.js?v=__BUILD__';
 import { DEFAULTS, centroid } from './fill.js?v=__BUILD__';
 import { emptyEdits, parseEdits } from './edit.js?v=__BUILD__';
 import { parseRoad } from './roads.js?v=__BUILD__';
-import { parseElectrical } from './electrical.js?v=__BUILD__';
-import { parseInverterPlan } from '../inverter-plan.js?v=__BUILD__';
+import { manualElectricalFromProject, parseManualElectrical } from './manual-electrical.js?v=__BUILD__';
 import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:layout:v1';
@@ -37,9 +36,9 @@ export function createStore(app) {
     orient: DEFAULTS.orient, stack: DEFAULTS.stack, tableMode: DEFAULTS.tableMode, align: DEFAULTS.align,
     autoPitch: DEFAULTS.autoPitch,
     filled: false,
-    inverterPlan: null,
     mountHeight: DEFAULT_MOUNT_HEIGHT,
-    electrical: parseElectrical(),
+    manualElectrical: parseManualElectrical(),
+    legacyElectrical: null,
     removed: new Set(),
     edits: emptyEdits(),     // manual table edits on top of the fill (edit.js)
     pin: null,
@@ -67,9 +66,11 @@ export function createStore(app) {
     if (s.tableMode === 'table' || s.tableMode === 'row') state.tableMode = s.tableMode;
     if (s.align === 'grid' || s.align === 'free' || s.align === 'opt') state.align = s.align;
     if (typeof s.autoPitch === 'boolean') state.autoPitch = s.autoPitch;
-    state.inverterPlan = parseInverterPlan(s.inverterPlan);
+    const electrical = manualElectricalFromProject(s);
+    state.manualElectrical = electrical.manual;
+    state.legacyElectrical = electrical.archive;
+    if (electrical.legacyModuleWp != null) state.inputs.wp = F.plain.format(electrical.legacyModuleWp);
     state.mountHeight = heightFromProject(s.mountHeight);
-    state.electrical = parseElectrical(s.electrical);
     const roads = Array.isArray(s.roads) ? s.roads.map(parseRoad) : [];
     state.roads = roads.filter(Boolean);
     state.filled = s.filled === true && state.roads.length === roads.length;
@@ -89,7 +90,8 @@ export function createStore(app) {
     view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
     inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
     autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
-    inverterPlan: state.inverterPlan, electrical: state.electrical, mountHeight: state.mountHeight,
+    manualElectrical: state.manualElectrical, ...(state.legacyElectrical && { legacyElectrical: state.legacyElectrical }),
+    mountHeight: state.mountHeight,
     project: state.project, sheet: state.sheet, aoi: state.aoi, underlay: state.underlay,
   });
   try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }
@@ -117,7 +119,10 @@ export function createStore(app) {
 
   /* ── undo / redo (geometry and removed modules) ──────────────────── */
   const undoStack = [], redoStack = [];
-  const geomState = () => JSON.stringify({ b: state.sites, z: state.zones, roads: state.roads, o: state.origin, r: [...state.removed], e: state.edits, el: state.electrical });
+  const geomState = () => JSON.stringify({
+    b: state.sites, z: state.zones, roads: state.roads, o: state.origin,
+    r: [...state.removed], e: state.edits, el: state.manualElectrical,
+  });
   function pushHistory() {
     undoStack.push(geomState());
     if (undoStack.length > 100) undoStack.shift();
@@ -131,7 +136,7 @@ export function createStore(app) {
     const g = JSON.parse(from.pop());
     state.sites = g.b; state.zones = g.z; state.roads = g.roads; state.origin = g.o; state.removed = new Set(g.r);
     state.edits = parseEdits(g.e);
-    state.electrical = parseElectrical(g.el);
+    state.manualElectrical = parseManualElectrical(g.el);
     app.selectedVertex = null; app.selectedZone = -1; app.selectedSite = -1; app.drawing = null;
     app.cmd = null; app.tableDrag = null; app.selBox = null;
     if (app.mode === 'road' || (app.mode === 'electrical' && !app.electricalControls?.picking?.())) app.setMode('pan');

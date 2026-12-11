@@ -1,0 +1,417 @@
+import { t } from '../../i18n.js?v=__BUILD__';
+import { manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
+
+const stringName = (id) => `S${id + 1}`;
+const inverterName = ({ id, name }) => name || `INV-${id + 1}`;
+const selectedId = (value) => value === '' ? null : Number(value);
+const samePoint = (a, b) => a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-10;
+
+/** Selection and drafts belong to the drawing session. Only an explicit edit changes the project. */
+export function createManualElectricalControls(app, { commit, begin, end, status }) {
+  const { $, root, state, map, toast } = app;
+  const el = (name) => $(`#ly-el-${name}`);
+  const panel = $('#ly-electrical');
+  const layers = [...panel.querySelectorAll('[data-electrical-layer]')];
+  const optionsCache = new WeakMap();
+  let action = null;
+  let selectedStrings = new Set(), selectedInverter = null;
+  let routeSelection = '';
+
+  const project = () => state.manualElectrical;
+  const solution = () => app.electricalSolution;
+  const liveLayout = () => Boolean(app.layout && !app.stale);
+  const inverter = () => project().inverters.find(({ id }) => id === selectedInverter);
+  const oneString = () => selectedStrings.size === 1
+    ? project().strings.find(({ id }) => selectedStrings.has(id)) : null;
+  const picked = () => project().strings.filter(({ id }) => selectedStrings.has(id));
+  const routeRecord = (route) => project().routes.find((saved) => manualRouteKey(saved) === manualRouteKey(route));
+  const refreshMap = () => { refresh(); map.redraw(); };
+
+  function setOptions(select, options, value) {
+    const key = JSON.stringify(options);
+    if (optionsCache.get(select) !== key) {
+      select.replaceChildren(...options.map(([id, label]) => {
+        const option = document.createElement('option');
+        option.value = id;
+        option.textContent = label;
+        return option;
+      }));
+      optionsCache.set(select, key);
+    }
+    select.value = String(value ?? '');
+  }
+
+  function routeChoices() {
+    const routes = [], string = oneString(), target = inverter();
+    if (string?.inverter != null) {
+      for (const kind of ['positive', 'negative']) {
+        routes.push({ kind, string: string.id, inverter: string.inverter });
+      }
+    }
+    if (target && project().acPoint) routes.push({ kind: 'ac', inverter: target.id });
+    return routes;
+  }
+
+  function routeLabel(route) {
+    const target = project().inverters.find(({ id }) => id === route.inverter);
+    const name = t(`ly.manual.route.${route.kind}`, {
+      string: stringName(route.string),
+      inverter: target ? inverterName(target) : '',
+    });
+    if (!routeRecord(route)) return name;
+    return t(manualRouteAnchors(solution(), route) ? 'ly.manual.route.saved' : 'ly.manual.route.pending', { route: name });
+  }
+
+  function refresh() {
+    const data = project(), active = drawing(), strings = picked(), one = oneString(), target = inverter();
+    if (strings.length !== selectedStrings.size) selectedStrings = new Set(strings.map(({ id }) => id));
+    if (!target) selectedInverter = null;
+    const hasItems = data.strings.length > 0 || data.inverters.length > 0;
+    el('add-string').disabled = active || !liveLayout();
+    el('add-string').title = liveLayout() ? '' : t('ly.manual.hint.fill');
+    el('add-inverter').disabled = active || !liveLayout();
+    el('add-inverter').title = liveLayout() ? '' : t('ly.manual.hint.fill');
+    el('pick').hidden = !hasItems;
+    el('pick').disabled = active;
+    el('pick').setAttribute('aria-pressed', String(picking()));
+    el('selection').hidden = active || !hasItems;
+    el('string-field').hidden = !data.strings.length;
+    el('inverter-field').hidden = !data.inverters.length;
+    const stringOptions = [['', t('ly.manual.chooseStrings')]];
+    if (strings.length > 1) stringOptions.push(['multiple', t('ly.manual.manyStrings', { n: strings.length })]);
+    for (const item of data.strings) stringOptions.push([item.id, stringName(item.id)]);
+    setOptions(el('string'), stringOptions, strings.length > 1 ? 'multiple' : one?.id);
+    setOptions(el('inverter'), [['', t('ly.manual.chooseInverter')], ...data.inverters.map((item) => [item.id, inverterName(item)])], target?.id);
+
+    const info = [];
+    if (one) {
+      const owner = data.inverters.find(({ id }) => id === one.inverter);
+      const pending = solution().strings.find(({ id }) => id === one.id)?.pending;
+      info.push(t('ly.manual.selectedPanels', { n: one.modules.length }));
+      info.push(owner ? inverterName(owner) : t('ly.manual.unassigned'));
+      if (pending) info.push(t('ly.manual.missingPanels', { n: pending }));
+    } else if (target && !strings.length) {
+      info.push(t('ly.manual.inverterStrings', { n: data.strings.filter(({ inverter: id }) => id === target.id).length }));
+    }
+    el('selection-info').textContent = info.join(' · ');
+    el('selection-info').hidden = !info.length;
+    el('assign').hidden = !target || !strings.some(({ inverter: id }) => id !== target.id);
+    el('detach').hidden = !strings.some(({ inverter: id }) => id != null);
+
+    el('object-tools').hidden = !one && !target;
+    el('string-tools').hidden = !one;
+    el('edit-string').disabled = !liveLayout();
+    el('inverter-tools').hidden = !target;
+    const name = el('inverter-name');
+    name.placeholder = target ? `INV-${target.id + 1}` : '';
+    if (name !== document.activeElement || name.dataset.inverter !== String(target?.id)) name.value = target?.name || '';
+    name.dataset.inverter = String(target?.id);
+
+    const routes = routeChoices();
+    const current = routes.find((route) => manualRouteKey(route) === routeSelection) || routes[0];
+    routeSelection = current ? manualRouteKey(current) : '';
+    el('routes').hidden = !current;
+    setOptions(el('route'), routes.map((route) => [manualRouteKey(route), routeLabel(route)]), routeSelection);
+    const existing = current && routeRecord(current);
+    el('draw-route').textContent = t(existing ? 'ly.manual.redrawRoute' : 'ly.manual.drawRoute');
+    el('draw-route').disabled = !current || !manualRouteAnchors(solution(), current);
+    el('draw-route').title = current && el('draw-route').disabled ? t('ly.manual.routeUnavailable') : '';
+    el('delete-route').hidden = !existing;
+    el('delete-route').setAttribute('aria-label', t('ly.manual.removeRoute'));
+    el('ac-tools').hidden = active || (!liveLayout() && !data.acPoint && !data.trenches.length);
+    const trench = el('trench-list');
+    const trenchIndex = Math.min(Number(trench.value) || 0, data.trenches.length - 1);
+    trench.hidden = el('remove-trench').hidden = !data.trenches.length;
+    setOptions(trench, data.trenches.map((_, i) => [i, t('ly.el.trench.n', { n: i + 1 })]), trenchIndex);
+    el('display').hidden = active || (!hasItems && !data.acPoint);
+    for (const layer of layers) layer.checked = data.visible[layer.dataset.electricalLayer];
+    el('csv').disabled = !solution().dc.some(({ metres }) => metres > 0) && !solution().ac.some(({ metres }) => metres > 0);
+
+    refreshDraft();
+  }
+
+  function refreshDraft() {
+    const active = drawing();
+    el('draft').hidden = !active;
+    el('finish').hidden = !action || !['string', 'route', 'trench'].includes(action.type);
+    el('finish').disabled = !canFinish();
+    el('clear-draft').hidden = action?.type !== 'string' || !action.modules.length;
+    el('draft-info').textContent = !active ? '' : action.type === 'string'
+      ? `${t('ly.manual.hint.string')} ${t('ly.manual.selectedPanels', { n: action.modules.length })}`
+      : t(hint(action.type));
+    if (action) status(t(hint(action.type)));
+  }
+
+  const hint = (type) => ({
+    string: 'ly.manual.hint.string', inverter: 'ly.manual.hint.inverter', move: 'ly.el.hint.move',
+    outlet: 'ly.el.hint.outlet', trench: 'ly.el.hint.trench', route: 'ly.manual.hint.route', pick: 'ly.manual.hint.pick',
+  })[type];
+  const picking = () => action?.type === 'pick';
+  const drawing = () => Boolean(action && !picking());
+  const reset = () => { action = null; };
+  const clearSelection = () => { selectedStrings = new Set(); selectedInverter = null; routeSelection = ''; };
+
+  function start(next) {
+    action = next;
+    begin();
+    refreshMap();
+  }
+
+  function stop(next) {
+    reset();
+    if (next) commit(next);
+    end();
+  }
+
+  function startString(item = null) {
+    if (!liveLayout()) return;
+    const modules = [...(item?.modules || [])];
+    start({ type: 'string', id: item?.id, modules, keys: new Set(modules.map(manualModuleKey)) });
+  }
+
+  function addModules(modules) {
+    if (action?.type !== 'string' || !liveLayout()) return;
+    let updated = false;
+    for (const module of modules) {
+      if (!module?.ref) continue;
+      const ref = manualModuleKey(module.ref);
+      if (action.keys.has(ref)) continue;
+      const owner = app.layout.manualAssignments?.get(module.key);
+      if (owner && owner.string !== action.id) {
+        if (action.lastRejected !== owner.string) toast(t('ly.manual.panelTaken', { string: stringName(owner.string) }));
+        action.lastRejected = owner.string;
+        continue;
+      }
+      action.lastRejected = null;
+      action.keys.add(ref);
+      action.modules.push(module.ref);
+      updated = true;
+    }
+    if (updated) { refreshDraft(); map.redraw(); }
+  }
+
+  function hitInverter(pt) {
+    if (!project().visible.inverters) return null;
+    let best = null, distance = 12;
+    for (const { id, point } of project().inverters) {
+      const [x, y] = map.lonLatToScreen(...point);
+      const d = Math.hypot(x - pt.sx, y - pt.sy);
+      if (d >= distance) continue;
+      best = id;
+      distance = d;
+    }
+    return best;
+  }
+
+  function pick(pt, module) {
+    const id = hitInverter(pt);
+    const toggle = pt.e.shiftKey || pt.e.ctrlKey || pt.e.metaKey;
+    if (id != null) selectedInverter = id;
+    else {
+      const string = module && app.layout?.manualAssignments?.get(module.key)?.string;
+      if (!toggle) selectedStrings.clear();
+      if (string != null) {
+        if (toggle && selectedStrings.has(string)) selectedStrings.delete(string);
+        else selectedStrings.add(string);
+      } else if (!toggle) selectedInverter = null;
+    }
+    refreshMap();
+  }
+
+  function registerPoint(point) {
+    if (!action) return;
+    const data = project();
+    if (action.type === 'inverter') {
+      selectedInverter = data.nextInverter;
+      stop({ ...data, nextInverter: data.nextInverter + 1, inverters: [...data.inverters, { id: selectedInverter, point }] });
+    } else if (action.type === 'move') {
+      stop({ ...data, inverters: data.inverters.map((item) => (item.id === action.id ? { ...item, point } : item)) });
+    } else if (action.type === 'outlet') {
+      stop({ ...data, acPoint: point });
+    } else if (action.type === 'route' || action.type === 'trench') {
+      const anchors = action.type === 'route' && manualRouteAnchors(solution(), action.route);
+      if (samePoint(point, action.points.at(-1)) || samePoint(point, anchors?.start) || samePoint(point, anchors?.end)) return;
+      action.points.push(point);
+      refreshDraft();
+      map.redraw();
+    }
+  }
+
+  const withoutRoutes = (changed) => project().routes.filter(({ kind, string }) => kind === 'ac' || !changed.has(string));
+
+  function canFinish() {
+    if (action?.type === 'string') return action.modules.length > 0 && liveLayout();
+    if (action?.type === 'trench') return action.points.length >= 2 && action.points.some((point) => !samePoint(point, action.points[0]));
+    if (action?.type === 'route') {
+      const anchors = manualRouteAnchors(solution(), action.route);
+      return anchors && (!samePoint(anchors.start, anchors.end) || action.points.length > 0);
+    }
+    return false;
+  }
+
+  function finish() {
+    if (!canFinish()) {
+      if (action?.type === 'route') toast(t('ly.manual.routeEmpty'));
+      return;
+    }
+    const data = project();
+    if (action.type === 'string') {
+      const old = data.strings.find(({ id }) => id === action.id);
+      const id = old?.id ?? data.nextString;
+      const modules = action.modules;
+      const item = { id, modules, inverter: old?.inverter ?? null, reversed: old?.reversed ?? false };
+      const movedEnds = old && (manualModuleKey(old.modules[0]) !== manualModuleKey(modules[0])
+        || manualModuleKey(old.modules.at(-1)) !== manualModuleKey(modules.at(-1)));
+      selectedStrings = new Set([id]);
+      stop({
+        ...data,
+        nextString: old ? data.nextString : id + 1,
+        strings: old ? data.strings.map((string) => (string.id === id ? item : string)) : [...data.strings, item],
+        routes: movedEnds ? withoutRoutes(new Set([id])) : data.routes,
+      });
+    } else if (action.type === 'trench') {
+      stop({ ...data, trenches: [...data.trenches, action.points] });
+    } else {
+      const route = { ...action.route, waypoints: action.points };
+      routeSelection = manualRouteKey(route);
+      stop({ ...data, routes: [...data.routes.filter((saved) => manualRouteKey(saved) !== routeSelection), route] });
+    }
+  }
+
+  function back() {
+    if (action?.type === 'string') {
+      const removed = action.modules.pop();
+      if (removed) action.keys.delete(manualModuleKey(removed));
+    }
+    else if (action?.points) action.points.pop();
+    else return false;
+    refreshDraft();
+    map.redraw();
+    return true;
+  }
+
+  function assign(id) {
+    const data = project();
+    const changed = new Set(picked().filter(({ inverter: owner }) => owner !== id).map((string) => string.id));
+    if (!changed.size) return;
+    commit({ ...data, strings: data.strings.map((string) => (changed.has(string.id) ? { ...string, inverter: id } : string)), routes: withoutRoutes(changed) });
+  }
+
+  function focus() {
+    const ids = new Set(picked().flatMap(({ inverter: id }) => id == null ? [] : [id]));
+    if (selectedInverter != null) ids.add(selectedInverter);
+    if (!ids.size && !selectedStrings.size) return null;
+    return {
+      size: selectedStrings.size || ids.size,
+      has: (id, string = -1) => string < 0 ? ids.has(id)
+        : selectedStrings.size ? selectedStrings.has(string) : id === selectedInverter,
+    };
+  }
+
+  function preview(pt, insideAoi) {
+    if (!drawing()) return null;
+    const point = pt && insideAoi(pt.lon, pt.lat) ? [pt.lon, pt.lat] : null;
+    if (action.type === 'string') {
+      const modules = action.modules.map((ref) => app.layout?.moduleByRef?.get(manualModuleKey(ref)))
+        .filter((module) => module && !state.removed.has(module.key));
+      return { action: 'string', points: modules.map(({ center }) => center), modules };
+    }
+    if (action.type === 'route') {
+      const anchors = manualRouteAnchors(solution(), action.route);
+      if (!anchors) return null;
+      const points = [anchors.start, ...action.points];
+      if (point && !samePoint(point, points.at(-1)) && !samePoint(point, anchors.end)) points.push(point);
+      points.push(anchors.end);
+      return { action: 'route', points };
+    }
+    return { action: action.type, points: action.points || [], point };
+  }
+
+  el('add-string').addEventListener('click', () => startString());
+  el('edit-string').addEventListener('click', () => {
+    const item = oneString();
+    if (item) startString(item);
+  });
+  el('add-inverter').addEventListener('click', () => { if (liveLayout()) start({ type: 'inverter' }); });
+  el('move').addEventListener('click', () => { if (inverter()) start({ type: 'move', id: selectedInverter }); });
+  el('outlet').addEventListener('click', () => start({ type: 'outlet' }));
+  el('trench').addEventListener('click', () => start({ type: 'trench', points: [] }));
+  el('pick').addEventListener('click', () => { if (picking()) stop(); else start({ type: 'pick' }); });
+  el('finish').addEventListener('click', finish);
+  el('cancel').addEventListener('click', () => stop());
+  el('clear-draft').addEventListener('click', () => {
+    if (action?.type === 'string') {
+      action.modules = [];
+      action.keys.clear();
+      refreshDraft();
+      map.redraw();
+    }
+  });
+  el('string').addEventListener('change', ({ target }) => {
+    if (target.value === 'multiple') return;
+    const id = selectedId(target.value);
+    selectedStrings = new Set(id == null ? [] : [id]);
+    refreshMap();
+  });
+  el('inverter').addEventListener('change', ({ target }) => { selectedInverter = selectedId(target.value); refreshMap(); });
+  el('assign').addEventListener('click', () => { if (inverter()) assign(selectedInverter); });
+  el('detach').addEventListener('click', () => assign(null));
+  el('inverter-name').addEventListener('change', ({ target }) => {
+    const item = inverter(), data = project(), name = target.value.trim();
+    if (item && name !== (item.name || '')) {
+      commit({ ...data, inverters: data.inverters.map((entry) => (entry.id === item.id ? { ...entry, name } : entry)) });
+    }
+  });
+  el('swap').addEventListener('click', () => {
+    const item = oneString(), data = project();
+    if (item) commit({ ...data, strings: data.strings.map((entry) => (entry.id === item.id ? { ...entry, reversed: !entry.reversed } : entry)),
+      routes: withoutRoutes(new Set([item.id])) });
+  });
+  el('delete-string').addEventListener('click', () => {
+    const item = oneString(), data = project();
+    if (item) commit({ ...data, strings: data.strings.filter(({ id }) => id !== item.id), routes: withoutRoutes(new Set([item.id])) });
+  });
+  el('delete-inverter').addEventListener('click', () => {
+    const item = inverter(), data = project();
+    if (!item) return;
+    commit({
+      ...data,
+      inverters: data.inverters.filter(({ id }) => id !== item.id),
+      strings: data.strings.map((entry) => (entry.inverter === item.id ? { ...entry, inverter: null } : entry)),
+      routes: data.routes.filter(({ inverter: id }) => id !== item.id),
+    });
+  });
+  el('remove-trench').addEventListener('click', () => {
+    const index = selectedId(el('trench-list').value), data = project();
+    if (index != null) commit({ ...data, trenches: data.trenches.filter((_, i) => i !== index) });
+  });
+  el('route').addEventListener('change', ({ target }) => { routeSelection = target.value; refreshMap(); });
+  el('draw-route').addEventListener('click', () => {
+    const route = routeChoices().find((item) => manualRouteKey(item) === routeSelection);
+    if (route && manualRouteAnchors(solution(), route)) start({ type: 'route', route, points: [] });
+  });
+  el('delete-route').addEventListener('click', () => {
+    const data = project();
+    commit({ ...data, routes: data.routes.filter((item) => manualRouteKey(item) !== routeSelection) });
+  });
+  for (const layer of layers) layer.addEventListener('change', () => {
+    const data = project();
+    commit({ ...data, visible: { ...data.visible, [layer.dataset.electricalLayer]: layer.checked } }, false);
+  });
+  panel.addEventListener('toggle', () => {
+    if (panel.open) return;
+    clearSelection();
+    if (action) stop();
+    else refreshMap();
+  });
+  el('ac-tools').addEventListener('toggle', () => map.redraw());
+
+  return {
+    refresh, reset, clearSelection, picking, drawing, focus, preview, pick, hitInverter, addModules, registerPoint, finish, back,
+    cancel: () => stop(),
+    type: () => action?.type,
+    snapRoute: () => action?.type === 'route' || action?.type === 'trench',
+    showTrenches: () => panel.open && (el('ac-tools').open || action?.type === 'route' || action?.type === 'trench'),
+    selectedModules: () => picked().flatMap(({ modules }) => modules),
+  };
+}

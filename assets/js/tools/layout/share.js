@@ -43,7 +43,7 @@ export function createShare(app) {
     }
     if (state.sites.length) p.set('sites', state.sites.map(ringStr).join('|'));
     if (state.mountHeight !== DEFAULT_MOUNT_HEIGHT) p.set('h3d', String(state.mountHeight));
-    if (state.filled && !state.inverterPlan) p.set('f', '1');
+    if (state.filled) p.set('f', '1');
     if (state.zones.length) p.set('zones', state.zones.map(ringStr).join('|'));
     if (state.roads.length) p.set('roads', state.roads.map(roadStr).join('|'));
     return p;

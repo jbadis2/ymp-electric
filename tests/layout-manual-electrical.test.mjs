@@ -1,0 +1,163 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { localFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
+import { buildLayoutDXF } from '../assets/js/tools/layout/export.js';
+import { DEFAULTS } from '../assets/js/tools/layout/fill.js';
+import { createResults } from '../assets/js/tools/layout/results.js';
+import {
+  manualElectricalFromProject, manualElectricalLayers, manualModuleKey, manualRouteAnchors,
+  parseManualElectrical, solveManualElectrical,
+} from '../assets/js/tools/layout/manual-electrical.js';
+
+const origin = [23.9, 38.4];
+const frame = localFrame(...origin);
+const geo = (point) => frame.toLonLat(...point);
+const ref = (slot, pattern = '2P') => ({ tableId: 'table', slot, pattern });
+const makeModule = (slot, point, pattern) => ({ key: `panel-${slot}`, ref: ref(slot, pattern), center: geo(point) });
+const makeLayout = (mods) => ({ frame, moduleByRef: new Map(mods.map((mod) => [manualModuleKey(mod.ref), mod])) });
+const panels = [makeModule(0, [-6, 2]), makeModule(1, [-4, 2]), makeModule(2, [-2, 2])];
+const inverter = { id: 3, name: 'Yard inverter', point: geo([2, -3]) };
+const outlet = geo([9, 1]);
+const waypoint = geo([-2, 7]);
+const dcRoute = { kind: 'positive', inverter: 3, string: 8, waypoints: [waypoint] };
+const acRoute = { kind: 'ac', inverter: 3, waypoints: [geo([9, -3])] };
+const raw = {
+  v: 1, strings: [{ id: 8, inverter: 3, modules: [panels[1].ref, panels[0].ref] }],
+  inverters: [inverter], acPoint: outlet, routes: [dcRoute, acRoute],
+};
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-4, `${a} vs ${b}`);
+
+test('fill and old coordinates do not create an electrical design or constrain the layout', () => {
+  const layout = makeLayout(panels);
+  const defaults = solveManualElectrical({ layout });
+  assert.deepEqual(defaults.strings, []);
+  assert.deepEqual(defaults.inverters, []);
+  assert.deepEqual(defaults.dc, []);
+  assert.deepEqual(defaults.ac, []);
+
+  const legacy = manualElectricalFromProject({
+    inverterPlan: { ymp: 'pv-inverter-plan', v: 1, moduleWp: 615, inverters: [{ strings: [2] }] },
+    electrical: {
+      placements: { 3: inverter.point }, axis: [origin, outlet], acPoint: outlet,
+      trenches: [[origin, outlet]], dcModes: { '0:0': 'leapfrog' },
+    },
+  });
+  assert.equal(legacy.legacyModuleWp, 615);
+  assert.deepEqual(legacy.manual.inverters, [{ id: 3, point: inverter.point }]);
+  assert.deepEqual(legacy.archive.electrical.axis, [origin, outlet]);
+  assert.deepEqual(legacy.archive.electrical.dcModes, { '0:0': 'leapfrog' });
+  assert.deepEqual(legacy.manual.strings, []);
+  assert.deepEqual(legacy.manual.routes, []);
+  const opened = solveManualElectrical({ project: legacy.manual, layout });
+  assert.equal(opened.inverters.length, 1);
+  assert.deepEqual(opened.ac, [], 'a panel, inverter and trench alone do not create AC cables');
+});
+
+test('manual object IDs, panel order and committed waypoints round-trip independently of fill', () => {
+  const entered = parseManualElectrical(raw);
+  const saved = parseManualElectrical(JSON.parse(JSON.stringify(entered)));
+  assert.deepEqual(saved, entered);
+  assert.equal(saved.nextInverter, 4);
+  assert.equal(saved.nextString, 9);
+
+  const layout = makeLayout(panels);
+  const assigned = solveManualElectrical({ project: parseManualElectrical({ ...raw, routes: [] }), layout });
+  assert.deepEqual(assigned.dc[0].drawing.map(({ kind }) => kind), ['links']);
+  assert.equal(assigned.dc[0].metres, null);
+  assert.deepEqual(assigned.ac, []);
+
+  const solution = solveManualElectrical({ project: saved, layout });
+  const drawing = manualElectricalLayers(solution);
+  assert.deepEqual(solution.strings[0].points, [panels[1].center, panels[0].center]);
+  assert.equal(solution.stringByModule.has(manualModuleKey(panels[2].ref)), false);
+  assert.deepEqual(manualRouteAnchors(solution, dcRoute), { start: panels[1].center, end: inverter.point });
+  assert.deepEqual(drawing.dc.find(({ kind }) => kind === 'positive').points, [panels[1].center, waypoint, inverter.point]);
+  assert.deepEqual(drawing.ac[0].points, [inverter.point, acRoute.waypoints[0], outlet]);
+  near(solution.dc[0].lengths.positive, Math.hypot(2, 5) + Math.hypot(4, -10));
+  assert.equal(solution.dc[0].lengths.negative, null);
+  near(drawing.ac[0].metres, 11);
+  assert.deepEqual(manualElectricalLayers(solution, { dc: false }).dc, []);
+});
+
+test('panel ownership and stable refs prevent automatic replacement after edits', () => {
+  const conflicting = parseManualElectrical({ ...raw, strings: [
+    raw.strings[0], { id: 9, modules: [panels[0].ref, panels[2].ref] },
+  ] });
+  assert.deepEqual(conflicting.strings[1].modules, [panels[2].ref]);
+  const moved = makeModule(1, [-3, 5]);
+  const movedLayout = makeLayout([panels[0], moved, panels[2]]);
+  const movedSolution = solveManualElectrical({ project: conflicting, layout: movedLayout });
+  assert.deepEqual(movedSolution.dc[0].drawing[1].points, [moved.center, waypoint, inverter.point]);
+
+  const changedLayout = makeLayout([panels[0], makeModule(1, [-4, 2], '4P'), panels[2]]);
+  const changed = solveManualElectrical({ project: conflicting, layout: changedLayout });
+  assert.equal(changed.strings[0].pending, 1);
+  assert.deepEqual(changed.dc[0].drawing, []);
+  assert.equal(changed.ac.length, 1, 'a missing panel does not affect the independent AC cable');
+  assert.equal(solveManualElectrical({ project: conflicting, layout: movedLayout, removed: new Set([moved.key]) }).strings[0].pending, 1);
+
+  const reversed = parseManualElectrical({ ...conflicting, strings: conflicting.strings.map((item) =>
+    item.id === 8 ? { ...item, reversed: true } : item) });
+  assert.deepEqual(reversed.routes.map(({ kind }) => kind), ['ac']);
+  const removed = parseManualElectrical({ ...conflicting, inverters: [] });
+  assert.deepEqual(removed.routes, []);
+  assert.equal(removed.strings[0].inverter, null);
+});
+
+test('manual DXF emits explicit devices, overview routes and every panel group', () => {
+  const localRing = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(geo);
+  const solution = solveManualElectrical({ project: parseManualElectrical(raw), layout: makeLayout(panels) });
+  const dxf = buildLayoutDXF({
+    sites: [localRing(-15, -12, 32, 29)], origin, roads: [],
+    moduleGroups: [
+      { inverter: 3, modules: [localRing(-7, 1, 2, 2), localRing(-5, 1, 2, 2)] },
+      { inverter: null, modules: [localRing(-3, 1, 2, 2)] },
+    ],
+    electrical: manualElectricalLayers(solution), cableOverview: true,
+  });
+  for (const layer of ['PV-INVERTERS', 'PV-DC-ROUTES', 'PV-AC-ROUTES', 'PV-MODULES', 'PV-MODULES-INV-4',
+    'PV-DC-POS-INV-4', 'PV-AC-INV-4']) {
+    assert.ok(dxf.includes(`8\r\n${layer}\r\n`), layer);
+  }
+  assert.ok(dxf.includes('1\r\nYard inverter\r\n'));
+  assert.ok(!dxf.includes('8\r\nPV-DC-NEG-INV-4\r\n'));
+  const expected = wgsToEgsa(...waypoint).map((value) => String(Math.round(value * 10000) / 10000));
+  assert.ok(dxf.includes(`10\r\n${expected[0]}\r\n20\r\n${expected[1]}\r\n`));
+});
+
+test('live results fill the field before stringing and retain unassigned panels after assignment', () => {
+  const nodes = new Map();
+  const query = (selector) => {
+    if (!nodes.has(selector)) nodes.set(selector, { classList: { toggle() {} }, querySelector: query, addEventListener() {} });
+    return nodes.get(selector);
+  };
+  const format = new Intl.NumberFormat('en');
+  const state = {
+    ...DEFAULTS, inputs: Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, String(value)])),
+    sites: [[[-25, -25], [25, -25], [25, 25], [-25, 25]].map(geo)], roads: [], zones: [], origin,
+    removed: new Set(), edits: { del: [], move: {}, add: [], n: 1 }, manualElectrical: parseManualElectrical(),
+  };
+  const app = {
+    $: query, changed() {}, toast() {}, root: { querySelector: query }, form: { querySelectorAll: () => [] },
+    F: { plain: format, m0: format, m2: format, kwp: format, int: format, pct: format },
+    fmtLen: String, fmtArea: String, state, map: { redraw() {} }, electricalControls: { refresh() {} },
+    pushHistory() {}, underlay: {}, save() {}, syncControls() {}, syncEditUi() {}, stale: false,
+  };
+  Object.assign(app, createResults(app));
+  app.recompute(true);
+  const panelsBefore = app.layout.mods.length;
+  assert.ok(panelsBefore > 3);
+  assert.deepEqual(app.electricalSolution.inverters, []);
+  assert.deepEqual(app.electricalDrawing.dc, []);
+
+  const picked = app.layout.mods.slice(0, 3).map((pane) => pane.ref);
+  state.manualElectrical = parseManualElectrical({
+    v: 1, inverters: [inverter], strings: [{ id: 8, inverter: inverter.id, modules: picked }],
+  });
+  app.refreshElectrical();
+  assert.equal(app.layout.mods.length, panelsBefore);
+  assert.equal(app.layout.manualAssignments.size, 3);
+  assert.equal(app.layout.inverterGroups.get(null).length, panelsBefore - 3);
+  assert.deepEqual(app.electricalDrawing.dc.map(({ kind }) => kind), ['links']);
+  assert.deepEqual(app.electricalDrawing.bundles, []);
+});

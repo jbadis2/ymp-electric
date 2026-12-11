@@ -1,10 +1,9 @@
 /**
  * PV Layout — Pan mode: drag the map, edit the corners of sites and zones (drag, Ctrl + drag for a
- * new corner, double / right click to delete), select a site or zone, pick and drag an inverter
- * (Shift / Ctrl + click adds or removes it; a selection of several moves together, see modes/electrical.js).
+ * new corner, double / right click to delete), and select a site or zone.
  */
 export function createPanMode(app) {
-  const { state, map, electricalControls, pushHistory, ringRef, scr, hitHandle, zoneAt, siteAt, insideAoi } = app;
+  const { state, map, pushHistory, ringRef, scr, hitHandle, zoneAt, siteAt, insideAoi } = app;
 
   function deleteVertex(v) {
     const ring = v && ringRef(v.ring);
@@ -19,7 +18,6 @@ export function createPanMode(app) {
   app.modes.pan = {
     down(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return false;
-      if (app.inverterDown(pt)) return true;
       const h = hitHandle(pt);
       if (h) {
         // Ctrl (⌘) + drag on a corner: a new corner comes out of it
@@ -29,7 +27,6 @@ export function createPanMode(app) {
       return false;
     },
     drag(pt) {
-      if (app.electricalDrag) { app.inverterDrag(pt); return; }
       if (!app.dragging) return;
       const ring = ringRef(app.dragging.ring);
       if (!app.dragging.pushed) { pushHistory(); app.dragging.pushed = true; }
@@ -50,20 +47,17 @@ export function createPanMode(app) {
       map.redraw();
     },
     up(pt, moved) {
-      if (app.electricalDrag) { app.inverterUp(pt, moved); return; }
       if (app.dragging) {
         app.dragging = null;
         if (moved) app.siteChanged();
       }
     },
     cancel() {
-      app.electricalDrag = null;
       if (app.dragging?.pushed) app.siteChanged();
       app.dragging = null;
     },
     click(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return;
-      if (app.inverterClick(pt)) return;
       const h = hitHandle(pt);
       app.selectedVertex = h?.kind === 'vertex' ? { ring: h.ring, index: h.index } : null;
       const z = app.selectedVertex ? (typeof app.selectedVertex.ring === 'number' ? app.selectedVertex.ring : -1) : zoneAt(pt);
@@ -83,7 +77,7 @@ export function createPanMode(app) {
       const h = hitHandle(pt);
       if (h?.kind === 'vertex') deleteVertex(h);
     },
-    cursor: (pt) => (state.inverterPlan && electricalControls.hitInverter(pt) >= 0 ? 'pointer' : hitHandle(pt) ? 'move' : ''),
+    cursor: (pt) => (hitHandle(pt) ? 'move' : ''),
   };
 
   return { deleteVertex };

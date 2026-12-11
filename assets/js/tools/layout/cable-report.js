@@ -32,13 +32,14 @@ const S = {
 const cellStyle = (kind, format = 'text', extra = {}) => ({ ...box, ...FORMAT[format], ...ROW[kind], ...extra });
 const statusStyle = (kind, ok) => cellStyle(kind, 'text', { h: 'left', indent: 1, ...(ok ? { color: C.ok } : { color: C.warn, fill: C.warnFill }) });
 
-const DC_ISSUES = ['incomplete', 'no-inverter', 'lead-too-short'];
+const DC_ISSUES = ['incomplete', 'no-inverter', 'lead-too-short', 'manual-unrouted'];
 const AC_ISSUES = ['unplaced', 'no-outlet', 'no-trench', 'off-network', 'disconnected'];
 const issueText = (net, known, code) => t(known.includes(code) ? `ly.el.xlsx.${net}.${code}` : 'ly.el.xlsx.check');
 const dcStatus = (issues) => (issues.length ? issues.map((code) => issueText('dc', DC_ISSUES, code)).join(', ') : t('ly.el.xlsx.ok'));
 const acStatus = (issue) => (issue ? issueText('ac', AC_ISSUES, issue) : t('ly.el.xlsx.ok'));
 
-const inverterId = (inverter) => `INV-${inverter + 1}`;
+const inverterId = (solution, inverter) => inverter == null ? '—' : solution.inverterById?.get(inverter)?.name || `INV-${inverter + 1}`;
+const reportNote = (solution) => t(solution.manual ? 'ly.el.xlsx.noteManual' : 'ly.el.xlsx.note');
 const sum = (values) => values.reduce((total, v) => total + (Number.isFinite(v) ? v : 0), 0);
 const range = (col, first, last) => `${cellRef(first, col)}:${cellRef(last, col)}`;
 /** "3.116 / 3.120": placed / expected modules, grouped in the UI locale. */
@@ -53,13 +54,13 @@ const FIRST_LENGTH_COL = 4;
 const TOTAL_COL = FIRST_LENGTH_COL + LENGTHS.indexOf('total');
 
 /** The lengths shown for a DC string; blank when the route cannot be trusted (as in the CSV). */
-function dcLengths({ issues, lengths, metres }) {
+function dcLengths({ issues, lengths, metres, mode }) {
   const incomplete = issues.includes('incomplete');
   const noInverter = incomplete || issues.includes('no-inverter');
   return {
     links: incomplete ? null : lengths.links,
-    extension: incomplete ? null : lengths.extension ?? 0,
-    return: noInverter ? null : lengths.return ?? 0,
+    extension: incomplete || mode === 'manual' ? null : lengths.extension ?? 0,
+    return: noInverter || mode === 'manual' ? null : lengths.return ?? 0,
     positive: noInverter ? null : lengths.positive,
     negative: noInverter ? null : lengths.negative,
     total: noInverter ? null : metres,
@@ -96,7 +97,7 @@ const subtotalCell = (kind, col, first, last, value) => (value === null || last 
 function dcSheet(solution, name, footer) {
   const header = ['inverter', 'string', 'mode', 'placed', ...LENGTHS, 'status']
     .map((key) => ({ v: t(`ly.el.xlsx.col.${key}`), s: S.head }));
-  const title = [{ v: t('ly.el.xlsx.dcTitle'), s: S.title }, {}, {}, {}, {}, { v: t('ly.el.xlsx.note'), s: { ...S.subtitle, h: 'right', wrap: true } }];
+  const title = [{ v: t('ly.el.xlsx.dcTitle'), s: S.title }, {}, {}, {}, {}, { v: reportNote(solution), s: { ...S.subtitle, h: 'right', wrap: true } }];
   const rows = [{ cells: title, height: 28 }, { cells: header, height: 46 }];
   const subtotals = new Map();
   for (const [inverter, routes] of groupByInverter(solution.dc)) {
@@ -105,9 +106,9 @@ function dcSheet(solution, name, footer) {
       const kind = i % 2 ? 'zebra' : 'data';
       const values = dcLengths(route);
       rows.push([
-        { v: inverterId(inverter), s: cellStyle(kind, 'center') },
+        { v: inverterId(solution, inverter), s: cellStyle(kind, 'center') },
         { v: `S${route.string + 1}`, s: cellStyle(kind, 'center') },
-        { v: route.mode === 'leapfrog' ? t('ly.el.xlsx.leapfrog') : t('ly.el.chain'), s: cellStyle(kind) },
+        { v: t(route.mode === 'manual' ? 'ly.el.xlsx.manual' : route.mode === 'leapfrog' ? 'ly.el.xlsx.leapfrog' : 'ly.el.chain'), s: cellStyle(kind) },
         { v: `${route.placed} / ${route.expected}`, s: cellStyle(kind, 'center') },
         ...LENGTHS.map((key) => ({
           v: values[key], s: key === 'links' ? leadStyle(kind, 'm') : cellStyle(kind, 'm', key === 'total' ? { bold: true } : {}),
@@ -119,7 +120,7 @@ function dcSheet(solution, name, footer) {
     const totals = lengthTotals(routes);
     subtotals.set(inverter, { row: rows.length, totals, routes });
     rows.push([
-      { v: inverterId(inverter), s: cellStyle('sub', 'center') },
+      { v: inverterId(solution, inverter), s: cellStyle('sub', 'center') },
       { v: t('ly.el.xlsx.subtotal'), s: cellStyle('sub', 'center') },
       { s: cellStyle('sub') },
       { v: moduleCount(routes), s: cellStyle('sub', 'center') },
@@ -159,7 +160,7 @@ function acSheet(solution, name, footer) {
     const kind = i % 2 ? 'zebra' : 'data';
     byInverter.set(route.inverter, { row: rows.length, metres: route.issue ? null : route.metres });
     rows.push([
-      { v: inverterId(route.inverter), s: cellStyle(kind, 'center') },
+      { v: inverterId(solution, route.inverter), s: cellStyle(kind, 'center') },
       { v: route.issue ? null : route.metres, s: cellStyle(kind, 'm', { bold: true }) },
       { v: acStatus(route.issue), s: statusStyle(kind, !route.issue) },
     ]);
@@ -202,7 +203,8 @@ function summarySheet(solution, project, dc, ac, footer) {
   if (Number.isFinite(project.modules)) info('ly.el.xlsx.modules', { v: project.modules, s: value('int') });
   if (Number.isFinite(project.wp)) info('ly.el.xlsx.moduleWp', { v: project.wp, s: value('int') });
   if (Number.isFinite(project.kwp)) info('ly.el.xlsx.kwp', { v: project.kwp, s: value('text', { numFmt: NUM.kwp }) });
-  const inverters = [...new Set([...solution.inverters, ...solution.dc, ...solution.ac].map(({ inverter }) => inverter))].sort((a, b) => a - b);
+  const inverters = [...new Set([...solution.inverters, ...solution.dc, ...solution.ac]
+    .map(({ inverter }) => inverter).filter(Number.isInteger))].sort((a, b) => a - b);
   info('ly.el.xlsx.inverters', { v: inverters.length, s: value('int') });
   info('ly.el.xlsx.strings', { v: solution.dc.length, s: value('int') });
   const flagged = solution.dc.filter(({ issues }) => issues.length).length;
@@ -221,7 +223,7 @@ function summarySheet(solution, project, dc, ac, footer) {
   lengthRow('ly.el.xlsx.dcTotal', (format) => cellStyle('sub', format), dc.totals.total, ref(dc.sheet.name, TOTAL_COL, dc.totalRow));
   lengthRow('ly.el.xlsx.acTotal', (format) => cellStyle('sub', format), ac.total, ref(ac.sheet.name, 1, ac.totalRow));
   merges.push(`A${rows.length + 1}:E${rows.length + 1}`);
-  rows.push({ cells: [{ v: t('ly.el.xlsx.note'), s: S.subtitle }], height: 18 });
+  rows.push({ cells: [{ v: reportNote(solution), s: S.subtitle }], height: 18 });
 
   // per inverter
   rows.push({ cells: [], height: 10 });
@@ -232,7 +234,7 @@ function summarySheet(solution, project, dc, ac, footer) {
     const group = dc.subtotals.get(inverter);
     const acRoute = ac.byInverter.get(inverter);
     rows.push([
-      { v: inverterId(inverter), s: cellStyle(kind, 'center') },
+      { v: inverterId(solution, inverter), s: cellStyle(kind, 'center') },
       { v: group?.routes.length ?? 0, s: cellStyle(kind, 'int') },
       { v: sum(group?.routes.map(({ placed }) => placed) || []), s: cellStyle(kind, 'int') },
       group && group.totals.total !== null ? { v: group.totals.total, f: ref(dc.sheet.name, TOTAL_COL, group.row), s: cellStyle(kind, 'm') } : { s: cellStyle(kind, 'm') },

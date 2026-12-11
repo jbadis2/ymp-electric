@@ -88,7 +88,7 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     stroke('#685147', 2.4, [5, 5]);
     path(line);
   }
-  const hasSelection = focus?.inverter >= 0;
+  const hasSelection = Boolean(focus?.size || focus?.inverter >= 0);
   const selected = (inverter, string = -1) => hasSelection && (focus.has
     ? focus.has(inverter, string)
     : inverter === focus.inverter && (string < 0 || focus.string < 0 || string === focus.string));
@@ -113,8 +113,8 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
 
     // Stroke all the centre lines together so shared AC sections have one opacity.
     ctx.beginPath();
-    for (const route of data.ac) {
-      if (!acActive(route) && onScreen(route.points)) trace(route.points.map(project), false);
+    for (const route of data.acBundles || data.ac) {
+      if ((data.acBundles || !acActive(route)) && onScreen(route.points)) trace(route.points.map(project), false);
     }
     stroke('#30233e', 3.65);
     ctx.stroke();
@@ -170,17 +170,21 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
       trace(shape);
       ctx.stroke();
     }
-    let acLanes = laneCache.get(data.ac);
-    if (!acLanes) {
-      acLanes = trenchCableLanes(data.ac);
-      laneCache.set(data.ac, acLanes);
+    let acLanes = data.ac;
+    if (!data.manual) {
+      acLanes = laneCache.get(data.ac);
+      if (!acLanes) {
+        acLanes = trenchCableLanes(data.ac);
+        laneCache.set(data.ac, acLanes);
+      }
     }
     for (const route of acLanes) {
       if (!detail && !acActive(route)) continue;
-      const points = acCableShape(route.points.map(project), route.lanes, 3.8, 15);
+      const raw = route.points.map(project);
+      const points = data.manual ? raw : acCableShape(raw, route.lanes, 3.8, 15);
       if (points.length < 2) continue;
       cable(points, AC, active ? 2.3 : 1.65, '#30233e');
-      if (active) {
+      if (active && !data.manual) {
         const first = points[0], second = points[1];
         const distance = Math.hypot(second[0] - first[0], second[1] - first[1]);
         if (distance > 26) label(`AC · INV-${route.inverter + 1}`, (first[0] + second[0]) / 2, (first[1] + second[1]) / 2 - 4, '#e1caff');
@@ -208,23 +212,24 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
   }
   ctx.globalAlpha = 1;
   const labels = [];
-  for (const { inverter, point, color } of data.inverters) {
+  for (const { inverter, point, color, name } of data.inverters) {
     const [x, y] = project(point);
     if (x < -40 || y < -25 || x > map.width + 40 || y > map.height + 35) continue;
     ctx.fillStyle = color || inverterColor(inverter);
     ctx.fillRect(x - 7, y - 5, 14, 10);
     stroke(selected(inverter) ? '#ffe14a' : '#f1f8f6', selected(inverter) ? 2 : 1);
     ctx.strokeRect(x - 7, y - 5, 14, 10);
-    labels.push({ inverter, x, y: y - 8 });
+    const text = name ? (name.length > 22 ? `${name.slice(0, 21)}…` : name) : `INV-${inverter + 1}`;
+    labels.push({ inverter, x, y: y - 8, text, halfWidth: Math.max(19, text.length * 3.6) });
   }
   // A label that would overlap one already drawn is left out: the selected
   // inverters first, then in plan order.
   const shown = [];
   labels.sort((a, b) => Number(selected(b.inverter)) - Number(selected(a.inverter)));
-  for (const { inverter, x, y } of labels) {
-    if (shown.some((item) => Math.abs(item.x - x) < 38 && Math.abs(item.y - y) < 13)) continue;
-    shown.push({ x, y });
-    label(`INV-${inverter + 1}`, x, y);
+  for (const { x, y, text, halfWidth } of labels) {
+    if (shown.some((item) => Math.abs(item.x - x) < item.halfWidth + halfWidth && Math.abs(item.y - y) < 13)) continue;
+    shown.push({ x, y, halfWidth });
+    label(text, x, y);
   }
   if (data.outlet) {
     const [x, y] = project(data.outlet);
@@ -238,11 +243,20 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     const paint = draft.action === 'trench' ? TRENCH : '#fff';
     stroke(paint, 1.5, [5, 4]);
     path(draft.point ? [...draft.points, draft.point] : draft.points);
+    ctx.setLineDash([]);
     ctx.fillStyle = paint;
     for (const point of draft.point ? [...draft.points, draft.point] : draft.points) {
       ctx.beginPath();
       ctx.arc(...project(point), 3, 0, Math.PI * 2);
       ctx.fill();
+    }
+    if (draft.action === 'route' && draft.points.length >= 2) {
+      stroke('#ffc768', 2);
+      for (const point of [draft.points[0], draft.points.at(-1)]) {
+        ctx.beginPath();
+        ctx.arc(...project(point), 7, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
   }
   ctx.restore();
