@@ -455,6 +455,15 @@ export function createOverlay(app) {
     if (data.inverters.length || data.outlet || data.dc.length || data.ac.length || draft || trenches?.length) {
       drawElectricalOverlay(ctx, m, { data, focus, detail: forExport, draft, trenches, terminals: stringing });
     }
+    // handles to move the cables of the selected strings
+    if (!forExport && electricalControls.open()) {
+      ctx.setLineDash([]);
+      for (const { point } of electricalControls.segmentHandles()) {
+        const [x, y] = scr(...point);
+        ctx.fillStyle = '#f4f7f5'; ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
+        ctx.lineWidth = 1.2; ctx.strokeStyle = '#171d19'; ctx.strokeRect(x - 3.5, y - 3.5, 7, 7);
+      }
+    }
     if (showHandles) {
       const rings = [];
       state.sites.forEach((b, i) => rings.push([b, i === app.selectedSite ? C.sel : C.site]));

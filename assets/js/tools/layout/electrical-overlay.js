@@ -8,7 +8,7 @@ const LINK = '#e4e8e6';
 const JACKET = '#1b1f1c';
 const STRING = '#c8f03c';   // manual strings on the plan: YMP lime
 const PLUS = '#c8102e';     // + terminal: a warm red
-const MINUS = '#14213d';    // − terminal: a dark blue
+const MINUS = '#16181b';    // − terminal: black
 const PLUS_LIGHT = '#f08a96';   // + and − conductors under the tables, lighter on the dark jacket
 const MINUS_LIGHT = '#8ea2cf';
 const laneCache = new WeakMap();
@@ -35,6 +35,24 @@ function bounds(points) {
 function laneOffsets(lanes, metresPerPixel) {
   return lanes.map(({ offset, count, width, gap = 0 }) => (count > 1
     ? offset * Math.min(Math.max(gap / metresPerPixel, 1.5), Math.max((0.7 * width) / metresPerPixel, 10) / (count - 1)) : 0));
+}
+
+/** A polyline moved sideways by d pixels, with mitred corners. */
+function offsetLine(points, d) {
+  if (!d || points.length < 2) return points;
+  const normals = [];
+  for (let i = 1; i < points.length; i++) {
+    const dx = points[i][0] - points[i - 1][0], dy = points[i][1] - points[i - 1][1], len = Math.hypot(dx, dy) || 1;
+    normals.push([-dy / len, dx / len]);
+  }
+  return points.map(([x, y], i) => {
+    const a = normals[Math.max(0, i - 1)], b = normals[Math.min(normals.length - 1, i)];
+    let nx = a[0] + b[0], ny = a[1] + b[1];
+    const len = Math.hypot(nx, ny);
+    if (len < 1e-6) [nx, ny] = b; else { nx /= len; ny /= len; }
+    const scale = 1 / Math.max(0.35, nx * b[0] + ny * b[1]);
+    return [x + nx * d * scale, y + ny * d * scale];
+  });
 }
 
 export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, trenches = [], detail = false, terminals: allTerminals = false }) {
@@ -163,6 +181,18 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
       if ((route.kind !== 'positive' && route.kind !== 'negative') || !show(route) || !onScreen(route.points)) continue;
       const raw = (route.centre || route.points).map(project);
       if (raw.length >= 2) conductors.push([route.lanes ? laneShape(raw, laneOffsets(route.lanes, mpp), 3) : raw, route]);
+    }
+    // Manual design: + and − of a string share one cable route; opened on
+    // selection, side by side (red +, black −), each string beside the next.
+    if (data.manual && conductors.length) {
+      const order = [...new Set(conductors.map(([, { string }]) => string))].sort((a, b) => a - b);
+      const gap = 3.2, lanes = Math.min(order.length, 6);
+      conductors.forEach((entry) => {
+        const { string, kind } = entry[1];
+        const pair = order.indexOf(string) % lanes;
+        const offset = (2 * pair + (kind === 'negative' ? 1 : 0) - (2 * lanes - 1) / 2) * gap;
+        entry[0] = offsetLine(entry[0], offset);
+      });
     }
     const width = Math.min(2.2, Math.max(1, 0.05 / mpp)) * (active ? 1.3 : 1);
     for (const [shape, { inverter }] of conductors) {

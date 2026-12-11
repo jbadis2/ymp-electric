@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyStringPattern, autoHomeRuns, stringFromTerminals } from '../assets/js/tools/layout/manual-stringing.js';
+import { applyStringPattern, stringFromTerminals } from '../assets/js/tools/layout/manual-stringing.js';
 
 // A 2P table: 2 module lines × `cols` modules, 1.1 m wide, 2.3 m tall, rows along x.
 function table(id, x0, y0, cols) {
@@ -76,28 +76,4 @@ test('pattern: the strings of one table copied onto every table of the same size
   assert.deepEqual(mirrored[0].map(({ slot }) => slot), [3, 2, 1, 0]);
   const taken = applyStringPattern({ tables, source: 'A', strings, taken: (id, slot) => id === 'B' && slot === 5 });
   assert.equal(taken.length, 3, 'a copy over a wired module is left out');
-});
-
-test('home runs: out to the aisle, along it, into the inverter; lanes side by side', () => {
-  // two table rows, aisle between y = 4.62 and 8; inverter east of the rows, in that aisle
-  const tables = [table('A', 0, 0, 6), table('C', 0, 8, 6)];
-  const ends = [
-    { key: 'p', tableId: 'A', point: [0.55, 3.47] },
-    { key: 'n', tableId: 'A', point: [1.67, 3.47] },
-    { key: 'q', tableId: 'C', point: [0.55, 9.15] },
-  ];
-  const runs = autoHomeRuns({ tables, ends, inverter: [9, 6.3] });
-  for (const [key, pts] of runs) {
-    assert.ok(pts.length >= 1, key);
-    // every leg is axis-parallel
-    const all = [ends.find((e) => e.key === key).point, ...pts, [9, 6.3]];
-    for (let i = 1; i < all.length - 1; i++) {
-      const [a, b] = [all[i - 1], all[i]];
-      assert.ok(Math.abs(a[0] - b[0]) < 1e-6 || Math.abs(a[1] - b[1]) < 1e-6, `${key} leg ${i}`);
-    }
-    // the aisle leg lies between the rows
-    assert.ok(pts[0][1] > 4.62 && pts[0][1] < 8, `${key} in the aisle`);
-  }
-  const lanes = new Set([...runs.values()].map((pts) => pts[0][1].toFixed(3)));
-  assert.equal(lanes.size, 3, 'each conductor on its own lane');
 });

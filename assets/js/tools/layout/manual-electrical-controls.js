@@ -1,6 +1,7 @@
 import { t } from '../../i18n.js?v=__BUILD__';
 import { manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
-import { applyStringPattern, autoHomeRuns, stringFromTerminals } from './manual-stringing.js?v=__BUILD__';
+import { applyStringPattern, stringFromTerminals } from './manual-stringing.js?v=__BUILD__';
+import { routeStringCables } from './cable-router.js?v=__BUILD__';
 
 const stringName = (id) => `S${id + 1}`;
 const inverterName = ({ id, name }) => name || `INV-${id + 1}`;
@@ -99,39 +100,42 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   /** Every string that lies wholly on the table: the template to copy. */
   const tableStrings = (tableId) => project().strings.filter(({ modules }) => modules.every((ref) => ref.tableId === tableId));
 
-  /** Strings to cable automatically: the selected ones on an inverter, or all of the selected inverter. */
+  /** Strings on an inverter whose + and − are on the plan: the ones to cable. */
   function autoRouteTargets() {
     const sol = solution();
-    const strings = picked().length ? picked() : selectedInverter != null
-      ? project().strings.filter(({ inverter: id }) => id === selectedInverter) : [];
-    return strings.filter(({ id, inverter: owner }) => owner != null && sol.stringById.get(id)?.terminals);
+    return project().strings.filter(({ id, inverter: owner }) => owner != null && sol.stringById.get(id)?.terminals);
   }
 
+  /** Every string to its inverter: shortest, along the aisles and gaps, + and − together. */
   function autoRoute() {
     const targets = autoRouteTargets();
     if (!targets.length || !liveLayout()) return;
     const sol = solution(), frame = app.layout.frame, data = project();
     const local = (p) => frame.toLocal(...p);
+    const terminal = (string, kind) => {
+      const ref = (kind === 'positive') !== string.reversed ? string.modules[0] : string.modules.at(-1);
+      return { tableId: ref.tableId, point: local(sol.stringById.get(string.id).terminals[kind]) };
+    };
+    const runs = routeStringCables({
+      tables: app.layout.result.tables,
+      sites: state.sites.map((ring) => ring.map(local)),
+      strings: targets.map((string) => ({
+        key: String(string.id), inverter: string.inverter,
+        positive: terminal(string, 'positive'), negative: terminal(string, 'negative'),
+      })),
+      inverters: new Map(data.inverters.map(({ id, point }) => [id, local(point)])),
+    });
     const routes = [];
-    for (const inverterId of new Set(targets.map(({ inverter: id }) => id))) {
-      const device = sol.inverterById.get(inverterId);
-      if (!device) continue;
-      const ends = [];
-      for (const string of targets.filter(({ inverter: id }) => id === inverterId)) {
-        const solved = sol.stringById.get(string.id);
-        for (const kind of ['positive', 'negative']) {
-          const ref = (kind === 'positive') !== string.reversed ? string.modules[0] : string.modules.at(-1);
-          ends.push({ key: `${kind}:${string.id}`, kind, string: string.id, tableId: ref.tableId, point: local(solved.terminals[kind]) });
-        }
-      }
-      const runs = autoHomeRuns({ tables: app.layout.result.tables, ends, inverter: local(device.point) });
-      for (const { key, kind, string } of ends) {
-        routes.push({ kind, string, inverter: inverterId, waypoints: (runs.get(key) || []).map((p) => frame.toLonLat(...p)) });
+    for (const string of targets) {
+      const run = runs.get(String(string.id));
+      if (!run) continue;
+      for (const kind of ['positive', 'negative']) {
+        routes.push({ kind, string: string.id, inverter: string.inverter, waypoints: run[kind].map((p) => frame.toLonLat(...p)) });
       }
     }
     const replaced = new Set(routes.map(manualRouteKey));
     commit({ ...data, routes: [...data.routes.filter((route) => !replaced.has(manualRouteKey(route))), ...routes] });
-    toast(t('ly.manual.autoRouted', { n: routes.length }));
+    toast(t('ly.manual.autoRouted', { n: routes.length / 2 }));
   }
 
   function applyPattern() {
@@ -380,17 +384,116 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     return best;
   }
 
+  const screenDistance = (pt, a, b) => {
+    const [ax, ay] = map.lonLatToScreen(...a), [bx, by] = map.lonLatToScreen(...b);
+    const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
+    const t = len ? Math.max(0, Math.min(1, ((pt.sx - ax) * dx + (pt.sy - ay) * dy) / len)) : 0;
+    return Math.hypot(pt.sx - (ax + t * dx), pt.sy - (ay + t * dy));
+  };
+
+  /** The strings whose cable passes within a few pixels of the point. */
+  function cableStrings(pt) {
+    const found = new Set();
+    if (!project().visible.dc) return [];
+    for (const { string, drawing: lines } of solution().dc || []) {
+      for (const { kind, points } of lines) {
+        if (kind !== 'positive' && kind !== 'negative') continue;
+        if (points.some((p, i) => i && screenDistance(pt, points[i - 1], p) < 6)) { found.add(string); break; }
+      }
+    }
+    return [...found];
+  }
+
+  /* ── moving a cable: drag the handle in the middle of one of its straight runs ── */
+  const MAX_HANDLE_STRINGS = 8;
+  let segmentDrag = null;
+  /** The cables of the selected strings, ends included (lon/lat). */
+  function selectedCables() {
+    if (!selectedStrings.size || selectedStrings.size > MAX_HANDLE_STRINGS) return [];
+    const sol = solution(), out = [];
+    for (const route of project().routes) {
+      if (route.kind === 'ac' || !selectedStrings.has(route.string)) continue;
+      const anchors = manualRouteAnchors(sol, route);
+      if (anchors) out.push({ route, points: [anchors.start, ...route.waypoints, anchors.end] });
+    }
+    return out;
+  }
+  /** Handles: the middle of each straight run long enough to grab. */
+  function segmentHandles() {
+    if (!app.layout || action) return [];
+    const seen = new Set(), handles = [];
+    for (const { points } of selectedCables()) {
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i];
+        const [ax, ay] = map.lonLatToScreen(...a), [bx, by] = map.lonLatToScreen(...b);
+        if (Math.hypot(bx - ax, by - ay) < 24) continue;
+        const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        const key = `${Math.round((ax + bx) / 2)}:${Math.round((ay + by) / 2)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        handles.push({ point: mid, a, b });
+      }
+    }
+    return handles;
+  }
+  function segmentAt(pt) {
+    let best = null, distance = 9;
+    for (const handle of segmentHandles()) {
+      const [x, y] = map.lonLatToScreen(...handle.point);
+      const d = Math.hypot(pt.sx - x, pt.sy - y);
+      if (d < distance) { best = handle; distance = d; }
+    }
+    return best;
+  }
+  function startSegmentDrag(handle) {
+    const frame = app.layout.frame, local = (p) => frame.toLocal(...p);
+    const a = local(handle.a), b = local(handle.b);
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    segmentDrag = {
+      a, b, normal: [-(b[1] - a[1]) / len, (b[0] - a[0]) / len], moved: false,
+      lines: selectedCables().map(({ route, points }) => ({ route, points: points.map(local) })),
+    };
+  }
+  function dragSegment(pt) {
+    if (!segmentDrag || !liveLayout()) return;
+    const { a, b, normal, lines } = segmentDrag, frame = app.layout.frame;
+    const p = frame.toLocal(pt.lon, pt.lat);
+    const shift = (p[0] - a[0]) * normal[0] + (p[1] - a[1]) * normal[1];
+    const move = ([x, y]) => [x + normal[0] * shift, y + normal[1] * shift];
+    const near = (u, w) => Math.hypot(u[0] - w[0], u[1] - w[1]) < 0.05;
+    const changed = new Map();
+    for (const { route, points } of lines) {
+      const k = points.findIndex((q, i) => i && ((near(points[i - 1], a) && near(q, b)) || (near(points[i - 1], b) && near(q, a))));
+      if (k < 1) continue;
+      const next = points.map((q) => [...q]);
+      const last = points.length - 1;
+      // the ends stay on the terminal and the inverter: a short jog keeps the corners square
+      if (k === last) next.splice(last, 0, move(points[last]));
+      else next[k] = move(points[k]);
+      if (k - 1 === 0) next.splice(1, 0, move(points[0]));
+      else next[k - 1] = move(points[k - 1]);
+      changed.set(manualRouteKey(route), next.slice(1, -1).map((q) => frame.toLonLat(...q)));
+    }
+    if (!changed.size) return;
+    const data = project();
+    commit({ ...data, routes: data.routes.map((route) => (changed.has(manualRouteKey(route)) ? { ...route, waypoints: changed.get(manualRouteKey(route)) } : route)) }, !segmentDrag.moved);
+    segmentDrag.moved = true;
+  }
+  const endSegmentDrag = () => { segmentDrag = null; };
+
   function pick(pt, module) {
     const id = hitInverter(pt);
     const toggle = pt.e.shiftKey || pt.e.ctrlKey || pt.e.metaKey;
     if (id != null) selectedInverter = id;
     else {
       const string = module && app.layout?.manualAssignments?.get(module.key)?.string;
+      const cables = string == null ? cableStrings(pt) : [];
       if (!toggle) selectedStrings.clear();
       if (string != null) {
         if (toggle && selectedStrings.has(string)) selectedStrings.delete(string);
         else selectedStrings.add(string);
-      } else if (!toggle) selectedInverter = null;
+      } else if (cables.length) for (const id of cables) selectedStrings.add(id);
+      else if (!toggle) selectedInverter = null;
     }
     refreshMap();
   }
@@ -622,7 +725,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     snapRoute: () => action?.type === 'route' || action?.type === 'trench',
     showTrenches: () => panel.open && (el('ac-tools').open || action?.type === 'route' || action?.type === 'trench'),
     selectedModules: () => picked().flatMap(({ modules }) => modules),
-    autoWiring, pickBox,
+    autoWiring, pickBox, cableStrings, segmentHandles, segmentAt, startSegmentDrag, dragSegment, endSegmentDrag,
     open: () => panel.open && liveLayout(),
   };
 }

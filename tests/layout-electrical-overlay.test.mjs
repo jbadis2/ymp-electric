@@ -44,19 +44,19 @@ test('the overview shows shared routes and inverter labels, with details for the
   assert.ok(overview.strokes.includes('#ffc768'));
   assert.equal(overview.strokes.filter((color) => color === '#ceadf3').length, 1);
   assert.ok(!overview.strokes.includes('#c8102e'));
-  assert.ok(!overview.strokes.includes('#14213d'));
+  assert.ok(!overview.strokes.includes('#16181b'));
   assert.deepEqual(overview.labels, ['INV-1', 'INV-2']);
 
   const selected = render({ focus: selectionFocus(new Set(['0:0'])) });
   assert.ok(selected.strokes.includes('#c8102e'));
-  assert.ok(!selected.strokes.includes('#14213d'));
+  assert.ok(!selected.strokes.includes('#16181b'));
   assert.ok(selected.labels.includes('+'));
   assert.ok(!selected.labels.includes('−'));
 
   const exported = render({ detail: true });
   assert.ok(!exported.strokes.includes('#ffc768'));
   assert.ok(exported.strokes.includes('#c8102e'));
-  assert.ok(exported.strokes.includes('#14213d'));
+  assert.ok(exported.strokes.includes('#16181b'));
   assert.ok(exported.labels.includes('+') && exported.labels.includes('−'));
 });
 

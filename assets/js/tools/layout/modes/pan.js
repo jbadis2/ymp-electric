@@ -19,6 +19,13 @@ export function createPanMode(app) {
     down(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return false;
       const h = hitHandle(pt);
+      // a cable of the selected strings: drag the middle of a straight run to move it
+      const segment = !h && app.electricalControls?.open?.() && app.electricalControls.segmentAt(pt);
+      if (segment) {
+        app.electricalControls.startSegmentDrag(segment);
+        app.dragging = { kind: 'cable' };
+        return true;
+      }
       if (h) {
         // Ctrl (⌘) + drag on a corner: a new corner comes out of it
         app.dragging = h.kind === 'vertex' && (pt.e.ctrlKey || pt.e.metaKey) ? { ...h, kind: 'dup', sx: pt.sx, sy: pt.sy } : h;
@@ -28,6 +35,7 @@ export function createPanMode(app) {
     },
     drag(pt) {
       if (!app.dragging) return;
+      if (app.dragging.kind === 'cable') { app.electricalControls.dragSegment(pt); return; }
       const ring = ringRef(app.dragging.ring);
       if (!app.dragging.pushed) { pushHistory(); app.dragging.pushed = true; }
       if (app.dragging.kind === 'mid') {
@@ -47,13 +55,15 @@ export function createPanMode(app) {
       map.redraw();
     },
     up(pt, moved) {
+      if (app.dragging?.kind === 'cable') { app.dragging = null; app.electricalControls.endSegmentDrag(); return; }
       if (app.dragging) {
         app.dragging = null;
         if (moved) app.siteChanged();
       }
     },
     cancel() {
-      if (app.dragging?.pushed) app.siteChanged();
+      if (app.dragging?.kind === 'cable') app.electricalControls.endSegmentDrag();
+      else if (app.dragging?.pushed) app.siteChanged();
       app.dragging = null;
     },
     click(pt) {
@@ -63,7 +73,7 @@ export function createPanMode(app) {
       const controls = app.electricalControls;
       if (!h && controls?.open?.()) {
         const module = app.moduleAt(pt);
-        if (controls.hitInverter(pt) != null || (module && app.layout?.manualAssignments?.has(module.key))) {
+        if (controls.hitInverter(pt) != null || (module && app.layout?.manualAssignments?.has(module.key)) || controls.cableStrings(pt).length) {
           controls.pick(pt, module);
           return;
         }
@@ -86,7 +96,7 @@ export function createPanMode(app) {
       const h = hitHandle(pt);
       if (h?.kind === 'vertex') deleteVertex(h);
     },
-    cursor: (pt) => (hitHandle(pt) ? 'move' : ''),
+    cursor: (pt) => (hitHandle(pt) || (app.electricalControls?.open?.() && app.electricalControls.segmentAt(pt)) ? 'move' : ''),
   };
 
   return { deleteVertex };
