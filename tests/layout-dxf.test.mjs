@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { egsaToWgs, localFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
-import { buildLayoutDXF, DXF_ELECTRICAL_LAYERS, DXF_LAYERS, splitLayer } from '../assets/js/tools/layout/export.js';
-import { lighterAci, nearestAci } from '../assets/js/tools/layout/dxf-geometry.js';
+import { buildLayoutDXF, DXF_ELECTRICAL_LAYERS, DXF_LAYERS } from '../assets/js/tools/layout/export.js';
+import { nearestAci } from '../assets/js/tools/layout/dxf-geometry.js';
 import { routeStringCables } from '../assets/js/tools/layout/cable-router.js';
 import { manualElectricalLayers, manualModuleKey, parseManualElectrical, solveManualElectrical } from '../assets/js/tools/layout/manual-electrical.js';
 
@@ -10,26 +10,21 @@ const origin = [22.42, 39.62];
 const frame = localFrame(...origin);
 const LL = (pts) => pts.map(([x, y]) => frame.toLonLat(x, y));
 const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-const TABLE_WIDTH = 23 * 1.13 - 0.02;
-
-/** 40 tables of 23 portrait modules (1.11 × 2.17 m, 2 cm apart), a road through the middle. */
+/** Tables of 23 portrait modules (1.11 × 2.17 m, 2 cm apart), a road through the middle. */
 function project(extra = {}) {
-  const tables = [], modules = [];
+  const modules = [];
   for (let row = 0; row < 10; row++) {
     for (let col = 0; col < 4; col++) {
       const x = -56 + col * 28, y = -60 + row * 12;
       if (Math.abs(y) < 5) continue;
-      const table = [];
-      for (let m = 0; m < 23; m++) table.push(LL(rect(x + m * 1.13, y, 1.11, 2.17)));
-      tables.push(table);
-      modules.push(...table);
+      for (let m = 0; m < 23; m++) modules.push(LL(rect(x + m * 1.13, y, 1.11, 2.17)));
     }
   }
   return {
     sites: [LL(rect(-60, -65, 60, 130)), LL(rect(0, -65, 60, 130))],
     zones: [LL(rect(20, 30, 15, 15))],
     roads: [{ points: LL([[-55, 0], [55, 0]]), width: 4, offset: 1 }],
-    origin, modules, tables,
+    origin, modules,
     info: {
       title: 'Φ/Β διάταξη', subtitle: 'Σχέδιο χωροθέτησης',
       rows: [['Ημερομηνία', '2026-12-09'], ['Ισχύς', '500 kWp'], ['Σύστημα συντεταγμένων', 'ΕΓΣΑ87 (EPSG:2100)']],
@@ -76,6 +71,23 @@ function parse(dxf) {
 const xy = (e, k = 10) => [Number(e.g[k][0]), Number(e.g[k + 10][0])];
 const on = (dxf, layer, type) => dxf.entities.filter((e) => e.g[8]?.[0] === layer && (!type || e.type === type));
 const len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+
+function moduleOutlines(dxf, layer, modules) {
+  const entities = on(dxf, layer);
+  assert.equal(entities.length, modules.length * 4);
+  modules.forEach((module, index) => {
+    const corners = module.map((point) => wgsToEgsa(...point));
+    for (let i = 0; i < 4; i++) {
+      const line = entities[index * 4 + i];
+      assert.equal(line.type, 'LINE');
+      assert.equal(Number(line.g[30][0]), 0);
+      assert.equal(Number(line.g[31][0]), 0);
+      assert.ok(len(xy(line), corners[i]) < 0.00008, `start of panel ${index}, side ${i}`);
+      assert.ok(len(xy(line, 11), corners[(i + 1) % 4]) < 0.00008, `end of panel ${index}, side ${i}`);
+    }
+  });
+  return entities;
+}
 
 /** Polylines as point lists: [{ layer, closed, points }]. */
 function polylines(dxf) {
@@ -148,46 +160,28 @@ test('DXF is plain ByLayer line work on named PV layers, without zones, table ou
     if (e.type === 'SOLID') assert.ok([DXF_LAYERS.ROADS_FILL, DXF_LAYERS.NORTH, DXF_LAYERS.SCALE].includes(layer), `no fill on ${layer}`);
   }
   assert.equal(open, null);
-  // zones are not drawn at all: nothing inside the keep-out square that is not a module grid line
+  // Only the two site perimeters are drawn on the boundary layer.
   assert.equal(polylines(dxf).filter((p) => p.layer === DXF_LAYERS.BOUNDARY).length, 2);
   assert.equal(dxf.layers.get(DXF_LAYERS.BOUNDARY).ltype, 'PV-DASHDOT');
 });
 
-test('DXF module grid: every shared edge is one line, no duplicates, in the glass colour', () => {
+test('DXF exports every panel as four LINE entities at its projected corners', () => {
   const p = project();
   const dxf = parse(buildLayoutDXF(p));
-  const lines = on(dxf, DXF_LAYERS.MODULES, 'LINE').map((e) => [xy(e, 10), xy(e, 11)]);
-  assert.equal(on(dxf, DXF_LAYERS.MODULES).length, lines.length, 'modules are LINEs only');
-  // per table: bottom and top edges across the table, and 24 cross lines (23 modules share 22 inner edges)
-  assert.equal(lines.length, p.tables.length * (2 + 24));
-  const long = lines.filter(([a, b]) => len(a, b) > 20);
-  assert.equal(long.length, p.tables.length * 2);
-  for (const [a, b] of long) assert.ok(Math.abs(len(a, b) - TABLE_WIDTH) < 0.01, `${len(a, b)}`);
-  const short = lines.filter(([a, b]) => len(a, b) < 20);
-  for (const [a, b] of short) assert.ok(Math.abs(len(a, b) - 2.17) < 0.01);
-  // no two module lines overlap
-  const key = ([a, b]) => [a, b].map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).sort().join('|');
-  assert.equal(new Set(lines.map(key)).size, lines.length);
-  // the colour of the app's glass, a lighter shade of the same hue for the half-cut line
-  const glass = dxf.layers.get(DXF_LAYERS.MODULES).color;
-  assert.equal(dxf.layers.get(splitLayer(DXF_LAYERS.MODULES)).color, lighterAci(glass));
-  assert.equal(Math.floor(glass / 10), Math.floor(lighterAci(glass) / 10), 'same hue');
+  moduleOutlines(dxf, DXF_LAYERS.MODULES, p.modules);
+  assert.equal(dxf.layers.get(DXF_LAYERS.MODULES).ltype, 'CONTINUOUS');
+  assert.ok(![...dxf.layers.keys()].some((layer) => layer.endsWith('-SPLIT')));
 });
 
-test('DXF half-cut line runs once across each table, through the middle of the long side', () => {
-  const p = project();
-  const dxf = parse(buildLayoutDXF(p));
-  const splits = on(dxf, splitLayer(DXF_LAYERS.MODULES), 'LINE').map((e) => [xy(e, 10), xy(e, 11)]);
-  assert.equal(splits.length, p.tables.length);
-  const centres = p.tables.map((table) => {
-    const pts = [table[0][0], table.at(-1)[2]].map(([lon, lat]) => wgsToEgsa(lon, lat));
-    return [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
-  });
-  for (const [a, b] of splits) {
-    assert.ok(Math.abs(len(a, b) - TABLE_WIDTH) < 0.01);
-    const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    assert.ok(centres.some((c) => len(c, mid) < 0.01), 'through a table centre');
-  }
+test('DXF preserves the 2 cm gap between rotated panel outlines', () => {
+  const w = 1.11, h = 2.17, gap = 0.02;
+  const c = Math.cos(0.52), s = Math.sin(0.52);
+  const rotate = (ring) => LL(ring.map(([x, y]) => [x * c - y * s, x * s + y * c]));
+  const modules = [rotate(rect(0, 0, w, h)), rotate(rect(w + gap, 0, w, h))];
+  const dxf = parse(buildLayoutDXF(project({ modules })));
+  const lines = moduleOutlines(dxf, DXF_LAYERS.MODULES, modules);
+  const gapInDrawing = len(xy(lines[0], 11), xy(lines[4]));
+  assert.ok(Math.abs(gapInDrawing - gap) < 0.0002);
 });
 
 test('DXF roads: a grey fill of SOLID triangles covering the road, its outline, no clearance band', () => {
@@ -261,8 +255,7 @@ test('DXF colours modules per inverter on their own layers', () => {
   for (const [n, color] of [[1, '#3878dc'], [2, '#dc4d58']]) {
     const name = `${DXF_LAYERS.MODULES}-INV-${n}`;
     assert.equal(dxf.layers.get(name).color, nearestAci(color));
-    assert.equal(dxf.layers.get(splitLayer(name)).color, lighterAci(nearestAci(color)));
-    assert.equal(on(dxf, name, 'LINE').length, (p.tables.length / 2) * 26);
+    moduleOutlines(dxf, name, moduleGroups.find(({ inverter }) => inverter + 1 === n).modules);
   }
   const names = [...dxf.layers.keys()];
   assert.ok(names.indexOf(`${DXF_LAYERS.MODULES}-INV-1`) < names.indexOf(`${DXF_LAYERS.MODULES}-INV-2`));
@@ -431,7 +424,7 @@ test('electrical DXF: + and − home runs on their own layers, the string wiring
   const plus = lines.find(({ layer }) => layer === pos);
   assert.equal(plus.points.length, 4);
   assert.equal(lines.find(({ layer }) => layer === wiring).points.length, 2);
-  // the string wiring lies under the module grid, the home runs above it
+  // the string wiring lies under the module outlines, the home runs above them
   const first = (layer) => dxf.entities.findIndex((e) => e.g[8]?.[0] === layer);
   assert.ok(first(wiring) < first(DXF_LAYERS.MODULES) && first(DXF_LAYERS.MODULES) < first(pos));
 });

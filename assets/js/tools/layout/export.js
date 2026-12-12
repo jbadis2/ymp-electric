@@ -6,8 +6,7 @@
  * line work with colour and linetype ByLayer:
  *   PV-BOUNDARY                 site boundary (dash-dot)
  *   PV-ROADS, PV-ROADS-FILL     road outline and its grey fill (SOLID triangles)
- *   PV-MODULES[-INV-n]          module grid in the app's colour, one layer per inverter
- *   PV-MODULES[-INV-n]-SPLIT    half-cut lines, a lighter shade of the same hue
+ *   PV-MODULES[-INV-n]          four LINE entities per module, one layer per inverter
  *   PV-DC-STRING-INV-n          string interconnections and returns under the tables
  *   PV-DC-POS-INV-n, PV-DC-NEG-INV-n   + and − home runs, each conductor on its lane
  *   PV-TRENCHES, PV-AC-INV-n    trenches and AC cables per inverter
@@ -23,7 +22,7 @@
  */
 import { wgsToEgsa } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
-import { lighterAci, moduleGrid, nearestAci, simplifyPath, triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
+import { nearestAci, simplifyPath, triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 
 export const DXF_LAYERS = {
@@ -36,7 +35,6 @@ export const DXF_ELECTRICAL_LAYERS = {
   DC_ROUTES: 'PV-DC-ROUTES', AC_ROUTES: 'PV-AC-ROUTES',
 };
 const perInverter = (base, inverter) => (Number.isInteger(inverter) && inverter >= 0 ? `${base}-INV-${inverter + 1}` : base);
-export const splitLayer = (layer) => `${layer}-SPLIT`;
 
 // AutoCAD colour index per role: the app's colours, calm greys for roads and the title grid.
 const ACI = {
@@ -218,7 +216,7 @@ const DC_KINDS = {
 
 /**
  * Collect cable paths per layer and drop repeated geometry within each layer.
- * Detailed wiring can sit below the module grid or start switched off.
+ * Detailed wiring can sit below the module outlines or start switched off.
  */
 function cableSets(electrical, E, overview) {
   const { trenches = [], dc = [], ac = [], bundles = [], acBundles } = electrical || {};
@@ -490,14 +488,13 @@ export function buildLayoutDXF(d) {
   };
   drawCables(true);
 
-  const grid = moduleGrid(pv.modules);
-  for (const { a, b, group } of grid.edges) {
+  for (const { corners, group } of pv.modules) {
+    if (corners.length !== 4) continue;
     const { name, color } = pv.layers[group];
-    dw.line(layer(name, color), a, b);
-  }
-  for (const { a, b, group } of grid.splits) {
-    const { name, color } = pv.layers[group];
-    dw.line(layer(splitLayer(name), lighterAci(color)), a, b);
+    const moduleLayer = layer(name, color);
+    for (let i = 0; i < corners.length; i++) {
+      dw.line(moduleLayer, corners[i], corners[(i + 1) % corners.length]);
+    }
   }
 
   drawCables(false);
