@@ -178,7 +178,9 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
       metres: drawn.length ? drawn.reduce((sum, route) => sum + route.metres, 0) : null,
     };
   });
-  return { ...solution, dc, ac, bundles: sharedManualSegments(segmentRoutes), acBundles: sharedManualSegments(ac) };
+  // The committed DC polylines were constructed in this same metric plane.
+  const bundles = sharedManualSegments(segmentRoutes, (point) => frame.toLocal(...point));
+  return { ...solution, dc, ac, bundles, acBundles: sharedManualSegments(ac) };
 }
 
 /** Visibility-filtered input shared by the map, the printed plan and DXF. */

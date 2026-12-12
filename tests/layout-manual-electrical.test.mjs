@@ -142,6 +142,28 @@ test('dragging an inverter previews both cable endpoints and commits a single mo
   assert.equal(commits.length, 1, 'escape and a drop outside the work area leave the saved position intact');
 });
 
+test('collinear DC routes with different vertices share one overview line in the layout frame', () => {
+  const [a, b, c, d, e] = [0, 6, 10, 14, 20].map((x) => geo([x, x]));
+  const modules = [makeModule(0, [0, 0]), makeModule(1, [14, 14])];
+  const project = parseManualElectrical({
+    v: 1,
+    strings: modules.map(({ ref }, id) => ({ id, inverter: id, modules: [ref] })),
+    inverters: [{ id: 0, point: e }, { id: 1, point: b }],
+    routes: [
+      { kind: 'positive', string: 0, inverter: 0, waypoints: [c] },
+      { kind: 'positive', string: 1, inverter: 1, waypoints: [] },
+    ],
+  });
+  const solution = solveManualElectrical({ project, layout: makeLayout(modules) });
+  const layers = manualElectricalLayers(solution);
+  assert.deepEqual(layers.bundles, [
+    { points: [a, b], count: 1 }, { points: [b, d], count: 2 }, { points: [d, e], count: 1 },
+  ]);
+  assert.deepEqual(layers.dc.map(({ points }) => points), [[a, c, e], [d, b]]);
+  near(solution.dc[0].lengths.positive, Math.hypot(20, 20));
+  near(solution.dc[1].lengths.positive, Math.hypot(8, 8));
+});
+
 test('panel ownership and stable refs prevent automatic replacement after edits', () => {
   const conflicting = parseManualElectrical({ ...raw, strings: [
     raw.strings[0], { id: 9, modules: [panels[0].ref, panels[2].ref] },

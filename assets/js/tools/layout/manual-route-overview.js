@@ -1,14 +1,14 @@
 import { lonLatToMerc } from './geo.js?v=__BUILD__';
 
 const SLOPE_STEP = 1e-7;
-const LINE_STEP = 0.001;  // Mercator metres
+const LINE_STEP = 0.001;  // projected metres
 
 /** Split overlapping map segments into stretches carrying the same number of circuits. */
-export function sharedManualSegments(routes) {
+export function sharedManualSegments(routes, toXY = ([lon, lat]) => lonLatToMerc(lon, lat)) {
   const first = routes.find(({ points }) => points.length)?.points[0];
   if (!first) return [];
-  const origin = lonLatToMerc(...first);
-  const project = (point) => lonLatToMerc(...point).map((value, i) => value - origin[i]);
+  const origin = toXY(first);
+  const project = (point) => toXY(point).map((value, i) => value - origin[i]);
   const lines = new Map();
   for (const { string, inverter, points } of routes) {
     const circuit = string ?? inverter;

@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { localFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
+import { egsaToWgs, localFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
 import { buildLayoutDXF, DXF_ELECTRICAL_LAYERS, DXF_LAYERS, splitLayer } from '../assets/js/tools/layout/export.js';
 import { lighterAci, nearestAci } from '../assets/js/tools/layout/dxf-geometry.js';
+import { routeStringCables } from '../assets/js/tools/layout/cable-router.js';
+import { manualElectricalLayers, manualModuleKey, parseManualElectrical, solveManualElectrical } from '../assets/js/tools/layout/manual-electrical.js';
 
 const origin = [22.42, 39.62];
 const frame = localFrame(...origin);
@@ -347,6 +349,58 @@ test('electrical DXF opens on shared routes and retains the detailed layers', ()
   assert.equal(ac.length, 3, 'shared trench is written once');
   assert.ok(ac.every((line) => [xy(line), xy(line, 11)].every((p) => len(p, wgsToEgsa(...outlet)) > 1)));
   assert.ok(on(dxf, INVERTERS, 'TEXT').some(({ g }) => g[1][0] === 'INV-2'));
+});
+
+test('a shared road crossing exports once in the overview with each DC conductor editable', () => {
+  const { DC_ROUTES, DC_POS, DC_NEG } = DXF_ELECTRICAL_LAYERS;
+  const site = rect(-24, -12, 42, 34);
+  const road = { points: [[-4, -20], [5, 25]], width: 4, offset: 0 };
+  const inverter = [6, 8], kinds = ['positive', 'negative'];
+  const tables = [0, 7].map((y, id) => ({ id: String(id), corners: rect(-18 + id, y, 12, 2) }));
+  const targets = tables.map(({ id, corners: [[x, y]] }) => ({
+    key: id, inverter: 0,
+    positive: { tableId: id, point: [x + 0.6, y + 1] },
+    negative: { tableId: id, point: [x + 11.4, y + 1] },
+  }));
+  const runs = routeStringCables({ tables, sites: [site], roads: [road], strings: targets, inverters: new Map([[0, inverter]]) });
+  const moduleByRef = new Map(), strings = [], routes = [];
+  for (const [id, target] of targets.entries()) {
+    const modules = kinds.map((kind, slot) => {
+      const ref = { tableId: target.key, slot }, key = manualModuleKey(ref);
+      moduleByRef.set(key, { key, center: LL([target[kind].point])[0] });
+      routes.push({ kind, string: id, inverter: 0, waypoints: LL(runs.get(target.key)[kind]) });
+      return ref;
+    });
+    strings.push({ id, inverter: 0, modules });
+  }
+  const layout = { frame, moduleByRef };
+  const saved = parseManualElectrical({ v: 1, strings, routes, inverters: [{ id: 0, point: LL([inverter])[0] }] });
+  const solution = solveManualElectrical({ project: saved, layout });
+  const electrical = manualElectricalLayers(solution);
+  const dxf = parse(buildLayoutDXF({ origin, sites: [LL(site)], roads: [{ ...road, points: LL(road.points) }], electrical, cableOverview: true }));
+  const toLocal = (point) => frame.toLocal(...egsaToWgs(...point));
+  const roadSide = ([x, y]) => x - 0.2 * y;
+  const crosses = ([a, b]) => roadSide(a) * roadSide(b) < 0;
+  const bundles = electrical.bundles.filter(({ points }) => crosses(points.map((point) => frame.toLocal(...point))));
+  const crossings = on(dxf, DC_ROUTES, 'LINE').map((line) => [xy(line), xy(line, 11)].map(toLocal)).filter(crosses);
+  assert.equal(bundles.length, 1);
+  assert.equal(bundles[0].count, 2);
+  assert.equal(crossings.length, 1);
+  assert.ok(Math.abs(crossings[0][0][1] - frame.toLocal(...bundles[0].points[0])[1]) < 0.003);
+
+  for (const [kind, layer] of [['positive', `${DC_POS}-INV-1`], ['negative', `${DC_NEG}-INV-1`]]) {
+    assert.ok(dxf.layers.get(layer).color < 0, 'detailed editable routes start hidden');
+    const details = polylines(dxf).filter((entry) => entry.layer === layer);
+    assert.equal(details.length, strings.length);
+    details.forEach(({ points }, i) => {
+      const expected = electrical.dc.find((entry) => entry.kind === kind && entry.string === i).points.map((point) => wgsToEgsa(...point));
+      assert.equal(points.length, expected.length);
+      points.forEach((point, j) => assert.ok(len(point, expected[j]) < 0.00008));
+      const local = points.map(toLocal);
+      const metres = local.slice(1).reduce((sum, point, j) => sum + len(local[j], point), 0);
+      assert.ok(Math.abs(metres - solution.dc[i].lengths[kind]) < 0.002, kind);
+    });
+  }
 });
 
 test('electrical DXF: + and − home runs on their own layers, the string wiring under the modules, nothing twice', () => {

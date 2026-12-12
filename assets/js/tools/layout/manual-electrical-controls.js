@@ -108,7 +108,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     return project().strings.filter(({ id, inverter: owner }) => owner != null && sol.stringById.get(id)?.terminals);
   }
 
-  /** Every string to its inverter: shortest, along the aisles and gaps, + and − together. */
+  /** Route the paired DC conductors through the aisles and shared road crossings. */
   function autoRoute() {
     const targets = autoRouteTargets();
     if (!targets.length || !liveLayout()) return;
@@ -121,6 +121,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     const runs = routeStringCables({
       tables: app.layout.result.tables,
       sites: state.sites.map((ring) => ring.map(local)),
+      roads: state.roads?.map(({ points, width }) => ({ points: points.map(local), width })),
       strings: targets.map((string) => ({
         key: String(string.id), inverter: string.inverter,
         positive: terminal(string, 'positive'), negative: terminal(string, 'negative'),
