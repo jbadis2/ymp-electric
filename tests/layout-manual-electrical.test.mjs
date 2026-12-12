@@ -4,6 +4,8 @@ import { localFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
 import { buildLayoutDXF } from '../assets/js/tools/layout/export.js';
 import { DEFAULTS } from '../assets/js/tools/layout/fill.js';
 import { createResults } from '../assets/js/tools/layout/results.js';
+import { createManualElectricalControls } from '../assets/js/tools/layout/manual-electrical-controls.js';
+import { createPanMode } from '../assets/js/tools/layout/modes/pan.js';
 import {
   manualElectricalFromProject, manualElectricalLayers, manualModuleKey, manualRouteAnchors,
   parseManualElectrical, solveManualElectrical,
@@ -77,6 +79,67 @@ test('manual object IDs, panel order and committed waypoints round-trip independ
   assert.equal(solution.dc[0].lengths.negative, null);
   near(drawing.ac[0].metres, 11);
   assert.deepEqual(manualElectricalLayers(solution, { dc: false }).dc, []);
+});
+
+test('dragging an inverter previews both cable endpoints and commits a single move on drop', () => {
+  const saved = parseManualElectrical({ ...raw, inverters: [inverter, { id: 4, point: geo([8, 8]) }] });
+  const state = { manualElectrical: saved };
+  const layout = makeLayout(panels);
+  const local = (point) => frame.toLocal(...point);
+  const map = {
+    lonLatToScreen: (...point) => local(point).map((value) => value * 10),
+    screenToLonLat: (x, y) => geo([x / 10, y / 10]),
+    redraw() {},
+  };
+  const el = { open: true, querySelectorAll: () => [], addEventListener() {} };
+  const app = {
+    $: () => el, map, state, layout, modes: {},
+    insideAoi: (lon, lat) => local([lon, lat]).every((value) => Math.abs(value) < 20),
+    hitHandle: () => null,
+  };
+  const commits = [];
+  const controls = createManualElectricalControls(app, {
+    commit: (next) => {
+      commits.push(next);
+      state.manualElectrical = parseManualElectrical(next);
+    },
+  });
+  app.electricalControls = controls;
+  createPanMode(app);
+  const { pan } = app.modes;
+  const pointer = (sx, sy) => {
+    const [lon, lat] = map.screenToLonLat(sx, sy);
+    return { sx, sy, lon, lat };
+  };
+  const [x, y] = map.lonLatToScreen(...inverter.point);
+  const grab = pointer(x + 2, y + 3);
+  const point = pointer(x + 42, y + 53);
+  assert.equal(pan.cursor(grab), 'move');
+  assert.equal(pan.down(grab), true);
+  pan.drag(point);
+  const preview = controls.inverterMovePreview();
+  const moved = preview.inverters[0].point;
+  local(moved).forEach((value, i) => near(value, [6, 2][i]));
+  const solution = solveManualElectrical({ project: preview, layout });
+  assert.deepEqual(manualRouteAnchors(solution, dcRoute), { start: panels[1].center, end: moved });
+  assert.deepEqual(solution.ac[0].points, [moved, acRoute.waypoints[0], outlet]);
+  assert.equal(state.manualElectrical, saved);
+
+  pan.up(point, true);
+  assert.equal(commits.length, 1);
+  assert.deepEqual(state.manualElectrical.inverters, [{ ...inverter, point: moved }, saved.inverters[1]]);
+  assert.deepEqual(state.manualElectrical.strings, saved.strings);
+  assert.deepEqual(state.manualElectrical.routes, saved.routes);
+  assert.equal(controls.inverterMovePreview(), null);
+
+  const nextGrab = pointer(x + 40, y + 50);
+  assert.equal(pan.down(nextGrab), true);
+  pan.drag(pointer(100, 100));
+  assert.equal(pan.key({ key: 'Escape' }), true);
+  pan.up(pointer(100, 100), true);
+  assert.equal(pan.down(nextGrab), true);
+  pan.up(pointer(500, 500), true);
+  assert.equal(commits.length, 1, 'escape and a drop outside the work area leave the saved position intact');
 });
 
 test('panel ownership and stable refs prevent automatic replacement after edits', () => {

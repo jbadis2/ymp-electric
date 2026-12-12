@@ -16,6 +16,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   const layers = [...panel.querySelectorAll('[data-electrical-layer]')];
   const optionsCache = new WeakMap();
   let action = null;
+  let inverterDrag = null;
   let selectedStrings = new Set(), selectedInverter = null;
   let routeSelection = '';
   // modules per string, kept between sessions
@@ -27,6 +28,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   const project = () => state.manualElectrical;
   const solution = () => app.electricalSolution;
   const liveLayout = () => Boolean(app.layout && !app.stale);
+  const open = () => panel.open && liveLayout();
   const inverter = () => project().inverters.find(({ id }) => id === selectedInverter);
   const oneString = () => selectedStrings.size === 1
     ? project().strings.find(({ id }) => selectedStrings.has(id)) : null;
@@ -284,7 +286,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   /** A new string from its first and last module, wired by the chosen method. */
   const autoWiring = () => action?.type === 'string' && action.id == null;
   const drawing = () => Boolean(action && !picking());
-  const reset = () => { action = null; };
+  const reset = () => { action = null; inverterDrag = null; };
   const clearSelection = () => { selectedStrings = new Set(); selectedInverter = null; routeSelection = ''; };
 
   function start(next) {
@@ -384,6 +386,61 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     return best;
   }
 
+  function moveInverter(id, point) {
+    const data = project();
+    const item = data.inverters.find((entry) => entry.id === id);
+    if (!item || samePoint(item.point, point)) return null;
+    return { ...data, inverters: data.inverters.map((entry) => (entry === item ? { ...entry, point } : entry)) };
+  }
+
+  const canMoveInverter = () => panel.open && !drawing();
+  const inverterDragTarget = (pt) => canMoveInverter() && app.insideAoi(pt.lon, pt.lat) ? hitInverter(pt) : null;
+
+  function startInverterDrag(pt) {
+    const id = inverterDragTarget(pt);
+    if (id == null) return false;
+    const data = project(), { point } = data.inverters.find((item) => item.id === id);
+    const [x, y] = map.lonLatToScreen(...point);
+    inverterDrag = { id, data, dx: x - pt.sx, dy: y - pt.sy, point: null };
+    return true;
+  }
+
+  const liveInverterDrag = () => inverterDrag && inverterDrag.data === project() && canMoveInverter();
+
+  function inverterDragPoint(pt) {
+    if (!liveInverterDrag()) return null;
+    const point = map.screenToLonLat(pt.sx + inverterDrag.dx, pt.sy + inverterDrag.dy);
+    return app.insideAoi(...point) ? point : null;
+  }
+
+  function dragInverter(pt) {
+    if (!inverterDrag) return false;
+    inverterDrag.point = inverterDragPoint(pt);
+    map.redraw();
+    return true;
+  }
+
+  function finishInverterDrag(pt, moved) {
+    if (!inverterDrag) return false;
+    const { id } = inverterDrag;
+    const point = moved && inverterDragPoint(pt);
+    inverterDrag = null;
+    const next = point && moveInverter(id, point);
+    if (next) { selectedInverter = id; commit(next); }
+    else map.redraw();
+    return true;
+  }
+
+  function cancelInverterDrag() {
+    if (!inverterDrag) return false;
+    inverterDrag = null;
+    map.redraw();
+    return true;
+  }
+
+  const inverterMovePreview = () => liveInverterDrag() && inverterDrag.point
+    ? moveInverter(inverterDrag.id, inverterDrag.point) : null;
+
   const screenDistance = (pt, a, b) => {
     const [ax, ay] = map.lonLatToScreen(...a), [bx, by] = map.lonLatToScreen(...b);
     const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
@@ -420,7 +477,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   }
   /** Handles: the middle of each straight run long enough to grab. */
   function segmentHandles() {
-    if (!app.layout || action) return [];
+    if (!app.layout || action || inverterDrag) return [];
     const seen = new Set(), handles = [];
     for (const { points } of selectedCables()) {
       for (let i = 1; i < points.length; i++) {
@@ -607,7 +664,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
         routes: taking.size ? withoutRoutes(taking) : data.routes,
       });
     } else if (action.type === 'move') {
-      stop({ ...data, inverters: data.inverters.map((item) => (item.id === action.id ? { ...item, point } : item)) });
+      stop(moveInverter(action.id, point));
     } else if (action.type === 'outlet') {
       stop({ ...data, acPoint: point });
     } else if (action.type === 'route' || action.type === 'trench') {
@@ -808,6 +865,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   });
   panel.addEventListener('toggle', () => {
     if (panel.open) return;
+    cancelInverterDrag();
     clearSelection();
     if (action) stop();
     else refreshMap();
@@ -822,6 +880,6 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     showTrenches: () => panel.open && (el('ac-tools').open || action?.type === 'route' || action?.type === 'trench'),
     selectedModules: () => picked().flatMap(({ modules }) => modules),
     autoWiring, pickBox, cableStrings, eraseTarget, eraseAt, eraseIn, segmentHandles, segmentAt, startSegmentDrag, dragSegment, endSegmentDrag,
-    open: () => panel.open && liveLayout(),
+    inverterDragTarget, startInverterDrag, dragInverter, finishInverterDrag, cancelInverterDrag, inverterMovePreview, open,
   };
 }

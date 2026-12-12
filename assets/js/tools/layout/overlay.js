@@ -6,7 +6,7 @@
 import { lonLatToMerc, localFrame } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
 import { drawElectricalOverlay } from './electrical-overlay.js?v=__BUILD__';
-import { manualModuleKey } from './manual-electrical.js?v=__BUILD__';
+import { manualElectricalLayers, manualModuleKey } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 
 // Map overlay colours: the map is always a dark photo, so these do not follow the theme.
@@ -450,7 +450,10 @@ export function createOverlay(app) {
       const modules = electricalControls.selectedModules().map((ref) => app.layout.moduleByRef.get(manualModuleKey(ref))).filter(Boolean);
       drawStringSelection(ctx, m, modules);
     }
-    const data = app.electricalDrawing;
+    const previewProject = !forExport && electricalControls.inverterMovePreview();
+    const data = previewProject
+      ? manualElectricalLayers(app.electricalSolutionFor(previewProject), previewProject.visible)
+      : app.electricalDrawing;
     const trenches = forExport || electricalControls.showTrenches() ? data.trenches : [];
     if (data.inverters.length || data.outlet || data.dc.length || data.ac.length || draft || trenches?.length) {
       drawElectricalOverlay(ctx, m, { data, focus, detail: forExport, draft, trenches, terminals: stringing });

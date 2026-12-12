@@ -1,6 +1,6 @@
 /**
- * PV Layout — Pan mode: drag the map, edit the corners of sites and zones (drag, Ctrl + drag for a
- * new corner, double / right click to delete), and select a site or zone.
+ * PV Layout — Pan mode: drag the map, edit and select sites and zones, or move inverters and cable
+ * runs with the electrical panel open.
  */
 export function createPanMode(app) {
   const { state, map, pushHistory, ringRef, scr, hitHandle, zoneAt, siteAt, insideAoi } = app;
@@ -18,6 +18,7 @@ export function createPanMode(app) {
   app.modes.pan = {
     down(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return false;
+      if (app.electricalControls?.startInverterDrag(pt)) return true;
       const h = hitHandle(pt);
       // a cable of the selected strings: drag the middle of a straight run to move it
       const segment = !h && app.electricalControls?.open?.() && app.electricalControls.segmentAt(pt);
@@ -34,6 +35,7 @@ export function createPanMode(app) {
       return false;
     },
     drag(pt) {
+      if (app.electricalControls?.dragInverter(pt)) return;
       if (!app.dragging) return;
       if (app.dragging.kind === 'cable') { app.electricalControls.dragSegment(pt); return; }
       const ring = ringRef(app.dragging.ring);
@@ -55,6 +57,7 @@ export function createPanMode(app) {
       map.redraw();
     },
     up(pt, moved) {
+      if (app.electricalControls?.finishInverterDrag(pt, moved)) return;
       if (app.dragging?.kind === 'cable') { app.dragging = null; app.electricalControls.endSegmentDrag(); return; }
       if (app.dragging) {
         app.dragging = null;
@@ -62,6 +65,7 @@ export function createPanMode(app) {
       }
     },
     cancel() {
+      if (app.electricalControls?.cancelInverterDrag()) return;
       if (app.dragging?.kind === 'cable') app.electricalControls.endSegmentDrag();
       else if (app.dragging?.pushed) app.siteChanged();
       app.dragging = null;
@@ -96,7 +100,9 @@ export function createPanMode(app) {
       const h = hitHandle(pt);
       if (h?.kind === 'vertex') deleteVertex(h);
     },
-    cursor: (pt) => (hitHandle(pt) || (app.electricalControls?.open?.() && app.electricalControls.segmentAt(pt)) ? 'move' : ''),
+    cursor: (pt) => (app.electricalControls?.inverterDragTarget(pt) != null || hitHandle(pt)
+      || (app.electricalControls?.open?.() && app.electricalControls.segmentAt(pt)) ? 'move' : ''),
+    key: (e) => e.key === 'Escape' && app.electricalControls?.cancelInverterDrag(),
   };
 
   return { deleteVertex };

@@ -1,6 +1,6 @@
 /**
  * Draw a string through the explicitly selected modules, or collect the clicked
- * vertices of a cable or a guide. Space-drag and middle-drag remain map pans.
+ * vertices of a cable or a guide. In selection mode, drag an inverter to move it.
  */
 export function createManualElectricalMode(app) {
   const { electricalControls: controls, moduleAt, modulesAlong, snapDraw, insideAoi } = app;
@@ -16,7 +16,9 @@ export function createManualElectricalMode(app) {
   app.electricalBox = null;
   app.modes.electrical = {
     down(pt) {
-      if (controls.type() === 'pick' && controls.hitInverter(pt) == null && !pt.e.altKey) {
+      if (controls.type() === 'pick') {
+        if (controls.startInverterDrag(pt)) return true;
+        if (controls.hitInverter(pt) != null || pt.e.altKey) return false;
         app.electricalBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, add: pt.e.shiftKey || pt.e.ctrlKey || pt.e.metaKey };
         return true;
       }
@@ -25,10 +27,12 @@ export function createManualElectricalMode(app) {
       return true;
     },
     drag(pt) {
+      if (controls.dragInverter(pt)) return;
       if (app.electricalBox) { app.electricalBox.x1 = pt.sx; app.electricalBox.y1 = pt.sy; app.map.redraw(); return; }
       drag(pt);
     },
     up(pt, moved) {
+      if (controls.finishInverterDrag(pt, moved)) return;
       const box = app.electricalBox;
       app.electricalBox = null;
       if (box) {
@@ -39,7 +43,7 @@ export function createManualElectricalMode(app) {
       if (last && moved) drag(pt);
       last = null;
     },
-    cancel() { last = null; app.electricalBox = null; },
+    cancel() { controls.cancelInverterDrag(); last = null; app.electricalBox = null; },
     click(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return;
       const type = controls.type();
@@ -56,12 +60,16 @@ export function createManualElectricalMode(app) {
     },
     context: () => controls.back(),
     key(e) {
+      if (e.key === 'Escape' && controls.cancelInverterDrag()) return true;
       if (e.key === 'Enter' && controls.drawing()) { controls.finish(); return true; }
       if ((e.key === 'Backspace' || e.key === 'Delete') && controls.drawing()) { controls.back(); return true; }
       if (e.key === 'Escape' && controls.drawing()) { controls.cancel(); return true; }
       return false;
     },
-    cursor: (pt) => ((controls.picking() && controls.hitInverter(pt) != null) || (controls.type() === 'pick' && moduleAt(pt)) ? 'pointer' : 'crosshair'),
+    cursor(pt) {
+      if (controls.inverterDragTarget(pt) != null) return 'move';
+      return controls.picking() && (controls.hitInverter(pt) != null || moduleAt(pt)) ? 'pointer' : 'crosshair';
+    },
     live: true,
   };
 }

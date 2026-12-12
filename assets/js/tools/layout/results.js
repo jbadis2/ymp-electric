@@ -23,10 +23,12 @@ export function createResults(app) {
     removed: $('#ly-removed'), removedN: $('#ly-removed-n'), dims: $('#ly-table-dims'),
   };
 
+  const electricalSolutionFor = (project) => solveManualElectrical({
+    project, layout: app.layout, removed: state.removed, origin: state.origin, stale: app.stale,
+  });
+
   function refreshElectrical() {
-    const solution = solveManualElectrical({
-      project: state.manualElectrical, layout: app.layout, removed: state.removed, origin: state.origin, stale: app.stale,
-    });
+    const solution = electricalSolutionFor(state.manualElectrical);
     app.electricalSolution = solution;
     app.electricalDrawing = manualElectricalLayers(solution, state.manualElectrical.visible);
     const layout = app.layout;
@@ -352,7 +354,7 @@ export function createResults(app) {
   }
 
   return {
-    refreshElectrical, roadsChanged, cancelCalc, schedule, siteChanged, afterEdit, recompute,
+    refreshElectrical, electricalSolutionFor, roadsChanged, cancelCalc, schedule, siteChanged, afterEdit, recompute,
     rebuildLayout, summaryLines, sheetData,
   };
 }
