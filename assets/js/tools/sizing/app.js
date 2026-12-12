@@ -9,11 +9,8 @@
  * Theme, language, share link, print, toasts and the URL hash belong to the
  * shell. All DOM lookups stay inside `root`.
  */
-import { buildSizingInverterPlan, calculate, DEFAULTS, LIMITS, sizingInverterGroups, validate } from './calc.js?v=__BUILD__';
+import { calculate, DEFAULTS, LIMITS, sizingInverterGroups, validate } from './calc.js?v=__BUILD__';
 import { getLang, getLocale, t } from './i18n.js?v=__BUILD__';
-import {
-  MAX_PLAN_INVERTERS, MAX_PLAN_MODULES, MAX_PLAN_MODULE_WP, MIN_PLAN_MODULE_WP,
-} from '../inverter-plan.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:sizing:v1';
 const MAX_CHIPS = 14;   // string chips drawn per card before "+N"
@@ -30,9 +27,6 @@ export function createSizingTool({ root, toast, changed }) {
   const $ = selector => root.querySelector(selector);
   const form = $('#sz-form');
   const results = $('.results');
-  const exportButton = $('#sz-export-layout');
-  const exportStatus = $('#sz-export-status');
-  let exportData = null;
   // Only the fields that exist in the form (the workbook's Isc, Imp and
   // efficiency cells are not used by any formula and are not shown).
   const fields = Object.keys(DEFAULTS).filter(field => form.elements.namedItem(field));
@@ -232,22 +226,6 @@ export function createSizingTool({ root, toast, changed }) {
     box.replaceChildren(...cards);
   }
 
-  function renderExport(input, result, groups) {
-    const { F6, F7, F8, F9, F13 } = result;
-    const moduleWp = input.C7 * 1000;
-    const complete = groups.length > 0 && Object.values(STEPS).every(step => step.every(field => Number.isFinite(input[field])));
-    const valid = complete && [F6, F8, F9, F13].every(value => Number.isSafeInteger(value) && value > 0)
-      && F8 <= F9 && groups.every(({ modules, selected }) => selected && selected.strings <= F13
-        && selected.plan.reduce((sum, { count, panels }) => sum + count * panels, 0) === modules);
-    const supported = moduleWp >= MIN_PLAN_MODULE_WP && moduleWp <= MAX_PLAN_MODULE_WP
-      && F7 <= MAX_PLAN_INVERTERS && F6 <= MAX_PLAN_MODULES;
-    exportData = valid && supported ? { moduleWp, groups, stringCapacity: F13 } : null;
-    exportButton.disabled = !exportData;
-    exportStatus.textContent = !valid ? t('export.unavailable')
-      : !supported ? t('export.unsupported') : '';
-    exportStatus.hidden = !exportStatus.textContent;
-  }
-
   function render() {
     const input = Object.fromEntries(numericFields.map(field => {
       const text = state.inputs[field];
@@ -272,7 +250,6 @@ export function createSizingTool({ root, toast, changed }) {
     const H6 = Number.isSafeInteger(input.H6) && input.H6 > 0 ? input.H6 : null;
     const groups = noInverters ? [] : sizingInverterGroups(result, H6);
     renderGroups(groups, H6, result);
-    renderExport(input, result, groups);
     renderSteps(input, errors);
   }
 
@@ -340,22 +317,6 @@ export function createSizingTool({ root, toast, changed }) {
     persist();
   });
   form.addEventListener('submit', event => event.preventDefault());
-
-  exportButton.addEventListener('click', () => {
-    if (!exportData) return;
-    const { moduleWp, groups, stringCapacity } = exportData;
-    const plan = buildSizingInverterPlan(moduleWp, groups, stringCapacity);
-    if (!plan) { toast(t('export.failed')); return; }
-    const url = URL.createObjectURL(new Blob([JSON.stringify(plan, null, 2)], { type: 'application/json' }));
-    const link = el('a');
-    link.href = url;
-    link.download = 'pv-inverter-plan.json';
-    link.hidden = true;
-    root.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  });
 
   // − / + next to "modules per string"
   for (const button of root.querySelectorAll('[data-h6-step]')) {
