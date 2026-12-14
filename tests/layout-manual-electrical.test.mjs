@@ -60,7 +60,7 @@ test('manual object IDs, panel order and committed waypoints round-trip independ
   const saved = parseManualElectrical(JSON.parse(JSON.stringify(entered)));
   assert.deepEqual(saved, entered);
   assert.equal(saved.nextInverter, 4);
-  assert.equal(saved.nextString, 9);
+  assert.equal(saved.nextString, 0);
 
   const layout = makeLayout(panels);
   const assigned = solveManualElectrical({ project: parseManualElectrical({ ...raw, routes: [] }), layout });

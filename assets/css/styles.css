@@ -1314,7 +1314,8 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-dlg-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .ly-dlg-actions .btn:disabled { opacity: .45; cursor: default; }
 .ly-3d-trigger { font: 700 12px var(--font-num); }
-.ly-3d-dialog { width: min(1120px, calc(100vw - 28px)); }
+.ly-3d-dialog { width: min(1220px, calc(100vw - 28px)); }
+.ly-3d-dialog::backdrop { background: rgba(8, 14, 17, .72); backdrop-filter: blur(5px); }
 .ly-3d-bar, .ly-3d-footer, .ly-3d-feedback {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px;
 }
@@ -1323,12 +1324,56 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-3d-height { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .ly-3d-height .input-unit input { width: 80px; padding-inline-end: 25px; appearance: textfield; }
 .ly-3d-height input::-webkit-inner-spin-button { appearance: none; }
-.ly-3d-stage { position: relative; height: min(65dvh, 680px); background: #141f29; }
+.ly-3d-stage {
+  position: relative;
+  height: min(68dvh, 780px);
+  background: radial-gradient(ellipse at 42% 34%, #344852 0%, #233139 54%, #101a20 100%);
+  box-shadow: inset 0 1px rgba(255,255,255,.06), inset 0 -1px rgba(0,0,0,.28);
+}
 .ly-3d-stage canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 .ly-3d-stage canvas:active { cursor: grabbing; }
 .ly-3d-stage canvas:focus-visible { outline: 2px solid var(--sun); outline-offset: -2px; }
-.ly-3d-controls { position: absolute; inset: auto 10px 10px auto; display: flex; flex-wrap: wrap; gap: 5px; }
-.ly-3d-controls .btn { background: var(--surface); }
+.ly-3d-compass {
+  position: absolute;
+  inset: 14px auto auto 14px;
+  display: grid;
+  width: 58px;
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid rgba(218,234,240,.29);
+  border-radius: 50%;
+  background: rgba(16,26,32,.65);
+  color: #e3edf0;
+  pointer-events: none;
+}
+.ly-3d-compass span { position: relative; width: 36px; aspect-ratio: 1; transform: rotate(var(--ly-north, 0rad)); }
+.ly-3d-compass span::before {
+  content: "";
+  position: absolute;
+  inset: 7px 12px;
+  background: linear-gradient(#efbf74 50%, #647983 50%);
+  clip-path: polygon(50% 0, 100% 65%, 50% 53%, 0 65%);
+}
+.ly-3d-compass b {
+  position: absolute;
+  inset: -5px 0 auto;
+  font: 700 10px/1 var(--font-num);
+  text-align: center;
+  transform: rotate(calc(-1 * var(--ly-north, 0rad)));
+}
+.ly-3d-controls {
+  position: absolute;
+  inset: auto 12px 12px auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid rgba(218,234,240,.19);
+  border-radius: 10px;
+  background: rgba(16,26,32,.78);
+}
+.ly-3d-controls .btn { min-width: 34px; min-height: 34px; color: #edf2f4; background: transparent; border-color: transparent; }
+.ly-3d-controls .btn:hover { background: rgba(218,234,240,.14); }
 .ly-3d-footer { color: var(--ink-2); font-size: 12px; }
 .ly-3d-footer p { margin: 0; }
 .ly-3d-footer .ly-3d-pending { flex-basis: 100%; color: var(--ink); }

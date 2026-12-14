@@ -44,6 +44,13 @@ function terminalRef(string, polarity) {
   return ((polarity === 'positive') !== string.reversed) ? string.modules[0] : string.modules.at(-1);
 }
 
+/** Reuse vacant string numbers without changing the IDs of existing strings. */
+export function* availableStringIds(taken) {
+  for (let id = 0; ; id++) {
+    if (!taken.has(id)) yield id;
+  }
+}
+
 /** Validate project data, including unique panel membership and meaningful route endpoints. */
 export function parseManualElectrical(raw = {}) {
   if (raw?.v !== 1) raw = {};
@@ -88,7 +95,7 @@ export function parseManualElectrical(raw = {}) {
   }
   const nextId = (next, items) => [...items.keys()].reduce((max, id) => Math.max(max, id + 1), validId(next) ? next : 0);
   return {
-    v: 1, nextString: nextId(raw.nextString, strings), nextInverter: nextId(raw.nextInverter, inverters),
+    v: 1, nextString: availableStringIds(strings).next().value, nextInverter: nextId(raw.nextInverter, inverters),
     strings: [...strings.values()], inverters: [...inverters.values()], acPoint,
     trenches: list(raw.trenches).slice(0, MAX_WAYPOINTS).map((line) => parseLine(line, 2)).filter(Boolean),
     routes: [...routes.values()], visible: Object.fromEntries(LAYERS.map((key) => [key, raw.visible?.[key] !== false])),

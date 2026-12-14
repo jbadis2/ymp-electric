@@ -4,52 +4,68 @@ import { terrainDesign, terrainScene } from './terrain-scene.js?v=__BUILD__';
 import { terrainRenderer } from './terrain-render.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
-const initialView = { azimuth: 0.53, pitch: 0.65, zoom: 1.28 };
+const initialView = { azimuth: 0.54, pitch: 0.72, zoom: 1.39 };
 
 export function createTerrainView(app) {
   const { $, state } = app;
   const dialog = $('#ly-3d-dialog'), canvas = $('#ly-3d-canvas'), input = $('#ly-3d-height');
   const status = $('#ly-3d-status'), flat = $('#ly-3d-flat'), retry = $('#ly-3d-retry');
   const pending = $('#ly-3d-pending');
+  const compass = $('#ly-3d-compass');
   const camera = { ...initialView };
   let renderer = null, design = null, terrain = null, request = null, cache = null, pointer = null, paint = 0;
-  let frame = null, flatMode = false;
+  let frame = null;
   const draw = () => {
-    if (!paint) paint = requestAnimationFrame(() => { paint = 0; renderer?.draw(camera, state.mountHeight); });
+    if (!paint) paint = requestAnimationFrame(() => {
+      paint = 0;
+      renderer?.draw(camera, state.mountHeight);
+      const bearing = Math.atan2(Math.sin(camera.azimuth), Math.cos(camera.azimuth) * Math.sin(camera.pitch));
+      compass?.style.setProperty('--ly-north', `${bearing}rad`);
+    });
   };
   const observer = new ResizeObserver(([entry]) => {
     const { width, height } = entry.contentRect;
     renderer?.resize(width, height);
     draw();
   });
-  const updateScene = () => {
-    if (!renderer || !terrain) return;
-    const scene = terrainScene(terrain, design);
+  const updateScene = (ground) => {
+    const scene = terrainScene(ground, design);
     renderer.setScene(scene);
-    status.textContent = flatMode ? t('ly.3d.flatNotice') : t('ly.3d.relief', { m: app.F.m1.format(scene.relief) });
+    terrain = ground;
     draw();
+    return scene;
   };
+  async function loadProjectTerrain(siteFrame, bounds, signal) {
+    const key = JSON.stringify([siteFrame.toLonLat(0, 0), bounds]);
+    if (cache?.key === key) return cache.terrain;
+    const ground = await fetchTerrain(siteFrame, bounds, signal);
+    if (!signal.aborted) cache = { key, terrain: ground };
+    return ground;
+  }
+  function showRelief(ground) {
+    const scene = updateScene(ground);
+    status.textContent = t('ly.3d.relief', { m: app.F.m1.format(scene.relief) });
+  }
   async function load() {
     request?.abort();
+    request = null;
+    retry.hidden = flat.hidden = true;
+    if (!terrain) updateScene(createTerrain(design.bounds, 1, 1, [0, 0, 0, 0]));
+    status.textContent = t('ly.3d.loading');
+    flat.hidden = false;
     const controller = new AbortController();
     request = controller;
-    retry.hidden = flat.hidden = true;
-    status.textContent = t('ly.3d.loading');
-    const key = JSON.stringify([frame.toLonLat(0, 0), design.bounds]);
     const timeout = setTimeout(() => controller.abort('timeout'), 12000);
     try {
-      const current = cache?.key === key ? cache.terrain : await fetchTerrain(frame, design.bounds, controller.signal);
+      const current = await loadProjectTerrain(frame, design.bounds, controller.signal);
       if (request !== controller || !dialog.open) return;
-      terrain = current;
-      flatMode = false;
-      cache = { key, terrain };
-      updateScene();
+      showRelief(current);
+      flat.hidden = true;
     } catch {
       if (request !== controller || !dialog.open) return;
-      status.textContent = t(terrain ? 'ly.3d.flatFailed' : 'ly.3d.failed');
-      flatMode = Boolean(terrain);
+      status.textContent = t('ly.3d.flatFailed');
       retry.hidden = false;
-      flat.hidden = Boolean(terrain);
+      flat.hidden = true;
     } finally {
       clearTimeout(timeout);
       controller.abort();
@@ -80,7 +96,6 @@ export function createTerrainView(app) {
     input.max = MAX_MOUNT_HEIGHT;
     input.disabled = retry.hidden = flat.hidden = true;
     pending.hidden = !app.stale || !app.layout;
-    flatMode = false;
     dialog.showModal();
     try {
       renderer = terrainRenderer(canvas);
@@ -104,10 +119,12 @@ export function createTerrainView(app) {
   });
   retry.addEventListener('click', load);
   flat.addEventListener('click', () => {
-    flatMode = true;
+    const active = request;
+    request = null;
+    active?.abort();
     flat.hidden = true;
-    terrain = createTerrain(design.bounds, 1, 1, [0, 0, 0, 0]);
-    updateScene();
+    retry.hidden = false;
+    status.textContent = t('ly.3d.flatNotice');
   });
   const validHeight = () => input.validity.valid && Number.isFinite(input.valueAsNumber);
   input.addEventListener('input', () => {
@@ -149,5 +166,5 @@ export function createTerrainView(app) {
     event.preventDefault();
     zoom(Math.exp(-Math.max(-200, Math.min(200, event.deltaY)) * 0.0025));
   }, { passive: false });
-  return { closeTerrain };
+  return { closeTerrain, loadProjectTerrain };
 }

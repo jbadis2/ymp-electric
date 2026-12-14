@@ -1,5 +1,5 @@
 import { t } from '../../i18n.js?v=__BUILD__';
-import { manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
+import { availableStringIds, manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
 import { applyStringPattern, stringFromTerminals } from './manual-stringing.js?v=__BUILD__';
 import { routeStringCables } from './cable-router.js?v=__BUILD__';
 
@@ -87,9 +87,6 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     return stringFromTerminals({ tables: app.layout.result.tables, plus: action.first, minus, size: stringSize(), free: freeModule });
   }
 
-  /** The next string number: after the highest one in use, so S1 again on an empty plan. */
-  const freeId = (data) => data.strings.reduce((top, { id }) => Math.max(top, id + 1), 0);
-
   const freeCount = () => (liveLayout() ? app.layout.mods.filter((mod) => !state.removed.has(mod.key) && !app.layout.manualAssignments?.has(mod.key)).length : 0);
 
   /** The table of the selected strings, when they all lie on one. */
@@ -157,13 +154,13 @@ export function createManualElectricalControls(app, { commit, begin, end, status
       skip: (tableId, slot) => { const mod = findModule(tableId, slot); return !mod || state.removed.has(mod.key); },
     });
     if (!copies.length) { toast(t('ly.manual.patternNone')); return; }
-    let next = freeId(data);
+    const ids = availableStringIds(new Set(data.strings.map(({ id }) => id)));
     const added = copies.map((cells) => ({
-      id: next++, inverter: null, reversed: false,
+      id: ids.next().value, inverter: null, reversed: false,
       modules: cells.map(({ tableId, slot }) => findModule(tableId, slot).ref),
     }));
     selectedStrings = new Set([...selectedStrings, ...added.map(({ id }) => id)]);
-    commit({ ...data, nextString: next, strings: [...data.strings, ...added] });
+    commit({ ...data, strings: [...data.strings, ...added] });
     toast(t('ly.manual.patternDone', { n: added.length }));
   }
 
@@ -204,7 +201,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     const stringOptions = [['', t('ly.manual.chooseStrings')]];
     if (data.strings.length > 1) stringOptions.push(['all', t('ly.manual.allStrings')]);
     if (strings.length > 1 && strings.length < data.strings.length) stringOptions.push(['multiple', t('ly.manual.manyStrings', { n: strings.length })]);
-    for (const item of data.strings) stringOptions.push([item.id, stringName(item.id)]);
+    for (const item of [...data.strings].sort((a, b) => a.id - b.id)) stringOptions.push([item.id, stringName(item.id)]);
     setOptions(el('string'), stringOptions, strings.length > 1 ? (strings.length === data.strings.length ? 'all' : 'multiple') : one?.id);
     setOptions(el('inverter'), [['', t('ly.manual.chooseInverter')], ...data.inverters.map((item) => [item.id, inverterName(item)])], target?.id);
 
@@ -333,10 +330,10 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     const mods = result.modules.map(({ tableId, slot }) => findModule(tableId, slot)).filter(Boolean);
     const busy = mods.map(ownerOf).find((owner) => owner != null);
     if (busy != null) { toast(t('ly.manual.panelTaken', { string: stringName(busy) })); return; }
-    const data = project(), id = freeId(data);
+    const data = project(), id = data.nextString;
     selectedStrings = new Set([id]);
     action.first = null;
-    commit({ ...data, nextString: Math.max(data.nextString, id + 1), strings: [...data.strings, { id, modules: mods.map(({ ref }) => ref), inverter: null, reversed: false }] });
+    commit({ ...data, strings: [...data.strings, { id, modules: mods.map(({ ref }) => ref), inverter: null, reversed: false }] });
     toast(result.short ? t('ly.manual.shortString', { string: stringName(id), n: mods.length, size: stringSize() })
       : t('ly.manual.autoSaved', { string: stringName(id), n: mods.length }));
     refreshDraft();
@@ -705,7 +702,6 @@ export function createManualElectricalControls(app, { commit, begin, end, status
       selectedStrings = new Set([id]);
       stop({
         ...data,
-        nextString: old ? data.nextString : id + 1,
         strings: old ? data.strings.map((string) => (string.id === id ? item : string)) : [...data.strings, item],
         routes: movedEnds ? withoutRoutes(new Set([id])) : data.routes,
       });

@@ -299,6 +299,7 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
   function adopt(u, { fit = false } = {}) {
     const clean = parseUnderlay(u);
     if (!clean) return false;
+    loading++;
     const newId = `u${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
     use(clean, newId);
     setMeta({ id: newId, name: clean.name });
@@ -330,10 +331,10 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
   }
   /** After the project changed (boot, open, new): load the drawing it names. */
   async function sync() {
+    const reading = ++loading;
     const meta = getMeta();
     if (!meta) { if (data) use(null, null); return; }
     if (meta.id === id) return;
-    const reading = ++loading;
     use(null, null);
     let u = null;
     try { u = parseUnderlay(await idbGet(meta.id)); } catch { /* blocked */ }
@@ -350,12 +351,8 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
     errEl.textContent = '';
     if (old) idbDel(old).catch(() => {});
   }
-  /** The drawing for a project file, if its JSON is under maxBytes. */
-  function exportData(maxBytes = 2e6) {
-    if (!data) return null;
-    const s = JSON.stringify(data);
-    return s.length <= maxBytes ? data : null;
-  }
+  /** The drawing embedded in a portable JSON project file. */
+  const exportData = () => data;
 
   /* ── drawing ─────────────────────────────────────────────────────── */
   function view(m) {

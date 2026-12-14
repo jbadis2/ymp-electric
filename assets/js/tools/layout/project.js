@@ -5,6 +5,7 @@
 import { localFrame, parsePoint, parsePointList, parseKmlRings, parseGeoJson } from './geo.js?v=__BUILD__';
 import { area } from './fill.js?v=__BUILD__';
 import { emptyEdits } from './edit.js?v=__BUILD__';
+import { hasSavedView } from './state.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
 export function createProject(app) {
@@ -78,8 +79,8 @@ export function createProject(app) {
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
-    if (/\.(dxf|dwg)$/i.test(file.name)) { $('#ly-site-err').textContent = ''; underlay.importFile(file); return; }
     const reading = ++fileRead;
+    if (/\.(dxf|dwg)$/i.test(file.name)) { $('#ly-site-err').textContent = ''; underlay.importFile(file); return; }
     const text = await file.text().catch(() => '');
     if (reading !== fileRead) return;
     const errEl = $('#ly-site-err');
@@ -92,7 +93,7 @@ export function createProject(app) {
       loadState(data);
       if (data.underlayData) underlay.adopt(data.underlayData);
       afterLoad();
-      if (state.sites.length && !state.aoi) map.fitLonLat(allPoints());
+      if (state.sites.length && !state.aoi && !hasSavedView(data.view)) map.fitLonLat(allPoints());
       toast(t('ly.toast.opened'));
       return;
     }
@@ -137,9 +138,9 @@ export function createProject(app) {
     map.setClip(aoiMercator());
     map.setView(lon, lat, z);
     app.setMode('pan');
-    app.selectedZone = -1; app.selectedSite = -1; app.selectedVertex = null; app.layout = null;
+    app.selectedZone = -1; app.selectedSite = -1; app.selectedVertex = null;
     app.renderZones();
-    app.recompute(state.filled);
+    app.restoreLayout();
     underlay.sync();
   }
 

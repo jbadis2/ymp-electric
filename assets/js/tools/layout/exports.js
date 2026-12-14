@@ -6,6 +6,8 @@ import { buildLayoutDXF, buildLayoutKML } from './export.js?v=__BUILD__';
 import { cableReportXlsx } from './cable-report.js?v=__BUILD__';
 import { XLSX_MIME } from './xlsx.js?v=__BUILD__';
 import { summary, tableBreakdown, tableGeom } from './fill.js?v=__BUILD__';
+import { createTerrain, heightFromProject, tableSurface } from './terrain.js?v=__BUILD__';
+import { terrainDesign } from './terrain-scene.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
@@ -85,22 +87,57 @@ export function createExports(app) {
     });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
   });
-  $('#ly-x-kml').addEventListener('click', () => {
+  const kmlButton = $('#ly-x-kml');
+  kmlButton.addEventListener('click', async () => {
     if (!state.sites.length) { toast(t('ly.err.export')); return; }
-    const kml = buildLayoutKML({
-      title: t('ly.x.title'), lines: app.summaryLines(), sites: state.sites, zones: state.zones,
-      roads: state.roads, origin: state.origin,
-      modules: liveModules().map((md) => toLL(md.corners)),
+    const { sites, zones, roads, origin } = state;
+    const { layout } = app;
+    const data = {
+      ...structuredClone({ sites, zones, roads, origin }),
+      title: t('ly.x.title'), lines: [...app.summaryLines()], modules: [],
       names: {
         site: (n) => t('ly.site.n', { n }), zone: (n) => t('ly.zone.n', { n }), modules: t('ly.x.modules'),
         road: (n) => t('ly.x.roadName', { n }), roadMargin: (n) => t('ly.x.roadMarginName', { n }),
       },
-    });
-    download(`pv-layout-${stamp()}.kml`, kml, 'application/vnd.google-earth.kml+xml');
+    };
+    const removed = new Set(state.removed);
+    if (layout?.result.tables.some(({ modules }) => modules.some(({ key }) => !removed.has(key)))) {
+      const { frame, params } = layout;
+      const { tables, bounds, projectBounds: [w, s, e, n], tilt } = terrainDesign(state, layout, app.electricalSolution, frame);
+      const clearance = heightFromProject(state.mountHeight);
+      const [lon, lat] = frame.toLonLat((w + e) / 2, (s + n) / 2);
+      data.view = { lon, lat, heading: (params.azimuth + 25 + 360) % 360, range: Math.max(25, 1.65 * Math.hypot(e - w, n - s)) };
+      kmlButton.disabled = true;
+      try {
+        let terrain;
+        try {
+          terrain = await app.loadProjectTerrain(frame, bounds, AbortSignal.timeout(12000));
+        } catch {
+          terrain = createTerrain(bounds, 1, 1, [0, 0, 0, 0]);
+          const note = t('ly.x.kmlFlat');
+          data.lines.push(note);
+          toast(note);
+        }
+        for (const table of tables) {
+          const modules = table.modules.filter(({ key }) => !removed.has(key));
+          if (!modules.length) continue;
+          const top = tableSurface(table.corners, tilt, clearance, terrain);
+          for (const { corners } of modules) {
+            // Google Earth applies these offsets to its own terrain.
+            data.modules.push(corners.map((p) => [...frame.toLonLat(...p), Math.max(0, top(p) - terrain.height(p))]));
+          }
+        }
+      } finally {
+        kmlButton.disabled = false;
+      }
+    }
+    download(`pv-layout-${stamp()}.kml`, buildLayoutKML(data), 'application/vnd.google-earth.kml+xml');
   });
   $('#ly-x-save').addEventListener('click', () => {
-    const underlayData = underlay.exportData(2e6);   // the DXF drawing travels with the project when small
-    download(`pv-layout-${stamp()}.json`, JSON.stringify(underlayData ? { ...snapshot(), underlayData } : snapshot(), null, 1), 'application/json');
+    const underlayData = underlay.exportData();
+    const data = snapshot();
+    const json = underlayData ? JSON.stringify({ ...data, underlayData }) : JSON.stringify(data, null, 1);
+    download(`pv-layout-${stamp()}.json`, json, 'application/json');
     toast(t('ly.toast.saved'));
   });
   $('#ly-x-png').addEventListener('click', async () => {

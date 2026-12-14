@@ -4,7 +4,7 @@
  */
 import { BASEMAPS } from './map.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
-import { DEFAULTS, centroid } from './fill.js?v=__BUILD__';
+import { DEFAULTS, centroid, tableGeom, validate } from './fill.js?v=__BUILD__';
 import { emptyEdits, parseEdits } from './edit.js?v=__BUILD__';
 import { parseRoad } from './roads.js?v=__BUILD__';
 import { manualElectricalFromProject, parseManualElectrical } from './manual-electrical.js?v=__BUILD__';
@@ -15,6 +15,28 @@ export const NUM_FIELDS = ['setback', 'keepout', 'modLen', 'modWid', 'wp', 'cols
 export const CONFIGS = ['1P', '2P', '3P', '4P', '1L', '2L', '3L', '4L'];
 export const URL_KEYS = { setback: 'sb', keepout: 'ko', modLen: 'ml', modWid: 'mw', wp: 'wp', cols: 'nc', gapTable: 'gt', tilt: 'b', azimuth: 'az', gapMod: 'gm', pitch: 'd' };
 const GREECE = { lon: 23.9, lat: 38.4, z: 6.6 };
+export const hasSavedView = (view) => view && [view.lon, view.lat, view.z].every(Number.isFinite);
+const point = (p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [p[0], p[1]] : null;
+function ring(r) {
+  if (!Array.isArray(r) || r.length < 3) return null;
+  const points = r.map(point);
+  return points.includes(null) ? null : points;
+}
+
+function parseSavedFill(value) {
+  const { origin, sites, zones, roads, params, stale } = value || {};
+  const centre = point(origin);
+  if (!centre || !Array.isArray(sites) || !sites.length || !Array.isArray(zones) || !Array.isArray(roads) || !params) return null;
+  const boundaries = sites.map(ring), exclusions = zones.map(ring), access = roads.map(parseRoad);
+  if (boundaries.includes(null) || exclusions.includes(null) || access.includes(null)) return null;
+  const { orient, stack, tableMode, align, autoPitch } = params;
+  if (!['P', 'L'].includes(orient) || !['table', 'row'].includes(tableMode)
+    || !['grid', 'free', 'opt'].includes(align) || typeof autoPitch !== 'boolean') return null;
+  const p = { ...DEFAULTS, orient, stack, tableMode, align, autoPitch };
+  for (const f of NUM_FIELDS) p[f] = typeof params[f] === 'number' ? params[f] : NaN;
+  if (validate(p).length || !Number.isFinite(p.pitch) || p.pitch < tableGeom(p).a - 1e-9) return null;
+  return { origin: centre, sites: boundaries, zones: exclusions, roads: access, params: p, stale: stale === true };
+}
 
 export function createStore(app) {
   const { $, F } = app;
@@ -36,6 +58,7 @@ export function createStore(app) {
     orient: DEFAULTS.orient, stack: DEFAULTS.stack, tableMode: DEFAULTS.tableMode, align: DEFAULTS.align,
     autoPitch: DEFAULTS.autoPitch,
     filled: false,
+    fill: null,              // geometry and parameters used by the last fill
     mountHeight: DEFAULT_MOUNT_HEIGHT,
     manualElectrical: parseManualElectrical(),
     legacyElectrical: null,
@@ -52,13 +75,11 @@ export function createStore(app) {
 
   function loadState(s) {
     if (!s || typeof s !== 'object') return;
-    const ring = (r) => Array.isArray(r) && r.length >= 3 && r.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
-      ? r.map((p) => [Number(p[0]), Number(p[1])]) : null;
-    if (s.view && Number.isFinite(s.view.lon) && Number.isFinite(s.view.lat) && Number.isFinite(s.view.z)) state.view = { lon: s.view.lon, lat: s.view.lat, z: s.view.z };
+    if (hasSavedView(s.view)) state.view = { lon: s.view.lon, lat: s.view.lat, z: s.view.z };
     if (BASEMAPS[s.basemap]) state.basemap = s.basemap;
-    state.sites = Array.isArray(s.sites) ? s.sites.map(ring).filter(Boolean) : (ring(s.boundary) ? [ring(s.boundary)] : []);
+    state.sites = (Array.isArray(s.sites) ? s.sites : [s.boundary]).map(ring).filter(Boolean);
     state.zones = Array.isArray(s.zones) ? s.zones.map(ring).filter(Boolean) : [];
-    state.origin = Array.isArray(s.origin) && s.origin.every(Number.isFinite) ? [s.origin[0], s.origin[1]] : null;
+    state.origin = point(s.origin);
     if (state.sites.length && !state.origin) state.origin = siteCentre(state.sites[0]);
     for (const f of NUM_FIELDS) if (typeof s.inputs?.[f] === 'string') state.inputs[f] = s.inputs[f].slice(0, 20);
     if (s.orient === 'P' || s.orient === 'L') state.orient = s.orient;
@@ -74,6 +95,7 @@ export function createStore(app) {
     const roads = Array.isArray(s.roads) ? s.roads.map(parseRoad) : [];
     state.roads = roads.filter(Boolean);
     state.filled = s.filled === true && state.roads.length === roads.length;
+    state.fill = state.filled ? parseSavedFill(s.fill) : null;
     state.removed = new Set(Array.isArray(s.removed) ? s.removed.filter((k) => typeof k === 'string').slice(0, 200000) : []);
     state.edits = parseEdits(s.edits);
     state.pin = Array.isArray(s.pin) && s.pin.every(Number.isFinite) ? s.pin : null;
@@ -90,6 +112,7 @@ export function createStore(app) {
     view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
     inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
     autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
+    ...(state.filled && state.fill && { fill: { ...state.fill, stale: app.stale } }),
     manualElectrical: state.manualElectrical, ...(state.legacyElectrical && { legacyElectrical: state.legacyElectrical }),
     mountHeight: state.mountHeight,
     project: state.project, sheet: state.sheet, aoi: state.aoi, underlay: state.underlay,

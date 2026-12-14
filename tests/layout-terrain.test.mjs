@@ -47,22 +47,27 @@ test('mount height is backward compatible and accepts zero', () => {
   assert.equal(heightFromProject(1.2), 1.2);
 });
 
-test('packed mesh lifts the panels and support tops while leaving the ground and feet fixed', () => {
+test('packed mesh keeps the panel footprint and lifts rails and post tops together', () => {
   const corners = [[0, 0], [2, 0], [2, 2], [0, 2]];
   const terrain = createTerrain([-1, -1, 3, 3], 1, 1, [5, 5, 5, 5]);
   const scene = terrainScene(terrain, {
     roads: [], sites: [], equipment: [], tilt: 0, removed: new Set(['removed']),
     tables: [{ corners, modules: [{ key: 'preview', corners }, { key: 'removed', corners }] }],
   });
-  const isLifted = (bytes, i) => bytes[i * TERRAIN_VERTEX_BYTES + 15];
-  const faceCount = scene.triangles.length / TERRAIN_VERTEX_BYTES;
-  assert.equal(faceCount, 36);
-  assert.equal(isLifted(scene.triangles, 0), 0);
-  for (let i = faceCount - 6; i < faceCount; i++) assert.equal(isLifted(scene.triangles, i), 255);
-  for (let i = 8; i < 16; i += 2) {
-    assert.equal(isLifted(scene.lines, i), 0);
-    assert.equal(isLifted(scene.lines, i + 1), 255);
-  }
+  const { triangles } = scene;
+  assert.equal(triangles.length % TERRAIN_VERTEX_BYTES, 0);
+  const floats = new Float32Array(triangles.buffer);
+  const vertices = Array.from({ length: triangles.length / TERRAIN_VERTEX_BYTES }, (_, i) => {
+    const offset = i * TERRAIN_VERTEX_BYTES;
+    const [x, y, z] = floats.subarray(offset / 4, offset / 4 + 3);
+    return { x, y, z, lifted: triangles[offset + 15], material: triangles[offset + 18] };
+  });
+  const pane = vertices.filter(({ material }) => material === 2 || material === 3);
+  assert.deepEqual(pane.map(({ x, y }) => [x + 1, y + 1]), [0, 1, 2, 0, 2, 3].map((i) => corners[i]));
+  assert.ok(pane.every(({ z, lifted }) => z === 0 && lifted === 255));
+  const rack = vertices.filter(({ x, y, material }) => material === 0 && Math.abs(x) < 1 && Math.abs(y) < 1);
+  assert.ok(rack.some(({ z, lifted }) => z === 0 && lifted === 0));
+  assert.ok(rack.some(({ z, lifted }) => z < 0 && lifted === 255));
 });
 
 test('the renderer changes clearance without uploading either mesh buffer again', (context) => {
@@ -90,7 +95,7 @@ test('the renderer changes clearance without uploading either mesh buffer again'
   const camera = { azimuth: 0, pitch: 0.6, zoom: 1 };
   renderer.draw(camera, 0.8);
   renderer.draw(camera, 1.4);
-  assert.deepEqual(events.filter(([key]) => key === 'buffer'), [['buffer', 48], ['buffer', 32]]);
+  assert.deepEqual(events.filter(([key]) => key === 'buffer'), [['buffer', triangles.length], ['buffer', lines.length]]);
   assert.deepEqual(events.filter(([key]) => key === 'clearance'), [['clearance', 0.8], ['clearance', 1.4]]);
   assert.deepEqual(events.filter(([key]) => key === 'vertices').map(([, count]) => count), [3, 2, 3, 2]);
 });

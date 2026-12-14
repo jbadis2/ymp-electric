@@ -69,6 +69,12 @@ export function createResults(app) {
     return p;
   };
   const errText = (e) => (e.code === 'range' ? t('err.range', { min: F.plain.format(e.params.min), max: F.plain.format(e.params.max) }) : t(`err.${e.code}`));
+  const fillGeometry = ({ origin, sites, zones, roads }) => ({ origin, sites, zones, roads });
+  const paramsChanged = (p, previous) => Object.keys(p).some((key) => !Object.is(p[key], previous[key]));
+  function localSites({ origin, sites }) {
+    const f = localFrame(...origin);
+    return { f, sites: sites.map((ring) => ring.map(([lon, lat]) => f.toLocal(lon, lat))) };
+  }
 
   /* ── computation ─────────────────────────────────────────────────── */
   let calcTimer;
@@ -96,7 +102,7 @@ export function createResults(app) {
    * (the "Fill" button); after any change an existing layout stays on the map,
    * marked as out of date, until the next fill.
    */
-  function recompute(doFill = false, { geometryChanged = false } = {}) {
+  function recompute(doFill = false, { geometryChanged = false, restoring = false } = {}) {
     const p = readParams();
     const lat = state.origin ? state.origin[1] : state.view.lat;
     if (state.autoPitch) {
@@ -127,47 +133,24 @@ export function createResults(app) {
 
     siteLocal = null;
     if (state.sites.length) {
-      const f = localFrame(...state.origin);
-      const sites = state.sites.map((r) => r.map(([lon, la]) => f.toLocal(lon, la)));
-      siteLocal = { f, sites, area: sites.reduce((sum, r) => sum + area(r), 0) };
+      siteLocal = localSites(state);
+      siteLocal.area = siteLocal.sites.reduce((sum, r) => sum + area(r), 0);
     } else { app.layout = null; state.filled = false; }
     app.roadShapes = geographicRoads(state.roads, state.sites, state.origin);
     app.roadSnapSites = state.sites.map((ring) => ring.map(([lon, lat]) => lonLatToMerc(lon, lat)));
 
-    if (doFill && lastParams && siteLocal && !lastError) {
-      const { f, sites } = siteLocal;
-      const bad = sites.findIndex((r) => selfIntersects(r));
-      let ov = null;
-      for (let i = 0; i < sites.length && !ov; i++) for (let j = i + 1; j < sites.length && !ov; j++) if (sitesOverlap(sites[i], sites[j])) ov = [i + 1, j + 1];
-      if (bad >= 0) lastError = t('ly.err.self', { n: bad + 1 });
-      else if (ov) lastError = t('ly.err.overlap', { a: ov[0], b: ov[1] });
-      else {
-        const zones = state.zones.map((r) => r.map(([lon, la]) => f.toLocal(lon, la)));
-        const roads = state.roads.map(({ points, width, offset }) => ({
-          points: points.map(([lon, la]) => f.toLocal(lon, la)), width, offset,
-        }));
-        const candidates = [];
-        let geom = null;
-        sites.forEach((site, si) => {
-          const r = fill(site, zones, p, roads, sites);
-          geom = r.geom;
-          for (const tb of r.tables) candidates.push({ ...tb, row: `${si}:${tb.row}` });
-        });
-        assignIds(candidates);
-        if (!candidates.length) lastError = t('ly.err.none');
-        // Removals belong to the layout they were made on (the one shown, or the last
-        // one before a road change); a reopened project has none to compare with.
-        const previous = app.layout ? app.layout.result.tables : state.filled ? null : lastTables;
-        app.layoutBase = { tables: candidates, geom, frame: f, params: p, fits: fitChecker(sites, zones, p, roads) };
-        app.layout = buildLayout(app.layoutBase);
-        state.removed = carryRemoved(state.removed, app.layout.result.tables, previous);
-        lastTables = app.layout.result.tables;
-        state.filled = true;
-        app.stale = false;
-      }
-    } else if (app.layout && (geometryChanged || Object.keys(p).some((key) => p[key] !== app.layout.params[key]))) {
+    const saved = restoring ? state.fill : null;
+    if (doFill && siteLocal && saved) {
+      placeTables(saved, localSites(saved));
+      app.stale = !!app.layout && (saved.stale || paramsChanged(p, saved.params)
+        || JSON.stringify(fillGeometry(saved)) !== JSON.stringify(fillGeometry(state)));
+    } else if (doFill && lastParams && siteLocal && !lastError) {
+      placeTables({ ...fillGeometry(state), params: p }, siteLocal);
+    } else if (app.layout && (geometryChanged || paramsChanged(p, app.layout.params))) {
       app.stale = true;
     }
+    if (restoring && !app.layout) state.filled = false;
+    if (!state.filled) state.fill = null;
     if (doFill && lastError && app.layout) app.stale = true;
 
     const canFill = !!(lastParams && siteLocal);
@@ -180,6 +163,44 @@ export function createResults(app) {
     map.redraw();
     save();
     changed();
+  }
+
+  function placeTables(source, { f, sites }) {
+    const bad = sites.findIndex((r) => selfIntersects(r));
+    if (bad >= 0) { lastError = t('ly.err.self', { n: bad + 1 }); return; }
+    for (let i = 0; i < sites.length; i++) for (let j = i + 1; j < sites.length; j++) {
+      if (sitesOverlap(sites[i], sites[j])) { lastError = t('ly.err.overlap', { a: i + 1, b: j + 1 }); return; }
+    }
+
+    const p = source.params;
+    const local = (ring) => ring.map(([lon, lat]) => f.toLocal(lon, lat));
+    const zones = source.zones.map(local);
+    const roads = source.roads.map(({ points, width, offset }) => ({ points: local(points), width, offset }));
+    const candidates = [];
+    let geom = null;
+    sites.forEach((site, si) => {
+      const r = fill(site, zones, p, roads, sites);
+      geom = r.geom;
+      for (const tb of r.tables) candidates.push({ ...tb, row: `${si}:${tb.row}` });
+    });
+    assignIds(candidates);
+    if (!candidates.length && !lastError) lastError = t('ly.err.none');
+    // On refill, keep removals on unchanged tables. On reopen, the saved layout owns the removals.
+    const previous = app.layout ? app.layout.result.tables : state.filled ? null : lastTables;
+    app.layoutBase = { tables: candidates, geom, frame: f, params: p, fits: fitChecker(sites, zones, p, roads) };
+    app.layout = buildLayout(app.layoutBase);
+    state.removed = carryRemoved(state.removed, app.layout.result.tables, previous);
+    lastTables = app.layout.result.tables;
+    state.fill = structuredClone(source);
+    state.filled = true;
+    app.stale = false;
+  }
+
+  function restoreLayout() {
+    app.layout = app.layoutBase = null;
+    app.stale = false;
+    lastTables = null;
+    recompute(state.filled, { restoring: true });
   }
   /**
    * The fill with manual edits, in Mercator for drawing. The table and position
@@ -355,6 +376,6 @@ export function createResults(app) {
 
   return {
     refreshElectrical, electricalSolutionFor, roadsChanged, cancelCalc, schedule, siteChanged, afterEdit, recompute,
-    rebuildLayout, summaryLines, sheetData,
+    restoreLayout, rebuildLayout, summaryLines, sheetData,
   };
 }

@@ -6,12 +6,13 @@
  * line work with colour and linetype ByLayer:
  *   PV-BOUNDARY                 site boundary (dash-dot)
  *   PV-ROADS, PV-ROADS-FILL     road outline and its grey fill (SOLID triangles)
- *   PV-MODULES[-INV-n]          four LINE entities per module, one layer per inverter
+ *   PV-MODULES[-INV-n]          one closed 2D POLYLINE per module, one layer per inverter
  *   PV-DC-STRING-INV-n          string interconnections and returns under the tables
  *   PV-DC-POS-INV-n, PV-DC-NEG-INV-n   + and − home runs, each conductor on its lane
  *   PV-TRENCHES, PV-AC-INV-n    trenches and AC cables per inverter
  *   PV-DC-ROUTES, PV-AC-ROUTES  shared routes shown when the drawing opens
  *   PV-INVERTERS, PV-AC-PANEL   equipment outlines with their labels
+ *   PV-EQUIPMENT-LEADERS       ties offset symbols to their installed positions
  *   PV-DC-TERMINALS             "+" / "−" at the terminal modules of each string
  *   PV-TITLE, PV-TITLE-GRID, PV-NORTH, PV-SCALE   info block, north arrow, scale bar
  * Straight runs are single segments (no repeated or collinear vertices).
@@ -23,6 +24,7 @@
 import { wgsToEgsa } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
 import { nearestAci, simplifyPath, triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
+import { placeEquipment } from './dxf-annotation.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 
 export const DXF_LAYERS = {
@@ -31,6 +33,7 @@ export const DXF_LAYERS = {
 };
 export const DXF_ELECTRICAL_LAYERS = {
   INVERTERS: 'PV-INVERTERS', OUTLET: 'PV-AC-PANEL', TRENCHES: 'PV-TRENCHES', AC: 'PV-AC',
+  LEADERS: 'PV-EQUIPMENT-LEADERS',
   DC: 'PV-DC', DC_POS: 'PV-DC-POS', DC_NEG: 'PV-DC-NEG', DC_STRING: 'PV-DC-STRING', TERMINALS: 'PV-DC-TERMINALS',
   DC_ROUTES: 'PV-DC-ROUTES', AC_ROUTES: 'PV-AC-ROUTES',
 };
@@ -277,26 +280,27 @@ function conductorEnds(dc, inverter, point, E) {
 }
 
 /**
- * Inverter: a square with the inverter's diagonal, in the frame of the rows.
- * Where home runs reach it, the square sits inside the circle on which the
+ * Where home runs reach it, the symbol sits inside the circle on which the
  * nearest conductor ends: a conductor stops at that distance along its own
- * direction, so whatever its lane and direction it never crosses the square.
- * Without conductors: a square of size s.
+ * direction, so whatever its lane and direction it never crosses the symbol.
  */
-function inverterHalfSize(point, ends, s) {
-  let half = s / 2;
-  if (ends.length) {
-    const reach = Math.min(...ends.map(({ at, dir }) => Math.abs((at[0] - point[0]) * dir[0] + (at[1] - point[1]) * dir[1])));
-    half = Math.max(reach, 0.05) / Math.SQRT2;
-  }
-  return half;
+function inverterHalfWidth(point, ends, maxWidth) {
+  if (!ends.length) return maxWidth;
+  const reach = Math.min(...ends.map(({ at, dir }) => Math.abs((at[0] - point[0]) * dir[0] + (at[1] - point[1]) * dir[1])));
+  return Math.min(maxWidth, Math.max(reach, 0.05) / Math.hypot(1, 0.75));
 }
 
-function inverterOutline(dw, layer, point, half, rowAngle) {
-  const corners = [[-half, -half], [half, -half], [half, half], [-half, half]].map(framed(point, rowAngle));
-  dw.poly(layer, corners);
-  dw.line(layer, corners[0], corners[2]);
-  return corners;
+function drawEquipment(dw, layer, item, angle) {
+  const { w, h, center, shape, outlet, text, labelPoint, textH } = item;
+  dw.poly(layer, shape);
+  if (outlet) {
+    dw.solid(layer, shape.slice(0, 3));
+  } else {
+    const at = framed(center, angle);
+    dw.line(layer, at([-w, -0.3 * h]), at([w, -0.3 * h]));
+    dw.line(layer, at([-0.5 * w, 0.35 * h]), at([0.5 * w, 0.35 * h]));
+  }
+  dw.text(layer, text, labelPoint, textH, { align: 1, bold: true });
 }
 
 /** Split visible routes at the edges of the rotated equipment symbols. */
@@ -341,14 +345,6 @@ function cableClipper(shapes, angle) {
     const at = (t) => a.map((v, k) => v + (b[k] - v) * t);
     return visible.map(([lo, hi]) => [at(lo), at(hi)]);
   };
-}
-
-/** AC panel: a 3:2 rectangle with its lower-right half filled, in the frame of the rows. */
-function panelSymbol(dw, layer, point, s, angle) {
-  const w = s * 0.75, h = s * 0.5;
-  const c = [[-w, -h], [w, -h], [w, h], [-w, h]].map(framed(point, angle));
-  dw.solid(layer, [c[0], c[1], c[2]]);
-  dw.poly(layer, c);
 }
 
 /** Info block beside the plan: title, subtitle and label | value rows. */
@@ -446,12 +442,18 @@ export function buildLayoutDXF(d) {
   // Equipment in the frame of the rows (the front edge of the first module).
   const [fa, fb] = pv.modules[0]?.corners || [[0, 0], [1, 0]];
   const rowAngle = Math.atan2(fb[1] - fa[1], fb[0] - fa[0]);
-  const symbol = 3.5 * u, label = 2 * u;
-  for (const item of equipment) {
-    const ends = d.cableOverview ? [] : conductorEnds(d.electrical?.dc || [], item.inverter, item.point, E);
-    item.w = item.h = inverterHalfSize(item.point, ends, symbol);
-  }
-  const shapes = panel ? [...equipment, { point: panel, w: 0.9 * symbol, h: 0.6 * symbol }] : equipment;
+  const symbol = Math.min(1.35 * u, 0.55);
+  const textH = 2 * u;
+  const items = equipment.map(({ inverter, name, point }) => {
+    const ends = d.cableOverview ? [] : conductorEnds(d.electrical?.dc || [], inverter, point, E);
+    const w = inverterHalfWidth(point, ends, symbol);
+    return { point, w, h: 0.75 * w, text: name || `INV-${inverter + 1}` };
+  });
+  if (panel) items.push({ point: panel, w: 1.2 * symbol, h: 0.8 * symbol, text: d.labels?.outlet || 'AC', outlet: true });
+  const annotated = placeEquipment(items.map((item) => ({
+    ...item, textH, textW: textWidth(item.text, textH, true),
+  })), pv.modules, rowAngle, plan, u);
+  const shapes = annotated.map(({ center, w, h }) => ({ point: center, w, h }));
   const clip = d.cableOverview ? cableClipper(shapes, rowAngle) : null;
 
   const layers = new Map();
@@ -491,18 +493,13 @@ export function buildLayoutDXF(d) {
   for (const { corners, group } of pv.modules) {
     if (corners.length !== 4) continue;
     const { name, color } = pv.layers[group];
-    const moduleLayer = layer(name, color);
-    for (let i = 0; i < corners.length; i++) {
-      dw.line(moduleLayer, corners[i], corners[(i + 1) % corners.length]);
-    }
+    dw.poly(layer(name, color), corners);
   }
 
   drawCables(false);
-  for (const { inverter, name, point, w } of equipment) {
-    const equipmentLayer = layer(EL.INVERTERS, ACI.equipment);
-    const corners = inverterOutline(dw, equipmentLayer, point, w, rowAngle);
-    const top = Math.max(...corners.map(([, y]) => y));
-    dw.text(equipmentLayer, name || `INV-${inverter + 1}`, [point[0], top + 1.2 * u], label, { align: 1, bold: true });
+  for (const item of annotated) {
+    if (item.leader) dw.line(layer(EL.LEADERS, ACI.grid), ...item.leader);
+    drawEquipment(dw, layer(item.outlet ? EL.OUTLET : EL.INVERTERS, ACI.equipment), item, rowAngle);
   }
   // Small "+" / "−" on the terminal modules, in the colour of their conductor.
   for (const { polarity, point } of d.electrical?.terminals || []) {
@@ -510,12 +507,6 @@ export function buildLayoutDXF(d) {
     const positive = polarity === 'positive';
     dw.text(name, positive ? '+' : '−', project(point), 1.2 * u, { align: 1, middle: true, color: positive ? ACI.dcPos : ACI.dcNeg });
   }
-  if (panel) {
-    const name = layer(EL.OUTLET, ACI.equipment);
-    panelSymbol(dw, name, panel, symbol * 1.2, rowAngle);
-    dw.text(name, d.labels?.outlet || 'AC', [panel[0], panel[1] + symbol * 0.6 + 1.2 * u], label, { align: 1, bold: true });
-  }
-
   // Info block, north arrow and scale bar in a column right of the plan, top-aligned with it.
   const x = Math.max(plan[2], dw.box[2]) + 15 * u;
   const info = infoOf(d);
@@ -540,15 +531,20 @@ export function buildLayoutDXF(d) {
 }
 
 const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
-const ring = (pts) => [...pts, pts[0]].map(([lon, lat]) => `${lon.toFixed(8)},${lat.toFixed(8)},0`).join(' ');
-const poly = (pts) => `<Polygon><outerBoundaryIs><LinearRing><coordinates>${ring(pts)}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
+const ring = (pts) => [...pts, pts[0]].map(([lon, lat, height]) =>
+  `${lon.toFixed(8)},${lat.toFixed(8)},${height == null ? '0' : height.toFixed(3)}`).join(' ');
+const poly = (pts, elevated = false) => `<Polygon>${elevated ? '<altitudeMode>relativeToGround</altitudeMode>' : ''}<outerBoundaryIs><LinearRing><coordinates>${ring(pts)}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
 
-/** KML document (Google Earth). Same input as buildLayoutDXF, plus names. */
+/** KML document (Google Earth). Module corners can include metres above ground. */
 export function buildLayoutKML(d) {
   const parts = [];
   parts.push('<?xml version="1.0" encoding="UTF-8"?>');
   parts.push('<kml xmlns="http://www.opengis.net/kml/2.2"><Document>');
   parts.push(`<name>${esc(d.title)}</name><description>${esc(d.lines.join('\n'))}</description>`);
+  if (d.view) {
+    const { lon, lat, heading, range } = d.view;
+    parts.push(`<LookAt><longitude>${lon.toFixed(8)}</longitude><latitude>${lat.toFixed(8)}</latitude><heading>${heading.toFixed(1)}</heading><tilt>53</tilt><range>${range.toFixed(1)}</range><altitudeMode>clampToGround</altitudeMode></LookAt>`);
+  }
   parts.push('<Style id="site"><LineStyle><color>ff3cf0c8</color><width>2.5</width></LineStyle><PolyStyle><fill>0</fill></PolyStyle></Style>');
   parts.push('<Style id="zone"><LineStyle><color>ff4f5aff</color><width>2</width></LineStyle><PolyStyle><color>404f5aff</color></PolyStyle></Style>');
   const roads = geographicRoads(d.roads, d.sites, d.origin);
@@ -560,14 +556,14 @@ export function buildLayoutKML(d) {
   (d.sites || []).forEach((b, i) => parts.push(`<Placemark><name>${esc(d.names.site(i + 1))}</name><styleUrl>#site</styleUrl>${poly(b)}</Placemark>`));
   d.zones.forEach((z, i) => parts.push(`<Placemark><name>${esc(d.names.zone(i + 1))}</name><styleUrl>#zone</styleUrl>${poly(z)}</Placemark>`));
   roads.forEach(({ margin }, i) => {
-    if (margin.length) parts.push(`<Placemark><name>${esc(d.names.roadMargin(i + 1))}</name><styleUrl>#roadMargin</styleUrl><MultiGeometry>${margin.map(poly).join('')}</MultiGeometry></Placemark>`);
+    if (margin.length) parts.push(`<Placemark><name>${esc(d.names.roadMargin(i + 1))}</name><styleUrl>#roadMargin</styleUrl><MultiGeometry>${margin.map((ring) => poly(ring)).join('')}</MultiGeometry></Placemark>`);
   });
   roads.forEach(({ body }, i) => {
-    parts.push(`<Placemark><name>${esc(d.names.road(i + 1))}</name><styleUrl>#road</styleUrl><MultiGeometry>${body.map(poly).join('')}</MultiGeometry></Placemark>`);
+    parts.push(`<Placemark><name>${esc(d.names.road(i + 1))}</name><styleUrl>#road</styleUrl><MultiGeometry>${body.map((ring) => poly(ring)).join('')}</MultiGeometry></Placemark>`);
   });
   if (d.modules.length) {
     parts.push(`<Placemark><name>${esc(d.names.modules)}</name><styleUrl>#pv</styleUrl><MultiGeometry>`);
-    for (const m of d.modules) parts.push(poly(m));
+    for (const m of d.modules) parts.push(poly(m, m[0].length === 3));
     parts.push('</MultiGeometry></Placemark>');
   }
   parts.push('</Document></kml>');

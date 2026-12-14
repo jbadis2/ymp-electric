@@ -71,22 +71,32 @@ function parse(dxf) {
 const xy = (e, k = 10) => [Number(e.g[k][0]), Number(e.g[k + 10][0])];
 const on = (dxf, layer, type) => dxf.entities.filter((e) => e.g[8]?.[0] === layer && (!type || e.type === type));
 const len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+const distance = (p, a, b) => {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
+};
+const edgeDistance = (p, ring) => Math.min(...ring.map((a, i) => distance(p, a, ring[(i + 1) % ring.length])));
 
 function moduleOutlines(dxf, layer, modules) {
   const entities = on(dxf, layer);
-  assert.equal(entities.length, modules.length * 4);
-  modules.forEach((module, index) => {
+  assert.equal(entities.length, modules.length * 6);
+  return modules.map((module, index) => {
+    const outline = entities.slice(index * 6, (index + 1) * 6);
+    assert.deepEqual(outline.map(({ type }) => type), [
+      'POLYLINE', 'VERTEX', 'VERTEX', 'VERTEX', 'VERTEX', 'SEQEND',
+    ]);
+    assert.equal(outline[0].g[66][0], '1');
+    assert.equal(outline[0].g[70][0], '1', 'one closed 2D entity');
     const corners = module.map((point) => wgsToEgsa(...point));
-    for (let i = 0; i < 4; i++) {
-      const line = entities[index * 4 + i];
-      assert.equal(line.type, 'LINE');
-      assert.equal(Number(line.g[30][0]), 0);
-      assert.equal(Number(line.g[31][0]), 0);
-      assert.ok(len(xy(line), corners[i]) < 0.00008, `start of panel ${index}, side ${i}`);
-      assert.ok(len(xy(line, 11), corners[(i + 1) % 4]) < 0.00008, `end of panel ${index}, side ${i}`);
-    }
+    return outline.slice(1, -1).map((vertex, i) => {
+      assert.equal(Number(vertex.g[30][0]), 0);
+      assert.equal(vertex.g[42], undefined, 'straight segments, with no bulge');
+      const point = xy(vertex);
+      assert.ok(len(point, corners[i]) < 0.00008, `panel ${index}, corner ${i}`);
+      return point;
+    });
   });
-  return entities;
 }
 
 /** Polylines as point lists: [{ layer, closed, points }]. */
@@ -165,7 +175,7 @@ test('DXF is plain ByLayer line work on named PV layers, without zones, table ou
   assert.equal(dxf.layers.get(DXF_LAYERS.BOUNDARY).ltype, 'PV-DASHDOT');
 });
 
-test('DXF exports every panel as four LINE entities at its projected corners', () => {
+test('DXF exports every panel as one closed polyline with four straight sides at its projected corners', () => {
   const p = project();
   const dxf = parse(buildLayoutDXF(p));
   moduleOutlines(dxf, DXF_LAYERS.MODULES, p.modules);
@@ -173,15 +183,22 @@ test('DXF exports every panel as four LINE entities at its projected corners', (
   assert.ok(![...dxf.layers.keys()].some((layer) => layer.endsWith('-SPLIT')));
 });
 
-test('DXF preserves the 2 cm gap between rotated panel outlines', () => {
+test('DXF preserves the 2 cm gaps on both axes between rotated panels', () => {
   const w = 1.11, h = 2.17, gap = 0.02;
   const c = Math.cos(0.52), s = Math.sin(0.52);
   const rotate = (ring) => LL(ring.map(([x, y]) => [x * c - y * s, x * s + y * c]));
-  const modules = [rotate(rect(0, 0, w, h)), rotate(rect(w + gap, 0, w, h))];
+  const modules = [[0, 0], [w + gap, 0], [0, h + gap], [w + gap, h + gap]]
+    .map(([x, y]) => rotate(rect(x, y, w, h)));
   const dxf = parse(buildLayoutDXF(project({ modules })));
-  const lines = moduleOutlines(dxf, DXF_LAYERS.MODULES, modules);
-  const gapInDrawing = len(xy(lines[0], 11), xy(lines[4]));
-  assert.ok(Math.abs(gapInDrawing - gap) < 0.0002);
+  const [bottomLeft, bottomRight, topLeft, topRight] = moduleOutlines(dxf, DXF_LAYERS.MODULES, modules);
+  for (const [left, right] of [[bottomLeft, bottomRight], [topLeft, topRight]]) {
+    assert.ok(Math.abs(len(left[1], right[0]) - gap) < 0.0002);
+    assert.ok(Math.abs(len(left[2], right[3]) - gap) < 0.0002);
+  }
+  for (const [bottom, top] of [[bottomLeft, topLeft], [bottomRight, topRight]]) {
+    assert.ok(Math.abs(len(bottom[3], top[0]) - gap) < 0.0002);
+    assert.ok(Math.abs(len(bottom[2], top[1]) - gap) < 0.0002);
+  }
 });
 
 test('DXF roads: a grey fill of SOLID triangles covering the road, its outline, no clearance band', () => {
@@ -303,6 +320,36 @@ test('electrical DXF: equipment symbols with labels, cables per inverter on thei
   assert.ok(!hidden.layers.has(DXF_ELECTRICAL_LAYERS.TERMINALS));
 });
 
+test('electrical DXF keeps crowded equipment callouts off the modules and preserves inverter cable endpoints', () => {
+  const { INVERTERS, LEADERS, DC_POS } = DXF_ELECTRICAL_LAYERS;
+  const modules = Array.from({ length: 15 }, (_, i) => LL(rect((i % 5) * 1.13, Math.floor(i / 5) * 2.19, 1.11, 2.17)));
+  const [a, b] = LL([[2.8, 3.2], [3.95, 4.8]]);
+  const electrical = {
+    inverters: [{ inverter: 0, point: a }, { inverter: 1, point: b }],
+    dc: [{ inverter: 0, kind: 'positive', points: [LL([[-3, 3]])[0], a] }],
+  };
+  const dxf = parse(buildLayoutDXF({ sites: [LL(rect(-6, -6, 18, 19))], modules, electrical }));
+  const outline = moduleOutlines(dxf, DXF_LAYERS.MODULES, modules).flat();
+  const span = (ring, k) => [Math.min(...ring.map((p) => p[k])), Math.max(...ring.map((p) => p[k]))];
+  const clear = (shape) => [0, 1].some((k) => {
+    const [a0, a1] = span(shape, k), [b0, b1] = span(outline, k);
+    return a1 < b0 || a0 > b1;
+  });
+  const symbols = polylines(dxf).filter(({ layer }) => layer === INVERTERS);
+  const labels = on(dxf, INVERTERS, 'TEXT');
+  const leaders = on(dxf, LEADERS, 'LINE');
+  assert.equal(leaders.length, 2);
+  [a, b].forEach((anchor, i) => {
+    assert.ok(clear(symbols[i].points), 'symbol occupies clear space');
+    const [x, y] = xy(labels[i], 11), h = Number(labels[i].g[40][0]);
+    assert.ok(clear([[x - 2 * h, y - 0.3 * h], [x + 2 * h, y + 1.1 * h]]), 'text occupies clear space');
+    assert.ok(len(xy(leaders[i]), wgsToEgsa(...anchor)) < 0.00008, 'leader points to actual equipment');
+    assert.ok(edgeDistance(xy(leaders[i], 11), symbols[i].points) < 0.00015, 'leader touches the symbol');
+  });
+  const homeRun = polylines(dxf).find(({ layer }) => layer === `${DC_POS}-INV-1`);
+  assert.ok(len(homeRun.points.at(-1), wgsToEgsa(...a)) < 0.00008, 'the detailed conductor reaches the actual inverter');
+});
+
 test('electrical DXF: + and − at the string terminals', () => {
   const { TERMINALS } = DXF_ELECTRICAL_LAYERS;
   const [plus, minus] = LL([[20, 62], [24, 62]]);
@@ -337,10 +384,13 @@ test('electrical DXF opens on shared routes and retains the detailed layers', ()
   }
   const [dc] = on(dxf, DC_ROUTES, 'LINE');
   assert.ok(len(xy(dc), wgsToEgsa(...string)) < 0.001);
-  assert.ok(len(xy(dc, 11), wgsToEgsa(...inverter)) > 1, 'visible route stops at the inverter symbol');
+  const inverterSymbol = polylines(dxf).find(({ layer }) => layer === INVERTERS);
+  assert.ok(edgeDistance(xy(dc, 11), inverterSymbol.points) < 0.00015, 'visible route stops at the edge of the inverter symbol');
   const ac = on(dxf, AC_ROUTES, 'LINE');
   assert.equal(ac.length, 3, 'shared trench is written once');
-  assert.ok(ac.every((line) => [xy(line), xy(line, 11)].every((p) => len(p, wgsToEgsa(...outlet)) > 1)));
+  const outletSymbol = polylines(dxf).find(({ layer }) => layer === OUTLET);
+  const last = ac.flatMap((line) => [xy(line), xy(line, 11)]).sort((a, b) => len(a, wgsToEgsa(...outlet)) - len(b, wgsToEgsa(...outlet)))[0];
+  assert.ok(edgeDistance(last, outletSymbol.points) < 0.00015, 'AC route stops at the edge of the outlet symbol');
   assert.ok(on(dxf, INVERTERS, 'TEXT').some(({ g }) => g[1][0] === 'INV-2'));
 });
 
@@ -429,7 +479,7 @@ test('electrical DXF: + and − home runs on their own layers, the string wiring
   assert.ok(first(wiring) < first(DXF_LAYERS.MODULES) && first(DXF_LAYERS.MODULES) < first(pos));
 });
 
-test('electrical DXF: the inverter square is never crossed by the conductors that end at it', () => {
+test('electrical DXF: the inverter symbol is never crossed by the conductors that end at it', () => {
   const { INVERTERS, DC_POS, DC_NEG } = DXF_ELECTRICAL_LAYERS;
   const centre = [20, 90];
   // conductors from two directions on side-by-side lanes, ending 0.4 m before the centre
@@ -439,16 +489,12 @@ test('electrical DXF: the inverter square is never crossed by the conductors tha
     dc.push({ inverter: 0, string: 4 + k, kind: k % 2 ? 'negative' : 'positive', points: LL([[20 + lane, 70], [20 + lane, 89.6]]) });
   }
   const dxf = parse(buildLayoutDXF(project({ electrical: { inverters: [{ inverter: 0, point: LL([centre])[0] }], dc } })));
-  const [square] = polylines(dxf).filter(({ layer }) => layer === INVERTERS);
-  assert.equal(square.points.length, 4);
+  const [symbol] = polylines(dxf).filter(({ layer }) => layer === INVERTERS);
+  assert.equal(symbol.points.length, 4);
   const [cx, cy] = wgsToEgsa(...LL([centre])[0]);
-  const half = Math.max(...square.points.map(([x, y]) => Math.hypot(x - cx, y - cy)));
+  const half = Math.max(...symbol.points.map(([x, y]) => Math.hypot(x - cx, y - cy)));
   assert.ok(half > 0.2 && half <= 0.4 + 1e-6, `${half}`);
   // no conductor vertex or segment comes inside the circle around the square
-  const distance = (p, a, b) => {
-    const [dx, dy] = [b[0] - a[0], b[1] - a[1]], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)));
-    return Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
-  };
   for (const { layer, points } of polylines(dxf)) {
     if (![DC_POS, DC_NEG].some((base) => layer.startsWith(base))) continue;
     for (let i = 1; i < points.length; i++) assert.ok(distance([cx, cy], points[i - 1], points[i]) >= half - 1e-6);
