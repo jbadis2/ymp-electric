@@ -1111,6 +1111,8 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-side .group { margin-bottom: 20px; }
 .ly-side .field { margin-bottom: 10px; }
 .ly-side input[type="text"] { height: 38px; }
+.ly-clearances { row-gap: 5px; }
+.ly-clearances > .field { display: grid; grid-row: span 3; grid-template-rows: subgrid; }
 .ly-lbl { display: block; margin-bottom: 6px; }
 .btn.ly-new { width: 100%; justify-content: center; margin-bottom: 14px; }
 
