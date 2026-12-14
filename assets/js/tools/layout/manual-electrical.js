@@ -4,6 +4,7 @@
  */
 import { inverterColor, MAX_PLAN_INVERTERS, MAX_PLAN_MODULES, parseInverterPlan } from '../inverter-plan.js?v=__BUILD__';
 import { parseElectrical } from './electrical.js?v=__BUILD__';
+import { segmentWithinSites } from './fill.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
 import { sharedManualSegments } from './manual-route-overview.js?v=__BUILD__';
 
@@ -91,7 +92,14 @@ export function parseManualElectrical(raw = {}) {
     if (!string || string.inverter !== inverter) continue;
     const terminal = manualModuleKey(terminalRef(string, kind));
     if (route.terminal != null && route.terminal !== terminal) continue;
-    routes.set(key, { kind, inverter, string: string.id, terminal, waypoints });
+    const automatic = route.automatic === true;
+    const pending = automatic && route.pending === true;
+    // Legacy files did not distinguish routing from drawing. Treat their
+    // waypoints as authored until the user expressly recalculates them.
+    routes.set(key, {
+      kind, inverter, string: string.id, terminal, waypoints: pending ? [] : waypoints,
+      ...(automatic && { automatic }), ...(pending && { pending }),
+    });
   }
   const nextId = (next, items) => [...items.keys()].reduce((max, id) => Math.max(max, id + 1), validId(next) ? next : 0);
   return {
@@ -128,7 +136,7 @@ export function manualRouteAnchors(solution, { kind, inverter, string }) {
 }
 
 /** Resolve authored connections against the displayed panels and measure committed polylines. */
-export function solveManualElectrical({ project = parseManualElectrical(), layout = null, removed = new Set(), origin = null, stale = false } = {}) {
+export function solveManualElectrical({ project = parseManualElectrical(), layout = null, removed = new Set(), origin = null, stale = false, sites = [] } = {}) {
   const inverters = project.inverters.map((entry) => ({ ...entry, inverter: entry.id, color: inverterColor(entry.id) }));
   const inverterById = new Map(inverters.map((entry) => [entry.id, entry]));
   const stringByModule = new Map();
@@ -151,17 +159,21 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
 
   const reference = origin || inverters[0]?.point || project.acPoint;
   const frame = layout?.frame || (reference && localFrame(...reference));
-  const measure = (points) => {
-    const local = points.map((point) => frame.toLocal(...point));
-    return local.slice(1).reduce((sum, [x, y], i) => sum + Math.hypot(x - local[i][0], y - local[i][1]), 0);
-  };
+  const toLocal = (point) => frame.toLocal(...point);
+  const boundaries = frame ? sites.map((ring) => ring.map(toLocal)) : [];
   const dcRoutes = new Map(), ac = [], segmentRoutes = [];
   for (const route of project.routes) {
+    if (route.pending) continue;
     const anchor = manualRouteAnchors(solution, route);
     if (!anchor) continue;
     const points = dedupeLine([anchor.start, ...route.waypoints, anchor.end]);
     if (points.length < 2) continue;
-    const path = { ...route, points, metres: measure(points) };
+    const local = points.map(toLocal);
+    const spans = local.slice(1);
+    const metres = spans.reduce((sum, [x, y], i) => sum + Math.hypot(x - local[i][0], y - local[i][1]), 0);
+    const outside = route.kind !== 'ac' && boundaries.length
+      && spans.some((point, i) => !segmentWithinSites(local[i], point, boundaries));
+    const path = { ...route, points, metres, ...(outside && { issue: 'outside-site' }) };
     if (route.kind === 'ac') ac.push({ ...path, issue: null });
     else {
       if (!dcRoutes.has(route.string)) dcRoutes.set(route.string, []);
@@ -178,6 +190,7 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
     if (pending) issues.push('incomplete');
     else if (inverter == null) issues.push('no-inverter');
     else if (drawn.length < SIDES.length) issues.push('manual-unrouted');
+    if (drawn.some(({ issue }) => issue === 'outside-site')) issues.push('outside-site');
     return {
       inverter, string: id, mode: 'manual', expected: modules.length, placed: modules.length - pending,
       drawing, terminals, issues,
@@ -197,7 +210,7 @@ export function manualElectricalLayers(solution, visible = {}) {
     inverters: visible.inverters === false ? [] : solution.inverters,
     outlet: visible.ac === false ? null : solution.outlet,
     dc: visible.dc === false ? [] : solution.dc.flatMap(({ inverter, string, drawing }) =>
-      drawing.map(({ kind, points }) => ({ inverter, string, kind, points }))),
+      drawing.map(({ kind, points, issue }) => ({ inverter, string, kind, points, ...(issue && { issue }) }))),
     bundles: visible.dc === false ? [] : solution.bundles,
     terminals: visible.dc === false ? [] : solution.dc.flatMap(({ inverter, string, terminals }) =>
       terminals ? SIDES.map((polarity) => ({ inverter, string, polarity, point: terminals[polarity] })) : []),

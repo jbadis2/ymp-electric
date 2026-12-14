@@ -211,12 +211,12 @@ const kinds = ['positive', 'negative'];
 /** Choose one set of road crossings for the whole inverter, using solved cable lengths. */
 function chooseInverterPaths({ requests, grid, U, V, boxById, source, inverter }) {
   const group = requests.flatMap((string) => {
-    const entries = kinds.map((kind) => exits(string[kind], boxById.get(string[kind].tableId), U, V, grid));
+    const entries = string.sides.map((kind) => exits(string[kind], boxById.get(string[kind].tableId), U, V, grid));
     return entries.every((side) => side.length) ? [{ string, entries }] : [];
   });
   if (!group.length) return { paths: new Map(), prev: [] };
   const targets = group.flatMap(({ entries }) => entries.flatMap((side) => side.map(({ id }) => id)));
-  const lowerLength = group.reduce((sum, { string }) => sum + kinds.reduce((total, kind) => {
+  const lowerLength = group.reduce((sum, { string }) => sum + string.sides.reduce((total, kind) => {
     const [u, v] = string[kind].uv;
     return total + Math.abs(u - inverter[0]) + Math.abs(v - inverter[1]);
   }, 0), 0);
@@ -268,10 +268,10 @@ function straighten(points) {
  * @param {Array<{id:string, corners:number[][]}>} o.tables local frame
  * @param {number[][][]} [o.sites] site rings, local frame; cables stay inside them
  * @param {Array<{points:number[][], width:number}>} [o.roads] road axes and widths, local frame
- * @param {Array<{key:string, inverter:number, positive:{tableId:string, point:number[]}, negative:{tableId:string, point:number[]}}>} o.strings
+ * @param {Array<{key:string, inverter:number, positive:{tableId:string, point:number[]}, negative:{tableId:string, point:number[]}, sides?:string[]}>} o.strings
  * @param {Map<number, number[]>} o.inverters inverter points, local frame
- * @returns {Map<string, {positive:number[][], negative:number[][]}>} waypoints, local frame,
- *   with the terminal and inverter themselves left out
+ * @returns {Map<string, {positive?:number[][], negative?:number[][]}>} waypoints in the local frame
+ *   for the requested sides (both by default), with the terminal and inverter left out
  */
 export function routeStringCables({ tables, sites = null, roads = [], strings, inverters }) {
   const result = new Map();
@@ -323,7 +323,8 @@ export function routeStringCables({ tables, sites = null, roads = [], strings, i
   const inverterUV = new Map([...inverters].map(([id, p]) => [id, toUV(p)]));
   for (const [u, v] of inverterUV.values()) { us.push(u); vs.push(v); }
   const ends = strings.map((s) => ({
-    ...s, positive: { ...s.positive, uv: toUV(s.positive.point) }, negative: { ...s.negative, uv: toUV(s.negative.point) },
+    ...s, sides: s.sides ?? kinds,
+    positive: { ...s.positive, uv: toUV(s.positive.point) }, negative: { ...s.negative, uv: toUV(s.negative.point) },
   }));
   for (const { positive, negative } of ends) {
     us.push(positive.uv[0], negative.uv[0]);
@@ -356,7 +357,7 @@ export function routeStringCables({ tables, sites = null, roads = [], strings, i
         const ports = paths.get(string.key);
         if (!ports) continue;
         const runs = {};
-        for (const [k, kind] of kinds.entries()) {
+        for (const [k, kind] of string.sides.entries()) {
           const nodes = [];
           for (let id = ports[k]; id >= 0; id = prev[id]) {
             nodes.push([U[id % U.length], V[Math.floor(id / U.length)]]);

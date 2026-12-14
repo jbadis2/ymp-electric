@@ -32,7 +32,7 @@ const S = {
 const cellStyle = (kind, format = 'text', extra = {}) => ({ ...box, ...FORMAT[format], ...ROW[kind], ...extra });
 const statusStyle = (kind, ok) => cellStyle(kind, 'text', { h: 'left', indent: 1, ...(ok ? { color: C.ok } : { color: C.warn, fill: C.warnFill }) });
 
-const DC_ISSUES = ['incomplete', 'no-inverter', 'lead-too-short', 'manual-unrouted'];
+const DC_ISSUES = ['incomplete', 'no-inverter', 'lead-too-short', 'manual-unrouted', 'outside-site'];
 const AC_ISSUES = ['unplaced', 'no-outlet', 'no-trench', 'off-network', 'disconnected'];
 const issueText = (net, known, code) => t(known.includes(code) ? `ly.el.xlsx.${net}.${code}` : 'ly.el.xlsx.check');
 const dcStatus = (issues) => (issues.length ? issues.map((code) => issueText('dc', DC_ISSUES, code)).join(', ') : t('ly.el.xlsx.ok'));

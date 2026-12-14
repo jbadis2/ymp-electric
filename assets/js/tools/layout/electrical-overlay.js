@@ -129,6 +129,11 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
         cable(points.map(project), DC, Math.min(3.8, 1.65 + 0.45 * (count - 1)), JACKET);
       }
     }
+    // Keep a route needing site review visible even when the shared bundle is shown.
+    stroke('#ff8572', 2.4, [5, 4]);
+    for (const { points, issue } of data.dc) {
+      if (issue === 'outside-site' && onScreen(points)) path(points);
+    }
 
     // Stroke all the centre lines together so shared AC sections have one opacity.
     ctx.beginPath();

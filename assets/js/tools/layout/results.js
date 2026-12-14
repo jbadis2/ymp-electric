@@ -25,6 +25,7 @@ export function createResults(app) {
 
   const electricalSolutionFor = (project) => solveManualElectrical({
     project, layout: app.layout, removed: state.removed, origin: state.origin, stale: app.stale,
+    sites: project === state.manualElectrical ? state.sites : [],
   });
 
   function refreshElectrical() {

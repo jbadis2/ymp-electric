@@ -239,6 +239,35 @@ function section(poly, v) {
   return out;
 }
 
+/** Whether the whole segment lies in the union of the sites, including their edges. */
+export function segmentWithinSites(a, b, sites) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], length = Math.hypot(dx, dy);
+  if (length <= EPS) return true;
+  const u = dx / length, v = dy / length;
+  const spans = [];
+  for (const ring of sites) {
+    // Turn the segment into [0, length] on the scan line. The cross-section
+    // can contain several intervals when a site has a recess.
+    const aligned = ring.map(([x, y]) => {
+      const rx = x - a[0], ry = y - a[1], across = -rx * v + ry * u;
+      return [rx * u + ry * v, Math.abs(across) <= EPS ? 0 : across];
+    });
+    spans.push(...section(aligned, 0));
+    for (let i = 0; i < aligned.length; i++) {
+      const [x0, y0] = aligned[i], [x1, y1] = aligned[(i + 1) % aligned.length];
+      if (y0 === 0 && y1 === 0) spans.push([Math.min(x0, x1), Math.max(x0, x1)]);
+    }
+  }
+  spans.sort(([a0], [b0]) => a0 - b0);
+  let end = 0;
+  for (const [lo, hi] of spans) {
+    if (lo > end + EPS) return false;
+    end = Math.max(end, hi);
+    if (end >= length - EPS) return true;
+  }
+  return false;
+}
+
 /** Section of the convex polygon `pts` at line v → [lo, hi] or null. */
 function convexSection(pts, v) {
   let lo = Infinity, hi = -Infinity;
