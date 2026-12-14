@@ -1,8 +1,9 @@
 /**
- * PV Layout — downloads: DXF, KML, project JSON, PNG and the cable report (Excel).
+ * PV Layout — downloads: DXF, KML, PVsyst, project JSON, PNG and cable report (Excel).
  */
 import { BASEMAPS } from './map.js?v=__BUILD__';
 import { buildLayoutDXF, buildLayoutKML } from './export.js?v=__BUILD__';
+import { buildPvsyst } from './pvsyst.js?v=__BUILD__';
 import { cableReportXlsx } from './cable-report.js?v=__BUILD__';
 import { XLSX_MIME } from './xlsx.js?v=__BUILD__';
 import { summary, tableBreakdown, tableGeom } from './fill.js?v=__BUILD__';
@@ -86,6 +87,32 @@ export function createExports(app) {
       electrical: app.electricalDrawing, cableOverview: true, info: dxfInfo(), labels: { outlet: t('ly.el.outlet') },
     });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
+  });
+  const pvsystButton = $('#ly-x-pvsyst');
+  pvsystButton?.addEventListener('click', async () => {
+    const { layout } = app;
+    const removed = new Set(state.removed);
+    if (!state.sites.length || !layout?.result.tables.some(({ modules }) => modules.some(({ key }) => !removed.has(key)))) {
+      toast(t('ly.x.pvsystEmpty'));
+      return;
+    }
+    const { bounds } = terrainDesign(state, layout, app.electricalSolution, layout.frame);
+    const clearance = heightFromProject(state.mountHeight), project = { ...state.project };
+    pvsystButton.disabled = true;
+    try {
+      let terrain, flat = false;
+      try {
+        terrain = await app.loadProjectTerrain(layout.frame, bounds, AbortSignal.timeout(12000));
+      } catch {
+        terrain = createTerrain(bounds, 1, 1, [0, 0, 0, 0]);
+        flat = true;
+      }
+      const file = buildPvsyst({ layout, removed, terrain, clearance, project, flat });
+      download(`pv-layout-${stamp()}.pvc2`, file, 'application/xml');
+      if (flat) toast(t('ly.x.pvsystFlat'));
+    } finally {
+      pvsystButton.disabled = false;
+    }
   });
   const kmlButton = $('#ly-x-kml');
   kmlButton.addEventListener('click', async () => {
