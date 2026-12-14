@@ -14,6 +14,7 @@ import { createPitchTool } from './tools/pitch/app.js?v=__BUILD__';
 import { createSizingTool } from './tools/sizing/app.js?v=__BUILD__';
 import { createSldTool } from './tools/sld/app.js?v=__BUILD__';
 import { createLayoutTool } from './tools/layout/app.js?v=__BUILD__';
+import { createPreviewTool } from './tools/preview/app.js?v=__BUILD__';
 
 const LANG_KEY = 'ymp:lang';
 const THEME_KEY = 'ymp:theme';
@@ -24,6 +25,7 @@ const FACTORIES = {
   sizing: createSizingTool,
   sld: createSldTool,
   layout: createLayoutTool,
+  preview: createPreviewTool,
 };
 
 const $ = (sel) => document.querySelector(sel);

@@ -229,6 +229,12 @@
           <span class="home-body"><b data-i18n="tool.layout">PV Layout</b><small data-i18n="tool.layout.sub">Χωροθέτηση σε χάρτη</small></span>
           <span class="home-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
         </button>
+        <button type="button" class="home-card home-card-locked" data-home-tool="preview">
+          <span class="home-media home-media-locked" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/></svg>
+          </span>
+          <span class="home-body"><b data-i18n="tool.preview">Κλειδωμένο εργαλείο</b></span>
+        </button>
       </nav>
     </section>
 
@@ -976,6 +982,16 @@
       </dialog>
     </section>
 
+    <section class="tool" data-tool="preview" id="tool-preview" hidden>
+      <form class="preview-gate" id="preview-gate" aria-labelledby="preview-title">
+        <h1 id="preview-title" data-i18n="tool.preview">Κλειδωμένο εργαλείο</h1>
+        <label for="preview-code" data-i18n="preview.code">Κωδικός πρόσβασης</label>
+        <input id="preview-code" type="password" autocomplete="off" autocapitalize="none" required aria-describedby="preview-error">
+        <span class="preview-error" id="preview-error" role="status"></span>
+        <button type="submit" class="btn" data-i18n="preview.open">Είσοδος</button>
+      </form>
+      <div id="preview-content" hidden></div>
+    </section>
   </main>
 
   <footer class="footer">
