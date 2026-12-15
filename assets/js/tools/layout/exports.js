@@ -6,6 +6,7 @@ import { buildLayoutDXF, buildLayoutKML } from './export.js?v=__BUILD__';
 import { buildPvsyst } from './pvsyst.js?v=__BUILD__';
 import { cableReportXlsx } from './cable-report.js?v=__BUILD__';
 import { XLSX_MIME } from './xlsx.js?v=__BUILD__';
+import { joinColumns, panelCells } from './dxf-geometry.js?v=__BUILD__';
 import { summary, tableBreakdown, tableGeom } from './fill.js?v=__BUILD__';
 import { createTerrain, heightFromProject, tableSurface } from './terrain.js?v=__BUILD__';
 import { terrainDesign } from './terrain-scene.js?v=__BUILD__';
@@ -41,8 +42,12 @@ export function createExports(app) {
   /** Live modules for DXF, including the default layer for unassigned panels. */
   function dxfModules() {
     const live = liveModules();
-    if (!app.layout?.inverterGroups) return { modules: live.map((md) => toLL(md.corners)) };
-    const corners = new Map(live.map((md) => [md.key, md.corners]));
+    const cells = new Map();
+    for (const table of joinColumns(app.layout?.result.tables || [])) {
+      panelCells(table).forEach((corners, i) => cells.set(table.modules[i].key, corners));
+    }
+    const corners = new Map(live.map((md) => [md.key, cells.get(md.key)]));
+    if (!app.layout?.inverterGroups) return { modules: [...corners.values()].map(toLL) };
     return {
       moduleGroups: [...app.layout.inverterGroups].map(([inverter, mods]) => ({
         inverter, color: inverter == null ? undefined : inverterColor(inverter),

@@ -91,6 +91,61 @@ export function simplifyPath(points, closed = false, eps = 1e-5) {
   return out;
 }
 
+/* ── cable routes ────────────────────────────────────────────────────── */
+/**
+ * Loose segments [[a, b]] joined into continuous paths. Where more than two
+ * meet, the two that run straight on stay one path and the rest end there, so
+ * a trunk is a single polyline with its branches attached to it. Two that arrive
+ * from the same side are two cables, not a path that turns back on itself.
+ */
+export function joinSegments(segments, tol = 0.002) {
+  const key = ([x, y]) => `${Math.round(x / tol)},${Math.round(y / tol)}`;
+  const nodes = new Map(), seen = new Set(), edges = [];
+  for (const [a, b] of segments) {
+    const ka = key(a), kb = key(b), id = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+    if (ka === kb || seen.has(id)) continue;
+    seen.add(id);
+    const edge = { ends: [a, b], keys: [ka, kb], next: [null, null], used: false };
+    edges.push(edge);
+    [ka, kb].forEach((k, side) => {
+      if (!nodes.has(k)) nodes.set(k, []);
+      nodes.get(k).push({ edge, side });
+    });
+  }
+  const away = ({ edge, side }) => {
+    const [p, q] = [edge.ends[side], edge.ends[1 - side]], length = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    return [(q[0] - p[0]) / length, (q[1] - p[1]) / length];
+  };
+  for (const at of nodes.values()) {
+    const pairs = [];
+    for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) {
+      const p = away(at[i]), q = away(at[j]), bend = p[0] * q[0] + p[1] * q[1];
+      if (bend < (at.length === 2 ? 0.999 : -0.999)) pairs.push({ bend, i, j });
+    }
+    pairs.sort((p, q) => p.bend - q.bend);
+    const taken = new Set();
+    for (const { i, j } of pairs) {
+      if (taken.has(i) || taken.has(j)) continue;
+      taken.add(i).add(j);
+      at[i].edge.next[at[i].side] = at[j];
+      at[j].edge.next[at[j].side] = at[i];
+    }
+  }
+  const walk = (edge, side) => {
+    const points = [edge.ends[side]];
+    for (let at = { edge, side }; at && !at.edge.used;) {
+      at.edge.used = true;
+      points.push(at.edge.ends[1 - at.side]);
+      at = at.edge.next[1 - at.side];
+    }
+    return points;
+  };
+  const paths = [];
+  for (const edge of edges) for (const side of [0, 1]) if (!edge.used && !edge.next[side]) paths.push(walk(edge, side));
+  for (const edge of edges) if (!edge.used) paths.push(walk(edge, 0));   // closed loops
+  return paths;
+}
+
 /* ── triangulation ───────────────────────────────────────────────────── */
 const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
 const signedArea = (ring) => ring.reduce((s, p, i) => {
@@ -356,4 +411,69 @@ export function moduleGrid(modules, tol = 0.05) {
     }
   }
   return { edges, splits };
+}
+
+/**
+ * The panels of one table as equal rectangles that share their edges: the
+ * table keeps its true size and is divided evenly, so the clearance between
+ * panels does not show as a second line beside every edge. Panels that do not
+ * sit on a regular grid keep their own corners.
+ * table: { corners, modules: [{ corners }] } → [corners], in module order
+ */
+export function panelCells({ corners: [origin, along, , across], modules }) {
+  const axis = (end, from, to) => {
+    const d = [end[0] - origin[0], end[1] - origin[1]], length = Math.hypot(...d), dir = [d[0] / length, d[1] / length];
+    const at = (p) => (p[0] - origin[0]) * dir[0] + (p[1] - origin[1]) * dir[1];
+    const spans = modules.map(({ corners }) => [at(corners[from]), at(corners[to])]);
+    const size = spans.length ? spans[0][1] - spans[0][0] : 0;
+    const starts = spans.map(([a]) => a).sort((a, b) => a - b);
+    const pitch = starts.slice(1).reduce((min, a, i) => (a - starts[i] > size / 2 ? Math.min(min, a - starts[i]) : min), Infinity);
+    const gap = Number.isFinite(pitch) ? pitch - size : 0;
+    const count = Math.max(1, Math.round((length + gap) / (size + gap)));
+    return { dir, length, count, gap, spans };
+  };
+  if (!modules.length) return [];
+  const u = axis(along, 0, 1), v = axis(across, 0, 3);
+  const regular = (a) => a.spans.map(([from, to]) => {
+    const i = Math.floor(((from + to) / 2 / a.length) * a.count);
+    const lo = (a.length * i) / a.count, hi = (a.length * (i + 1)) / a.count, slack = a.gap + 0.005;
+    return i >= 0 && i < a.count && Math.abs(from - lo) <= slack && Math.abs(to - hi) <= slack ? [lo, hi] : null;
+  });
+  const columns = regular(u), lines = regular(v);
+  const point = (a, b) => [origin[0] + u.dir[0] * a + v.dir[0] * b, origin[1] + u.dir[1] * a + v.dir[1] * b];
+  return modules.map(({ corners }, i) => {
+    if (!columns[i] || !lines[i]) return corners;
+    const [u0, u1] = columns[i], [v0, v1] = lines[i];
+    return [point(u0, v0), point(u1, v0), point(u1, v1), point(u0, v1)];
+  });
+}
+
+/**
+ * Continuous rows are filled one column at a time, each its own table. Columns
+ * standing a panel gap apart become one table again, so the whole row divides
+ * evenly. Other tables pass through.
+ */
+export function joinColumns(tables, gap = 0.05) {
+  const cell = (v) => Math.round(v / gap / 2), starts = new Map();
+  const single = tables.filter(({ cols }) => cols === 1);
+  for (const table of single) starts.set(table.corners[0].map(cell).join(':'), table);
+  const near = ([x, y], [a, b]) => Math.hypot(x - a, y - b) <= gap;
+  const next = (table) => {
+    const [x, y] = table.corners[1].map(cell);
+    for (const dx of [0, -1, 1]) for (const dy of [0, -1, 1]) {
+      const other = starts.get(`${x + dx}:${y + dy}`);
+      if (other && other !== table && near(other.corners[0], table.corners[1]) && near(other.corners[3], table.corners[2])) return other;
+    }
+    return null;
+  };
+  const followed = new Set(single.map(next));
+  const out = tables.filter(({ cols }) => cols !== 1), used = new Set();
+  for (const first of [...single.filter((table) => !followed.has(table)), ...single]) {
+    if (used.has(first)) continue;
+    const run = [];
+    for (let table = first; table && !used.has(table); table = next(table)) { used.add(table); run.push(table); }
+    const [a, , , d] = first.corners, [, b, c] = run.at(-1).corners;
+    out.push({ corners: [a, b, c, d], modules: run.flatMap(({ modules }) => modules) });
+  }
+  return out;
 }

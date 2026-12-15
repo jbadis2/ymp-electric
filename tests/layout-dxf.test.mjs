@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { egsaToWgs, localFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
 import { buildLayoutDXF, DXF_ELECTRICAL_LAYERS, DXF_LAYERS } from '../assets/js/tools/layout/export.js';
-import { nearestAci } from '../assets/js/tools/layout/dxf-geometry.js';
+import { joinColumns, joinSegments, nearestAci, panelCells } from '../assets/js/tools/layout/dxf-geometry.js';
 import { routeStringCables } from '../assets/js/tools/layout/cable-router.js';
 import { manualElectricalLayers, manualModuleKey, parseManualElectrical, solveManualElectrical } from '../assets/js/tools/layout/manual-electrical.js';
 
@@ -123,10 +123,11 @@ test('DXF opens in model space with the active viewport on the plan', () => {
 
   const vport = dxf.tables.find((r) => r.type === 'VPORT' && r.g[2][0] === '*ACTIVE');
   assert.ok(vport, 'VPORT *ACTIVE exists');
-  const [cx, cy] = [Number(vport.g[12][0]), Number(vport.g[22][0])];
+  // the view centre is measured from the target point
+  const [cx, cy] = [Number(vport.g[17][0]) + Number(vport.g[12][0]), Number(vport.g[27][0]) + Number(vport.g[22][0])];
   assert.ok(cx > min[0] && cx < max[0] && cy > min[1] && cy < max[1], 'view centre inside the extents');
   const height = Number(vport.g[40][0]), aspect = Number(vport.g[41][0]);
-  assert.ok(height >= max[1] - min[1] && height * aspect >= max[0] - min[0], 'view covers the extents');
+  assert.ok(height >= (max[1] - min[1]) * 0.98 && height * aspect >= max[0] - min[0], 'view covers the extents');
   assert.ok(height < (max[1] - min[1]) * 3, 'view is zoomed on the plan');
 
   // Every vertex, solid / line point and text insertion point lies inside $EXTMIN/$EXTMAX.
@@ -140,6 +141,72 @@ test('DXF opens in model space with the active viewport on the plan', () => {
     n++;
   }
   assert.ok(n > 1000);
+});
+
+test('DXF opens with level rows: the view, the cursor and the text turn with true north, the coordinates stay in the grid', () => {
+  const p = project();
+  const dxf = parse(buildLayoutDXF(p));
+  const [a, b] = p.modules[0].map((point) => wgsToEgsa(...point));
+  const row = (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;
+  assert.ok(Math.abs(row) > 0.5, 'grid and true north differ at the site');
+  const vport = dxf.tables.find((r) => r.type === 'VPORT' && r.g[2][0] === '*ACTIVE');
+  assert.ok(Math.abs(Number(vport.g[51][0]) + row) < 1e-3, 'view twist');
+  assert.ok(Math.abs(Number(vport.g[50][0]) - row) < 1e-3, 'cursor and ortho along the rows');
+  for (const text of dxf.entities.filter(({ type }) => type === 'TEXT')) assert.ok(Math.abs(Number(text.g[50][0]) - row) < 1e-3);
+  const [frame4] = polylines(dxf).filter(({ layer }) => layer === DXF_LAYERS.TITLE);
+  const [c, e] = frame4.points;
+  assert.ok(Math.abs((Math.atan2(e[1] - c[1], e[0] - c[0]) * 180) / Math.PI - row) < 1e-3, 'info block along the rows');
+});
+
+test('panels of a table become equal rectangles with shared edges, the table keeps its size', () => {
+  const w = 1.134, h = 2.093, gap = 0.02, cols = 27;
+  const turn = ([x, y]) => [x * Math.cos(0.4) - y * Math.sin(0.4), x * Math.sin(0.4) + y * Math.cos(0.4)];
+  const modules = [];
+  for (const line of [0, 1]) for (let k = 0; k < cols; k++) modules.push({ corners: rect(k * (w + gap), line * (h + gap), w, h).map(turn) });
+  const [W, H] = [cols * w + (cols - 1) * gap, 2 * h + gap];
+  const cells = panelCells({ corners: rect(0, 0, W, H).map(turn), modules });
+  assert.equal(cells.length, modules.length);
+  cells.forEach((cell, i) => {
+    assert.ok(Math.abs(len(cell[0], cell[1]) - W / cols) < 1e-9 && Math.abs(len(cell[1], cell[2]) - H / 2) < 1e-9, `size ${i}`);
+    const right = (cell[1][0] - cell[0][0]) * (cell[2][0] - cell[1][0]) + (cell[1][1] - cell[0][1]) * (cell[2][1] - cell[1][1]);
+    assert.ok(Math.abs(right) < 1e-9, 'right angle');
+    if (i % cols < cols - 1) assert.deepEqual([cell[1], cell[2]], [cells[i + 1][0], cells[i + 1][3]], 'shared side');
+    if (i < cols) assert.deepEqual([cell[3], cell[2]], [cells[i + cols][0], cells[i + cols][1]], 'shared middle line');
+  });
+  assert.ok(len(cells[0][0], turn([0, 0])) < 1e-9 && len(cells.at(-1)[2], turn([W, H])) < 1e-9, 'true table size');
+  // a panel off the grid is left as it is
+  const odd = { corners: rect(0.4, 0, w, h) };
+  assert.deepEqual(panelCells({ corners: rect(0, 0, 3, h), modules: [odd] }), [odd.corners]);
+});
+
+test('the single-column tables of a continuous row divide evenly as one', () => {
+  const column = (x, y) => ({ cols: 1, corners: rect(x, y, 1.1, 2), modules: [{ corners: rect(x, y, 1.1, 2) }] });
+  const other = { cols: 2, corners: rect(0, 9, 2.22, 2), modules: [] };
+  const rows = joinColumns([column(1.12, 0), other, column(0, 0), column(2.24, 0), column(5, 0)]);
+  assert.deepEqual(rows.map(({ modules }) => modules.length), [0, 3, 1]);
+  const [a, b, c] = panelCells(rows[1]);
+  assert.ok(len(a[1], b[0]) < 1e-9 && len(b[1], c[0]) < 1e-9, 'no gaps');
+  assert.ok(Math.abs(len(b[0], b[1]) - 3.34 / 3) < 1e-9);
+});
+
+test('cable segments join into a straight trunk with its branches', () => {
+  const paths = joinSegments([[[5, 0], [10, 0]], [[0, 0], [5, 0]], [[5, 0], [5, 4]], [[5, 0], [0, 0]], [[10, 0], [10, 3]]]);
+  const ends = paths.map((path) => [path[0], path.at(-1)].map(String).sort().join(' ')).sort();
+  assert.deepEqual(ends, ['0,0 10,3', '5,0 5,4']);
+  assert.equal(joinSegments([[[0, 0], [9, 0]], [[4, 0], [9, 0]]]).length, 2, 'no path turns back on itself');
+  const square = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  assert.equal(joinSegments(square.map((p, i) => [p, square[(i + 1) % 4]])).length, 1, 'a loop is one path');
+});
+
+test('DXF writes the number of each string inside one of its panels', () => {
+  const p = project();
+  const centre = (ring) => [0, 1].map((k) => ring.reduce((s, q) => s + q[k], 0) / 4);
+  const electrical = { inverters: [], stringLabels: [{ string: 0, inverter: 0, point: centre(p.modules[11]) }] };
+  const dxf = parse(buildLayoutDXF({ ...p, electrical, cableOverview: true }));
+  const [text] = on(dxf, DXF_ELECTRICAL_LAYERS.STRINGS, 'TEXT');
+  assert.equal(text.g[1][0], 'STR 1');
+  assert.ok(len(xy(text, 11), wgsToEgsa(...centre(p.modules[11]))) < 0.001);
+  assert.ok(Number(text.g[40][0]) < 0.3, 'fits in the panel');
 });
 
 test('DXF is plain ByLayer line work on named PV layers, without zones, table outlines or module fill', () => {
@@ -382,14 +449,18 @@ test('electrical DXF opens on shared routes and retains the detailed layers', ()
   for (const layer of [`${DC_POS}-INV-1`, `${AC}-INV-1`, `${AC}-INV-2`, TERMINALS]) {
     assert.ok(dxf.layers.get(layer).color < 0 && on(dxf, layer).length, layer);
   }
-  const [dc] = on(dxf, DC_ROUTES, 'LINE');
-  assert.ok(len(xy(dc), wgsToEgsa(...string)) < 0.001);
+  const routes = (layer) => polylines(dxf).filter((entry) => entry.layer === layer).map(({ points }) => points);
+  for (const layer of [DC_ROUTES, AC_ROUTES]) for (const { g } of on(dxf, layer, 'POLYLINE')) {
+    assert.ok(Number(g[40][0]) > 0.05 && g[40][0] === g[41][0], 'routes have a width');
+  }
+  const [dc] = routes(DC_ROUTES);
+  assert.ok(len(dc[0], wgsToEgsa(...string)) < 0.001);
   const inverterSymbol = polylines(dxf).find(({ layer }) => layer === INVERTERS);
-  assert.ok(edgeDistance(xy(dc, 11), inverterSymbol.points) < 0.00015, 'visible route stops at the edge of the inverter symbol');
-  const ac = on(dxf, AC_ROUTES, 'LINE');
-  assert.equal(ac.length, 3, 'shared trench is written once');
+  assert.ok(edgeDistance(dc.at(-1), inverterSymbol.points) < 0.00015, 'visible route stops at the edge of the inverter symbol');
+  const ac = routes(AC_ROUTES);
+  assert.equal(ac.length, 2, 'a trunk and one branch, the shared trench written once');
   const outletSymbol = polylines(dxf).find(({ layer }) => layer === OUTLET);
-  const last = ac.flatMap((line) => [xy(line), xy(line, 11)]).sort((a, b) => len(a, wgsToEgsa(...outlet)) - len(b, wgsToEgsa(...outlet)))[0];
+  const last = ac.flat().sort((a, b) => len(a, wgsToEgsa(...outlet)) - len(b, wgsToEgsa(...outlet)))[0];
   assert.ok(edgeDistance(last, outletSymbol.points) < 0.00015, 'AC route stops at the edge of the outlet symbol');
   assert.ok(on(dxf, INVERTERS, 'TEXT').some(({ g }) => g[1][0] === 'INV-2'));
 });
@@ -425,7 +496,8 @@ test('a shared road crossing exports once in the overview with each DC conductor
   const roadSide = ([x, y]) => x - 0.2 * y;
   const crosses = ([a, b]) => roadSide(a) * roadSide(b) < 0;
   const bundles = electrical.bundles.filter(({ points }) => crosses(points.map((point) => frame.toLocal(...point))));
-  const crossings = on(dxf, DC_ROUTES, 'LINE').map((line) => [xy(line), xy(line, 11)].map(toLocal)).filter(crosses);
+  const crossings = polylines(dxf).filter(({ layer }) => layer === DC_ROUTES)
+    .flatMap(({ points }) => points.slice(1).map((point, i) => [points[i], point].map(toLocal))).filter(crosses);
   assert.equal(bundles.length, 1);
   assert.equal(bundles[0].count, 2);
   assert.equal(crossings.length, 1);

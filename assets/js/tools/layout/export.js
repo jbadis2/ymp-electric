@@ -7,23 +7,27 @@
  *   PV-BOUNDARY                 site boundary (dash-dot)
  *   PV-ROADS, PV-ROADS-FILL     road outline and its grey fill (SOLID triangles)
  *   PV-MODULES[-INV-n]          one closed 2D POLYLINE per module, one layer per inverter
+ *   PV-STRINGS                  the number of each string on one of its modules
  *   PV-DC-STRING-INV-n          string interconnections and returns under the tables
  *   PV-DC-POS-INV-n, PV-DC-NEG-INV-n   + and − home runs, each conductor on its lane
  *   PV-TRENCHES, PV-AC-INV-n    trenches and AC cables per inverter
- *   PV-DC-ROUTES, PV-AC-ROUTES  shared routes shown when the drawing opens
+ *   PV-DC-ROUTES, PV-AC-ROUTES  shared routes shown when the drawing opens: wide
+ *                               continuous polylines, a trunk with its branches
  *   PV-INVERTERS, PV-AC-PANEL   equipment outlines with their labels
  *   PV-EQUIPMENT-LEADERS       ties offset symbols to their installed positions
  *   PV-DC-TERMINALS             "+" / "−" at the terminal modules of each string
  *   PV-TITLE, PV-TITLE-GRID, PV-NORTH, PV-SCALE   info block, north arrow, scale bar
  * Straight runs are single segments (no repeated or collinear vertices).
  * Text, symbols and linetypes are sized for a plot scale chosen from the
- * plant's extent (A3). Opens zoomed on the plan ($TILEMODE 1, VPORT *ACTIVE).
+ * plant's extent (A3). Opens zoomed on the plan ($TILEMODE 1, VPORT *ACTIVE),
+ * with the view and the cursor turned by the angle between grid and true north:
+ * the rows are level on screen, as on the map, and the coordinates stay ΕΓΣΑ87.
  * Greek text as \U+XXXX escapes.
  * KML: WGS84, for Google Earth.
  */
 import { wgsToEgsa } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
-import { nearestAci, simplifyPath, triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
+import { joinSegments, nearestAci, simplifyPath, triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import { placeEquipment } from './dxf-annotation.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 
@@ -35,7 +39,7 @@ export const DXF_ELECTRICAL_LAYERS = {
   INVERTERS: 'PV-INVERTERS', OUTLET: 'PV-AC-PANEL', TRENCHES: 'PV-TRENCHES', AC: 'PV-AC',
   LEADERS: 'PV-EQUIPMENT-LEADERS',
   DC: 'PV-DC', DC_POS: 'PV-DC-POS', DC_NEG: 'PV-DC-NEG', DC_STRING: 'PV-DC-STRING', TERMINALS: 'PV-DC-TERMINALS',
-  DC_ROUTES: 'PV-DC-ROUTES', AC_ROUTES: 'PV-AC-ROUTES',
+  DC_ROUTES: 'PV-DC-ROUTES', AC_ROUTES: 'PV-AC-ROUTES', STRINGS: 'PV-STRINGS',
 };
 const perInverter = (base, inverter) => (Number.isInteger(inverter) && inverter >= 0 ? `${base}-INV-${inverter + 1}` : base);
 
@@ -43,7 +47,7 @@ const perInverter = (base, inverter) => (Number.isInteger(inverter) && inverter 
 const ACI = {
   boundary: nearestAci('#c8f03c'), glass: 150, road: 253, roadFill: 252, trench: 252,
   dc: nearestAci('#f3d16f'), dcPos: 10, dcNeg: 172, dcString: 9, ac: nearestAci('#ceadf3'),
-  equipment: 7, text: 7, grid: 8,
+  dcRoute: 2, acRoute: 200, equipment: 7, text: 7, grid: 8,
 };
 const STYLE = 'PV', STYLE_BOLD = 'PV-BOLD';
 const DASHED = 'PV-DASHED', DASHDOT = 'PV-DASHDOT';
@@ -67,43 +71,63 @@ class Writer {
   toString() { return this.o.join('\r\n') + '\r\n'; }
 }
 
-/** Entity writer that tracks the drawing extents. */
+const emptyBox = () => [Infinity, Infinity, -Infinity, -Infinity];
+const growBox = (b, [x, y]) => {
+  b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y);
+  b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y);
+};
+
+/**
+ * Entity writer that tracks the drawing extents. `angle` is the direction of
+ * screen-horizontal in the drawing; text follows it. With `level` on, points
+ * are given in the level frame (toLevel) instead of drawing coordinates.
+ */
 class Drawing {
-  constructor() {
+  constructor(angle, pivot) {
     this.w = new Writer();
-    this.box = [Infinity, Infinity, -Infinity, -Infinity];
+    this.box = emptyBox();
+    this.levelBox = emptyBox();
+    this.angle = angle;
+    this.level = false;
+    const cos = Math.cos(angle), sin = Math.sin(angle), [px, py] = pivot;
+    this.toLevel = ([x, y]) => [px + (x - px) * cos + (y - py) * sin, py + (y - py) * cos - (x - px) * sin];
+    this.toDrawing = ([x, y]) => [px + (x - px) * cos - (y - py) * sin, py + (x - px) * sin + (y - py) * cos];
   }
+  at(p) { return this.level ? this.toDrawing(p) : p; }
   grow(x, y) {
-    const b = this.box;
-    b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y);
-    b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y);
+    growBox(this.box, [x, y]);
+    growBox(this.levelBox, this.toLevel([x, y]));
   }
   /** flags 128: the linetype pattern runs on around the vertices. */
-  poly(layer, points, closed = true, flags = 0) {
-    const pts = simplifyPath(points, closed);
+  poly(layer, points, closed = true, flags = 0, { width = 0, eps } = {}) {
+    const pts = simplifyPath(points.map((p) => this.at(p)), closed, eps);
     if (pts.length < 2) return;
     this.w.g(0, 'POLYLINE').g(8, layer).g(66, 1).pt(0, 0).g(70, (closed ? 1 : 0) | flags);
+    if (width) this.w.g(40, width).g(41, width);
     for (const [x, y] of pts) { this.w.g(0, 'VERTEX').g(8, layer).pt(x, y); this.grow(x, y); }
     this.w.g(0, 'SEQEND').g(8, layer);
   }
-  line(layer, a, b) {
+  line(layer, from, to) {
+    const a = this.at(from), b = this.at(to);
     this.w.g(0, 'LINE').g(8, layer).pt(a[0], a[1], 10).pt(b[0], b[1], 11);
     this.grow(...a); this.grow(...b);
   }
   /** Filled triangle or quadrilateral given in ring order (R12 stores 1, 2, 4, 3). */
-  solid(layer, [a, b, c, d = c]) {
+  solid(layer, ring) {
+    const [a, b, c, d = c] = ring.map((p) => this.at(p));
     this.w.g(0, 'SOLID').g(8, layer).pt(a[0], a[1], 10).pt(b[0], b[1], 11).pt(d[0], d[1], 12).pt(c[0], c[1], 13);
     for (const p of [a, b, c, d]) this.grow(...p);
   }
   /** align 0 left, 1 centre, 2 right; middle: vertically centred on y, else on the baseline. */
-  text(layer, s, [x, y], h, { align = 0, middle = false, bold = false, color = null } = {}) {
+  text(layer, s, point, h, { align = 0, middle = false, bold = false, color = null } = {}) {
+    const [x, y] = this.at(point);
     this.w.g(0, 'TEXT').g(8, layer);
     if (color != null) this.w.g(62, color);
-    this.w.pt(x, y).g(40, h).g(1, encodeText(s)).g(50, 0).g(7, bold ? STYLE_BOLD : STYLE);
+    this.w.pt(x, y).g(40, h).g(1, encodeText(s)).g(50, (this.angle * 180) / Math.PI).g(7, bold ? STYLE_BOLD : STYLE);
     if (align || middle) this.w.g(72, align).pt(x, y, 11).g(73, middle ? 2 : 0);
-    const width = textWidth(s, h, bold), left = x - (width * align) / 2, base = middle ? y - h / 2 : y;
-    this.grow(left, base - h * 0.3);
-    this.grow(left + width, base + h * 1.1);
+    const [lx, ly] = this.toLevel([x, y]);
+    const width = textWidth(s, h, bold), left = lx - (width * align) / 2, base = middle ? ly - h / 2 : ly;
+    for (const [a, b] of [[0, -0.3], [width, -0.3], [width, 1.1], [0, 1.1]]) this.grow(...this.toDrawing([left + a, base + h * b]));
   }
 }
 
@@ -157,16 +181,18 @@ function writeHeader(w, [x0, y0, x1, y1], textHeight) {
 const VIEW_ASPECT = 1.6;
 
 /** Linetypes are defined in drawing metres for the plot scale, so $LTSCALE stays 1. */
-function writeTables(w, [x0, y0, x1, y1], layers, u) {
+function writeTables(w, { levelBox: [x0, y0, x1, y1], angle, toDrawing }, layers, u) {
   w.g(0, 'SECTION').g(2, 'TABLES');
   const height = Math.max(y1 - y0, (x1 - x0) / VIEW_ASPECT, 1) * 1.08;
   w.g(0, 'TABLE').g(2, 'VPORT').g(70, 1);
+  // The view centre is measured from the target, which sits in the middle of the drawing.
+  const [tx, ty] = toDrawing([(x0 + x1) / 2, (y0 + y1) / 2]), degrees = (angle * 180) / Math.PI;
   w.g(0, 'VPORT').g(2, '*ACTIVE').g(70, 0)
     .g(10, 0).g(20, 0).g(11, 1).g(21, 1)
-    .g(12, (x0 + x1) / 2).g(22, (y0 + y1) / 2)
+    .g(12, 0).g(22, 0)
     .g(13, 0).g(23, 0).g(14, 1).g(24, 1).g(15, 10).g(25, 10)
-    .g(16, 0).g(26, 0).g(36, 1).g(17, 0).g(27, 0).g(37, 0)
-    .g(40, height).g(41, VIEW_ASPECT).g(42, 50).g(43, 0).g(44, 0).g(50, 0).g(51, 0)
+    .g(16, 0).g(26, 0).g(36, 1).g(17, tx).g(27, ty).g(37, 0)
+    .g(40, height).g(41, VIEW_ASPECT).g(42, 50).g(43, 0).g(44, 0).g(50, degrees).g(51, -degrees)
     .g(71, 0).g(72, 1000).g(73, 1).g(74, 3).g(75, 0).g(76, 0).g(77, 0).g(78, 0);
   w.g(0, 'ENDTAB');
   const types = [
@@ -238,9 +264,9 @@ function cableSets(electrical, E, overview) {
     sets.get(layer).paths.push(points);
   };
   for (const points of trenches.filter(ok)) add(EL.TRENCHES, ACI.trench, DASHED, E(points));
-  for (const { points } of dcRoutes) add(EL.DC_ROUTES, ACI.dc, 'CONTINUOUS', E(points), { shared: true });
+  for (const { points } of dcRoutes) add(EL.DC_ROUTES, ACI.dcRoute, 'CONTINUOUS', E(points), { shared: true });
   if (acOverview && acBundles) for (const { points } of acBundles) {
-    if (ok(points)) add(EL.AC_ROUTES, ACI.ac, 'CONTINUOUS', E(points), { shared: true });
+    if (ok(points)) add(EL.AC_ROUTES, ACI.acRoute, 'CONTINUOUS', E(points), { shared: true });
   }
   const byInverter = (a, b) => (a.inverter ?? -1) - (b.inverter ?? -1);
   for (const { inverter, kind, points } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
@@ -252,7 +278,7 @@ function cableSets(electrical, E, overview) {
     add(perInverter(EL.AC, inverter), ACI.ac, 'CONTINUOUS', projected, { off: acOverview });
     // The AC router supplies the same graph vertices along a shared trench.
     if (acOverview && !acBundles) for (let i = 1; i < projected.length; i++) {
-      add(EL.AC_ROUTES, ACI.ac, 'CONTINUOUS', projected.slice(i - 1, i + 1), { shared: true });
+      add(EL.AC_ROUTES, ACI.acRoute, 'CONTINUOUS', projected.slice(i - 1, i + 1), { shared: true });
     }
   }
   return [...sets.values()];
@@ -347,6 +373,34 @@ function cableClipper(shapes, angle) {
   };
 }
 
+/**
+ * Direction of screen-horizontal: true east in the grid, so the plan opens as
+ * it stands on the map. Rows along it set it exactly (the two differ by
+ * thousandths of a degree across a site).
+ */
+function levelAngle([lon, lat], project, rowAngle) {
+  const [x0, y0] = project([lon, lat]), [x1, y1] = project([lon + 1e-4, lat]);
+  const east = Math.atan2(y1 - y0, x1 - x0);
+  if (rowAngle == null) return east;
+  const off = rowAngle - east, turn = Math.round(off / (Math.PI / 2)) * (Math.PI / 2);
+  return Math.abs(off - turn) < 1e-3 ? rowAngle - turn : east;
+}
+
+/** "STR n" on the module nearest to the middle of the string, small enough to fit in it. */
+function stringLabels(dw, name, labels, modules, project) {
+  const centres = modules.filter(({ corners }) => corners.length === 4).map(({ corners: [a, b, c] }) => ({
+    point: [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2],
+    side: Math.min(Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(c[0] - b[0], c[1] - b[1])),
+  }));
+  if (!centres.length) return;
+  for (const { string, point } of labels) {
+    const [x, y] = project(point), far = ({ point: [cx, cy] }) => (cx - x) ** 2 + (cy - y) ** 2;
+    const module = centres.reduce((best, item) => (far(item) < far(best) ? item : best));
+    const text = `STR ${string + 1}`;
+    dw.text(name, text, module.point, Math.min(0.5, (0.9 * module.side) / textWidth(text, 1, true)), { align: 1, middle: true, bold: true });
+  }
+}
+
 /** Info block beside the plan: title, subtitle and label | value rows. */
 function infoBlock(dw, info, [x, top], u) {
   const L = DXF_LAYERS, pad = 3 * u, row = 6.5 * u, th = 2.5 * u, tt = 4.5 * u, ts = 2.5 * u;
@@ -414,7 +468,7 @@ function infoOf(d) {
  *   roads        [{ points: [[lon, lat]], width, offset }], origin [lon, lat]
  *   modules      [[[lon, lat] × 4]] (front-left, front-right, back-right, back-left)
  *   moduleGroups [{ inverter, color, modules: [[[lon, lat] × 4]] }] (optional, replaces modules)
- *   electrical   { inverters, outlet, trenches, dc, ac, bundles, terminals } from electricalLayers()
+ *   electrical   { inverters, outlet, trenches, dc, ac, bundles, terminals, stringLabels } from electricalLayers()
  *   cableOverview   enable the shared route layers as the initial view
  *   info         { title, subtitle, rows: [[label, value]] } (or lines: summary text)
  *   labels       { outlet } (optional AC panel label)
@@ -452,7 +506,7 @@ export function buildLayoutDXF(d) {
   if (panel) items.push({ point: panel, w: 1.2 * symbol, h: 0.8 * symbol, text: d.labels?.outlet || 'AC', outlet: true });
   const annotated = placeEquipment(items.map((item) => ({
     ...item, textH, textW: textWidth(item.text, textH, true),
-  })), pv.modules, rowAngle, plan, u);
+  })), pv.modules, rowAngle, plan, u, d.cableOverview ? cables.filter(({ shared }) => shared).flatMap(({ paths }) => paths) : []);
   const shapes = annotated.map(({ center, w, h }) => ({ point: center, w, h }));
   const clip = d.cableOverview ? cableClipper(shapes, rowAngle) : null;
 
@@ -461,7 +515,10 @@ export function buildLayoutDXF(d) {
     if (!layers.has(name)) layers.set(name, { color, ltype, off });
     return name;
   };
-  const dw = new Drawing();
+  const reference = d.origin || d.sites?.[0]?.[0];
+  const dw = new Drawing(reference ? levelAngle(reference, project, pv.modules.length ? rowAngle : null) : 0, [plan[0], plan[1]]);
+  // 0.3 mm on paper, kept clear of the tables the cables run beside (0.15 m).
+  const cableWidth = Math.min(0.24, Math.max(0.06, 0.3 * u));
 
   // Draw order is file order: road fill, road outline, boundary, string wiring, modules, cables, equipment.
   for (const rings of roads) {
@@ -477,15 +534,10 @@ export function buildLayoutDXF(d) {
     for (const { layer: name, color, ltype, under: below, off, shared, paths } of cables) {
       if (below !== under) continue;
       const cableLayer = layer(name, color, ltype, off);
-      for (const pts of paths) {
-        if (shared) {
-          for (let i = 1; i < pts.length; i++) {
-            for (const [a, b] of clip(pts[i - 1], pts[i])) {
-              if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 0.001) dw.line(cableLayer, a, b);
-            }
-          }
-        } else dw.poly(cableLayer, pts, false, ltype === 'CONTINUOUS' ? 0 : 128);
-      }
+      if (shared) {
+        const visible = paths.flatMap((pts) => pts.slice(1).flatMap((p, i) => clip(pts[i], p)));
+        for (const path of joinSegments(visible)) dw.poly(cableLayer, path, false, 0, { width: cableWidth, eps: 0.002 });
+      } else for (const pts of paths) dw.poly(cableLayer, pts, false, ltype === 'CONTINUOUS' ? 0 : 128);
     }
   };
   drawCables(true);
@@ -497,6 +549,7 @@ export function buildLayoutDXF(d) {
   }
 
   drawCables(false);
+  if (d.electrical?.stringLabels?.length) stringLabels(dw, layer(EL.STRINGS, ACI.text), d.electrical.stringLabels, pv.modules, project);
   for (const item of annotated) {
     if (item.leader) dw.line(layer(EL.LEADERS, ACI.grid), ...item.leader);
     drawEquipment(dw, layer(item.outlet ? EL.OUTLET : EL.INVERTERS, ACI.equipment), item, rowAngle);
@@ -508,12 +561,13 @@ export function buildLayoutDXF(d) {
     dw.text(name, positive ? '+' : '−', project(point), 1.2 * u, { align: 1, middle: true, color: positive ? ACI.dcPos : ACI.dcNeg });
   }
   // Info block, north arrow and scale bar in a column right of the plan, top-aligned with it.
-  const x = Math.max(plan[2], dw.box[2]) + 15 * u;
+  dw.level = true;
+  const x = dw.levelBox[2] + 15 * u, top = extentOf([...sites, ...pv.modules.map((m) => m.corners)].map((ring) => ring.map(dw.toLevel)))[3];
   const info = infoOf(d);
-  let width = 85 * u, bottom = plan[3];
+  let width = 85 * u, bottom = top;
   if (info) {
     layer(L.TITLE, ACI.text); layer(L.TITLE_GRID, ACI.grid);
-    ({ width, bottom } = infoBlock(dw, info, [x, plan[3]], u));
+    ({ width, bottom } = infoBlock(dw, info, [x, top], u));
   }
   layer(L.NORTH, ACI.text); layer(L.SCALE, ACI.text);
   const y = bottom - (info ? 26 : 22) * u;
@@ -523,7 +577,7 @@ export function buildLayoutDXF(d) {
   const head = new Writer();
   writeHeader(head, dw.box, 2.5 * u);
   const byName = ([a], [b]) => a.localeCompare(b, 'en', { numeric: true });
-  writeTables(head, dw.box, [...layers].sort(byName), u);
+  writeTables(head, dw, [...layers].sort(byName), u);
   head.g(0, 'SECTION').g(2, 'BLOCKS').g(0, 'ENDSEC');
   head.g(0, 'SECTION').g(2, 'ENTITIES');
   const tail = new Writer().g(0, 'ENDSEC').g(0, 'EOF');

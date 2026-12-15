@@ -53,10 +53,15 @@ function obstacles(modules, cell) {
   return { add, hits };
 }
 
-/** Place the symbol and its label together. Use a leader for an offset symbol. */
-export function placeEquipment(items, modules, angle, [xmin, , xmax], u) {
+/**
+ * Place the symbol and its label together, the label off the cables where a side
+ * is free. Use a leader for an offset symbol.
+ */
+export function placeEquipment(items, modules, angle, [xmin, , xmax], u, cables = []) {
   if (!items.length) return [];
-  const occupied = obstacles(modules, Math.max(8, 24 * u));
+  const cell = Math.max(8, 24 * u);
+  const occupied = obstacles(modules, cell), wired = obstacles([], cell);
+  for (const path of cables) path.slice(1).forEach((p, i) => wired.add([path[i], p]));
   const gap = 0.7 * u;
   const placeAt = ({ w, h, textW, textH }, center) => {
     const shape = equipmentCorners(center, w, h, angle);
@@ -65,14 +70,18 @@ export function placeEquipment(items, modules, angle, [xmin, , xmax], u) {
     const [x0, y0, x1, y1] = bounds(padded);
     const [x, y] = center;
     const half = textW * 0.57 + gap;
+    let crossed = null;
     for (const [dx, dy] of [N, E, W, S]) {
       const tx = dx === 0 ? x : dx > 0 ? x1 + half : x0 - half;
       const ty = dy === 0 ? y - textH * 0.35 : dy > 0 ? y1 + gap + textH * 0.3 : y0 - gap - textH * 1.1;
       const bottom = ty - textH * 0.3, top = ty + textH * 1.1;
       const textBox = [[tx - half, bottom], [tx + half, bottom], [tx + half, top], [tx - half, top]];
-      if (!occupied.hits(textBox)) return { center, shape, padded, labelPoint: [tx, ty], textBox };
+      if (occupied.hits(textBox)) continue;
+      const placed = { center, shape, padded, labelPoint: [tx, ty], textBox };
+      if (!wired.hits(textBox)) return placed;
+      crossed ||= placed;
     }
-    return null;
+    return crossed;
   };
   return items.map((item) => {
     const [x, y] = item.point;
