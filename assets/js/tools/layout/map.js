@@ -73,9 +73,10 @@ function isPlaceholder(img) {
   } catch { return false; }
 }
 
-export function createMap(container, { handler = {}, onRender = () => {}, onView = () => {} } = {}) {
+export function createMap(container, { handler = {}, onRender = () => {}, onView = () => {}, showTiles = true } = {}) {
   const tilesEl = document.createElement('div');
   tilesEl.className = 'ly-tiles';
+  tilesEl.hidden = !showTiles;
   const canvas = document.createElement('canvas');
   canvas.className = 'ly-canvas';
   container.prepend(tilesEl, canvas);
@@ -182,7 +183,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     if (!container.isConnected || container.offsetParent === null) return;
     const r = container.getBoundingClientRect();
     if (Math.round(r.width) !== W || Math.round(r.height) !== H) resize();
-    renderTiles();
+    if (!tilesEl.hidden) renderTiles();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     onRender(ctx, api);
@@ -353,6 +354,10 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     setBasemap(id) {
       if (!BASEMAPS[id] || id === basemap) return;
       basemap = id;
+      schedule();
+    },
+    setTilesVisible(visible) {
+      tilesEl.hidden = !visible;
       schedule();
     },
     redraw: schedule,

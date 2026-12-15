@@ -39,6 +39,7 @@ export function createPreviewTool({ root }) {
   function onHide() {
     attempt++;
     content.hidden = true;
+    preview?.hide();
     gate.hidden = false;
     input.value = '';
     submit.disabled = false;
@@ -62,9 +63,9 @@ export function createPreviewTool({ root }) {
         return;
       }
       if (!preview) {
-        const { createPreview } = await import('./drawing.js?v=__BUILD__');
+        const { createEditor } = await import('./editor.js?v=__BUILD__');
         if (request !== attempt) return;
-        preview = createPreview(content);
+        preview = createEditor(content);
       }
       gate.hidden = true;
       content.hidden = false;
