@@ -1,9 +1,9 @@
 /**
  * Draw a string through the explicitly selected modules, or collect the clicked
- * vertices of a cable or a guide. In selection mode, drag an inverter to move it.
+ * vertices of a cable or a guide, or the tables to join into one string. In selection mode, drag an inverter to move it.
  */
 export function createManualElectricalMode(app) {
-  const { electricalControls: controls, moduleAt, modulesAlong, snapDraw, insideAoi } = app;
+  const { electricalControls: controls, moduleAt, tableAt, modulesAlong, snapDraw, insideAoi } = app;
   let last = null;
   const pointFor = (pt) => controls.snapRoute() && !pt.e.altKey ? snapDraw(pt) : pt;
 
@@ -49,6 +49,7 @@ export function createManualElectricalMode(app) {
       const type = controls.type();
       if (type === 'string') controls.addModules([moduleAt(pt)]);
       else if (type === 'pick') controls.pick(pt, moduleAt(pt));
+      else if (type === 'join') controls.pickTable(tableAt(pt));
       else {
         const point = pointFor(pt);
         if (insideAoi(point.lon, point.lat)) controls.registerPoint([point.lon, point.lat]);
@@ -68,6 +69,7 @@ export function createManualElectricalMode(app) {
     },
     cursor(pt) {
       if (controls.inverterDragTarget(pt) != null) return 'move';
+      if (controls.joining()) return tableAt(pt) ? 'pointer' : 'crosshair';
       return controls.picking() && (controls.hitInverter(pt) != null || moduleAt(pt)) ? 'pointer' : 'crosshair';
     },
     live: true,

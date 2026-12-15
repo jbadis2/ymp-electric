@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { localFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
 import { buildLayoutDXF } from '../assets/js/tools/layout/export.js';
 import { DEFAULTS } from '../assets/js/tools/layout/fill.js';
+import { cableReportWorkbook } from '../assets/js/tools/layout/cable-report.js';
 import { createResults } from '../assets/js/tools/layout/results.js';
 import { createManualElectricalControls } from '../assets/js/tools/layout/manual-electrical-controls.js';
 import { createPanMode } from '../assets/js/tools/layout/modes/pan.js';
@@ -245,4 +246,71 @@ test('live results fill the field before stringing and retain unassigned panels 
   assert.equal(app.layout.inverterGroups.get(null).length, panelsBefore - 3);
   assert.deepEqual(app.electricalDrawing.dc.map(({ kind }) => kind), ['links']);
   assert.deepEqual(app.electricalDrawing.bundles, []);
+});
+
+/** Two single-line tables of `cols` modules in two rows, as the fill gives them. */
+function joinedTables(cols = 4) {
+  const ring = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  const tables = [['front', 0], ['back', 6]].map(([id, y]) => ({
+    id, corners: ring(0, y, cols * 1.12 - 0.02, 2.3),
+    modules: Array.from({ length: cols }, (_, i) => ({ key: `${id}-${i}`, corners: ring(i * 1.12, y, 1.1, 2.3) })),
+  }));
+  const mods = tables.flatMap(({ id, modules }) => modules.map(({ key, corners: [a, , c] }, slot) => ({
+    key, ref: { tableId: id, slot }, center: geo([(a[0] + c[0]) / 2, (a[1] + c[1]) / 2]),
+  })));
+  return { ...makeLayout(mods), result: { tables } };
+}
+const joinedString = { id: 0, modules: [0, 1, 2, 3].map((slot) => ({ tableId: 'front', slot }))
+  .concat([3, 2, 1, 0].map((slot) => ({ tableId: 'back', slot }))) };
+
+test('the bridge of a joined string is a measured cable, apart from the module links', () => {
+  const layout = joinedTables();
+  const alone = solveManualElectrical({ project: parseManualElectrical({ v: 1, strings: [joinedString] }), layout });
+  const [run] = alone.dc;
+  assert.deepEqual(run.drawing.map(({ kind, points }) => [kind, points.length]), [['links', 4], ['links', 4], ['bridge', 2]]);
+  near(run.lengths.extension, 6);
+  near(run.metres, 6);
+  assert.equal(alone.bundles.length, 1, 'visible in the overview');
+
+  const routed = solveManualElectrical({ layout, project: parseManualElectrical({
+    v: 1, strings: [{ ...joinedString, inverter: 3 }], inverters: [{ id: 3, point: geo([-5, 1.15]) }],
+    routes: ['positive', 'negative'].map((kind) => ({ kind, string: 0, inverter: 3, waypoints: [] })),
+  }) }).dc[0];
+  near(routed.metres, routed.lengths.extension + routed.lengths.positive + routed.lengths.negative);
+
+  const single = solveManualElectrical({ layout, project: parseManualElectrical({
+    v: 1, strings: [{ id: 0, modules: joinedString.modules.slice(0, 4) }],
+  }) }).dc[0];
+  assert.equal(single.lengths.extension, null);
+  assert.equal(single.metres, null);
+});
+
+test('the Excel report counts the bridge once, in the extensions and in the total', () => {
+  const solution = solveManualElectrical({ project: parseManualElectrical({ v: 1, strings: [joinedString] }), layout: joinedTables() });
+  const [summary, dc] = cableReportWorkbook(solution, {}).sheets;
+  const values = dc.rows[2].map(({ v }) => v);
+  near(values[5], 6);
+  assert.deepEqual([values[4], values[6], values[7], values[8]], [null, null, null, null]);
+  near(values[9], 6);
+  const totals = summary.rows.flatMap((row) => row.cells || row).filter(({ f }) => /!J\d+$/.test(f || ''));
+  assert.ok(totals.length > 0);
+  for (const { v } of totals) near(v, 6);
+});
+
+test('the DXF has the bridge once on the DC routes and once on its own layer', () => {
+  const layout = joinedTables();
+  const solution = solveManualElectrical({ project: parseManualElectrical({ v: 1, strings: [joinedString] }), layout });
+  const dxf = buildLayoutDXF({
+    sites: [[[-15, -12], [17, -12], [17, 17], [-15, 17]].map(geo)], origin, roads: [],
+    modules: layout.result.tables.flatMap(({ modules }) => modules.map(({ corners }) => corners.map(geo))),
+    electrical: manualElectricalLayers(solution), cableOverview: true,
+  });
+  const entities = dxf.slice(dxf.indexOf('2\r\nENTITIES'));
+  const lines = (layer) => entities.split(`0\r\nPOLYLINE\r\n8\r\n${layer}\r\n`).length - 1;
+  assert.equal(lines('PV-DC-ROUTES'), 1);
+  assert.equal(lines('PV-DC-BRIDGE'), 1);
+  assert.equal(lines('PV-DC-STRING'), 2, 'the links of each table, not across the aisle');
+  const colour = (layer) => Number(dxf.split(`2\r\n${layer}\r\n70\r\n0\r\n62\r\n`)[1].split('\r\n')[0]);
+  assert.ok(colour('PV-DC-BRIDGE') < 0, 'off beside the shared route');
+  assert.ok(colour('PV-DC-STRING') > 0, 'without home runs the wiring stays in view');
 });

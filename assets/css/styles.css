@@ -1289,6 +1289,8 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-electrical-fields .btn { padding: 6px; min-height: 34px; font-size: 12px; }
 .ly-electrical-fields select, .ly-electrical-fields input { width: 100%; min-width: 0; min-height: 34px; }
 .ly-electrical-fields .ly-el-wide { grid-column: 1 / -1; }
+.ly-electrical-fields .ly-seg { margin: 0; }
+.ly-electrical-fields .btn[aria-pressed="true"] { background: var(--pop); color: var(--on-pop); border-color: var(--pop); }
 .ly-electrical-fields .ly-el-check { display: inline-flex; gap: 6px; align-items: center; min-height: 34px; }
 .ly-electrical-fields .ly-el-check input { width: auto; min-height: 0; }
 .ly-electrical-fields .link-btn { justify-self: start; text-align: left; }

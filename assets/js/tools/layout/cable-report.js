@@ -59,11 +59,12 @@ function dcLengths({ issues, lengths, metres, mode }) {
   const noInverter = incomplete || issues.includes('no-inverter');
   return {
     links: incomplete ? null : lengths.links,
-    extension: incomplete || mode === 'manual' ? null : lengths.extension ?? 0,
+    // manual strings: the cable between joined tables, blank where there is none
+    extension: incomplete ? null : lengths.extension ?? (mode === 'manual' ? null : 0),
     return: noInverter || mode === 'manual' ? null : lengths.return ?? 0,
     positive: noInverter ? null : lengths.positive,
     negative: noInverter ? null : lengths.negative,
-    total: noInverter ? null : metres,
+    total: incomplete || (noInverter && mode !== 'manual') ? null : metres,
   };
 }
 /** Module leads: shown in grey, they are not part of the cable to buy. */

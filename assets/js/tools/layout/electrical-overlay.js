@@ -159,6 +159,11 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
       if ((!on && !data.manual) || (!on && mpp > 0.8) || !onScreen(route.points)) continue;
       const raw = route.points.map(project);
       if (raw.length < 2) continue;
+      // The cable between two tables: solid, in the DC colour. The overview has drawn it already.
+      if (route.kind === 'bridge') {
+        if (detail || (on && active)) cable(raw, DC, active ? 2.3 : 1.65, JACKET);
+        continue;
+      }
       const dash = on && active ? [] : [3 * underWidth, 2.2 * underWidth];
       // manual strings in the brand lime, so they stand out from the module grid
       const overview = data.manual && !(on && active);

@@ -437,9 +437,21 @@ export function createOverlay(app) {
       ctx.fillStyle = 'rgba(236, 241, 245, 0.5)';
       ctx.fill();
     }
+    // small tables the automatic joining left without a partner
+    const left = !forExport && app.layout && !app.stale && electricalControls.leftTables();
+    if (left) {
+      ctx.beginPath();
+      for (const { id, q } of app.layout.tq) {
+        if (!left.has(id)) continue;
+        for (let i = 0; i < 4; i++) { const p = m.mercToScreen(q[i * 2], q[i * 2 + 1]); if (i) ctx.lineTo(...p); else ctx.moveTo(...p); }
+        ctx.closePath();
+      }
+      ctx.lineWidth = 5; ctx.strokeStyle = C.halo; ctx.stroke();
+      ctx.lineWidth = 2.4; ctx.strokeStyle = C.text; ctx.stroke();
+    }
     const drawing = !forExport && app.mode === 'electrical' && electricalControls.drawing();
     // while stringing, every + and − stays on the plan
-    const stringing = drawing && electricalControls.autoWiring();
+    const stringing = drawing && (electricalControls.autoWiring() || electricalControls.joining());
     const focus = forExport || drawing ? null : electricalControls.focus();
     let elHover = drawing ? app.hoverPt : null;
     if (elHover && electricalControls.snapRoute() && !elHover.e.altKey) elHover = snapDraw(elHover);

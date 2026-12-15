@@ -9,6 +9,7 @@
  *   PV-MODULES[-INV-n]          one closed 2D POLYLINE per module, one layer per inverter
  *   PV-STRINGS                  the number of each string on one of its modules
  *   PV-DC-STRING-INV-n          string interconnections and returns under the tables
+ *   PV-DC-BRIDGE-INV-n          cable between the tables of one string
  *   PV-DC-POS-INV-n, PV-DC-NEG-INV-n   + and − home runs, each conductor on its lane
  *   PV-TRENCHES, PV-AC-INV-n    trenches and AC cables per inverter
  *   PV-DC-ROUTES, PV-AC-ROUTES  shared routes shown when the drawing opens: wide
@@ -38,7 +39,7 @@ export const DXF_LAYERS = {
 export const DXF_ELECTRICAL_LAYERS = {
   INVERTERS: 'PV-INVERTERS', OUTLET: 'PV-AC-PANEL', TRENCHES: 'PV-TRENCHES', AC: 'PV-AC',
   LEADERS: 'PV-EQUIPMENT-LEADERS',
-  DC: 'PV-DC', DC_POS: 'PV-DC-POS', DC_NEG: 'PV-DC-NEG', DC_STRING: 'PV-DC-STRING', TERMINALS: 'PV-DC-TERMINALS',
+  DC: 'PV-DC', DC_POS: 'PV-DC-POS', DC_NEG: 'PV-DC-NEG', DC_STRING: 'PV-DC-STRING', DC_BRIDGE: 'PV-DC-BRIDGE', TERMINALS: 'PV-DC-TERMINALS',
   DC_ROUTES: 'PV-DC-ROUTES', AC_ROUTES: 'PV-AC-ROUTES', STRINGS: 'PV-STRINGS',
 };
 const perInverter = (base, inverter) => (Number.isInteger(inverter) && inverter >= 0 ? `${base}-INV-${inverter + 1}` : base);
@@ -241,7 +242,10 @@ function moduleSets(d, E) {
 const DC_KINDS = {
   positive: [DXF_ELECTRICAL_LAYERS.DC_POS, ACI.dcPos], negative: [DXF_ELECTRICAL_LAYERS.DC_NEG, ACI.dcNeg],
   links: [DXF_ELECTRICAL_LAYERS.DC_STRING, ACI.dcString], return: [DXF_ELECTRICAL_LAYERS.DC_STRING, ACI.dcString],
+  bridge: [DXF_ELECTRICAL_LAYERS.DC_BRIDGE, ACI.dcRoute],
 };
+/** Any + or − home run. Strings alone, even with bridges, keep their wiring and terminals in view. */
+const hasHomeRuns = (dc = []) => dc.some(({ kind }) => !['links', 'return', 'bridge'].includes(kind));
 
 /**
  * Collect cable paths per layer and drop repeated geometry within each layer.
@@ -253,6 +257,7 @@ function cableSets(electrical, E, overview) {
   const ok = (points) => points?.length >= 2;
   const dcRoutes = overview ? bundles.filter(({ points }) => ok(points)) : [];
   const acRoutes = ac.filter(({ points }) => ok(points));
+  const routed = dcRoutes.length > 0 && hasHomeRuns(dc);
   const acOverview = overview && (acBundles?.length ?? acRoutes.length) > 0;
   const sets = new Map(), seen = new Set();
   const add = (layer, color, ltype, points, { under = false, off = false, shared = false } = {}) => {
@@ -271,7 +276,7 @@ function cableSets(electrical, E, overview) {
   const byInverter = (a, b) => (a.inverter ?? -1) - (b.inverter ?? -1);
   for (const { inverter, kind, points } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
     const [base, color] = DC_KINDS[kind] || [EL.DC, ACI.dc];
-    add(perInverter(base, inverter), color, 'CONTINUOUS', E(points), { under: base === EL.DC_STRING, off: dcRoutes.length > 0 });
+    add(perInverter(base, inverter), color, 'CONTINUOUS', E(points), { under: base === EL.DC_STRING, off: kind === 'bridge' ? dcRoutes.length > 0 : routed });
   }
   for (const { inverter, points } of acRoutes.sort(byInverter)) {
     const projected = E(points);
@@ -491,7 +496,7 @@ export function buildLayoutDXF(d) {
   const u = ratio / 1000;
   const cables = cableSets(d.electrical, E, d.cableOverview === true);
   const L = DXF_LAYERS, EL = DXF_ELECTRICAL_LAYERS;
-  const hasSharedDC = cables.some(({ layer }) => layer === EL.DC_ROUTES);
+  const hasSharedDC = cables.some(({ layer }) => layer === EL.DC_ROUTES) && hasHomeRuns(d.electrical?.dc);
 
   // Equipment in the frame of the rows (the front edge of the first module).
   const [fa, fb] = pv.modules[0]?.corners || [[0, 0], [1, 0]];

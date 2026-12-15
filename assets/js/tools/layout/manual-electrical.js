@@ -7,6 +7,7 @@ import { parseElectrical } from './electrical.js?v=__BUILD__';
 import { segmentWithinSites } from './fill.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
 import { sharedManualSegments } from './manual-route-overview.js?v=__BUILD__';
+import { bridgeFinder } from './manual-stringing.js?v=__BUILD__';
 
 const SIDES = ['positive', 'negative'];
 const LAYERS = ['inverters', 'dc', 'ac'];
@@ -135,6 +136,32 @@ export function manualRouteAnchors(solution, { kind, inverter, string }) {
   return { start: source.terminals[kind], end: endDevice.point };
 }
 
+const bridgeFinders = new WeakMap();   // the tables of a layout → its bridge finder
+/**
+ * The wiring of a string on the plan: runs of module links, and a bridge (a real
+ * cable, with its length) wherever the string goes on to a table out of reach.
+ */
+function stringWiring(layout, modules, points) {
+  const tables = layout?.result?.tables;
+  if (tables && !bridgeFinders.has(tables)) bridgeFinders.set(tables, bridgeFinder(tables));
+  const find = tables && bridgeFinders.get(tables);
+  const links = [], bridges = [];
+  let run = [points[0]];
+  for (let i = 1; i < points.length; i++) {
+    const bridge = find?.(modules[i - 1], modules[i]);
+    if (bridge) {
+      // the module centres themselves at the ends
+      const way = bridge.points.slice(1, -1).map((p) => layout.frame.toLonLat(...p));
+      bridges.push({ kind: 'bridge', points: [points[i - 1], ...way, points[i]], metres: bridge.metres });
+      links.push(run);
+      run = [];
+    }
+    run.push(points[i]);
+  }
+  links.push(run);
+  return { links: links.filter((line) => line.length >= 2).map((line) => ({ kind: 'links', points: line })), bridges };
+}
+
 /** Resolve authored connections against the displayed panels and measure committed polylines. */
 export function solveManualElectrical({ project = parseManualElectrical(), layout = null, removed = new Set(), origin = null, stale = false, sites = [] } = {}) {
   const inverters = project.inverters.map((entry) => ({ ...entry, inverter: entry.id, color: inverterColor(entry.id) }));
@@ -183,8 +210,10 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
   }
   const dc = strings.map(({ id, modules, points, pending, terminals, inverter }) => {
     const drawn = dcRoutes.get(id) || [];
-    const drawing = !pending && points.length >= 2 ? [{ kind: 'links', points }] : [];
-    drawing.push(...drawn);
+    const { links, bridges } = pending ? { links: [], bridges: [] } : stringWiring(layout, modules, points);
+    const drawing = [...links, ...bridges, ...drawn];
+    for (const { points: line } of bridges) segmentRoutes.push({ string: id, inverter, points: line });
+    const total = (routes) => (routes.length ? routes.reduce((sum, route) => sum + route.metres, 0) : null);
     const length = (kind) => drawn.find((route) => route.kind === kind)?.metres ?? null;
     const issues = [];
     if (pending) issues.push('incomplete');
@@ -194,8 +223,8 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
     return {
       inverter, string: id, mode: 'manual', expected: modules.length, placed: modules.length - pending,
       drawing, terminals, issues,
-      lengths: { links: null, extension: null, return: null, positive: length('positive'), negative: length('negative') },
-      metres: drawn.length ? drawn.reduce((sum, route) => sum + route.metres, 0) : null,
+      lengths: { links: null, extension: total(bridges), return: null, positive: length('positive'), negative: length('negative') },
+      metres: total([...bridges, ...drawn]),   // the cable to buy
     };
   });
   // The committed DC polylines were constructed in this same metric plane.
