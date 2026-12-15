@@ -1,4 +1,5 @@
 import { cablePoints, footprint, ports } from './model.js?v=__BUILD__';
+import { accessConflicts, accessZones, hasAccessConflict, obstructedAccess } from './access.js?v=__BUILD__';
 
 const FEATURE_STYLE = {
   boundary: ['#deed85', '#deed8510', []],
@@ -51,7 +52,7 @@ function equipment(ctx, item, projectPoint, { active, ghost = false, showPorts }
       stroke(ctx, [cross(shape[0], shape[1]), cross(shape[3], shape[2])], color, .6);
     }
   }
-  if (item.type === 'cabinet' || item.type.startsWith('container')) stroke(ctx, [shape[0], shape[1]], '#f4f3d9', 2);
+  if (item.type !== 'ac' && item.type !== 'dc') stroke(ctx, [shape[0], shape[1]], '#f4f3d9', 2);
   if (showPorts) {
     for (const port of ports(item)) {
       dot(ctx, projectPoint(port.point), 6, '#142025');
@@ -69,8 +70,28 @@ function gridStep(scale) {
   return ([1, 2, 5, 10].find((factor) => magnitude * factor >= scale * 65) || 10) * magnitude;
 }
 
+function drawAccess(ctx, project, item, projectPoint, { active, ghost = false, obstructed = [] } = {}) {
+  const blocked = active ? accessConflicts(project, item).filter(hasAccessConflict).map(({ side }) => side) : obstructed;
+  for (const zone of accessZones(item)) {
+    const points = zone.points.map(projectPoint);
+    const conflict = blocked.includes(zone.side);
+    const color = conflict ? '#ff887d' : '#9ad9ac';
+    const fill = conflict ? '#ff62503d' : active ? '#7ee5a64d' : '#7ee5a61c';
+    stroke(ctx, points, color, active ? 1.4 : 1, [4, 4], true, fill);
+    if (active && !ghost && Math.min(...points.map((point, i) => {
+      const next = points[(i + 1) % points.length];
+      return Math.hypot(next[0] - point[0], next[1] - point[1]);
+    })) >= 24) {
+      const [x, y] = points.reduce(([sumX, sumY], point) => [sumX + point[0] / 4, sumY + point[1] / 4], [0, 0]);
+      ctx.textAlign = 'center';
+      text(ctx, Number(zone.distance.toFixed(2)) + ' m', [x, y + 4], color);
+      ctx.textAlign = 'start';
+    }
+  }
+}
+
 export function drawPlan(ctx, map, project, view) {
-  const { projectPoint, localPoint, selection, mode, draft, hover, drag, ghost, tiles, north } = view;
+  const { projectPoint, localPoint, selection, mode, draft, hover, drag, ghost, tiles, showAccess, north } = view;
   if (map.width < 2 || map.height < 2) return;
   const step = gridStep(map.metresPerPixel());
   if (!tiles) {
@@ -96,10 +117,18 @@ export function drawPlan(ctx, map, project, view) {
     stroke(ctx, points, color, selected ? 2.5 : 1.5, dash, closed, fill);
     if (selected) points.forEach((point) => dot(ctx, point, 4, color));
   }
-  // Keep both cable ends attached to a moving equipment footprint.
-  const geometry = drag?.item && drag.type === 'equipment'
-    ? { ...project, equipment: project.equipment.map((item) => item.id === drag.item.id ? drag.item : item) }
+  // Keep cable ends and access overlays attached to the footprint being moved.
+  const geometry = drag?.item && ['equipment', 'features'].includes(drag.type)
+    ? { ...project, [drag.type]: project[drag.type].map((item) => item.id === drag.item.id ? drag.item : item) }
     : project;
+  if (showAccess) {
+    const active = geometry.equipment.find(({ id }) => id === selection?.id);
+    const affected = new Map(ghost || active ? obstructedAccess(geometry, ghost || active).map(({ id, sides }) => [id, sides]) : []);
+    for (const item of geometry.equipment) {
+      drawAccess(ctx, geometry, item, projectPoint, { active: item === active, obstructed: affected.get(item.id) });
+    }
+    if (ghost) drawAccess(ctx, geometry, ghost, projectPoint, { active: true, ghost: true });
+  }
   for (const route of project.routes) {
     const points = cablePoints(geometry, route);
     if (drag?.item?.id === route.id) points.splice(1, points.length - 2, ...drag.item.points);
@@ -107,8 +136,7 @@ export function drawPlan(ctx, map, project, view) {
     stroke(ctx, points.map(projectPoint), inkFor(route.kind), active ? 3 : 1.8, route.kind === 'dc' ? [6, 4] : []);
     if (active) points.slice(1, -1).forEach((point) => dot(ctx, projectPoint(point), 4, inkFor(route.kind)));
   }
-  for (const original of project.equipment) {
-    const item = drag?.item?.id === original.id ? drag.item : original;
+  for (const item of geometry.equipment) {
     const active = selection?.id === item.id;
     equipment(ctx, item, projectPoint, { active, showPorts: mode === 'cable' || active });
   }

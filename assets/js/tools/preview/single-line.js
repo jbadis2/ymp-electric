@@ -1,10 +1,11 @@
 import { numberFormat, t } from '../../i18n.js?v=__BUILD__';
 import { drawingBBox } from '../sld/geom.js?v=__BUILD__';
 import { renderDrawing } from '../sld/render.js?v=__BUILD__';
-import { cablePoints, lengthOf } from './model.js?v=__BUILD__';
+import { cablePoints, lengthOf, voltageCheck } from './model.js?v=__BUILD__';
 
 const SYMBOL = {
   cabinet: { type: 'inverter_bi', column: 0, ports: { ac: 'ac' } },
+  cabinetDc: { type: 'battery', column: 0, ports: { dc: 'a' } },
   container: { type: 'battery', column: 0, ports: { dc: 'a' } },
   containerAc: { type: 'inverter_bi', column: 0, ports: { ac: 'ac' } },
   dcdc: { type: 'dcdc', column: 1, ports: { in: 'b', out: 'a' } },
@@ -58,6 +59,14 @@ export function renderSingleLine(parent, project) {
     const from = route.from.equipment + ' / ' + route.from.key.toUpperCase();
     const to = route.to.equipment + ' / ' + route.to.key.toUpperCase();
     row.textContent = route.id + ' · ' + from + ' → ' + to + ' · ' + format.format(lengthOf(cablePoints(project, route))) + ' m';
+    const voltage = voltageCheck(project, route);
+    if (voltage) {
+      const status = document.createElement('span');
+      status.className = 'be-voltage';
+      status.dataset.state = voltage;
+      status.textContent = t('be.voltage.' + voltage);
+      row.append(status);
+    }
     list.append(row);
   }
   parent.append(list);

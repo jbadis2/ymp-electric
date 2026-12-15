@@ -1497,6 +1497,11 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
 .be-sidebar details summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
 .be-sidebar details[open] label { margin: 8px 0; }
 .be-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.be-field-wide { grid-column: 1 / -1; }
+.be-equipment-details { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; }
+.be-equipment-details small { display: block; color: var(--ink-2); }
+.be-layer { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+#preview-content .be-layer input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; padding: 0; accent-color: var(--sun); }
 .be-inspect { margin: 0; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
 .be-inspect:empty, .be-status p:empty, .be-attribution:empty { display: none; }
 .be-surface { display: grid; overflow: hidden; }
@@ -1521,6 +1526,8 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
 .be-sld .k-ac .wl { stroke: var(--sun); }
 .be-sld .k-dc .wl { stroke: var(--danger); stroke-dasharray: 2 1; }
 .be-circuit-list { margin: 10px 0 0; padding-left: 20px; font-size: 13px; }
+.be-voltage { display: block; color: var(--ink-2); }
+.be-voltage:is([data-state="partial"], [data-state="outside"]) { color: var(--danger); }
 @media (max-width: 800px) {
   .be-workspace { grid-template-columns: minmax(0, 1fr); }
   .be-surface { grid-row: 1; }

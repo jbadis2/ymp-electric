@@ -5,7 +5,10 @@ import { area } from '../layout/fill.js?v=__BUILD__';
 import {
   EQUIPMENT, newProject, nextId, footprint, ports, cablePoints, contains, lengthOf,
   equipmentChecks, validFeature, validateProject, distanceToSegment,
+  ACCESS_SIDES, CHEMISTRIES, isBattery, validBatteryData, validDcWindow, validAccess, validAccessSource,
+  batterySummary, voltageCheck,
 } from './model.js?v=__BUILD__';
+import { accessConflicts, accessZones, hasAccessConflict, obstructedAccess } from './access.js?v=__BUILD__';
 import { drawPlan } from './render.js?v=__BUILD__';
 import { renderSingleLine } from './single-line.js?v=__BUILD__';
 import './strings.js?v=__BUILD__';
@@ -14,6 +17,10 @@ const STORAGE = 'ymp:bess-layout:1';
 const MODES = ['select', 'boundary', 'fence', 'zone', 'road', 'cable', 'measure'];
 const SHAPES = { boundary: 'SITE', fence: 'FENCE', zone: 'ZONE', road: 'ROAD' };
 const FIELDS = ['length', 'width', 'height', 'angle', 'kwh', 'kw'];
+const BATTERY_NUMBERS = ['usableKwh', 'chargeKw', 'dischargeKw', 'dcMinV', 'dcMaxV', 'dcMaxA', 'massKg'];
+const BATTERY_TEXT = ['manufacturer', 'model', 'source'];
+const WINDOW_NUMBERS = ['minV', 'maxV'];
+const supportsAccess = (type) => isBattery(type) || type === 'pcs' || type === 'dcdc';
 const isArea = (kind) => kind === 'boundary' || kind === 'zone';
 const samePort = (a, b) => a.equipment === b.equipment && a.key === b.key;
 const number = (value) => numberFormat(0, 3).format(value);
@@ -25,6 +32,11 @@ function readAutosave() {
 
 function labelButton(action, key) {
   return '<button type="button" class="btn" data-be-action="' + action + '" data-i18n="' + key + '"></button>';
+}
+
+function inputFields(prefix, keys, { number = false, max = 120 } = {}) {
+  const attributes = number ? ' inputmode="decimal" maxlength="20"' : ' maxlength="' + max + '"';
+  return keys.map((key) => '<label><span data-i18n="be.' + key + '"></span><input id="be-' + prefix + key + '"' + attributes + '></label>').join('');
 }
 
 export function createEditor(root) {
@@ -56,13 +68,37 @@ export function createEditor(root) {
           <label><span data-i18n="be.type"></span>
             <select id="be-type">${Object.keys(EQUIPMENT).map((type) => '<option value="' + type + '" data-i18n="be.type.' + type + '"></option>').join('')}</select>
           </label>
-          <div class="be-fields">${FIELDS.map((key) => '<label><span data-i18n="be.' + key + '"></span><input inputmode="decimal" id="be-' + key + '" maxlength="20"></label>').join('')}</div>
+          <div class="be-fields">${inputFields('', FIELDS, { number: true })}</div>
+          <details id="be-battery-spec" class="be-equipment-details" hidden>
+            <summary data-i18n="be.batterySpec"></summary>
+            <div class="be-fields">
+              ${inputFields('battery-', ['manufacturer', 'model'])}
+              <label class="be-field-wide"><span data-i18n="be.chemistry"></span>
+                <select id="be-chemistry">${CHEMISTRIES.map((code) => '<option value="' + code + '" data-i18n="be.chemistry.' + code + '"></option>').join('')}</select>
+              </label>
+              ${inputFields('battery-', BATTERY_NUMBERS, { number: true })}
+            </div>
+            ${inputFields('battery-', ['source'], { max: 500 })}
+            <small data-i18n="be.dcBatteryHint"></small>
+          </details>
+          <details id="be-dc-window" class="be-equipment-details" hidden>
+            <summary data-i18n="be.dcWindow"></summary>
+            <div class="be-fields">${inputFields('pcs-', WINDOW_NUMBERS, { number: true })}</div>
+            ${inputFields('pcs-', ['source'], { max: 500 })}
+          </details>
+          <details id="be-access-spec" class="be-equipment-details" hidden>
+            <summary data-i18n="be.access"></summary>
+            <div class="be-fields">${inputFields('access-', ACCESS_SIDES, { number: true })}</div>
+            ${inputFields('access-', ['source'], { max: 500 })}
+            <small data-i18n="be.accessHint"></small>
+          </details>
           <div class="be-actions">
             ${labelButton('place', 'be.place')}${labelButton('update', 'be.update')}${labelButton('rotate', 'be.rotate')}
           </div>
         </section>
         <section>
           <h2 data-i18n="be.objects"></h2>
+          <p id="be-battery-summary" class="be-inspect" hidden></p>
           <select id="be-objects" size="6" data-i18n-aria="be.objects"></select>
           <p id="be-inspect" class="be-inspect" role="status"></p>
           ${labelButton('delete', 'be.delete')}
@@ -73,6 +109,7 @@ export function createEditor(root) {
           <div class="be-actions">
             ${labelButton('plan', 'be.plan')}${labelButton('sld', 'be.sld')}
             ${labelButton('fit', 'be.fit')}
+            <label class="be-layer"><input type="checkbox" id="be-access-visible" checked><span data-i18n="be.accessLayer"></span></label>
           </div>
           <div class="be-actions">
             <input id="be-location" data-i18n-aria="be.location" placeholder="38.1234, 23.5678">
@@ -104,6 +141,7 @@ export function createEditor(root) {
   const mapEl = $('#be-map'), sldEl = $('#be-sld'), typeEl = $('#be-type');
   const objectList = $('#be-objects'), baseEl = $('#be-basemap'), locationEl = $('#be-location');
   const fields = Object.fromEntries(FIELDS.map((key) => [key, $('#be-' + key)]));
+  const accessVisible = $('#be-access-visible');
   const modeButtons = [...root.querySelectorAll('[data-be-mode]')];
   const actionButtons = [...root.querySelectorAll('[data-be-action]')];
   const button = (action) => actionButtons.find((el) => el.dataset.beAction === action);
@@ -131,7 +169,10 @@ export function createEditor(root) {
     onRender(ctx) {
       const ghost = mode === 'place' && hover && placement && { ...placement, x: hover[0], y: hover[1], id: EQUIPMENT[placement.type].prefix };
       const displayedDraft = mode === 'measure' ? { points: measure } : draft;
-      drawPlan(ctx, map, project, { projectPoint, localPoint, selection, mode, draft: displayedDraft, hover, drag, ghost, tiles: reference !== 'grid', north: t('be.north') });
+      drawPlan(ctx, map, project, {
+        projectPoint, localPoint, selection, mode, draft: displayedDraft, hover, drag, ghost,
+        tiles: reference !== 'grid', showAccess: accessVisible.checked, north: t('be.north'),
+      });
     },
   });
 
@@ -195,7 +236,11 @@ export function createEditor(root) {
   }
 
   function description(item, type) {
-    if (type === 'equipment') return t('be.type.' + item.type);
+    if (type === 'equipment') {
+      return item.battery?.model
+        ? t('be.type.' + item.type) + ' · ' + item.battery.model
+        : t('be.type.' + item.type);
+    }
     if (type === 'routes') return item.kind.toUpperCase() + ' · ' + number(lengthOf(cablePoints(project, item))) + ' m';
     return t('be.' + item.kind);
   }
@@ -206,12 +251,28 @@ export function createEditor(root) {
     if (selection.type === 'features') {
       return isArea(item.kind) ? t('be.area', { area: number(area(item.points)) }) : t('be.lineLength', { length: number(lengthOf(item.points)) });
     }
-    if (selection.type === 'routes') return item.from.equipment + ' → ' + item.to.equipment + ' · ' + description(item, 'routes');
+    if (selection.type === 'routes') {
+      const voltage = voltageCheck(project, item);
+      return [
+        item.from.equipment + ' → ' + item.to.equipment + ' · ' + description(item, 'routes'),
+        voltage && t('be.voltage.' + voltage),
+      ].filter(Boolean).join(' ');
+    }
     const checks = equipmentChecks(project, item);
+    const accessIssues = accessConflicts(project, item).filter(hasAccessConflict).map((conflict) => {
+      const refs = [...conflict.equipment, ...conflict.zones, ...conflict.fences];
+      if (conflict.outside) refs.push(t('be.accessOutside'));
+      return t('be.accessConflict', { side: t('be.side.' + conflict.side), refs: refs.join(', ') });
+    });
+    const blockedNeighbours = obstructedAccess(project, item).map(({ id, sides }) => t('be.accessBlocks', {
+      id, sides: sides.map((side) => t('be.side.' + side)).join(', '),
+    }));
     return [
       checks.outside && t('be.outside'),
       checks.zone && t('be.zoneOverlap'),
       checks.overlaps.length && t('be.overlap', { ids: checks.overlaps.join(', ') }),
+      ...accessIssues,
+      ...blockedNeighbours,
     ].filter(Boolean).join(' ');
   }
 
@@ -226,6 +287,19 @@ export function createEditor(root) {
     objectList.replaceChildren(...(options.length ? options : [empty]));
     objectList.value = selection?.id ?? '';
     $('#be-inspect').textContent = inspect();
+    const summary = batterySummary(project);
+    const totals = $('#be-battery-summary');
+    totals.hidden = !summary.count;
+    if (summary.count) {
+      const total = (value, known) => known
+        ? t('be.energyWithCoverage', { energy: number(value), known, count: summary.count })
+        : t('be.energyUnknown');
+      totals.textContent = t('be.batteryTotal', {
+        count: summary.count,
+        nominal: total(summary.nominalKwh, summary.knownNominal),
+        usable: total(summary.usableKwh, summary.knownUsable),
+      });
+    }
     updateControls();
     if (tab === 'sld') renderSingleLine(sldEl, project);
     map.redraw();
@@ -256,6 +330,22 @@ export function createEditor(root) {
     const [length, width, height] = EQUIPMENT[type].size;
     const values = item ?? { length, width, height, angle: 0 };
     for (const key of FIELDS) fields[key].value = values[key] ?? '';
+    $('#be-battery-spec').hidden = !isBattery(type);
+    $('#be-dc-window').hidden = type !== 'pcs';
+    $('#be-access-spec').hidden = !supportsAccess(type);
+    setDetails('battery-', [...BATTERY_TEXT, ...BATTERY_NUMBERS], item?.battery);
+    $('#be-chemistry').value = item?.battery?.chemistry ?? 'unknown';
+    setDetails('pcs-', [...WINDOW_NUMBERS, 'source'], item?.dcWindow);
+    setDetails('access-', ACCESS_SIDES, item?.access);
+    $('#be-access-source').value = item?.accessSource ?? '';
+  }
+
+  function setDetails(prefix, keys, values) {
+    for (const key of keys) $('#be-' + prefix + key).value = values?.[key] ?? '';
+  }
+
+  function detailValues(prefix, keys, convert) {
+    return Object.fromEntries(keys.map((key) => [key, convert($('#be-' + prefix + key).value.trim())]));
   }
 
   function select(ref) {
@@ -276,7 +366,34 @@ export function createEditor(root) {
       return null;
     }
     values.angle = ((values.angle % 360) + 360) % 360;
-    return { type: typeEl.value, ...values };
+    const type = typeEl.value;
+    const equipment = { type, ...values };
+    const optionalNumber = (raw) => raw === '' ? null : parseNum(raw);
+    if (isBattery(type)) {
+      const battery = {
+        ...detailValues('battery-', BATTERY_TEXT, String),
+        ...detailValues('battery-', BATTERY_NUMBERS, optionalNumber),
+        chemistry: $('#be-chemistry').value,
+      };
+      if (!validBatteryData(battery, values.kwh)) { notify('be.invalidBattery'); return null; }
+      equipment.battery = battery;
+    }
+    if (type === 'pcs') {
+      const dcWindow = {
+        ...detailValues('pcs-', WINDOW_NUMBERS, optionalNumber),
+        source: $('#be-pcs-source').value.trim(),
+      };
+      if (!validDcWindow(dcWindow)) { notify('be.invalidWindow'); return null; }
+      equipment.dcWindow = dcWindow;
+    }
+    if (supportsAccess(type)) {
+      const access = detailValues('access-', ACCESS_SIDES, optionalNumber);
+      const source = $('#be-access-source').value.trim();
+      if (!validAccess(access) || !validAccessSource(source)) { notify('be.invalidAccess'); return null; }
+      equipment.access = access;
+      equipment.accessSource = source;
+    }
+    return equipment;
   }
 
   function startPlacement() {
@@ -452,6 +569,7 @@ export function createEditor(root) {
   function fit() {
     const points = [
       ...project.equipment.flatMap(footprint),
+      ...(accessVisible.checked ? project.equipment.flatMap(accessZones).flatMap(({ points }) => points) : []),
       ...project.features.flatMap((feature) => feature.points),
       ...project.routes.flatMap((route) => route.points),
     ];
@@ -569,6 +687,7 @@ export function createEditor(root) {
   actionButtons.forEach((el) => el.addEventListener('click', actions[el.dataset.beAction]));
   modeButtons.forEach((el) => el.addEventListener('click', () => { setMode(el.dataset.beMode); mapEl.focus(); }));
   typeEl.addEventListener('change', () => { select(null); fillFields(); });
+  accessVisible.addEventListener('change', () => map.redraw());
   baseEl.addEventListener('change', () => { updateReference(baseEl.value); setTab('plan'); });
   locationEl.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); go(); } });
   objectList.addEventListener('change', () => {
