@@ -4,7 +4,7 @@
  */
 import { BASEMAPS } from './map.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
-import { DEFAULTS, centroid, tableGeom, validate } from './fill.js?v=__BUILD__';
+import { DEFAULTS, centroid, parseTableSizes, tableGeom, validate } from './fill.js?v=__BUILD__';
 import { emptyEdits, parseEdits } from './edit.js?v=__BUILD__';
 import { parseRoad } from './roads.js?v=__BUILD__';
 import { manualElectricalFromProject, parseManualElectrical } from './manual-electrical.js?v=__BUILD__';
@@ -13,6 +13,8 @@ import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD_
 const STORAGE_KEY = 'ymp:layout:v1';
 export const NUM_FIELDS = ['setback', 'keepout', 'modLen', 'modWid', 'wp', 'cols', 'gapTable', 'tilt', 'azimuth', 'gapMod', 'pitch'];
 export const CONFIGS = ['1P', '2P', '3P', '4P', '1L', '2L', '3L', '4L'];
+export const ALIGNMENTS = ['grid', 'free', 'opt', 'custom'];
+export const TABLE_SIZES_TEXT_MAX = 1000;
 export const URL_KEYS = { setback: 'sb', keepout: 'ko', modLen: 'ml', modWid: 'mw', wp: 'wp', cols: 'nc', gapTable: 'gt', tilt: 'b', azimuth: 'az', gapMod: 'gm', pitch: 'd' };
 const GREECE = { lon: 23.9, lat: 38.4, z: 6.6 };
 export const hasSavedView = (view) => view && [view.lon, view.lat, view.z].every(Number.isFinite);
@@ -31,9 +33,10 @@ function parseSavedFill(value) {
   if (boundaries.includes(null) || exclusions.includes(null) || access.includes(null)) return null;
   const { orient, stack, tableMode, align, autoPitch } = params;
   if (!['P', 'L'].includes(orient) || !['table', 'row'].includes(tableMode)
-    || !['grid', 'free', 'opt'].includes(align) || typeof autoPitch !== 'boolean') return null;
+    || !ALIGNMENTS.includes(align) || typeof autoPitch !== 'boolean') return null;
   const p = { ...DEFAULTS, orient, stack, tableMode, align, autoPitch };
   for (const f of NUM_FIELDS) p[f] = typeof params[f] === 'number' ? params[f] : NaN;
+  if (align === 'custom' && tableMode === 'table') p.tableSizes = parseTableSizes(params.tableSizes, stack);
   if (validate(p).length || !Number.isFinite(p.pitch) || p.pitch < tableGeom(p).a - 1e-9) return null;
   return { origin: centre, sites: boundaries, zones: exclusions, roads: access, params: p, stale: stale === true };
 }
@@ -43,7 +46,7 @@ export function createStore(app) {
 
   /* ── state ───────────────────────────────────────────────────────── */
   const defaultInputs = () => {
-    const out = {};
+    const out = { tableSizes: '' };
     for (const f of NUM_FIELDS) out[f] = F.plain.format(DEFAULTS[f]);
     return out;
   };
@@ -82,10 +85,11 @@ export function createStore(app) {
     state.origin = point(s.origin);
     if (state.sites.length && !state.origin) state.origin = siteCentre(state.sites[0]);
     for (const f of NUM_FIELDS) if (typeof s.inputs?.[f] === 'string') state.inputs[f] = s.inputs[f].slice(0, 20);
+    state.inputs.tableSizes = typeof s.inputs?.tableSizes === 'string' ? s.inputs.tableSizes.slice(0, TABLE_SIZES_TEXT_MAX) : '';
     if (s.orient === 'P' || s.orient === 'L') state.orient = s.orient;
     if (Number.isInteger(s.stack) && s.stack >= 1 && s.stack <= 4) state.stack = s.stack;
     if (s.tableMode === 'table' || s.tableMode === 'row') state.tableMode = s.tableMode;
-    if (s.align === 'grid' || s.align === 'free' || s.align === 'opt') state.align = s.align;
+    if (ALIGNMENTS.includes(s.align)) state.align = s.align;
     if (typeof s.autoPitch === 'boolean') state.autoPitch = s.autoPitch;
     const electrical = manualElectricalFromProject(s);
     state.manualElectrical = electrical.manual;

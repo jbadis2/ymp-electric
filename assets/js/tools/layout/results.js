@@ -4,8 +4,8 @@
  */
 import { localFrame, lonLatToMerc, mercToLonLat, wgsToEgsa } from './geo.js?v=__BUILD__';
 import {
-  DEFAULTS, autoPitch, validate, tableGeom, area, selfIntersects, sitesOverlap, fill, carryRemoved, summary,
-  tableBreakdown, edgeLengths,
+  DEFAULTS, LIMITS, autoPitch, parseTableSizes, validate, tableGeom, area, selfIntersects, sitesOverlap, fill,
+  carryRemoved, summary, tableBreakdown, edgeLengths,
 } from './fill.js?v=__BUILD__';
 import { assignIds, fitChecker, applyEdits, hasEdits, findConflicts, emptyEdits } from './edit.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
@@ -67,11 +67,23 @@ export function createResults(app) {
     const p = { ...DEFAULTS };
     for (const f of NUM_FIELDS) p[f] = parseNum(state.inputs[f]);
     p.orient = state.orient; p.stack = state.stack; p.tableMode = state.tableMode; p.align = state.align; p.autoPitch = state.autoPitch;
+    if (p.align === 'custom') {
+      if (p.tableMode === 'row') p.align = 'grid';
+      else p.tableSizes = parseTableSizes(state.inputs.tableSizes, p.stack);
+    }
     return p;
   };
-  const errText = (e) => (e.code === 'range' ? t('err.range', { min: F.plain.format(e.params.min), max: F.plain.format(e.params.max) }) : t(`err.${e.code}`));
+  const errText = (e, p) => {
+    if (e.field === 'tableSizes') return t('ly.tableSizes.invalid', { max: F.int.format(LIMITS.cols.max * p.stack) });
+    if (e.code === 'range') return t('err.range', { min: F.plain.format(e.params.min), max: F.plain.format(e.params.max) });
+    return t(`err.${e.code}`);
+  };
   const fillGeometry = ({ origin, sites, zones, roads }) => ({ origin, sites, zones, roads });
-  const paramsChanged = (p, previous) => Object.keys(p).some((key) => !Object.is(p[key], previous[key]));
+  const sameSizes = (a, b) => Object.is(a, b)
+    || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((size, i) => size === b[i]));
+  const paramsChanged = (p, previous) => Object.keys(p).some((key) => key === 'tableSizes'
+    ? !sameSizes(p[key], previous[key]) : !Object.is(p[key], previous[key]));
+  const formatSizes = (sizes) => [...sizes].reverse().map((size) => F.int.format(size)).join(' / ');
   function localSites({ origin, sites }) {
     const f = localFrame(...origin);
     return { f, sites: sites.map((ring) => ring.map(([lon, lat]) => f.toLocal(lon, lat))) };
@@ -118,7 +130,8 @@ export function createResults(app) {
       const e = errors.find((x) => x.field === lbl.dataset.field);
       lbl.classList.toggle('invalid', !!e);
       const el = lbl.querySelector('.err');
-      if (el) el.textContent = e ? errText(e) : '';
+      if (el) el.textContent = e ? errText(e, p) : '';
+      if (lbl.dataset.field === 'tableSizes') lbl.querySelector('input').setAttribute('aria-invalid', String(!!e));
     }
     app.syncControls();
     lastParams = errors.length ? null : p;
@@ -126,9 +139,10 @@ export function createResults(app) {
 
     if (lastParams) {
       const g = tableGeom(p);
-      out.dims.textContent = state.tableMode === 'row'
-        ? `${state.stack}${state.orient} · ${fmtLen(g.a)}`
-        : `${state.stack}${state.orient} · ${g.cols * state.stack} × ${F.m0.format(p.wp)} Wp · ${F.m2.format(g.W)} × ${F.m2.format(g.a)} m`;
+      let dimensions = fmtLen(g.a);
+      if (p.align === 'custom') dimensions = t('ly.tableSizes.dims', { sizes: formatSizes(p.tableSizes), wp: F.m0.format(p.wp), depth: fmtLen(g.a) });
+      else if (p.tableMode === 'table') dimensions = `${g.cols * p.stack} × ${F.m0.format(p.wp)} Wp · ${F.m2.format(g.W)} × ${F.m2.format(g.a)} m`;
+      out.dims.textContent = `${p.stack}${p.orient} · ${dimensions}`;
       if (p.pitch < g.a - 1e-9) lastError = t('ly.err.pitch', { a: fmtLen(g.a) });
     } else out.dims.textContent = '—';
 
@@ -338,7 +352,8 @@ export function createResults(app) {
       const count = s ? F.int.format(s.tables) : dash;
       // "tables × modules per table" (by table length, e.g. 96 × 28 + 6 × 14), so it adds up to the module count
       const sizes = tableSizesText(s);
-      const structure = p.tableMode === 'row' ? t('ly.rows') : !s ? `${count} × ${g.cols * p.stack}`
+      const requested = p.align === 'custom' ? formatSizes(p.tableSizes) : String(g.cols * p.stack);
+      const structure = p.tableMode === 'row' ? t('ly.rows') : !s ? `${count} × ${requested}`
         : sizes || `${count} ${t('ly.x.tables').toLowerCase()}`;
       rows.push([t('ly.x.layout'), `${p.stack}${p.orient} · ${structure}`]);
       rows.push([t('ly.p.tiltaz'), `${F.plain.format(p.tilt)}° / ${F.plain.format(p.azimuth)}°`]);

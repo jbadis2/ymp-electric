@@ -1,6 +1,6 @@
 import { t } from '../../i18n.js?v=__BUILD__';
 import { availableStringIds, manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
-import { applyStringPattern, stringFromTerminals } from './manual-stringing.js?v=__BUILD__';
+import { applyStringPattern, stringFromTables, stringFromTerminals } from './manual-stringing.js?v=__BUILD__';
 import { routeStringCables } from './cable-router.js?v=__BUILD__';
 
 const stringName = (id) => `STR ${id + 1}`;
@@ -379,6 +379,29 @@ export function createManualElectricalControls(app, { commit, begin, end, status
       slotIndex.set(app.layout, index);
     }
     return index.get(`${tableId}|${slot}`) || null;
+  }
+
+  function createTableString(tables) {
+    if (!liveLayout()) { toast(t('ly.manual.hint.fill')); return; }
+    const size = stringSize();
+    const result = stringFromTables({
+      tables, size,
+      live: (id, slot) => {
+        const module = findModule(id, slot);
+        return module && !state.removed.has(module.key);
+      },
+      free: (id, slot) => !app.layout.manualAssignments?.has(findModule(id, slot).key),
+    });
+    if (result.error) {
+      toast(t(`ly.manual.tableString.${result.error}`, { n: result.count, size }));
+      return;
+    }
+    const data = project(), id = data.nextString;
+    const modules = result.modules.map(({ tableId, slot }) => findModule(tableId, slot).ref);
+    selectedStrings = new Set([id]);
+    panel.open = true;
+    commit({ ...data, strings: [...data.strings, { id, modules, inverter: null, reversed: false }] });
+    toast(t('ly.manual.autoSaved', { string: stringName(id), n: modules.length }));
   }
 
   function addModules(modules) {
@@ -925,7 +948,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   el('ac-tools').addEventListener('toggle', () => map.redraw());
 
   return {
-    refresh, reset, clearSelection, picking, drawing, focus, preview, pick, hitInverter, addModules, registerPoint, finish, back,
+    refresh, reset, clearSelection, picking, drawing, focus, preview, pick, hitInverter, addModules, registerPoint, finish, back, createTableString,
     cancel: () => stop(),
     type: () => action?.type,
     snapRoute: () => action?.type === 'route' || action?.type === 'trench',

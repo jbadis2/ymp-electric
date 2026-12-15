@@ -162,3 +162,47 @@ function gridOf(table) {
   if (!g) { g = tableGrid(table); gridCache.set(table, g); }
   return g;
 }
+
+/** One series string from all the live modules of the selected tables. */
+export function stringFromTables({ tables, size, live = () => true, free = () => true }) {
+  const entries = tables.map((table) => ({
+    table, slots: table.modules.flatMap((module, slot) => live(table.id, slot) ? [slot] : []),
+  }));
+  const count = entries.reduce((sum, { slots }) => sum + slots.length, 0);
+  if (entries.length < 2 || entries.some(({ slots }) => !slots.length)) return { error: 'tables' };
+  if (count !== size || count < 2 || count > 200) return { error: 'count', count };
+  if (entries.some(({ table, slots }) => slots.some((slot) => !free(table.id, slot)))) return { error: 'taken' };
+
+  const { d, n } = tableAxes(entries[0].table.corners);
+  entries.sort(({ table: a }, { table: b }) => dot(centre(a.corners), n) - dot(centre(b.corners), n)
+    || dot(centre(a.corners), d) - dot(centre(b.corners), d) || a.id.localeCompare(b.id));
+  const routes = entries.map(({ table, slots }) => {
+    const grid = gridOf(table);
+    const rows = new Map();
+    for (const slot of slots) {
+      const [row, col] = grid.of[slot];
+      if (!rows.has(row)) rows.set(row, []);
+      rows.get(row).push({ col, ref: { tableId: table.id, slot }, point: centre(table.modules[slot].corners) });
+    }
+    const ordered = [...rows.entries()].sort(([a], [b]) => a - b).map(([, row]) => row.sort((a, b) => a.col - b.col));
+    const variants = (lines) => [false, true].map((reverse) => lines.flatMap((row, i) =>
+      reverse !== Boolean(i % 2) ? [...row].reverse() : row));
+    return [...variants(ordered), ...variants([...ordered].reverse())];
+  });
+  let route = routes.shift()[0];
+  const modules = route.map(({ ref }) => ref);
+  while (routes.length) {
+    const [x, y] = route.at(-1).point;
+    let bestDistance = Infinity, at = 0;
+    routes.forEach((variants, i) => {
+      for (const candidate of variants) {
+        const [u, v] = candidate[0].point;
+        const distance = (x - u) ** 2 + (y - v) ** 2;
+        if (distance < bestDistance) { bestDistance = distance; at = i; route = candidate; }
+      }
+    });
+    modules.push(...route.map(({ ref }) => ref));
+    routes.splice(at, 1);
+  }
+  return { modules };
+}

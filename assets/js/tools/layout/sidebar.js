@@ -7,12 +7,15 @@ import { localFrame } from './geo.js?v=__BUILD__';
 import { area } from './fill.js?v=__BUILD__';
 import { emptyEdits } from './edit.js?v=__BUILD__';
 import { t, parseNum } from '../../i18n.js?v=__BUILD__';
-import { NUM_FIELDS, CONFIGS } from './state.js?v=__BUILD__';
+import { NUM_FIELDS, CONFIGS, TABLE_SIZES_TEXT_MAX } from './state.js?v=__BUILD__';
 
 export function createSidebar(app) {
   const { root, changed, $, F, fmtLen, state, save, form, map, pushHistory } = app;
 
   const inputs = Object.fromEntries(NUM_FIELDS.map((f) => [f, form.elements[f]]));
+  const tableSizes = $('#ly-table-sizes');
+  const customButton = root.querySelector('[data-align="custom"]');
+  const tableOptions = root.querySelector('.ly-only-tables');
 
   const tiltRange = $('#ly-tilt-range');
   const configsEl = $('#ly-configs');
@@ -110,9 +113,16 @@ export function createSidebar(app) {
     if (Number.isFinite(tilt)) tiltRange.value = String(Math.round(tilt));
     for (const b of configsEl.children) b.setAttribute('aria-pressed', String(b.dataset.config === `${state.stack}${state.orient}`));
     for (const b of root.querySelectorAll('[data-table-mode]')) b.setAttribute('aria-pressed', String(b.dataset.tableMode === state.tableMode));
-    for (const b of root.querySelectorAll('[data-align]')) b.setAttribute('aria-pressed', String(b.dataset.align === state.align));
+    const tableMode = state.tableMode === 'table';
+    const custom = tableMode && state.align === 'custom';
+    const align = !tableMode && state.align === 'custom' ? 'grid' : state.align;
+    for (const b of root.querySelectorAll('[data-align]')) b.setAttribute('aria-pressed', String(b.dataset.align === align));
+    customButton.hidden = !tableMode;
+    inputs.cols.closest('[data-field]').hidden = custom;
+    tableSizes.closest('[data-field]').hidden = !custom;
+    if (document.activeElement !== tableSizes) tableSizes.value = state.inputs.tableSizes;
     for (const b of root.querySelectorAll('[data-basemap]')) b.setAttribute('aria-pressed', String(b.dataset.basemap === state.basemap));
-    root.querySelector('.ly-only-tables').hidden = state.tableMode === 'row';
+    tableOptions.hidden = !tableMode;
     $('#ly-auto-pitch').setAttribute('aria-pressed', String(state.autoPitch));
     inputs.pitch.classList.toggle('ly-auto-value', state.autoPitch);     // editable: typing turns Auto off
     const az = parseNum(state.inputs.azimuth);
@@ -122,6 +132,11 @@ export function createSidebar(app) {
 
   form.addEventListener('input', (e) => {
     const name = e.target.name;
+    if (name === 'tableSizes') {
+      state.inputs.tableSizes = e.target.value.slice(0, TABLE_SIZES_TEXT_MAX);
+      app.schedule();
+      return;
+    }
     if (!NUM_FIELDS.includes(name)) return;
     if (e.target.readOnly) return;
     if (name === 'pitch') state.autoPitch = false;                     // a typed pitch is kept in every mode
@@ -152,7 +167,12 @@ export function createSidebar(app) {
     const tm = e.target.closest('[data-table-mode]');
     if (tm) { state.tableMode = tm.dataset.tableMode; app.schedule(true); return; }
     const al = e.target.closest('[data-align]');
-    if (al) { state.align = al.dataset.align; app.schedule(true); return; }
+    if (al) {
+      state.align = al.dataset.align;
+      app.schedule(true);
+      if (state.align === 'custom') tableSizes.focus();
+      return;
+    }
     const bm = e.target.closest('[data-basemap]');
     if (bm) { state.basemap = bm.dataset.basemap; map.setBasemap(state.basemap); syncControls(); save(); changed(); }
   });

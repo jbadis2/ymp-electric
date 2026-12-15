@@ -39,6 +39,8 @@ export const DEFAULTS = {
   keepout: 1,        // m from keep-out zones
   align: 'grid',     // 'grid' columns aligned across rows | 'free' most tables per row
                      // | 'opt' staggered: every stretch on its own, leftovers take shorter tables
+                     // | 'custom' only the permitted total panel counts
+  tableSizes: null,  // array of permitted total panel counts in custom mode
   minCols: 0,        // shortest table in 'opt' (modules); 0 = half a full table, rounded up
 };
 
@@ -59,18 +61,34 @@ export const LIMITS = {
 
 export const NUMERIC = Object.keys(LIMITS);
 
+export function parseTableSizes(raw, stack) {
+  const max = Number.isInteger(stack) && stack >= LIMITS.stack.min && stack <= LIMITS.stack.max
+    ? stack * LIMITS.cols.max : 0;
+  const values = typeof raw === 'string' ? raw.trim().split(/[\s,;]+/) : raw;
+  if (!Array.isArray(values) || !values.length) return null;
+  const numbers = [];
+  for (const value of values) {
+    const n = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+    if (!Number.isInteger(n) || n < 1 || n > max) return null;
+    numbers.push(n);
+  }
+  return [...new Set(numbers)].sort((a, b) => b - a);
+}
+
 /** Problems in the numeric inputs: [{ field, code, params }] (empty = ok). */
 export function validate(p) {
   const errors = [];
+  const custom = p.tableMode !== 'row' && p.align === 'custom';
   for (const f of NUMERIC) {
     if (f === 'pitch' && p.autoPitch) continue;
-    if (f === 'cols' && p.tableMode === 'row') continue;
+    if (f === 'cols' && (p.tableMode === 'row' || custom)) continue;
     if (f === 'gapTable' && p.tableMode === 'row') continue;
     const v = p[f], lim = LIMITS[f];
     if (typeof v !== 'number' || !Number.isFinite(v)) errors.push({ field: f, code: 'required' });
     else if (v < lim.min || v > lim.max) errors.push({ field: f, code: 'range', params: { min: lim.min, max: lim.max } });
     else if (lim.integer && !Number.isInteger(v)) errors.push({ field: f, code: 'integer' });
   }
+  if (custom && !parseTableSizes(p.tableSizes, p.stack)) errors.push({ field: 'tableSizes', code: 'tableSizes' });
   return errors;
 }
 
@@ -84,7 +102,8 @@ export function validate(p) {
 export function tableGeom(p) {
   const ml = p.orient === 'L' ? p.modWid : p.modLen;
   const mw = p.orient === 'L' ? p.modLen : p.modWid;
-  const cols = p.tableMode === 'row' ? 1 : p.cols;
+  const custom = p.align === 'custom' && p.tableMode !== 'row' ? parseTableSizes(p.tableSizes, p.stack) : null;
+  const cols = p.tableMode === 'row' ? 1 : custom ? Math.ceil(custom[0] / p.stack) : p.cols;
   const D = p.stack * ml + (p.stack - 1) * p.gapMod;
   const W = cols * mw + (cols - 1) * p.gapMod;
   const b = p.tilt * D2R;
@@ -553,6 +572,83 @@ function placeRun({ a, b, sizes }, g, p, minCols, fits) {
   return best.out;
 }
 
+const customCols = (panels, p) => Math.ceil(panels / p.stack);
+const customWidth = (panels, g, p) => widthOf(g, p.gapMod, customCols(panels, p));
+
+/**
+ * Share a packing table across every free stretch. A table contributes its
+ * width plus one gap, and a stretch gets the last gap back as extra capacity.
+ * The dynamic program finds the minimum width for each attainable panel count.
+ */
+function customPacker(allowed, g, p) {
+  const gcd = (a, b) => b ? gcd(b, a % b) : a;
+  const factor = allowed.reduce(gcd);
+  const choices = allowed.map((panels) => ({ units: panels / factor, width: customWidth(panels, g, p) + p.gapTable }));
+  const density = Math.max(...choices.map(({ units, width }) => units / width));
+  const widths = [0], steps = [0], counts = [0];
+  return (length) => {
+    const budget = length + p.gapTable + 1e-9;
+    const limit = Math.floor(budget * density);
+    for (let n = widths.length; n <= limit; n++) {
+      let width = Infinity, step = 0, count = Infinity;
+      for (const choice of choices) {
+        const prev = n - choice.units;
+        if (prev < 0 || !Number.isFinite(widths[prev])) continue;
+        const candidate = widths[prev] + choice.width;
+        const tables = counts[prev] + 1;
+        if (candidate < width - 1e-9 || (Math.abs(candidate - width) <= 1e-9 && tables < count)) {
+          width = candidate;
+          step = choice.units;
+          count = tables;
+        }
+      }
+      widths.push(width);
+      steps.push(step);
+      counts.push(count);
+    }
+    let n = limit;
+    while (widths[n] > budget) n--;
+    const order = [];
+    while (n > 0) {
+      const step = steps[n];
+      order.push(step * factor);
+      n -= step;
+    }
+    return order;
+  };
+}
+
+function placeCustomRun({ a, b, sizes }, g, p, allowed, fits) {
+  const total = sizes.reduce((n, size) => n + customWidth(size, g, p), (sizes.length - 1) * p.gapTable);
+  const target = sizes.reduce((n, size) => n + size, 0);
+  let best = [], bestCount = 0;
+  for (const start of [a + (b - a - total) / 2, a, b - total]) {
+    const placed = [];
+    let count = 0, u = start;
+    for (const [i, panels] of sizes.entries()) {
+      const width = customWidth(panels, g, p), end = u + width;
+      let size = panels, at = u;
+      if (!fits(u, end)) {
+        size = 0;
+        for (const candidate of allowed) {
+          if (candidate >= panels) continue;
+          const shorter = customWidth(candidate, g, p);
+          if (i === sizes.length - 1 && fits(u, u + shorter)) { size = candidate; break; }
+          if (i === 0 && fits(end - shorter, end)) { size = candidate; at = end - shorter; break; }
+        }
+      }
+      if (size) {
+        placed.push({ u: at, c: customCols(size, p), panels: size });
+        count += size;
+      }
+      u = end + p.gapTable;
+    }
+    if (count === target) return placed;
+    if (count > bestCount) { best = placed; bestCount = count; }
+  }
+  return best;
+}
+
 /**
  * Fill the boundary with tables.
  * @param {number[][]} boundary  local metres [[x, y], …]
@@ -562,7 +658,7 @@ function placeRun({ a, b, sizes }, g, p, minCols, fits) {
  * @param {number[][][]} roadBoundaries  all site boundaries for consistent road end cuts
  * @returns {{ tables, frame, geom, rows }}
  *   tables: [{ row, cols, corners: [[x,y]×4], modules: [{ key, corners }] }]
- *   (cols: modules along that table; shorter than p.cols only with align 'opt')
+ *   (cols: module slots across that table; custom sizes may leave some empty)
  */
 export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]) {
   const g = tableGeom(p);
@@ -573,6 +669,9 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   const toXY = (u, v) => [u * r[0] + v * b[0], u * r[1] + v * b[1]];
   const frame = { r, b, toUV, toXY };
   const empty = { tables: [], frame, geom: g, rows: 0 };
+  const custom = p.align === 'custom' && p.tableMode !== 'row';
+  const allowed = custom ? parseTableSizes(p.tableSizes, p.stack) : null;
+  if (custom && !allowed) return empty;
   if (!boundary || boundary.length < 3 || !(p.pitch >= g.a - 1e-9) || !(g.a > 0) || !(g.W > 0)) return empty;
 
   const outer = boundary.map(toUV);
@@ -592,7 +691,8 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   if (vMax - vMin < g.a) return empty;
 
   // Row offset: try evenly spaced starts within one pitch, keep the one with most tables.
-  const opt = p.align === 'opt';
+  const opt = p.align === 'opt' || p.align === 'custom';
+  const packCustom = custom ? customPacker(allowed, g, p) : null;
   const minCols = minTableCols(p);
   const phases = Math.min(24, Math.max(1, Math.ceil(p.pitch / 0.25)));
   // The free stretches are ranked first (cheap, ~99.9 % exact); the exact
@@ -612,7 +712,7 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
       const placed = rows.map((row) => {
         const runs = [];
         for (const [a, b] of row.free) {
-          const sizes = packSizes(b - a, g, p, minCols);
+          const sizes = custom ? packCustom(b - a) : packSizes(b - a, g, p, minCols);
           if (!sizes.length) continue;
           runs.push({ a, b, sizes });
           for (const c of sizes) rough += c;
@@ -640,7 +740,10 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
       const fits = (u1, u2) => boxFits([u1, row.v, u2, row.v + g.a], outer, p.setback, zs, p.keepout, roadParts);
       const items = [];
       if (opt) {
-        for (const run of row.runs) for (const it of placeRun(run, g, p, minCols, fits)) { items.push(it); count += it.c; }
+        for (const run of row.runs) {
+          const tables = custom ? placeCustomRun(run, g, p, allowed, fits) : placeRun(run, g, p, minCols, fits);
+          for (const item of tables) { items.push(item); count += custom ? item.panels : item.c; }
+        }
       } else {
         for (const u of row.us) if (fits(u, u + g.W)) { items.push({ u, c: g.cols }); count++; }
       }
@@ -655,19 +758,19 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   let rowIdx = 0;
   for (const row of best.placed) {
     if (!row.items.length) continue;
-    for (const { u, c: cols } of row.items) {
+    for (const { u, c: cols, panels = p.stack * cols } of row.items) {
       const box = (u1, v1, u2, v2) => [toXY(u1, v1), toXY(u2, v1), toXY(u2, v2), toXY(u1, v2)];
       const modules = [];
       for (let s = 0; s < p.stack; s++) {
         const v1 = row.v + s * (g.ml + p.gapMod) * cb, v2 = v1 + g.ml * cb;
-        for (let c = 0; c < cols; c++) {
+        for (let c = 0; c < cols && modules.length < panels; c++) {
           const u1 = u + c * (g.mw + p.gapMod), u2 = u1 + g.mw;
           const corners = box(u1, v1, u2, v2);
           const cx = (corners[0][0] + corners[2][0]) / 2, cy = (corners[0][1] + corners[2][1]) / 2;
           modules.push({ key: `${Math.round(cx * 20)}:${Math.round(cy * 20)}`, corners });
         }
       }
-      // cols: modules along this table (shorter tables only with align 'opt')
+      // Custom sizes may leave the end of the last row empty.
       tables.push({ row: rowIdx, cols, corners: box(u, row.v, u + widthOf(g, p.gapMod, cols), row.v + g.a), modules });
     }
     rowIdx++;

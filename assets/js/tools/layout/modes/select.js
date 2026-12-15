@@ -143,6 +143,7 @@ export function createSelectMode(app) {
   function syncEditUi() {
     const has = app.mode === 'select' && app.selection.size > 0 && !!app.layout;
     for (const id of ['#ly-sel-move', '#ly-sel-copy', '#ly-sel-del']) $(id).disabled = !has;
+    $('#ly-sel-string').disabled = !has || app.selection.size < 2 || !!app.cmd;
     for (const [id, kind] of [['#ly-sel-move', 'move'], ['#ly-sel-copy', 'copy']]) $(id).setAttribute('aria-pressed', String(app.cmd?.kind === kind));
     if (app.mode !== 'select') return;
     const parts = [];
@@ -177,6 +178,10 @@ export function createSelectMode(app) {
     ['#ly-sel-copy', () => (app.cmd?.kind === 'copy' ? endCmd() : startCmd('copy'))], ['#ly-sel-del', deleteSelection]]) {
     $(id).addEventListener('click', () => { fn(); mapEl.focus(); });
   }
+  $('#ly-sel-string').addEventListener('click', () => {
+    app.electricalControls.createTableString(selectedTables());
+    mapEl.focus();
+  });
 
   /* ── map events: a box selects, a table is dragged; during Move / Copy a click picks a point ── */
   app.modes.select = {

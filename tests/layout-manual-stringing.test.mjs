@@ -1,17 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyStringPattern, stringFromTerminals } from '../assets/js/tools/layout/manual-stringing.js';
+import { applyStringPattern, stringFromTables, stringFromTerminals } from '../assets/js/tools/layout/manual-stringing.js';
 
-// A 2P table: 2 module lines × `cols` modules, 1.1 m wide, 2.3 m tall, rows along x.
-function table(id, x0, y0, cols) {
+// A table: `lines` module lines × `cols` modules, 1.1 m wide, 2.3 m tall, rows along x.
+function table(id, x0, y0, cols, lines = 2) {
   const modules = [];
-  for (let line = 0; line < 2; line++) {
+  for (let line = 0; line < lines; line++) {
     for (let c = 0; c < cols; c++) {
       const x = x0 + c * 1.12, y = y0 + line * 2.32;
       modules.push({ corners: [[x, y], [x + 1.1, y], [x + 1.1, y + 2.3], [x, y + 2.3]] });
     }
   }
-  const w = cols * 1.12, h = 4.62;
+  const w = cols * 1.12, h = lines * 2.32 - 0.02;
   return { id, corners: [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]], modules };
 }
 const slots = (r) => r.modules.map(({ slot }) => slot);
@@ -76,4 +76,35 @@ test('pattern: the strings of one table copied onto every table of the same size
   assert.deepEqual(mirrored[0].map(({ slot }) => slot), [3, 2, 1, 0]);
   const taken = applyStringPattern({ tables, source: 'A', strings, taken: (id, slot) => id === 'B' && slot === 5 });
   assert.equal(taken.length, 3, 'a copy over a wired module is left out');
+});
+
+test('create one 10-module string from two selected five-module tables in different rows', () => {
+  const front = table('front', 0, 0, 5, 1);
+  const back = table('back', 0, 6, 5, 1);
+  const result = stringFromTables({ tables: [back, front], size: 10 });
+  assert.deepEqual(result.modules, [
+    ...[0, 1, 2, 3, 4].map((slot) => at('front', slot)),
+    ...[4, 3, 2, 1, 0].map((slot) => at('back', slot)),
+  ]);
+  assert.deepEqual(result, stringFromTables({ tables: [front, back], size: 10 }));
+});
+
+test('mixed table sizes preserve a continuous sequence and skip only removed panels', () => {
+  const tables = [table('A', 0, 0, 3), table('B', 0, 6, 2)];
+  const live = (id, slot) => id !== 'B' || slot !== 3;
+  assert.deepEqual(stringFromTables({ tables, size: 9, live }).modules, [
+    ...[0, 1, 2, 5, 4, 3].map((slot) => at('A', slot)),
+    ...[0, 1, 2].map((slot) => at('B', slot)),
+  ]);
+  assert.deepEqual(stringFromTables({ tables, size: 10, live }), { error: 'count', count: 9 });
+});
+
+test('table stringing rejects wired modules instead of stealing or skipping them', () => {
+  const tables = [table('A', 0, 0, 5, 1), table('B', 0, 6, 5, 1)];
+  assert.deepEqual(stringFromTables({
+    tables, size: 10, free: (id, slot) => id !== 'B' || slot !== 0,
+  }), { error: 'taken' });
+  assert.deepEqual(stringFromTables({
+    tables, size: 5, live: (id) => id === 'A',
+  }), { error: 'tables' });
 });

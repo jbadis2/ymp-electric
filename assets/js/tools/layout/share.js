@@ -5,7 +5,7 @@ import { BASEMAPS } from './map.js?v=__BUILD__';
 import { DEFAULTS } from './fill.js?v=__BUILD__';
 import { parseRoad } from './roads.js?v=__BUILD__';
 import { parseNum } from '../../i18n.js?v=__BUILD__';
-import { URL_KEYS, CONFIGS } from './state.js?v=__BUILD__';
+import { URL_KEYS, CONFIGS, ALIGNMENTS, TABLE_SIZES_TEXT_MAX } from './state.js?v=__BUILD__';
 import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD__';
 
 export function createShare(app) {
@@ -35,6 +35,7 @@ export function createShare(app) {
     p.set('cfg', `${state.stack}${state.orient}`);
     if (state.tableMode === 'row') p.set('tm', 'row');
     if (state.align !== 'grid') p.set('al', state.align);
+    if (state.align === 'custom' && state.inputs.tableSizes) p.set('ts', state.inputs.tableSizes);
     if (!state.autoPitch) p.set('ap', '0');
     for (const [f, key] of Object.entries(URL_KEYS)) {
       if (f === 'pitch' && state.autoPitch) continue;
@@ -69,7 +70,8 @@ export function createShare(app) {
     const cfg = p.get('cfg');
     if (cfg && CONFIGS.includes(cfg)) { state.stack = Number(cfg[0]); state.orient = cfg[1]; }
     if (p.has('tm')) state.tableMode = p.get('tm') === 'row' ? 'row' : 'table';
-    if (p.has('al')) state.align = ['free', 'opt'].includes(p.get('al')) ? p.get('al') : 'grid';
+    if (ALIGNMENTS.includes(p.get('al'))) state.align = p.get('al');
+    if (state.align === 'custom') state.inputs.tableSizes = (p.get('ts') || '').slice(0, TABLE_SIZES_TEXT_MAX);
     if (p.has('ap')) state.autoPitch = p.get('ap') !== '0';
     for (const [f, key] of Object.entries(URL_KEYS)) {
       const n = parseNum(p.get(key));

@@ -694,6 +694,11 @@
                   <span class="input-unit"><input type="text" inputmode="numeric" name="cols"><i>×</i></span>
                   <span class="err" aria-live="polite"></span>
                 </label>
+                <label class="field" data-field="tableSizes" hidden>
+                  <span class="lbl" data-i18n="ly.tableSizes">Επιτρεπόμενα πάνελ ανά τραπέζι</span>
+                  <input type="text" name="tableSizes" id="ly-table-sizes" placeholder="5, 10, 15, 20" autocomplete="off" maxlength="1000" aria-describedby="ly-table-sizes-error">
+                  <span class="err" id="ly-table-sizes-error" aria-live="polite"></span>
+                </label>
                 <label class="field" data-field="gapTable">
                   <span class="lbl" data-i18n="ly.gapTable">Κενό τραπεζιών</span>
                   <span class="input-unit"><input type="text" inputmode="decimal" name="gapTable"><i>m</i></span>
@@ -738,6 +743,7 @@
                 <button type="button" data-align="grid" data-i18n="ly.align.grid">Σε στήλες</button>
                 <button type="button" data-align="free" data-i18n="ly.align.free" data-i18n-title="ly.align.free.title">Πλήρη τραπέζια</button>
                 <button type="button" data-align="opt" data-i18n="ly.align.opt" data-i18n-title="ly.align.opt.title">Βέλτιστη</button>
+                <button type="button" data-align="custom" data-i18n="ly.align.custom" data-i18n-title="ly.align.custom.title">Καθορισμένα μεγέθη</button>
               </div>
             </fieldset>
           </form>
@@ -757,6 +763,7 @@
               <button type="button" class="ly-tool" id="ly-sel-move" data-i18n-title="ly.t.selMove" data-i18n-aria="ly.t.selMove" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8v8H3z"/><path d="M14 10l6-6M15 4h5v5"/></svg></button>
               <button type="button" class="ly-tool" id="ly-sel-copy" data-i18n-title="ly.t.selCopy" data-i18n-aria="ly.t.selCopy" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9z"/><path d="M5 15H4V4h11v1"/></svg></button>
               <button type="button" class="ly-tool" id="ly-sel-del" data-i18n-title="ly.t.selDel" data-i18n-aria="ly.t.selDel" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+              <button type="button" class="ly-tool" id="ly-sel-string" data-i18n-title="ly.manual.tableString" data-i18n-aria="ly.manual.tableString" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="12" height="6" rx="1"/><rect x="9" y="15" width="12" height="6" rx="1"/><path d="M15 6h4v6H5v6h4"/></svg></button>
               <span class="ly-tool-sep"></span>
               <button type="button" class="ly-tool" id="ly-undo" data-i18n-title="ly.t.undo" data-i18n-aria="ly.t.undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
               <button type="button" class="ly-tool" id="ly-redo" data-i18n-title="ly.t.redo" data-i18n-aria="ly.t.redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
