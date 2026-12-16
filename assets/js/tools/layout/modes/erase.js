@@ -55,7 +55,7 @@ export function createEraseMode(app) {
       return true;
     },
     drag(pt) {
-      if (app.eraseBox) { Object.assign(app.eraseBox, { x1: pt.sx, y1: pt.sy, moved: true }); map.redraw(); }
+      if (app.eraseBox) { Object.assign(app.eraseBox, { x1: pt.sx, y1: pt.sy, moved: true }); app.hoverPt = pt; map.redraw(); }
     },
     up(pt, moved) {
       const box = app.eraseBox;

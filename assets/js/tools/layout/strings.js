@@ -53,7 +53,7 @@ registerStrings({
     'ly.tables': 'Τραπέζια',
     'ly.rows': 'Συνεχείς σειρές',
     'ly.cols': 'Πάνελ ανά τραπέζι',
-    'ly.gapTable': 'Κενό τραπεζιών στη σειρά',
+    'ly.gapTable': 'Κενό τραπεζιών',
     'ly.gapMod': 'Κενό πάνελ',
     'ly.pitch': 'Pitch <em>d</em>',
     'ly.auto': 'Αυτόματο',

@@ -5,7 +5,7 @@
 import { t } from '../../i18n.js?v=__BUILD__';
 import { countDeleted } from './selection-rules.js?v=__BUILD__';
 
-const SHOWN = 8000;
+const SHOWN = 10000;
 
 export function createUndoToast(app) {
   const { $, F, mapEl } = app;

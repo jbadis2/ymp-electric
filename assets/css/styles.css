@@ -1485,7 +1485,9 @@ html[data-tool="layout"] .footer { display: none; }
   height: 32px; padding: 0 8px; border: 1px solid rgba(255, 255, 255, .24); border-radius: 8px; background: #1d211d; color: #edf0e9; font: inherit; font-size: 12.5px;
 }
 .ly-bar #ly-el-inverter-name { order: -1; width: 120px; font-weight: 650; }
-#ly-status-msg { flex: 0 0 auto; max-width: 100%; }
+/* the coordinates show whole or not at all: without room they wrap out of the line */
+.ly-status { flex-wrap: wrap; height: 31px; overflow: hidden; }
+#ly-status-msg, .ly-status-right { flex: 0 0 auto; max-width: 100%; }
 /* alignment: two by two, the whole labels */
 .ly-seg:has(> [data-align]) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
@@ -1495,6 +1497,7 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-electrical-fields .btn { white-space: normal; line-height: 1.15; justify-content: center; text-align: center; }
 .ly-electrical-fields .ly-el-inline { display: flex; align-items: center; justify-content: space-between; }
 .ly-electrical-fields .ly-el-inline input { width: 84px; }
+.ly-electrical :is(select, input:not([type="checkbox"])) { padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
 .ly-electrical-more .ly-el-check { display: flex; gap: 6px; align-items: center; min-height: 34px; font-size: 12px; }
 
 /* Locked preview */

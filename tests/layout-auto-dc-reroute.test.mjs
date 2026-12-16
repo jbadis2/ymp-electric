@@ -231,3 +231,110 @@ test('an out-of-site warning finds a narrow recess but accepts the union of adja
   assert.deepEqual(app.electricalSolution.dc[0].issues, [], 'a segment can follow the shared upper edge of both sites');
   assert.equal(element('route-warning').hidden, true);
 });
+
+const free = field.map((entry) => ({ ...entry, inverter: null }));
+
+test('connecting strings draws their cables in the same undo step and lets the selection go', (context) => {
+  const { app, controls, select, project, commits } = setup(context, free);
+  const before = project();
+  select('strings', 0, 1);
+  controls.connect(0);
+  assert.equal(commits(), 1);
+  assert.deepEqual(project().strings.map(({ inverter }) => inverter), [0, 0, null, null]);
+  assert.equal(project().routes.length, 4);
+  assert.ok(project().routes.every(({ automatic, pending }) => automatic && !pending));
+  assert.equal(controls.selected(), null);
+  app.undo();
+  assert.deepEqual(project(), before);
+});
+
+test('strings given to another inverter keep cables, and replaced hand-drawn ones are said', (context) => {
+  const said = [];
+  const { app, controls, click, select, project, route } = setup(context, field);
+  app.toastUndo = (message) => said.push(message);
+  click('auto-route');
+  controls.drawRoutes(['negative:1']);
+  controls.registerPoint(geo([4, 10]));
+  controls.finish();
+  const other = route(3);
+  select('strings', 0);
+  controls.connect(1);
+  assert.equal(route(0).inverter, 1);
+  assert.equal(route(0).automatic, true);
+  assert.deepEqual(route(1, 'negative').waypoints, [geo([4, 10])], 'the hand-drawn cable of another string stays');
+  assert.deepEqual(route(3), other);
+  assert.doesNotMatch(said.at(-1), /·/);
+  select('strings', 1);
+  controls.connect(1);
+  assert.equal(route(1, 'negative').automatic, true);
+  assert.ok(said.at(-1).includes(t('ly.manual.handReplaced', { n: 1 })));
+  select('strings', 1);
+  controls.connect(null);
+  assert.equal(route(1), undefined);
+  assert.equal(project().strings[1].inverter, null);
+});
+
+test('B2: a second new inverter does not take the strings of the first', (context) => {
+  const { controls, select, project } = setup(context, free, { inverters: [] });
+  select('strings', 0, 1);
+  controls.placeInverter();
+  controls.registerPoint(geo([11.5, 5]));
+  assert.deepEqual(project().strings.map(({ inverter }) => inverter), [0, 0, null, null]);
+  controls.placeInverter();
+  controls.registerPoint(geo([25, 5]));
+  assert.equal(project().inverters.length, 2);
+  assert.deepEqual(project().strings.map(({ inverter }) => inverter), [0, 0, null, null]);
+  select('strings', 0, 1, 2);
+  controls.placeInverter();
+  controls.registerPoint(geo([25, 8]));
+  assert.deepEqual(project().strings.map(({ inverter }) => inverter), [0, 0, 2, null]);
+});
+
+test('B1: Delete takes the selected string with its cables and nothing else', (context) => {
+  const { app, controls, click, select, project } = setup(context, field);
+  click('auto-route');
+  const sites = JSON.stringify(app.state.sites);
+  select('strings', 0);
+  controls.deleteSelected();
+  assert.deepEqual(project().strings.map(({ id }) => id), [1, 2, 3]);
+  assert.ok(project().routes.every(({ string }) => string !== 0));
+  assert.equal(JSON.stringify(app.state.sites), sites);
+  app.undo();
+  assert.equal(project().strings.length, 4);
+  assert.equal(project().routes.length, 8);
+});
+
+test('B5: the automatic cables follow a moved table, the hand-drawn ones stay, in the same undo step', (context) => {
+  const { app, controls, click, project, route } = setup(context, field);
+  click('auto-route');
+  controls.drawRoutes(['negative:1']);
+  controls.registerPoint(geo([4, 10]));
+  controls.finish();
+  const before = project();
+  app.pushHistory();
+  for (const mod of app.layout.result.tables[0].modules) { const [x, y] = local(mod.center); mod.center = geo([x, y - 2]); }
+  app.layout.result.tables[0].corners = box(0, -2, 10, 2);
+  app.afterEdit();
+  controls.followTables(['table-0']);
+  assert.notDeepEqual(route(0).waypoints, before.routes.find(({ kind, string }) => kind === 'positive' && string === 0).waypoints);
+  assert.equal(route(0).automatic, true);
+  assert.deepEqual(route(1, 'negative').waypoints, [geo([4, 10])]);
+  app.undo();
+  assert.deepEqual(project(), before);
+});
+
+test('the eraser takes one layer: the inverter, else the cable, else the string', (context) => {
+  const { app, controls, click } = setup(context, field);
+  click('auto-route');
+  const [mod] = app.layout.mods;
+  assert.deepEqual(controls.eraseTarget(pointer([11.5, 5])), { inverters: new Set([0]) });
+  assert.deepEqual(controls.eraseTarget(pointer([-3.5, 20]), null), null);
+  const { points } = app.electricalSolution.dc[2].drawing.find(({ kind }) => kind === 'positive');
+  const xy = points.map(local);
+  const [a, b] = xy.slice(1).map((p, i) => [xy[i], p]).sort(([p, q], [r, s]) => Math.hypot(s[0] - r[0], s[1] - r[1]) - Math.hypot(q[0] - p[0], q[1] - p[1]))[0];
+  assert.equal(controls.eraseTarget(pointer([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])).routes.has('negative:2'), true, 'both conductors');
+  app.state.manualElectrical = { ...app.state.manualElectrical, routes: [] };
+  app.afterEdit();
+  app.layout.manualAssignments = new Map([[mod.key, { string: 0 }]]);
+  assert.deepEqual(controls.eraseTarget(pointer(local(mod.center)), mod), { strings: new Set([0]) });
+});

@@ -132,3 +132,32 @@ test('JSON import preserves the exact active panel assignments, and accepts proj
   assert.deepEqual([...app.layout.manualAssignments], assignments);
   assert.equal(fits(), 1);
 });
+
+test('B3: undo brings the removed panels back as they were, and a refill too', (context) => {
+  const { app, state } = fixture(context);
+  app.toastDeleted = () => {}; app.toastUndo = () => {};
+  app.recompute(true);
+  const [table] = app.layout.result.tables;
+  app.pushHistory();
+  state.edits = moveTables(state.edits, [table.id], [1, 0.5]);
+  app.rebuildLayout(); app.afterEdit();
+  const edits = structuredClone(state.edits), count = app.layout.mods.length, { tilt } = state.inputs;
+  app.$('#ly-unfill').fire('click');
+  assert.equal(app.layout, null);
+  app.undo();
+  assert.equal(app.layout.mods.length, count);
+  assert.deepEqual(state.edits, edits, 'the moved table is still moved');
+  app.redo();
+  assert.equal(app.layout, null);
+  app.undo();
+
+  window.confirm = () => true;
+  state.inputs.tilt = '35';
+  app.$('#ly-fill').fire('click');
+  assert.equal(app.layout.params.tilt, 35);
+  app.undo();
+  assert.equal(app.layout.mods.length, count);
+  assert.equal(state.inputs.tilt, tilt, 'with the values that made them, so they are not out of date');
+  assert.equal(app.stale, false);
+  assert.deepEqual(state.edits, edits);
+});
