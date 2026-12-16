@@ -154,7 +154,6 @@ export function createLayoutTool({ root, toast, changed }) {
     },
     begin: () => { app.setMode('electrical'); mapEl.focus(); },
     end: () => { app.setMode('pan'); mapEl.focus(); },
-    status: (text) => { statusMsg.textContent = text; },
   });
   app.electricalControls = electricalControls;
 

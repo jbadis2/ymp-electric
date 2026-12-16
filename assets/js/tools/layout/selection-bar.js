@@ -45,7 +45,7 @@ export function createSelectionBar(app) {
     }));
     list.hidden = few;
     list.value = few || current == null ? '' : String(current);
-    show('#ly-bar-connect', inverters.length > 0);
+    show('#ly-bar-connect', inverters.some(({ id }) => id !== current));
   }
 
   const panelsOf = (strings) => strings.reduce((n, { modules }) => n + modules.length, 0);

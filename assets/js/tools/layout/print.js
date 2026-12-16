@@ -11,9 +11,10 @@ export function createPrint(app) {
   const printEl = $('#ly-print'), sheetEl = $('#ly-sheet');
 
   let previewViewport = null, projTimer;
+  const view = $('#ly-p-view');       // the whole plot, or what the map shows
   function renderPreview() {
     const d = app.sheetData();
-    const r = renderSheet({ ...d, viewport: previewViewport, workArea: aoiMercator() });
+    const r = renderSheet({ ...d, viewport: view.value === 'map' ? previewViewport : null, workArea: aoiMercator() });
     sheetEl.setAttribute('viewBox', `0 0 ${r.W} ${r.H}`);
     sheetEl.setAttribute('width', `${r.W}mm`);
     sheetEl.setAttribute('height', `${r.H}mm`);
@@ -28,6 +29,7 @@ export function createPrint(app) {
     previewViewport = map.width > 1 && map.height > 1 ? [west, south, east, north] : null;
     for (const el of printEl.querySelectorAll('[data-proj]')) el.value = state.project[el.dataset.proj] || '';
     $('#ly-p-zone-source').hidden = !state.zones.length;
+    view.value = 'site';
     $('#ly-p-size').value = state.sheet.size;
     $('#ly-p-orient').value = state.sheet.orient;
     renderPreview();
@@ -55,6 +57,7 @@ export function createPrint(app) {
   }
   $('#ly-p-size').addEventListener('change', (e) => { state.sheet.size = e.target.value; save(); renderPreview(); });
   $('#ly-p-orient').addEventListener('change', (e) => { state.sheet.orient = e.target.value; save(); renderPreview(); });
+  view.addEventListener('change', renderPreview);
   $('#ly-p-close').addEventListener('click', closePreview);
   $('#ly-p-print').addEventListener('click', printSheet);
   $('#ly-x-print').addEventListener('click', openPreview);

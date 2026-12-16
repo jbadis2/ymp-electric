@@ -16,7 +16,7 @@ const DC_SIDES = ['positive', 'negative'];
  * The electrical panel, what is selected of the electrical design, and every edit of it.
  * Selection and drafts belong to the drawing session. Only an explicit edit changes the project.
  */
-export function createManualElectricalControls(app, { commit, begin, end, status }) {
+export function createManualElectricalControls(app, { commit, begin, end }) {
   const { $, root, state, map, toast } = app;
   const el = (name) => $(`#ly-el-${name}`);
   const panel = $('#ly-electrical');
@@ -336,7 +336,6 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     el('finish').disabled = !canFinish();
     el('clear-draft').hidden = action?.type !== 'string' || auto || !action.modules.length;
     el('draft-info').textContent = active ? draftHint() : '';
-    if (active) status(draftHint());
     app.syncBar?.();
   }
   function draftHint() {

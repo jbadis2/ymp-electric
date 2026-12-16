@@ -1465,7 +1465,9 @@ html[data-tool="layout"] .footer { display: none; }
   background: rgba(10, 11, 10, .86); border: 1px solid rgba(255, 255, 255, .16); border-radius: 12px; backdrop-filter: blur(8px);
   color: #edf0e9; font-size: 13px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); pointer-events: auto;
 }
-.ly-bar-group, .ly-bar-connect, .ly-bar-chips { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; }
+.ly-tool-pair { display: flex; gap: 2px; }
+.ly-bar-group { display: contents; }
+.ly-bar-connect, .ly-bar-chips { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; }
 :is(.ly-bar, .ly-undo-toast)[hidden], .ly-bar [hidden] { display: none; }
 .ly-bar-title, .ly-undo-toast > span { padding: 0 6px; font-weight: 650; }
 .ly-bar-connect { padding-left: 8px; border-left: 1px solid rgba(255, 255, 255, .18); }
@@ -1482,7 +1484,10 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-bar :is(select, input) {
   height: 32px; padding: 0 8px; border: 1px solid rgba(255, 255, 255, .24); border-radius: 8px; background: #1d211d; color: #edf0e9; font: inherit; font-size: 12.5px;
 }
-.ly-bar #ly-el-inverter-name { width: 120px; font-weight: 650; }
+.ly-bar #ly-el-inverter-name { order: -1; width: 120px; font-weight: 650; }
+#ly-status-msg { flex: 0 0 auto; max-width: 100%; }
+/* alignment: two by two, the whole labels */
+.ly-seg:has(> [data-align]) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 /* electrical panel: three short groups, the rest behind "More" */
 .ly-electrical-head { margin: 12px 0 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }

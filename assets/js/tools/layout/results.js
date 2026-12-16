@@ -128,11 +128,12 @@ export function createResults(app) {
     }
     const errors = validate(p);
     for (const lbl of form.querySelectorAll('[data-field]')) {
-      const e = errors.find((x) => x.field === lbl.dataset.field);
+      const sizes = lbl.dataset.field === 'cols';            // one field for the size or the sizes of the tables
+      const e = errors.find((x) => x.field === lbl.dataset.field || (sizes && x.field === 'tableSizes'));
       lbl.classList.toggle('invalid', !!e);
       const el = lbl.querySelector('.err');
       if (el) el.textContent = e ? errText(e, p) : '';
-      if (lbl.dataset.field === 'tableSizes') lbl.querySelector('input').setAttribute('aria-invalid', String(!!e));
+      if (sizes) lbl.querySelector('input').setAttribute('aria-invalid', String(!!e));
     }
     app.syncControls();
     lastParams = errors.length ? null : p;

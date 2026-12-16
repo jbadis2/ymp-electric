@@ -8,6 +8,7 @@ import { area } from './fill.js?v=__BUILD__';
 import { emptyEdits } from './edit.js?v=__BUILD__';
 import { t, parseNum } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS, CONFIGS, TABLE_SIZES_TEXT_MAX } from './state.js?v=__BUILD__';
+import { tableSizeEntry, tableTotal } from './design-inputs.js?v=__BUILD__';
 
 export function createSidebar(app) {
   const { root, changed, $, F, fmtLen, state, save, form, map, pushHistory } = app;
@@ -120,9 +121,7 @@ export function createSidebar(app) {
     const align = !tableMode && state.align === 'custom' ? 'grid' : state.align;
     for (const b of root.querySelectorAll('[data-align]')) b.setAttribute('aria-pressed', String(b.dataset.align === align));
     customButton.hidden = !tableMode;
-    inputs.cols.closest('[data-field]').hidden = custom;
-    tableSizes.closest('[data-field]').hidden = !custom;
-    if (document.activeElement !== tableSizes) tableSizes.value = state.inputs.tableSizes;
+    if (document.activeElement !== tableSizes) tableSizes.value = custom ? state.inputs.tableSizes : tableTotal(parseNum(state.inputs.cols), state.stack);
     for (const b of root.querySelectorAll('[data-basemap]')) b.setAttribute('aria-pressed', String(b.dataset.basemap === state.basemap));
     tableOptions.hidden = !tableMode;
     $('#ly-auto-pitch').setAttribute('aria-pressed', String(state.autoPitch));
@@ -132,10 +131,25 @@ export function createSidebar(app) {
     $('#ly-attr').textContent = BASEMAPS[state.basemap].attribution;
   }
 
+  // one field for the size of the tables: several sizes switch the alignment to the given sizes,
+  // and one size typed again brings back the alignment there was
+  let alignBefore = null;
+  function setAlign(align) {
+    if (align === 'custom' && state.align !== 'custom') state.inputs.tableSizes = tableTotal(parseNum(state.inputs.cols), state.stack);
+    else if (align !== 'custom' && state.align === 'custom') {
+      const { cols } = tableSizeEntry(state.inputs.tableSizes.split(/[\s,;]+/)[0] || '', state.stack);
+      if (cols) state.inputs.cols = cols;
+    }
+    state.align = align;
+  }
   form.addEventListener('input', (e) => {
     const name = e.target.name;
     if (name === 'tableSizes') {
-      state.inputs.tableSizes = e.target.value.slice(0, TABLE_SIZES_TEXT_MAX);
+      const entry = tableSizeEntry(e.target.value.slice(0, TABLE_SIZES_TEXT_MAX), state.stack);
+      if ('tableSizes' in entry && state.align !== 'custom') { alignBefore = state.align; state.align = 'custom'; }
+      else if ('cols' in entry && state.align === 'custom' && alignBefore) { state.align = alignBefore; alignBefore = null; }
+      if (state.align === 'custom') state.inputs.tableSizes = e.target.value.slice(0, TABLE_SIZES_TEXT_MAX);
+      else state.inputs.cols = entry.cols;
       app.schedule();
       return;
     }
@@ -170,9 +184,10 @@ export function createSidebar(app) {
     if (tm) { state.tableMode = tm.dataset.tableMode; app.schedule(true); return; }
     const al = e.target.closest('[data-align]');
     if (al) {
-      state.align = al.dataset.align;
+      alignBefore = null;
+      setAlign(al.dataset.align);
       app.schedule(true);
-      if (state.align === 'custom') tableSizes.focus();
+      if (state.align === 'custom') { syncControls(); tableSizes.focus(); tableSizes.select(); }
       return;
     }
     const bm = e.target.closest('[data-basemap]');

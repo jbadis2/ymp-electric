@@ -15,3 +15,17 @@ export function designOfFill(state, format) {
     align: p.tableMode === 'row' ? state.align : p.align,
   };
 }
+
+/**
+ * What the one field "Panels per table" means: "28" is the size of every table, kept as columns;
+ * "28, 14", or a number that does not fill whole columns, is a list of allowed sizes.
+ * @returns {{ cols: string } | { tableSizes: string }}
+ */
+export function tableSizeEntry(text, stack) {
+  const typed = text.trim().replace(/[\s,;]+$/, '');
+  if (typed === '') return { cols: '' };
+  if (/^\d+$/.test(typed) && Number(typed) % stack === 0) return { cols: String(Number(typed) / stack) };
+  return { tableSizes: text };
+}
+/** The panels of a full table, as the field shows them: "28". */
+export const tableTotal = (cols, stack) => (Number.isFinite(cols) ? String(cols * stack) : '');
