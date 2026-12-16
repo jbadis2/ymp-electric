@@ -17,7 +17,7 @@ import { t } from '../../i18n.js?v=__BUILD__';
 
 export function createInteraction(app) {
   const {
-    root, $, F, state, mapEl, statusMsg, cursorEl, map, electricalControls, underlay, undo, redo, liveTable, allPoints, aoiMercator,
+    root, $, F, state, mapEl, statusMsg, cursorEl, map, electricalControls, underlay, undo, redo, allPoints, aoiMercator,
   } = app;
 
   const current = () => app.modes[app.mode];
@@ -62,15 +62,22 @@ export function createInteraction(app) {
   }
 
   /* ── modes ───────────────────────────────────────────────────────── */
+  /** Does the tool keep what is selected? The others start from an empty selection. */
+  const keeps = (m, { kind }) => m === 'pan' || m === 'hand' || (m === 'select' && kind === 'tables')
+    || (m === 'electrical' && ['strings', 'cable', 'inverter', 'outlet', 'trench'].includes(kind));
   function setMode(m) {
     underlay.setPicking(false);
     if (m === 'aoi' && state.aoi) m = 'pan';
+    const selected = app.selected();
+    if (selected && !keeps(m, selected)) app.select(null);
     if (app.mode !== m || !['draw', 'zone', 'road'].includes(m)) app.drawing = null;
     if (m !== 'road') app.roadEdit = -1;
     if (m !== 'electrical') electricalControls.reset();
     if (m !== 'measure') app.measure = null;
     if (m !== 'aoi') { app.aoiDraft = null; app.aoiBox = null; }
-    if (m !== 'select') { app.selection = new Set(); app.cmd = null; app.selBox = null; app.tableDrag = null; }
+    if (m !== 'select') { app.cmd = null; app.selBox = null; app.tableDrag = null; }
+    app.eraseBox = null;
+    app.electricalBox = null;
     app.mode = m;
     for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
     $('#ly-btn-draw').classList.toggle('on', m === 'draw');
@@ -85,7 +92,7 @@ export function createInteraction(app) {
     app.aoiTool.disabled = !!state.aoi;
     app.aoiTool.title = t(state.aoi ? 'ly.aoi.locked' : 'ly.t.aoi');
     app.aoiTool.setAttribute('aria-label', app.aoiTool.title);
-    statusMsg.textContent = m === 'road' && app.roadEdit < 0 ? t('ly.st.road') : m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : m === 'aoi' ? t('ly.st.aoi') : state.aoi ? t('ly.aoi.locked') : '';
+    statusMsg.textContent = m === 'road' && app.roadEdit < 0 ? t('ly.st.road') : m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : m === 'aoi' ? t('ly.st.aoi') : '';
     app.syncEditUi();
     electricalControls.refresh();
     map.redraw();
@@ -105,23 +112,25 @@ export function createInteraction(app) {
   });
 
   /* ── keyboard: shortcuts, then the mode's keys, then the common keys ── */
-  mapEl.addEventListener('keydown', (e) => {
-    if (e.target !== mapEl) return;
+  function undoKey(e) {
+    const k = (e.ctrlKey || e.metaKey) && !e.altKey ? e.key.toLowerCase() : '';
+    if (k !== 'z' && k !== 'y') return false;
+    if (k === 'y' || e.shiftKey) redo(); else undo();
+    return true;
+  }
+  function mapKey(e) {
     const k = e.key;
-    if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z')) { if (e.shiftKey) redo(); else undo(); }
-    else if ((e.ctrlKey || e.metaKey) && (k === 'y' || k === 'Y')) redo();
+    if (undoKey(e)) { /* undo or redo */ }
     else if ((e.ctrlKey || e.metaKey) && (k === 'a' || k === 'A')) {
       if (!app.layout) return;
       if (app.mode !== 'select') setMode('select');
       app.cmd = null;
-      app.setSelection(app.layout.tq.filter((x, i) => liveTable(i)).map((x) => x.id));
+      app.select(app.allTables());
     }
     else if (k === ' ') { if (!app.spaceDown) { app.spaceDown = true; mapEl.dataset.cursor = ''; } }
     else if (current().key?.(e)) { /* handled by the mode */ }
-    else if (k === 'Escape') { app.selectedVertex = null; electricalControls.clearSelection(); setMode('pan'); }
-    else if ((k === 'Delete' || k === 'Backspace') && app.selectedVertex) app.deleteVertex(app.selectedVertex);
-    else if ((k === 'Delete' || k === 'Backspace') && app.selectedZone >= 0) app.deleteZone(app.selectedZone);
-    else if ((k === 'Delete' || k === 'Backspace') && app.selectedSite >= 0) app.deleteSite(app.selectedSite);
+    else if (k === 'Escape') { app.select(null); setMode('pan'); }
+    else if ((k === 'Delete' || k === 'Backspace') && !app.cmd && !gesture && app.deleteSelected()) { /* what was lit is gone */ }
     else if (k === '+' || k === '=') map.zoomBy(1);
     else if (k === '-') map.zoomBy(-1);
     else if (k === 'ArrowLeft') map.panBy(-80, 0);
@@ -130,6 +139,20 @@ export function createInteraction(app) {
     else if (k === 'ArrowDown') map.panBy(0, 80);
     else return;
     e.preventDefault();
+  }
+  mapEl.addEventListener('keydown', (e) => { if (e.target === mapEl) mapKey(e); });
+
+  // The keys work from the whole tool: after a button of a panel the focus is not on the map.
+  let typed = null;            // a field with text not entered yet keeps its own undo
+  root.addEventListener('input', ({ target }) => { if (target.matches('input:not([type="checkbox"], [type="range"]), textarea')) typed = target; });
+  for (const type of ['change', 'focusout']) root.addEventListener(type, () => { typed = null; });
+  document.addEventListener('keydown', (e) => {
+    const at = e.target;
+    if (e.defaultPrevented || root.hidden || at === mapEl || !(at === document.body || root.contains(at))) return;
+    if (document.querySelector('dialog[open]') || !$('#ly-print').hidden || !$('#ly-beta').hidden) return;
+    if (at === document.body) mapKey(e);
+    else if (at !== typed && undoKey(e)) e.preventDefault();
+    else if (at.matches('button') && ['Escape', 'Delete', 'Backspace'].includes(e.key)) mapKey(e);
   });
   mapEl.addEventListener('keyup', (e) => { if (e.key === ' ') app.spaceDown = false; });
   mapEl.addEventListener('blur', () => { app.spaceDown = false; });

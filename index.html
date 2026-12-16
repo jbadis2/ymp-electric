@@ -752,21 +752,75 @@
         <div class="ly-main">
           <div class="ly-map" id="ly-map" tabindex="0" role="application" data-i18n-aria="ly.map.aria">
             <div class="ly-tools" role="toolbar">
-              <button type="button" class="ly-tool" data-mode="pan" data-i18n-title="ly.t.pan" data-i18n-aria="ly.t.pan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg></button>
-              <button type="button" class="ly-tool" data-mode="select" data-i18n-title="ly.t.select" data-i18n-aria="ly.t.select"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8.5-6.2 1.3L10 19z"/><path d="m13 13 5 6"/></svg></button>
+              <button type="button" class="ly-tool" data-mode="pan" data-i18n-title="ly.t.pan" data-i18n-aria="ly.t.pan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8.5-6.2 1.3L10 19z"/><path d="m13 13 5 6"/></svg></button>
+              <button type="button" class="ly-tool" data-mode="hand" data-i18n-title="ly.t.hand" data-i18n-aria="ly.t.hand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13V6.2a1.5 1.5 0 0 1 3 0V11m0 0V4.7a1.5 1.5 0 0 1 3 0V11m0 0V6.2a1.5 1.5 0 0 1 3 0V15c0 3.5-2 6-5.5 6-2.7 0-4.1-1.2-5.5-3.4l-2.5-4a1.5 1.5 0 0 1 2.5-1.6L8 14.5"/></svg></button>
+              <button type="button" class="ly-tool" data-mode="select" data-i18n-title="ly.t.select" data-i18n-aria="ly.t.select"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="5.5" rx="1"/><rect x="3" y="13.5" width="18" height="5.5" rx="1"/><path d="M9 5v5.5M15 5v5.5M9 13.5V19M15 13.5V19"/></svg></button>
+              <span class="ly-tool-sep"></span>
               <button type="button" class="ly-tool" data-mode="draw" data-i18n-title="ly.t.draw" data-i18n-aria="ly.t.draw"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l9-3 7 9-6 7-9-2z"/><circle cx="4" cy="7" r="1.6"/><circle cx="13" cy="4" r="1.6"/><circle cx="20" cy="13" r="1.6"/><circle cx="14" cy="20" r="1.6"/><circle cx="5" cy="18" r="1.6"/></svg></button>
               <button type="button" class="ly-tool" data-mode="zone" data-i18n-title="ly.t.zone" data-i18n-aria="ly.t.zone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5zM5 11l6-6M5 17L17 5M11 19l8-8"/></svg></button>
-              <button type="button" class="ly-tool" data-mode="erase" data-i18n-title="ly.t.erase" data-i18n-aria="ly.t.erase"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM9.5 9.5l5 5M14.5 9.5l-5 5"/></svg></button>
-              <button type="button" class="ly-tool" data-mode="aoi" data-i18n-title="ly.t.aoi" data-i18n-aria="ly.t.aoi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2v16h16M2 6h16v16"/></svg></button>
-              <button type="button" class="ly-tool" data-mode="measure" data-i18n-title="ly.t.measure" data-i18n-aria="ly.t.measure"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15.5 15.5 3 21 8.5 8.5 21zM7 11.5l2 2M10 8.5l1.5 1.5M13 5.5l2 2M5.5 14.5l1.5 1.5"/></svg></button>
               <span class="ly-tool-sep"></span>
-              <button type="button" class="ly-tool" id="ly-sel-move" data-i18n-title="ly.t.selMove" data-i18n-aria="ly.t.selMove" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8v8H3z"/><path d="M14 10l6-6M15 4h5v5"/></svg></button>
-              <button type="button" class="ly-tool" id="ly-sel-copy" data-i18n-title="ly.t.selCopy" data-i18n-aria="ly.t.selCopy" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9z"/><path d="M5 15H4V4h11v1"/></svg></button>
-              <button type="button" class="ly-tool" id="ly-sel-del" data-i18n-title="ly.t.selDel" data-i18n-aria="ly.t.selDel" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
-              <button type="button" class="ly-tool" id="ly-sel-string" data-i18n-title="ly.manual.tableString" data-i18n-aria="ly.manual.tableString" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="12" height="6" rx="1"/><rect x="9" y="15" width="12" height="6" rx="1"/><path d="M15 6h4v6H5v6h4"/></svg></button>
+              <button type="button" class="ly-tool" data-mode="erase" data-i18n-title="ly.t.erase" data-i18n-aria="ly.t.erase"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 20H20M4.6 14.6l9-9a2 2 0 0 1 2.8 0l3 3a2 2 0 0 1 0 2.8L10.8 20H8.2l-3.6-3.6a1.3 1.3 0 0 1 0-1.8zM9.2 10l5.8 5.8"/></svg></button>
+              <button type="button" class="ly-tool" data-mode="measure" data-i18n-title="ly.t.measure" data-i18n-aria="ly.t.measure"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15.5 15.5 3 21 8.5 8.5 21zM7 11.5l2 2M10 8.5l1.5 1.5M13 5.5l2 2M5.5 14.5l1.5 1.5"/></svg></button>
+              <button type="button" class="ly-tool" data-mode="aoi" data-i18n-title="ly.t.aoi" data-i18n-aria="ly.t.aoi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2v16h16M2 6h16v16"/></svg></button>
               <span class="ly-tool-sep"></span>
               <button type="button" class="ly-tool" id="ly-undo" data-i18n-title="ly.t.undo" data-i18n-aria="ly.t.undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
               <button type="button" class="ly-tool" id="ly-redo" data-i18n-title="ly.t.redo" data-i18n-aria="ly.t.redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+            </div>
+            <div class="ly-dock">
+              <div class="ly-undo-toast" id="ly-undo-toast" role="status" hidden>
+                <span id="ly-undo-text"></span>
+                <button type="button" class="ly-bar-btn" id="ly-undo-btn" data-i18n="ly.undo">Αναίρεση</button>
+              </div>
+              <div class="ly-bar" id="ly-bar" role="toolbar" data-i18n-aria="ly.bar" hidden>
+                <b class="ly-bar-title" id="ly-bar-title" aria-live="polite"></b>
+                <div class="ly-bar-group" data-bar="draft" hidden>
+                  <span class="ly-bar-title" id="ly-el-draft-info" aria-live="polite"></span>
+                  <button type="button" class="ly-bar-btn" id="ly-el-clear-draft" data-i18n="ly.manual.clearPanels" hidden>Καθαρισμός</button>
+                  <button type="button" class="ly-bar-btn ly-bar-main" id="ly-el-finish" data-i18n="ly.el.finish">Ολοκλήρωση</button>
+                  <button type="button" class="ly-bar-btn" id="ly-el-cancel" data-i18n="ly.dlg.cancel">Άκυρο</button>
+                </div>
+                <div class="ly-bar-group" data-bar="command" hidden>
+                  <span class="ly-bar-title" id="ly-cmd-info" aria-live="polite"></span>
+                  <button type="button" class="ly-bar-btn" id="ly-cmd-end" data-i18n="ly.bar.end">Τέλος</button>
+                </div>
+                <div class="ly-bar-group" data-bar="strings" hidden>
+                  <span class="ly-bar-connect" id="ly-bar-connect"><span data-i18n="ly.bar.connect">Σύνδεση με</span>
+                    <span class="ly-bar-chips" id="ly-bar-inverters"></span>
+                    <select id="ly-bar-inverter-list" data-i18n-aria="ly.bar.connect" hidden></select>
+                  </span>
+                  <button type="button" class="ly-bar-btn" id="ly-bar-add-inverter" data-i18n="ly.bar.newInverter" data-i18n-title="ly.bar.newInverter.title">+ Νέος inverter</button>
+                  <button type="button" class="ly-bar-btn" id="ly-el-detach" data-i18n="ly.manual.detach" data-i18n-title="ly.manual.detach.title">Αποσύνδεση</button>
+                  <button type="button" class="ly-bar-btn" id="ly-bar-cable" data-i18n="ly.manual.cable">Καλώδιο</button>
+                  <button type="button" class="ly-bar-btn" id="ly-el-edit-string" data-i18n="ly.manual.editString">Αλλαγή πάνελ</button>
+                  <button type="button" class="ly-bar-btn" id="ly-el-swap" data-i18n="ly.el.swap">Αντιστροφή +/&#8288;−</button>
+                </div>
+                <div class="ly-bar-group" data-bar="inverter" hidden>
+                  <input id="ly-el-inverter-name" type="text" maxlength="60" autocomplete="off" data-i18n-aria="ly.manual.inverterName" data-i18n-title="ly.manual.inverterName">
+                  <button type="button" class="ly-bar-btn" id="ly-bar-inverter-strings" data-i18n="ly.bar.pickStrings">Επιλογή των strings του</button>
+                  <button type="button" class="ly-bar-btn" id="ly-bar-inverter-route" data-i18n="ly.manual.autoRoute" data-i18n-title="ly.bar.route.title">Αυτόματα καλώδια</button>
+                  <button type="button" class="ly-bar-btn" id="ly-bar-inverter-ac" data-i18n="ly.bar.ac">Καλώδιο AC</button>
+                  <button type="button" class="ly-bar-btn" id="ly-el-move" data-i18n="ly.el.move" data-i18n-title="ly.el.move.title">Μετακίνηση</button>
+                </div>
+                <div class="ly-bar-group" data-bar="cable" hidden>
+                  <select id="ly-bar-part" data-i18n-aria="ly.bar.part">
+                    <option value="both" data-i18n="ly.bar.part.both">+ και −</option>
+                    <option value="positive">+</option>
+                    <option value="negative">−</option>
+                  </select>
+                  <button type="button" class="ly-bar-btn" id="ly-bar-draw" data-i18n="ly.bar.draw" data-i18n-title="ly.bar.draw.title">Νέα χάραξη</button>
+                  <button type="button" class="ly-bar-btn" id="ly-bar-cable-auto" data-i18n="ly.bar.auto">Αυτόματη χάραξη</button>
+                  <button type="button" class="ly-bar-btn" id="ly-bar-cable-strings" data-i18n="ly.bar.cableStrings">Επιλογή strings</button>
+                </div>
+                <div class="ly-bar-group" data-bar="outlet" hidden>
+                  <button type="button" class="ly-bar-btn" id="ly-bar-outlet-move" data-i18n="ly.el.move" data-i18n-title="ly.el.move.title">Μετακίνηση</button>
+                </div>
+                <div class="ly-bar-group" data-bar="tables" hidden>
+                  <button type="button" class="ly-bar-btn" id="ly-sel-move" data-i18n="ly.bar.move" data-i18n-title="ly.bar.move.title">Μετακίνηση</button>
+                  <button type="button" class="ly-bar-btn" id="ly-sel-copy" data-i18n="ly.bar.copy" data-i18n-title="ly.bar.copy.title">Αντιγραφή</button>
+                  <button type="button" class="ly-bar-btn" id="ly-sel-string" data-i18n="ly.bar.join" data-i18n-title="ly.bar.join.title">Ένωση σε string</button>
+                </div>
+                <button type="button" class="ly-bar-btn ly-bar-del" id="ly-bar-delete" data-i18n="ly.del">Διαγραφή</button>
+              </div>
             </div>
             <div class="ly-aoi-actions" id="ly-aoi-actions" hidden>
               <button type="button" class="btn" id="ly-aoi-cancel" data-i18n="ly.dlg.cancel">Άκυρο</button>
@@ -804,79 +858,48 @@
             <button type="button" class="btn ly-fill" id="ly-fill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 12h18M9 5v14M15 5v14"/></svg><span data-i18n="ly.fill">Γέμισμα με πάνελ</span></button>
             <button type="button" class="btn icon" id="ly-unfill" hidden data-i18n-title="ly.unfill" data-i18n-aria="ly.unfill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
           </div>
-          <details class="ly-electrical" id="ly-electrical">
-            <summary data-i18n="ly.manual.title">Ηλεκτρολογική διάταξη</summary>
-            <div class="ly-electrical-fields" id="ly-el-strings">
-              <label><span data-i18n="ly.manual.size">Πάνελ ανά string</span><input id="ly-el-size" type="number" min="2" max="200" step="1" inputmode="numeric"></label>
-              <button type="button" class="btn" id="ly-el-add-string" data-i18n="ly.manual.addString" data-i18n-title="ly.manual.addString.title" title="Κλικ στο + και μετά στο −">String</button>
+          <details class="ly-electrical" id="ly-electrical" open>
+            <summary data-i18n="ly.manual.title">Ηλεκτρολογικά</summary>
+            <p class="ly-electrical-head" data-i18n="ly.manual.grp.strings">Strings</p>
+            <div class="ly-electrical-fields">
+              <label class="ly-el-wide ly-el-inline"><span data-i18n="ly.manual.size">Πάνελ ανά string</span><input id="ly-el-size" type="number" min="2" max="200" step="1" inputmode="numeric"></label>
+              <button type="button" class="btn" id="ly-el-add-string" data-i18n="ly.manual.addString" aria-pressed="false">Νέο string</button>
+              <button type="button" class="btn" id="ly-el-pattern" data-i18n="ly.manual.pattern" data-i18n-title="ly.manual.pattern.title">Αντιγραφή σε όμοια</button>
+            </div>
+            <div class="ly-electrical-fields" id="ly-el-join-tools" hidden>
+              <button type="button" class="btn" id="ly-el-join" data-i18n="ly.manual.join" aria-pressed="false">Ένωση τραπεζιών</button>
+              <button type="button" class="btn" id="ly-el-auto-join" data-i18n="ly.manual.join.auto" data-i18n-title="ly.manual.join.auto.title">Αυτόματη ένωση</button>
               <div class="ly-seg ly-el-wide" role="group" data-i18n-aria="ly.manual.join.wiring" aria-label="Σύνδεση ενωμένων τραπεζιών">
                 <button type="button" data-join-wiring="daisy" data-i18n="ly.manual.join.daisy" data-i18n-title="ly.manual.join.daisy.title">Daisy chain</button>
                 <button type="button" data-join-wiring="leapfrog" data-i18n="ly.manual.join.leapfrog" data-i18n-title="ly.manual.join.leapfrog.title">Leapfrog</button>
               </div>
-              <button type="button" class="btn" id="ly-el-join" aria-pressed="false" data-i18n="ly.manual.join" data-i18n-title="ly.manual.join.title">Ένωση τραπεζιών</button>
-              <button type="button" class="btn" id="ly-el-auto-join" data-i18n="ly.manual.join.auto" data-i18n-title="ly.manual.join.auto.title">Αυτόματη ένωση</button>
-              <button type="button" class="btn ly-el-wide" id="ly-el-pattern" data-i18n="ly.manual.pattern" data-i18n-title="ly.manual.pattern.title" title="Τα strings του τραπεζιού σε κάθε τραπέζι ίδιου μεγέθους">Αντιγραφή σε όμοια τραπέζια</button>
-              <label class="ly-el-check ly-el-wide" id="ly-el-mirror-field"><input type="checkbox" id="ly-el-mirror"> <span data-i18n="ly.manual.mirror">Καθρέφτισμα</span></label>
-              <p class="ly-electrical-note ly-el-wide" id="ly-el-free" aria-live="polite" hidden></p>
             </div>
+            <p class="ly-electrical-note" id="ly-el-free" aria-live="polite" hidden></p>
+            <p class="err" id="ly-el-orphans" hidden><span id="ly-el-orphans-text"></span> <button type="button" class="link-btn" id="ly-el-orphans-pick" data-i18n="ly.manual.orphans.pick">Επιλογή τους</button></p>
+            <p class="ly-electrical-head" data-i18n="ly.manual.grp.inverters">Inverters</p>
             <div class="ly-electrical-fields">
-              <button type="button" class="btn ly-el-wide" id="ly-el-add-inverter" data-i18n="ly.manual.addInverter">Νέος inverter</button>
-              <button type="button" class="btn ly-el-wide" id="ly-el-auto-route" data-i18n="ly.manual.autoRoute" data-i18n-title="ly.manual.autoRoute.title" title="Όδευση DC προς τους inverters με κοινά περάσματα στους δρόμους" hidden>Αυτόματα καλώδια</button>
+              <button type="button" class="btn" id="ly-el-add-inverter" data-i18n="ly.manual.addInverter" aria-pressed="false">Νέος inverter</button>
+              <button type="button" class="btn" id="ly-el-auto-route" data-i18n="ly.manual.autoRoute" data-i18n-title="ly.manual.autoRoute.title">Αυτόματα καλώδια</button>
               <p class="err ly-el-wide" id="ly-el-route-warning" hidden></p>
-              <button type="button" class="link-btn ly-el-wide" id="ly-el-pick" aria-pressed="false" data-i18n="ly.el.pick">Επιλογή στον χάρτη</button>
             </div>
-            <div class="ly-electrical-fields" id="ly-el-draft" hidden>
-              <p class="ly-electrical-note ly-el-wide" id="ly-el-draft-info" aria-live="polite"></p>
-              <button type="button" class="btn ly-x-sheet" id="ly-el-finish" data-i18n="ly.el.finish">Ολοκλήρωση</button>
-              <button type="button" class="btn" id="ly-el-cancel" data-i18n="ly.dlg.cancel">Άκυρο</button>
-              <button type="button" class="link-btn ly-el-wide" id="ly-el-clear-draft" data-i18n="ly.manual.clearPanels" hidden>Καθαρισμός επιλογής</button>
+            <p class="ly-electrical-head" data-i18n="ly.manual.grp.ac">AC</p>
+            <div class="ly-electrical-fields">
+              <button type="button" class="btn" id="ly-el-outlet" data-i18n="ly.el.outlet" aria-pressed="false">Πίνακας AC</button>
+              <button type="button" class="btn" id="ly-el-trench" data-i18n="ly.el.trench" aria-pressed="false">Χαντάκι</button>
             </div>
-            <div id="ly-el-selection" hidden>
-              <div class="ly-electrical-fields">
-                <label id="ly-el-string-field"><span data-i18n="ly.el.string">String</span><select id="ly-el-string"></select></label>
-                <label id="ly-el-inverter-field"><span>Inverter</span><select id="ly-el-inverter"></select></label>
-                <p class="ly-electrical-note ly-el-wide" id="ly-el-selection-info" aria-live="polite" hidden></p>
-                <button type="button" class="btn" id="ly-el-assign" data-i18n="ly.manual.assign" hidden>Σύνδεση</button>
-                <button type="button" class="btn" id="ly-el-detach" data-i18n="ly.manual.detach" hidden>Αποσύνδεση</button>
-                <button type="button" class="link-btn" id="ly-el-delete-strings" data-i18n="ly.manual.deleteStrings" hidden>Διαγραφή επιλεγμένων</button>
+            <details class="ly-electrical-more" id="ly-el-more">
+              <summary data-i18n="ly.manual.more">Περισσότερα</summary>
+              <label class="ly-el-check" id="ly-el-mirror-field" data-i18n-title="ly.manual.mirror.title"><input type="checkbox" id="ly-el-mirror"> <span data-i18n="ly.manual.mirror">Καθρέφτισμα στην αντιγραφή</span></label>
+              <div class="ly-electrical-fields" id="ly-el-find" hidden>
+                <label><span data-i18n="ly.manual.findString">Βρες string</span><select id="ly-el-string"></select></label>
+                <label><span data-i18n="ly.manual.findInverter">Βρες inverter</span><select id="ly-el-inverter"></select></label>
               </div>
-              <details class="ly-electrical-more" id="ly-el-object-tools" hidden>
-                <summary data-i18n="ly.manual.editSelection">Επεξεργασία επιλογής</summary>
-                <div class="ly-electrical-fields" id="ly-el-string-tools" hidden>
-                  <button type="button" class="btn ly-el-wide" id="ly-el-edit-string" data-i18n="ly.manual.editString">Αλλαγή πάνελ</button>
-                  <button type="button" class="link-btn" id="ly-el-swap" data-i18n="ly.el.swap">Αντιστροφή +/&#8288;−</button>
-                  <button type="button" class="link-btn" id="ly-el-delete-string" data-i18n="ly.manual.deleteString">Διαγραφή string</button>
-                </div>
-                <div class="ly-electrical-fields" id="ly-el-inverter-tools" hidden>
-                  <label class="ly-el-wide"><span data-i18n="ly.manual.inverterName">Όνομα inverter</span><input id="ly-el-inverter-name" type="text" maxlength="60" autocomplete="off"></label>
-                  <button type="button" class="link-btn" id="ly-el-move" data-i18n="ly.el.move">Μετακίνηση</button>
-                  <button type="button" class="link-btn" id="ly-el-delete-inverter" data-i18n="ly.manual.deleteInverter">Διαγραφή inverter</button>
-                </div>
-              </details>
-              <div class="ly-electrical-fields" id="ly-el-routes" hidden>
-                <label class="ly-el-wide"><span data-i18n="ly.manual.cable">Καλώδιο</span><select id="ly-el-route"></select></label>
-                <button type="button" class="btn" id="ly-el-draw-route" data-i18n="ly.manual.drawRoute">Χάραξη</button>
-                <button type="button" class="link-btn" id="ly-el-delete-route" data-i18n="ly.el.remove" hidden>Διαγραφή</button>
-              </div>
-            </div>
-            <details class="ly-electrical-more" id="ly-el-ac-tools" hidden>
-              <summary data-i18n="ly.manual.acAndGuides">Πίνακας AC και χαντάκια</summary>
-              <div class="ly-electrical-fields">
-                <button type="button" class="btn" id="ly-el-outlet" data-i18n="ly.manual.placeOutlet">Θέση πίνακα AC</button>
-                <button type="button" class="btn" id="ly-el-trench" data-i18n="ly.el.trench">Νέο χαντάκι</button>
-                <select id="ly-el-trench-list" data-i18n-aria="ly.el.trenches" hidden></select>
-                <button type="button" class="link-btn" id="ly-el-remove-trench" data-i18n="ly.el.remove" hidden>Διαγραφή</button>
-              </div>
-            </details>
-            <details class="ly-electrical-more" id="ly-el-display" hidden>
-              <summary data-i18n="ly.manual.display">Εμφάνιση και εξαγωγή</summary>
               <fieldset class="ly-electrical-layers">
-                <legend data-i18n="ly.el.layers">Επίπεδα σχεδίου και εξαγωγής</legend>
+                <legend data-i18n="ly.el.layers">Στο σχέδιο και στην εξαγωγή</legend>
                 <label><input type="checkbox" data-electrical-layer="inverters"> Inverters</label>
                 <label><input type="checkbox" data-electrical-layer="dc"> DC</label>
                 <label><input type="checkbox" data-electrical-layer="ac"> AC</label>
               </fieldset>
-              <button type="button" class="btn" id="ly-el-csv" data-i18n="ly.el.csv" data-i18n-title="ly.el.csv.title" title="Λήψη πίνακα καλωδίων σε αρχείο Excel (.xlsx)">Μήκη καλωδίων (Excel)</button>
             </details>
           </details>
           <div class="ly-hero">
@@ -904,6 +927,7 @@
             <button type="button" class="btn" id="ly-x-dxf" data-i18n-title="ly.dxf.tip" title="Το DXF ανοίγει με τις κοινές οδεύσεις. Ενεργοποίησε τα επίπεδα των αγωγών στο CAD για τη λεπτομέρεια."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h6M9 17h6"/></svg><span data-i18n="ly.dxf">DXF (ΕΓΣΑ87)</span></button>
             <button type="button" class="btn" id="ly-x-kml"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.2 3.2 3.2 14.8 0 18M12 3c-3.2 3.2-3.2 14.8 0 18"/></svg><span data-i18n="ly.kml">KML</span></button>
             <button type="button" class="btn" id="ly-x-pvsyst" data-i18n-title="ly.pvsyst.tip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 5-8 5-8-5zM4 8v8l8 5 8-5V8M12 13v8"/></svg><span data-i18n="ly.pvsyst">PVsyst (.pvc2)</span></button>
+            <button type="button" class="btn" id="ly-el-csv" data-i18n-title="ly.el.csv.title" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 10h16M4 15h16M10 4v16"/></svg><span data-i18n="ly.el.csv">Μήκη καλωδίων (Excel)</span></button>
             <div class="ly-export-pair">
               <button type="button" class="btn" id="ly-x-save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span data-i18n="ly.save">Αποθήκευση</span></button>
               <button type="button" class="btn" id="ly-x-open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"/></svg><span data-i18n="ly.open">Άνοιγμα</span></button>

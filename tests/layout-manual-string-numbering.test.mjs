@@ -31,7 +31,7 @@ test('string creation reuses vacant numbers across deletes, reloads, refill, his
     const query = (selector) => {
       if (!nodes.has(selector)) nodes.set(selector, {
         value: '', dataset: {}, open: true, events: {}, querySelector: query, querySelectorAll: () => [],
-        classList: { toggle() {} }, setAttribute() {}, replaceChildren() {},
+        classList: { toggle() {} }, setAttribute() {}, replaceChildren() {}, focus() {},
         addEventListener(event, callback) { this.events[event] = callback; },
       });
       return nodes.get(selector);
@@ -52,6 +52,8 @@ test('string creation reuses vacant numbers across deletes, reloads, refill, his
     };
     const controls = createManualElectricalControls(app, { commit, begin() {}, end() {}, status() {} });
     app.electricalControls = controls;
+    app.mapEl = query('#ly-map');
+    app.select = (next) => { controls.setSelection(next); controls.refresh(); };
     Object.assign(app, createResults(app));
     if (!state.sites.length) {
       state.origin = origin;
@@ -61,7 +63,7 @@ test('string creation reuses vacant numbers across deletes, reloads, refill, his
     else app.recompute(true);
 
     const click = (id) => query(`#ly-el-${id}`).events.click();
-    const select = (value) => query('#ly-el-string').events.change({ target: { value: String(value) } });
+    const select = (...ids) => app.select({ kind: 'strings', ids: new Set(ids) });
     const panelsOn = (index) => app.layout.mods.filter(({ ref }) => ref.tableId === app.layout.result.tables[index].id);
     function draw(index) {
       if (!controls.autoWiring()) click('add-string');
@@ -77,7 +79,7 @@ test('string creation reuses vacant numbers across deletes, reloads, refill, his
   assert.deepEqual(fixture.manual().strings.map(({ id }) => id), [0, 1, 2, 3, 4, 5]);
   fixture.click('cancel');
   fixture.select(5);
-  fixture.click('delete-string');
+  fixture.controls.deleteSelected();
   assert.equal(fixture.manual().nextString, 5);
 
   const manual = fixture.manual();
@@ -120,8 +122,8 @@ test('string creation reuses vacant numbers across deletes, reloads, refill, his
   assert.deepEqual(fixture.manual().strings[0], retained);
   assert.deepEqual(fixture.manual().routes, routes);
 
-  fixture.select('all');
-  fixture.click('delete-strings');
+  fixture.select(...fixture.manual().strings.map(({ id }) => id));
+  fixture.controls.deleteSelected();
   assert.equal(fixture.manual().nextString, 0);
   fixture.draw(0);
   assert.deepEqual(fixture.manual().strings.map(({ id }) => id), [0]);

@@ -2,14 +2,20 @@ import { t } from '../../i18n.js?v=__BUILD__';
 import { availableStringIds, manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
 import { applyStringPattern, groupTables, stringFromTables, stringFromTerminals } from './manual-stringing.js?v=__BUILD__';
 import { routeStringCables } from './cable-router.js?v=__BUILD__';
+import { quadHitsBox } from './edit.js?v=__BUILD__';
+import { localFrame } from './geo.js?v=__BUILD__';
+import { sharedRun, shiftRun } from './cable-run.js?v=__BUILD__';
+import { hasSmallTables, stringsForInverter, stringsOnTables } from './selection-rules.js?v=__BUILD__';
 
 const stringName = (id) => `STR ${id + 1}`;
 const inverterName = ({ id, name }) => name || `INV-${id + 1}`;
-const selectedId = (value) => value === '' ? null : Number(value);
 const samePoint = (a, b) => a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-10;
 const DC_SIDES = ['positive', 'negative'];
 
-/** Selection and drafts belong to the drawing session. Only an explicit edit changes the project. */
+/**
+ * The electrical panel, what is selected of the electrical design, and every edit of it.
+ * Selection and drafts belong to the drawing session. Only an explicit edit changes the project.
+ */
 export function createManualElectricalControls(app, { commit, begin, end, status }) {
   const { $, root, state, map, toast } = app;
   const el = (name) => $(`#ly-el-${name}`);
@@ -18,9 +24,8 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   const wiringButtons = [...panel.querySelectorAll('[data-join-wiring]')];
   const optionsCache = new WeakMap();
   let action = null;
-  let inverterDrag = null;
-  let selectedStrings = new Set(), selectedInverter = null;
-  let routeSelection = '';
+  let drag = null;       // an inverter, the AC panel, a cable or a trench on its way
+  let selection = null;  // { kind: 'strings' | 'cable' | 'inverter' | 'outlet' | 'trench', ids: Set }; cables by route key
   let leftover = null;   // small tables the automatic joining found no partner for
   // modules per string and the wiring of joined tables, kept between sessions
   const STRINGING_KEY = 'ymp:ly-stringing';
@@ -32,12 +37,32 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   const solution = () => app.electricalSolution;
   const liveLayout = () => Boolean(app.layout && !app.stale);
   const open = () => panel.open && liveLayout();
-  const inverter = () => project().inverters.find(({ id }) => id === selectedInverter);
-  const oneString = () => selectedStrings.size === 1
-    ? project().strings.find(({ id }) => selectedStrings.has(id)) : null;
-  const picked = () => project().strings.filter(({ id }) => selectedStrings.has(id));
-  const routeRecord = (route) => project().routes.find((saved) => manualRouteKey(saved) === manualRouteKey(route));
+  const idsOf = (kind) => (selection?.kind === kind ? selection.ids : new Set());
+  const picked = () => { const ids = idsOf('strings'); return ids.size ? project().strings.filter(({ id }) => ids.has(id)) : []; };
   const refreshMap = () => { refresh(); map.redraw(); };
+  const stringById = (id) => project().strings.find((entry) => entry.id === id);
+  const inverterById = (id) => project().inverters.find((entry) => entry.id === id);
+  const inverter = () => { const [id] = idsOf('inverter'); return id == null ? null : inverterById(id); };
+  const routeOf = (key) => {
+    const [kind, id] = key.split(':'), owner = Number(id);
+    return kind === 'ac' ? { kind, inverter: owner } : { kind, string: owner, inverter: stringById(owner)?.inverter ?? null };
+  };
+  const dcKeys = (id) => DC_SIDES.map((kind) => manualRouteKey({ kind, string: id }));
+  const some = (kind, ids) => (ids.size ? { kind, ids } : null);
+
+  /** Keep what still exists: after an undo, a deletion or another project. */
+  function pruned(now) {
+    if (!now) return null;
+    const data = project(), keep = (test) => {
+      const ids = new Set([...now.ids].filter(test));
+      return ids.size === now.ids.size ? now : some(now.kind, ids);
+    };
+    if (now.kind === 'strings') { const live = new Set(data.strings.map(({ id }) => id)); return keep((id) => live.has(id)); }
+    if (now.kind === 'inverter') return keep((id) => inverterById(id));
+    if (now.kind === 'outlet') return data.acPoint ? now : null;
+    if (now.kind === 'trench') return keep((i) => i < data.trenches.length);
+    return keep((key) => { const route = routeOf(key); return route.inverter != null && inverterById(route.inverter) && (route.kind !== 'ac' || data.acPoint); });
+  }
 
   function setOptions(select, options, value) {
     const key = JSON.stringify(options);
@@ -51,31 +76,6 @@ export function createManualElectricalControls(app, { commit, begin, end, status
       optionsCache.set(select, key);
     }
     select.value = String(value ?? '');
-  }
-
-  function routeChoices() {
-    const routes = [], string = oneString(), target = inverter();
-    if (string?.inverter != null) {
-      for (const kind of DC_SIDES) {
-        routes.push({ kind, string: string.id, inverter: string.inverter });
-      }
-    }
-    if (target && project().acPoint) routes.push({ kind: 'ac', inverter: target.id });
-    return routes;
-  }
-
-  function routeLabel(route) {
-    const target = project().inverters.find(({ id }) => id === route.inverter);
-    const name = t(`ly.manual.route.${route.kind}`, {
-      string: stringName(route.string),
-      inverter: target ? inverterName(target) : '',
-    });
-    const saved = routeRecord(route);
-    if (!saved) return name;
-    if (saved.pending || !manualRouteAnchors(solution(), route)) return t('ly.manual.route.pending', { route: name });
-    const run = solution().dc.find(({ string }) => string === route.string)?.drawing.find(({ kind }) => kind === route.kind);
-    if (run?.issue === 'outside-site') return t('ly.manual.route.outside', { route: name });
-    return t(saved.automatic ? 'ly.manual.route.automatic' : 'ly.manual.route.saved', { route: name });
   }
 
   function stringSize() {
@@ -98,29 +98,32 @@ export function createManualElectricalControls(app, { commit, begin, end, status
 
   /** The table of the selected strings, when they all lie on one. */
   function patternTable() {
-    const strings = picked();
-    if (!strings.length) return null;
-    const ids = new Set(strings.flatMap(({ modules }) => modules.map(({ tableId }) => tableId)));
+    const ids = new Set(picked().flatMap(({ modules }) => modules.map(({ tableId }) => tableId)));
     return ids.size === 1 ? [...ids][0] : null;
   }
   /** Every string that lies wholly on the table: the template to copy. */
   const tableStrings = (tableId) => project().strings.filter(({ modules }) => modules.every((ref) => ref.tableId === tableId));
 
-  /** Strings on an inverter whose + and − are on the plan: the ones to cable. */
-  function autoRouteTargets() {
-    const sol = solution();
-    return project().strings.filter(({ id, inverter: owner }) => owner != null && sol.stringById.get(id)?.terminals);
+  /** The + and − of a string of any project on the panels shown; null while a panel is missing. */
+  function terminalsOf({ modules, reversed }) {
+    if (!liveLayout()) return null;
+    const ends = [modules[0], modules.at(-1)].map((ref) => ({ tableId: ref.tableId, point: app.layout.moduleByRef.get(manualModuleKey(ref))?.center }));
+    const whole = modules.every((ref) => { const mod = app.layout.moduleByRef.get(manualModuleKey(ref)); return mod && !state.removed.has(mod.key); });
+    if (!whole) return null;
+    if (reversed) ends.reverse();
+    return { positive: ends[0], negative: ends[1] };
   }
+  /** Strings on an inverter whose + and − are on the plan: the ones to cable. */
+  const autoRouteTargets = () => project().strings.filter(({ id, inverter: owner }) => owner != null && solution().stringById.get(id)?.terminals);
 
   /** Route the requested DC conductors through the aisles and shared crossings. */
   function automaticRoutes(data, targets) {
-    if (!targets.length || !liveLayout()) return new Map();
-    const sol = solution(), frame = app.layout.frame;
+    const ends = new Map(liveLayout() ? targets.map((string) => [string.id, terminalsOf(string)]) : []);
+    targets = targets.filter(({ id }) => ends.get(id));
+    if (!targets.length) return new Map();
+    const { frame } = app.layout;
     const local = (p) => frame.toLocal(...p);
-    const terminal = (string, kind) => {
-      const ref = (kind === 'positive') !== string.reversed ? string.modules[0] : string.modules.at(-1);
-      return { tableId: ref.tableId, point: local(sol.stringById.get(string.id).terminals[kind]) };
-    };
+    const terminal = (id, kind) => { const { tableId, point } = ends.get(id)[kind]; return { tableId, point: local(point) }; };
     const owners = new Set(targets.map(({ inverter: id }) => id));
     const runs = routeStringCables({
       tables: app.layout.result.tables,
@@ -128,7 +131,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
       roads: state.roads?.map(({ points, width }) => ({ points: points.map(local), width })),
       strings: targets.map((string) => ({
         key: String(string.id), inverter: string.inverter, sides: string.sides,
-        positive: terminal(string, 'positive'), negative: terminal(string, 'negative'),
+        positive: terminal(string.id, 'positive'), negative: terminal(string.id, 'negative'),
       })),
       inverters: new Map(data.inverters.filter(({ id }) => owners.has(id)).map(({ id, point }) => [id, local(point)])),
     });
@@ -148,6 +151,33 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     return routes;
   }
 
+  /**
+   * The project with the automatic cables of the inverters `owners` drawn again, and the
+   * missing cables of the strings `full` drawn too. Cables drawn or moved by hand stay.
+   */
+  function withCables(data, owners, full = new Set()) {
+    const saved = new Map(data.routes.map((route) => [manualRouteKey(route), route])), targets = [];
+    for (const string of data.strings) {
+      if (string.inverter == null || !owners.has(string.inverter)) continue;
+      const sides = DC_SIDES.filter((kind) => {
+        const route = saved.get(manualRouteKey({ kind, string: string.id }));
+        return route ? route.automatic : full.has(string.id);
+      });
+      if (sides.length) targets.push({ ...string, sides });
+    }
+    if (!targets.length) return data;
+    const routes = automaticRoutes(data, targets);
+    for (const { id, sides } of targets) {
+      for (const kind of sides) {
+        const key = manualRouteKey({ kind, string: id });
+        if (routes.has(key)) saved.set(key, routes.get(key));
+        else if (saved.has(key)) saved.set(key, { ...saved.get(key), pending: true, waypoints: [] });   // no + or − on the plan now
+      }
+    }
+    return { ...data, routes: [...saved.values()] };
+  }
+  const handDrawn = (strings, data = project()) => data.routes.filter(({ kind, string, automatic }) => kind !== 'ac' && !automatic && strings.has(string));
+
   function autoRoute() {
     const data = project(), routes = automaticRoutes(data, autoRouteTargets());
     if (!routes.size) return;
@@ -161,8 +191,28 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     if (replacedManual && !window.confirm(t('ly.manual.replaceWithAutomatic', { n: replacedManual }))) return;
     if (!routes.size) return;
     commit({ ...data, routes: [...data.routes.filter((route) => !routes.has(manualRouteKey(route))), ...routes.values()] });
-    const routed = [...routes.values()].filter(({ pending }) => !pending).length;
+    const routed = new Set([...routes.values()].filter(({ pending }) => !pending).map(({ string }) => string)).size;
     toast(t('ly.manual.autoRouted', { n: routed }));
+  }
+  /** Draw the cables of these strings automatically, also where they were drawn by hand. */
+  function routeStrings(ids) {
+    const data = project(), owners = new Set(data.strings.filter(({ id }) => ids.has(id)).map(({ inverter: id }) => id));
+    const keys = new Set([...ids].flatMap(dcKeys));
+    commit(withCables({ ...data, routes: data.routes.filter((route) => !keys.has(manualRouteKey(route))) }, owners, ids));
+  }
+  /** The automatic cables of an inverter's strings, drawn anew; the ones drawn by hand stay. */
+  const routeInverter = (id) => commit(withCables(project(), new Set([id]), stringsOf(id)));
+  /** After tables moved: the automatic cables of their inverters follow, in the same undo step. */
+  function followTables(tableIds) {
+    const moved = new Set(tableIds), owners = new Set(project().strings
+      .filter(({ inverter: id, modules }) => id != null && modules.some(({ tableId }) => moved.has(tableId))).map(({ inverter: id }) => id));
+    if (owners.size && liveLayout()) commit(withCables(project(), owners), false);
+  }
+  /** After tables were deleted: the strings wholly on them go too, in the same undo step. Their count. */
+  function dropStringsOn(tableIds) {
+    const gone = stringsOnTables(project().strings, tableIds);
+    if (gone.size) commit(without(project(), { strings: gone }), false);
+    return gone.size;
   }
 
   function applyPattern() {
@@ -186,146 +236,133 @@ export function createManualElectricalControls(app, { commit, begin, end, status
       id: ids.next().value, inverter: null, reversed: false,
       modules: cells.map(({ tableId, slot }) => findModule(tableId, slot).ref),
     }));
-    selectedStrings = new Set([...selectedStrings, ...added.map(({ id }) => id)]);
+    selection = null;   // nothing stays selected, or the next inverter would take it all
     commit({ ...data, strings: [...data.strings, ...added] });
     toast(t('ly.manual.patternDone', { n: added.length }));
   }
 
-  /** Box selection on screen: every string with a module centre inside. */
-  function pickBox(x0, y0, x1, y1, add) {
-    if (!liveLayout()) return;
-    const [lx, hx, ly, hy] = [Math.min(x0, x1), Math.max(x0, x1), Math.min(y0, y1), Math.max(y0, y1)];
-    if (!add) { selectedStrings = new Set(); }
-    for (const mod of app.layout.mods) {
-      const owner = app.layout.manualAssignments?.get(mod.key);
-      if (owner == null || selectedStrings.has(owner.string)) continue;
-      const [x, y] = map.lonLatToScreen(...mod.center);
-      if (x >= lx && x <= hx && y >= ly && y <= hy) selectedStrings.add(owner.string);
-    }
-    for (const { id, point } of project().inverters) {
-      const [x, y] = map.lonLatToScreen(...point);
-      if (x >= lx && x <= hx && y >= ly && y <= hy) { selectedInverter = id; break; }
-    }
-    refreshMap();
+  /* ── the selection, as selection.js asks for it ── */
+  const selected = () => selection;
+  function setSelection(next) {
+    selection = next && { kind: next.kind, ids: new Set(next.ids) };
+    leftover = null;
   }
 
+  /** The strings with a panel in the screen box. */
+  function stringsIn({ x0, y0, x1, y1 }) {
+    const owners = liveLayout() && app.layout.manualAssignments, found = new Set();
+    if (!owners?.size) return found;
+    const [ax, ay] = map.screenToMerc(Math.min(x0, x1), Math.max(y0, y1)), [bx, by] = map.screenToMerc(Math.max(x0, x1), Math.min(y0, y1));
+    const box = [ax, ay, bx, by];
+    for (const mod of app.layout.mods) {
+      const owner = owners.get(mod.key);
+      if (owner && !found.has(owner.string) && quadHitsBox(mod.m, box)) found.add(owner.string);
+    }
+    return found;
+  }
+  const inBox = ({ x0, y0, x1, y1 }) => (p) => {
+    const [x, y] = map.lonLatToScreen(...p);
+    return x >= Math.min(x0, x1) && x <= Math.max(x0, x1) && y >= Math.min(y0, y1) && y <= Math.max(y0, y1);
+  };
+  const invertersIn = (box) => (project().visible.inverters ? project().inverters.filter(({ point }) => inBox(box)(point)).map(({ id }) => id) : []);
+
   function refresh() {
-    const data = project(), active = drawing(), strings = picked(), one = oneString(), target = inverter();
-    if (strings.length !== selectedStrings.size) selectedStrings = new Set(strings.map(({ id }) => id));
-    if (!target) selectedInverter = null;
-    const hasItems = data.strings.length > 0 || data.inverters.length > 0;
+    selection = pruned(selection);
+    const data = project(), active = drawing(), strings = picked(), target = inverter(), live = liveLayout();
     const free = !active || autoWiring() || joining();   // the string tools follow one another directly
-    el('add-string').disabled = !free || !liveLayout();
-    el('add-string').setAttribute('aria-pressed', String(autoWiring()));
-    el('add-string').title = liveLayout() ? '' : t('ly.manual.hint.fill');
-    el('add-inverter').disabled = active || !liveLayout();
-    el('add-inverter').title = liveLayout() ? '' : t('ly.manual.hint.fill');
-    el('join').disabled = el('auto-join').disabled = !free || !liveLayout();
-    el('join').setAttribute('aria-pressed', String(joining()));
+    const tool = (name, type, on = action?.type === type) => {
+      el(name).disabled = !live || (active && !on && !free);
+      el(name).setAttribute('aria-pressed', String(on));
+      el(name).title = live ? t(`ly.manual.${name}.title`) : t('ly.manual.hint.fill');
+    };
+    tool('add-string', 'string', autoWiring());
+    tool('join', 'join');
+    tool('add-inverter', 'inverter');
+    tool('outlet', 'outlet');
+    tool('trench', 'trench');
+    el('outlet').disabled = el('trench').disabled = active && !free && action.type !== 'outlet' && action.type !== 'trench';
+    el('auto-join').disabled = !free || !live;
+    el('join-tools').hidden = !joining() && !smallTables();
     for (const button of wiringButtons) button.setAttribute('aria-pressed', String(button.dataset.joinWiring === joinWiring()));
-    el('pick').hidden = !hasItems;
-    el('pick').disabled = active;
-    el('pick').setAttribute('aria-pressed', String(picking()));
-    el('selection').hidden = active || !hasItems;
-    el('string-field').hidden = !data.strings.length;
-    el('inverter-field').hidden = !data.inverters.length;
-    const stringOptions = [['', t('ly.manual.chooseStrings')]];
+    el('pattern').disabled = !free || !data.strings.length || !live;
+    el('auto-route').disabled = active || !autoRouteTargets().length;
+
+    el('find').hidden = !data.strings.length && !data.inverters.length;
+    el('string').disabled = !data.strings.length;
+    el('inverter').disabled = !data.inverters.length;
+    const stringOptions = [['', '—']];
     if (data.strings.length > 1) stringOptions.push(['all', t('ly.manual.allStrings')]);
     if (strings.length > 1 && strings.length < data.strings.length) stringOptions.push(['multiple', t('ly.manual.manyStrings', { n: strings.length })]);
     for (const item of [...data.strings].sort((a, b) => a.id - b.id)) stringOptions.push([item.id, stringName(item.id)]);
-    setOptions(el('string'), stringOptions, strings.length > 1 ? (strings.length === data.strings.length ? 'all' : 'multiple') : one?.id);
-    setOptions(el('inverter'), [['', t('ly.manual.chooseInverter')], ...data.inverters.map((item) => [item.id, inverterName(item)])], target?.id);
+    setOptions(el('string'), stringOptions, strings.length > 1 ? (strings.length === data.strings.length ? 'all' : 'multiple') : strings[0]?.id);
+    setOptions(el('inverter'), [['', '—'], ...data.inverters.map((item) => [item.id, inverterName(item)])], target?.id);
 
-    const info = [];
-    if (one) {
-      const owner = data.inverters.find(({ id }) => id === one.inverter);
-      const pending = solution().strings.find(({ id }) => id === one.id)?.pending;
-      info.push(t('ly.manual.selectedPanels', { n: one.modules.length }));
-      info.push(owner ? inverterName(owner) : t('ly.manual.unassigned'));
-      if (pending) info.push(t('ly.manual.missingPanels', { n: pending }));
-    } else if (target && !strings.length) {
-      info.push(t('ly.manual.inverterStrings', { n: data.strings.filter(({ inverter: id }) => id === target.id).length }));
-    }
-    el('selection-info').textContent = info.join(' · ');
-    el('selection-info').hidden = !info.length;
-    el('assign').hidden = !target || !strings.some(({ inverter: id }) => id !== target.id);
-    el('detach').hidden = !strings.some(({ inverter: id }) => id != null);
-    el('auto-route').hidden = !autoRouteTargets().length;
     const warnings = [];
-    const outside = solution().dc.reduce((n, { drawing }) => n + drawing.filter(({ issue }) => issue === 'outside-site').length, 0);
+    const outside = solution().dc.reduce((n, { drawing: lines }) => n + lines.filter(({ issue }) => issue === 'outside-site').length, 0);
     const unrouted = data.routes.filter(({ pending }) => pending).length;
     if (outside) warnings.push(t('ly.manual.outsideRoutes', { n: outside }));
     if (unrouted) warnings.push(t('ly.manual.unroutedConductors', { n: unrouted }));
     el('route-warning').textContent = warnings.join(' · ');
     el('route-warning').hidden = !warnings.length;
-    el('pattern').disabled = !free || !data.strings.length || !liveLayout();
-    el('mirror-field').hidden = !data.strings.length;
     const size = el('size');
     if (size !== document.activeElement) size.value = String(stringSize());
-    const unwired = data.strings.length ? freeCount() : 0;
-    el('free').hidden = !unwired;
-    el('free').textContent = unwired ? t('ly.manual.freePanels', { n: unwired }) : '';
-    el('delete-strings').hidden = strings.length < 2;
+    const unwired = data.strings.length ? freeCount() : 0, waiting = data.strings.length && app.layout && app.stale;
+    el('free').hidden = !unwired && !waiting;
+    el('free').textContent = waiting ? t('ly.manual.stale') : unwired ? t('ly.manual.freePanels', { n: unwired }) : '';
+    const orphans = live ? solution().strings.filter(({ pending }) => pending).length : 0;
+    el('orphans').hidden = !orphans;
+    el('orphans-text').textContent = orphans ? t('ly.manual.orphans', { n: orphans }) : '';
 
-    el('object-tools').hidden = !one && !target;
-    el('string-tools').hidden = !one;
-    el('edit-string').disabled = !liveLayout();
-    el('inverter-tools').hidden = !target;
-    const name = el('inverter-name');
-    name.placeholder = target ? `INV-${target.id + 1}` : '';
-    if (name !== document.activeElement || name.dataset.inverter !== String(target?.id)) name.value = target?.name || '';
-    name.dataset.inverter = String(target?.id);
-
-    const routes = routeChoices();
-    const current = routes.find((route) => manualRouteKey(route) === routeSelection) || routes[0];
-    routeSelection = current ? manualRouteKey(current) : '';
-    el('routes').hidden = !current;
-    setOptions(el('route'), routes.map((route) => [manualRouteKey(route), routeLabel(route)]), routeSelection);
-    const existing = current && routeRecord(current);
-    el('draw-route').textContent = t(existing ? 'ly.manual.redrawRoute' : 'ly.manual.drawRoute');
-    el('draw-route').disabled = !current || !manualRouteAnchors(solution(), current);
-    el('draw-route').title = current && el('draw-route').disabled ? t('ly.manual.routeUnavailable') : '';
-    el('delete-route').hidden = !existing;
-    el('delete-route').setAttribute('aria-label', t('ly.manual.removeRoute'));
-    el('ac-tools').hidden = active || (!liveLayout() && !data.acPoint && !data.trenches.length);
-    const trench = el('trench-list');
-    const trenchIndex = Math.min(Number(trench.value) || 0, data.trenches.length - 1);
-    trench.hidden = el('remove-trench').hidden = !data.trenches.length;
-    setOptions(trench, data.trenches.map((_, i) => [i, t('ly.el.trench.n', { n: i + 1 })]), trenchIndex);
-    el('display').hidden = active || (!hasItems && !data.acPoint);
     for (const layer of layers) layer.checked = data.visible[layer.dataset.electricalLayer];
     el('csv').disabled = !solution().dc.some(({ metres }) => metres > 0) && !solution().ac.some(({ metres }) => metres > 0);
 
     refreshDraft();
   }
 
+  /** Tables smaller than a string, with free panels: only then do the joining tools show. */
+  let small = null;
+  function smallTables() {
+    if (!liveLayout()) return false;
+    const { layout } = app, owners = layout.manualAssignments, size = stringSize(), gone = state.removed.size;
+    if (small?.layout !== layout || small.owners !== owners || small.size !== size || small.gone !== gone) {
+      small = { layout, owners, size, gone, found: hasSmallTables(layout.result.tables, size, tableRules()) };
+    }
+    return small.found;
+  }
+
   function refreshDraft() {
-    const active = drawing();
-    el('draft').hidden = !active;
-    el('finish').hidden = !action || !['string', 'route', 'trench'].includes(action.type);
+    const active = drawing(), auto = autoWiring();
+    el('finish').hidden = !active || auto || !['string', 'route', 'trench'].includes(action.type);
     el('finish').disabled = !canFinish();
-    const auto = autoWiring();
-    if (auto) el('finish').hidden = true;
     el('clear-draft').hidden = action?.type !== 'string' || auto || !action.modules.length;
-    const autoHint = auto ? t(action.first ? 'ly.manual.hint.endsLast' : 'ly.manual.hint.ends') : joining() && joinHint();
-    el('draft-info').textContent = !active ? '' : autoHint ? autoHint : action.type === 'string'
-      ? `${t('ly.manual.hint.string')} ${t('ly.manual.selectedPanels', { n: action.modules.length })}`
-      : t(hint(action.type));
-    if (action) status(autoHint || t(hint(action.type)));
+    el('draft-info').textContent = active ? draftHint() : '';
+    if (active) status(draftHint());
+    app.syncBar?.();
+  }
+  function draftHint() {
+    if (autoWiring()) return t(action.first ? 'ly.manual.hint.endsLast' : 'ly.manual.hint.ends');
+    if (joining()) return joinHint();
+    if (action.type === 'string') return `${t('ly.manual.hint.string')} ${t('ly.manual.selectedPanels', { n: action.modules.length })}`;
+    if (action.type === 'inverter') return [t(hint('inverter')), inverterLabel()].filter(Boolean).join(' · ');
+    return t(hint(action.type));
+  }
+  /** What the inverter about to be placed takes: "7 strings", "7 of 10 strings (the free ones)". */
+  function inverterLabel() {
+    const { take, left } = stringsForInverter(project().strings, idsOf('strings'));
+    if (!take.size) return '';
+    return left ? t('ly.manual.takesFree', { n: take.size, all: take.size + left }) : app.countOf('string', take.size);
   }
 
   const hint = (type) => ({
-    string: 'ly.manual.hint.string', inverter: 'ly.manual.hint.inverter', move: 'ly.el.hint.move',
-    outlet: 'ly.el.hint.outlet', trench: 'ly.el.hint.trench', route: 'ly.manual.hint.route', pick: 'ly.manual.hint.pick',
+    inverter: 'ly.manual.hint.inverter', move: 'ly.el.hint.move',
+    outlet: 'ly.el.hint.outlet', trench: 'ly.el.hint.trench', route: 'ly.manual.hint.route',
   })[type];
-  const picking = () => action?.type === 'pick';
   /** A new string from its first and last module, wired by the chosen method. */
   const autoWiring = () => action?.type === 'string' && action.id == null;
   /** Joining tables into strings, by clicks on the tables. */
   const joining = () => action?.type === 'join';
-  const drawing = () => Boolean(action && !picking());
-  const reset = () => { action = null; inverterDrag = null; };
-  const clearSelection = () => { selectedStrings = new Set(); selectedInverter = null; routeSelection = ''; leftover = null; };
+  const drawing = () => Boolean(action);
+  const reset = () => { action = null; drag = null; };
 
   function start(next) {
     action = next;
@@ -371,7 +408,8 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     const busy = mods.map(ownerOf).find((owner) => owner != null);
     if (busy != null) { toast(t('ly.manual.panelTaken', { string: stringName(busy) })); return; }
     const data = project(), id = data.nextString;
-    selectedStrings = new Set([id]);
+    app.select?.(null);
+    selection = some('strings', new Set([id]));
     action.first = null;
     commit({ ...data, strings: [...data.strings, { id, modules: mods.map(({ ref }) => ref), inverter: null, reversed: false }] });
     toast(result.short ? t('ly.manual.shortString', { string: stringName(id), n: mods.length, size: stringSize() })
@@ -410,8 +448,8 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     }
     const data = project(), id = data.nextString;
     const modules = result.modules.map(({ tableId, slot }) => findModule(tableId, slot).ref);
-    selectedStrings = new Set([id]);
-    panel.open = true;
+    app.select?.(null);
+    selection = some('strings', new Set([id]));
     commit({ ...data, strings: [...data.strings, { id, modules, inverter: null, reversed: false }] });
     toast(t('ly.manual.autoSaved', { string: stringName(id), n: modules.length }));
   }
@@ -474,7 +512,7 @@ export function createManualElectricalControls(app, { commit, begin, end, status
         modules: modules.map(({ tableId, slot }) => findModule(tableId, slot).ref),
       }));
     if (added.length) {
-      selectedStrings = new Set(added.map(({ id }) => id));
+      selection = null;
       commit({ ...data, strings: [...data.strings, ...added] });
     }
     leftover = left.length ? { project: project(), ids: new Set(left) } : null;
@@ -483,11 +521,19 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     map.redraw();
   }
   /** The tables left without a partner, marked until the next change. */
-  const leftTables = () => (leftover?.project === project() && open() ? leftover.ids : null);
+  const leftTables = () => (leftover?.project === project() && liveLayout() ? leftover.ids : null);
 
-  function addModules(modules) {
+  function addModules(modules, click = false) {
     if (action?.type !== 'string' || !liveLayout()) return;
     if (autoWiring()) { if (modules.length === 1) autoEnd(modules[0]); return; }
+    const again = click && modules[0]?.ref && manualModuleKey(modules[0].ref);
+    if (again && action.keys.has(again)) {   // a click on a panel of the string takes it out
+      action.keys.delete(again);
+      action.modules = action.modules.filter((ref) => manualModuleKey(ref) !== again);
+      refreshDraft();
+      map.redraw();
+      return;
+    }
     let updated = false;
     for (const module of modules) {
       if (!module?.ref) continue;
@@ -521,78 +567,14 @@ export function createManualElectricalControls(app, { commit, begin, end, status
   }
 
   function inverterAt(id, point) {
-    const data = project();
-    const item = data.inverters.find((entry) => entry.id === id);
+    const data = project(), item = inverterById(id);
     if (!item || samePoint(item.point, point)) return null;
     return { ...data, inverters: data.inverters.map((entry) => (entry === item ? { ...entry, point } : entry)) };
   }
-
   function moveInverter(id, point) {
     const next = inverterAt(id, point);
-    if (!next) return null;
-    const automatic = (route) => route.automatic && route.inverter === id;
-    const sides = new Map();
-    for (const route of next.routes) {
-      if (!automatic(route)) continue;
-      if (!sides.has(route.string)) sides.set(route.string, []);
-      sides.get(route.string).push(route.kind);
-    }
-    if (!sides.size) return next;
-    const targets = autoRouteTargets().filter((string) => sides.has(string.id))
-      .map((string) => ({ ...string, sides: sides.get(string.id) }));
-    const routes = automaticRoutes(next, targets);
-    return { ...next, routes: next.routes.map((route) => automatic(route)
-      ? routes.get(manualRouteKey(route)) ?? { ...route, pending: true, waypoints: [] }
-      : route) };
+    return next && withCables(next, new Set([id]));
   }
-
-  const canMoveInverter = () => panel.open && !drawing();
-  const inverterDragTarget = (pt) => canMoveInverter() && app.insideAoi(pt.lon, pt.lat) ? hitInverter(pt) : null;
-
-  function startInverterDrag(pt) {
-    const id = inverterDragTarget(pt);
-    if (id == null) return false;
-    const data = project(), { point } = data.inverters.find((item) => item.id === id);
-    const [x, y] = map.lonLatToScreen(...point);
-    inverterDrag = { id, data, dx: x - pt.sx, dy: y - pt.sy, point: null };
-    return true;
-  }
-
-  const liveInverterDrag = () => inverterDrag && inverterDrag.data === project() && canMoveInverter();
-
-  function inverterDragPoint(pt) {
-    if (!liveInverterDrag()) return null;
-    const point = map.screenToLonLat(pt.sx + inverterDrag.dx, pt.sy + inverterDrag.dy);
-    return app.insideAoi(...point) ? point : null;
-  }
-
-  function dragInverter(pt) {
-    if (!inverterDrag) return false;
-    inverterDrag.point = inverterDragPoint(pt);
-    map.redraw();
-    return true;
-  }
-
-  function finishInverterDrag(pt, moved) {
-    if (!inverterDrag) return false;
-    const { id } = inverterDrag;
-    const point = moved && inverterDragPoint(pt);
-    inverterDrag = null;
-    const next = point && moveInverter(id, point);
-    if (next) { selectedInverter = id; commit(next); }
-    else map.redraw();
-    return true;
-  }
-
-  function cancelInverterDrag() {
-    if (!inverterDrag) return false;
-    inverterDrag = null;
-    map.redraw();
-    return true;
-  }
-
-  const inverterMovePreview = () => liveInverterDrag() && inverterDrag.point
-    ? inverterAt(inverterDrag.id, inverterDrag.point) : null;
 
   const screenDistance = (pt, a, b) => {
     const [ax, ay] = map.lonLatToScreen(...a), [bx, by] = map.lonLatToScreen(...b);
@@ -601,99 +583,162 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     return Math.hypot(pt.sx - (ax + t * dx), pt.sy - (ay + t * dy));
   };
 
-  /** The strings whose cable, or bridge between tables, passes within a few pixels of the point. */
-  function cableStrings(pt, bridges = true) {
-    const found = new Set();
-    if (!project().visible.dc) return [];
-    for (const { string, drawing: lines } of solution().dc || []) {
-      for (const { kind, points } of lines) {
-        if (kind !== 'positive' && kind !== 'negative' && !(bridges && kind === 'bridge')) continue;
-        if (points.some((p, i) => i && screenDistance(pt, points[i - 1], p) < 6)) { found.add(string); break; }
-      }
-    }
-    return [...found];
+  /* ── what lies under the pointer ── */
+  function equipmentAt(pt) {
+    const id = hitInverter(pt);
+    if (id != null) return { kind: 'inverter', ids: new Set([id]) };
+    const { acPoint, visible } = project();
+    if (!acPoint || !visible.ac) return null;
+    const [x, y] = map.lonLatToScreen(...acPoint);
+    return Math.hypot(x - pt.sx, y - pt.sy) < 12 ? { kind: 'outlet', ids: new Set([0]) } : null;
   }
 
-  /* ── moving a cable: drag the handle in the middle of one of its straight runs ── */
-  const MAX_HANDLE_STRINGS = 8;
-  let segmentDrag = null;
-  /** The cables of the selected strings, ends included (lon/lat). */
-  function selectedCables() {
-    if (!selectedStrings.size || selectedStrings.size > MAX_HANDLE_STRINGS) return [];
-    const sol = solution(), out = [];
-    for (const route of project().routes) {
-      if (route.kind === 'ac' || route.pending || !selectedStrings.has(route.string)) continue;
-      const anchors = manualRouteAnchors(sol, route);
-      if (anchors) out.push({ route, points: [anchors.start, ...route.waypoints, anchors.end] });
+  /** The cables and bridges on the plan, as drawn: { key, kind, string, inverter, points }. */
+  const cableLines = (kinds) => {
+    const { visible } = project(), sol = solution(), out = [];
+    if (visible.dc) for (const { string, inverter: owner, drawing: lines } of sol.dc || []) {
+      for (const { kind, points } of lines) if (kinds.has(kind)) out.push({ key: manualRouteKey({ kind, string }), kind, string, inverter: owner, points });
     }
+    if (visible.ac && kinds.has('ac')) for (const route of sol.ac || []) out.push({ key: manualRouteKey(route), kind: 'ac', string: null, inverter: route.inverter, points: route.points });
     return out;
-  }
-  /** Handles: the middle of each straight run long enough to grab. */
-  function segmentHandles() {
-    if (!app.layout || action || inverterDrag) return [];
-    const seen = new Set(), handles = [];
-    for (const { points } of selectedCables()) {
-      for (let i = 1; i < points.length; i++) {
-        const a = points[i - 1], b = points[i];
-        const [ax, ay] = map.lonLatToScreen(...a), [bx, by] = map.lonLatToScreen(...b);
-        if (Math.hypot(bx - ax, by - ay) < 24) continue;
-        const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-        const key = `${Math.round((ax + bx) / 2)}:${Math.round((ay + by) / 2)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        handles.push({ point: mid, a, b });
+  };
+  const DC_LINES = new Set(DC_SIDES), AC_LINES = new Set(['ac']), CABLES = new Set([...DC_SIDES, 'ac']), WITH_BRIDGES = new Set([...CABLES, 'bridge']);
+  const metric = () => app.layout?.frame || localFrame(...(state.origin || project().inverters[0]?.point || project().acPoint));
+
+  /** The line nearest to the point, within a few pixels: { line, index } of its segment. */
+  function nearestLine(pt, kinds, px = 6) {
+    let best = null;
+    for (const line of cableLines(kinds)) {
+      for (let i = 1; i < line.points.length; i++) {
+        const d = screenDistance(pt, line.points[i - 1], line.points[i]);
+        if (d < px) { px = d; best = { line, index: i }; }
       }
-    }
-    return handles;
-  }
-  function segmentAt(pt) {
-    let best = null, distance = 9;
-    for (const handle of segmentHandles()) {
-      const [x, y] = map.lonLatToScreen(...handle.point);
-      const d = Math.hypot(pt.sx - x, pt.sy - y);
-      if (d < distance) { best = handle; distance = d; }
     }
     return best;
   }
-  function startSegmentDrag(handle) {
-    const frame = app.layout.frame, local = (p) => frame.toLocal(...p);
-    const a = local(handle.a), b = local(handle.b);
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-    segmentDrag = {
-      a, b, normal: [-(b[1] - a[1]) / len, (b[0] - a[0]) / len], moved: false,
-      lines: selectedCables().map(({ route, points }) => ({ route, points: points.map(local) })),
-    };
-  }
-  function dragSegment(pt) {
-    if (!segmentDrag || !liveLayout()) return;
-    const { a, b, normal, lines } = segmentDrag, frame = app.layout.frame;
-    const p = frame.toLocal(pt.lon, pt.lat);
-    const shift = (p[0] - a[0]) * normal[0] + (p[1] - a[1]) * normal[1];
-    const move = ([x, y]) => [x + normal[0] * shift, y + normal[1] * shift];
-    const near = (u, w) => Math.hypot(u[0] - w[0], u[1] - w[1]) < 0.05;
-    const changed = new Map();
-    for (const { route, points } of lines) {
-      const k = points.findIndex((q, i) => i && ((near(points[i - 1], a) && near(q, b)) || (near(points[i - 1], b) && near(q, a))));
-      if (k < 1) continue;
-      const next = points.map((q) => [...q]);
-      const last = points.length - 1;
-      // the ends stay on the terminal and the inverter: a short jog keeps the corners square
-      if (k === last) next.splice(last, 0, move(points[last]));
-      else next[k] = move(points[k]);
-      if (k - 1 === 0) next.splice(1, 0, move(points[0]));
-      else next[k - 1] = move(points[k - 1]);
-      changed.set(manualRouteKey(route), next.slice(1, -1).map((q) => frame.toLonLat(...q)));
+  /** The straight run of cable under the point, with every cable that shares it there (local metres). */
+  function cableRunAt(pt) {
+    const hit = nearestLine(pt, CABLES);
+    if (!hit) return null;
+    const frame = metric(), local = (p) => frame.toLocal(...p);
+    const lines = cableLines(hit.line.kind === 'ac' ? AC_LINES : DC_LINES).map((line) => ({ ...line, points: line.points.map(local) }));
+    // Alt, or one conductor selected from the bar: only that one
+    const picked = [...idsOf('cable')], alone = picked.length === 1 && hit.line.string != null ? routeOf(picked[0]) : null;
+    const chosen = alone?.string === hit.line.string ? alone.kind : null;
+    const single = Boolean(pt.e?.altKey || chosen);
+    let line = lines.find(({ key }) => key === hit.line.key);
+    if (single && line.string != null) {
+      // + and − lie on one route, drawn side by side: + on the one side of it
+      const [ax, ay] = map.lonLatToScreen(...hit.line.points[hit.index - 1]), [bx, by] = map.lonLatToScreen(...hit.line.points[hit.index]);
+      const side = (by - ay) * (pt.sx - ax) - (bx - ax) * (pt.sy - ay);
+      const other = sharedRun(lines.filter(({ string }) => string === line.string), line, hit.index, frame.toLocal(pt.lon, pt.lat))?.members.find(({ key }) => key !== line.key);
+      const wanted = chosen || (side > 0 ? 'positive' : 'negative');
+      if (other && line.kind !== wanted) { line = lines.find(({ key }) => key === other.key); hit.index = other.index; }
     }
-    if (!changed.size) return;
-    const data = project();
-    const routes = data.routes.map((route) => {
-      const waypoints = changed.get(manualRouteKey(route));
-      return waypoints ? { ...route, automatic: false, waypoints } : route;
-    });
-    commit({ ...data, routes }, !segmentDrag.moved);
-    segmentDrag.moved = true;
+    const run = sharedRun(lines, line, hit.index, frame.toLocal(pt.lon, pt.lat), single);
+    return run && { ...run, lines: new Map(lines.map((entry) => [entry.key, entry])), kind: line.kind };
   }
-  const endSegmentDrag = () => { segmentDrag = null; };
+  /** The whole cables of a run: both conductors of each string, or the AC cables. */
+  const cablesOf = ({ kind, members }) => new Set(kind === 'ac' ? members.map(({ key }) => key) : members.flatMap(({ string }) => dcKeys(string)));
+
+  function trenchAt(pt) {
+    const { trenches, visible } = project();
+    return visible.ac ? trenches.findIndex((line) => line.some((p, i) => i && screenDistance(pt, line[i - 1], p) < 6)) : -1;
+  }
+  /** A cable or a trench under the pointer; the bridge between two tables stands for its string. */
+  function lineAt(pt) {
+    const hit = nearestLine(pt, WITH_BRIDGES);
+    if (hit?.line.kind === 'bridge') return { kind: 'strings', ids: new Set([hit.line.string]) };
+    const run = hit && cableRunAt(pt);
+    if (run) return { kind: 'cable', ids: cablesOf(run) };
+    const trench = trenchAt(pt);
+    return trench >= 0 ? { kind: 'trench', ids: new Set([trench]) } : null;
+  }
+
+  /* ── dragging: an inverter, the AC panel, a cable anywhere along it, a trench or its corner ── */
+  /** What a press here would move: inverters and the AC panel, or with `lines` the cables and trenches. */
+  function dragTarget(pt, lines = false) {
+    if (drawing() || !app.insideAoi(pt.lon, pt.lat)) return null;
+    if (!lines) { const hit = equipmentAt(pt); return hit && { type: hit.kind, id: [...hit.ids][0] }; }
+    if (nearestLine(pt, CABLES)) return { type: 'cable' };
+    const id = trenchAt(pt);
+    if (id < 0) return null;
+    const corner = idsOf('trench').has(id) ? project().trenches[id].findIndex((p) => { const [x, y] = map.lonLatToScreen(...p); return Math.hypot(x - pt.sx, y - pt.sy) < 9; }) : -1;
+    return { type: 'trench', id, corner };
+  }
+  function startDrag(pt, lines = false) {
+    const target = dragTarget(pt, lines);
+    if (!target) return false;
+    const data = project();
+    if (target.type === 'cable') {
+      const run = cableRunAt(pt);
+      if (!run) return false;
+      drag = { ...target, data, run, shift: 0 };
+    } else {
+      const from = target.type === 'inverter' ? inverterById(target.id).point : target.type === 'outlet' ? data.acPoint : [pt.lon, pt.lat];
+      const [x, y] = map.lonLatToScreen(...from);
+      drag = { ...target, data, from, dx: x - pt.sx, dy: y - pt.sy, point: null };
+    }
+    return true;
+  }
+  const liveDrag = () => drag && drag.data === project() && !drawing();
+
+  function dragTo(pt) {
+    if (!drag) return;
+    if (!liveDrag()) return;
+    if (drag.type === 'cable') {
+      const { a, normal } = drag.run, p = metric().toLocal(pt.lon, pt.lat);
+      drag.shift = (p[0] - a[0]) * normal[0] + (p[1] - a[1]) * normal[1];
+    } else {
+      const point = map.screenToLonLat(pt.sx + drag.dx, pt.sy + drag.dy);
+      drag.point = app.insideAoi(...point) ? point : null;
+    }
+    map.redraw();
+  }
+  function movedCables() {
+    const { run, shift } = drag, frame = metric();
+    return new Map(run.members.map(({ key, index }) => [key, shiftRun(run.lines.get(key).points, index, run.normal, shift).map((p) => frame.toLonLat(...p))]));
+  }
+  function movedTrenches() {
+    const { data, id, corner, from, point } = drag, d = [point[0] - from[0], point[1] - from[1]];
+    return data.trenches.map((line, i) => (i !== id ? line : line.map((p, k) => (corner < 0 || k === corner ? [p[0] + d[0], p[1] + d[1]] : p))));
+  }
+  /** The project while an inverter, the AC panel or a trench is dragged: same routes, new ends. */
+  function dragPreview() {
+    if (!liveDrag() || !drag.point) return null;
+    if (drag.type === 'inverter') return inverterAt(drag.id, drag.point);
+    if (drag.type === 'outlet') return { ...drag.data, acPoint: drag.point };
+    return { ...drag.data, trenches: movedTrenches() };
+  }
+  /** The cables being dragged, at their new place (lon/lat lines). */
+  const cablePreview = () => (liveDrag() && drag.type === 'cable' && drag.shift ? [...movedCables().values()] : []);
+
+  function finishDrag(pt, moved) {
+    if (moved) dragTo(pt);
+    const done = moved && liveDrag() ? drag : null;
+    let next = null, now = null;
+    if (done?.type === 'cable' && Math.abs(done.shift) > 1e-3) {
+      const lines = movedCables();
+      next = { ...done.data, routes: done.data.routes.map((route) => {
+        const points = lines.get(manualRouteKey(route));
+        return points ? { ...route, automatic: false, waypoints: points.slice(1, -1) } : route;   // moved by hand: it stays there
+      }) };
+      now = { kind: 'cable', ids: cablesOf(done.run) };
+    } else if (done?.point) {
+      next = done.type === 'inverter' ? moveInverter(done.id, done.point) : dragPreview();
+      now = { kind: done.type, ids: new Set([done.id]) };
+    }
+    drag = null;
+    if (!next) { map.redraw(); return; }
+    if (app.select) app.select(now); else setSelection(now);
+    commit(next);
+  }
+  function cancelDrag() {
+    if (!drag) return false;
+    drag = null;
+    map.redraw();
+    return true;
+  }
 
 /* ── eraser: what lies on top goes first (inverter, cables, string), then the modules ── */
   /** The project without the given inverters, strings and routes. */
@@ -709,44 +754,34 @@ export function createManualElectricalControls(app, { commit, begin, end, status
       acPoint: outlet ? null : data.acPoint,
     };
   }
-  const nearLine = (pt, points, px = 6) => points.some((p, i) => i && screenDistance(pt, points[i - 1], p) < px);
-
-  /** What the eraser would take at the point: one layer, the top one. */
-  function eraseTarget(pt, module) {
-    const data = project(), sol = solution();
-    const inverterId = hitInverter(pt);
-    if (inverterId != null) return { inverters: new Set([inverterId]) };
-    if (data.acPoint && data.visible.ac) {
-      const [x, y] = map.lonLatToScreen(...data.acPoint);
-      if (Math.hypot(x - pt.sx, y - pt.sy) < 10) return { outlet: true };
-    }
-    if (data.visible.ac) {
-      const ac = (sol.ac || []).filter(({ points }) => nearLine(pt, points)).map(manualRouteKey);
-      if (ac.length) return { routes: new Set(ac) };
-    }
-    const cables = cableStrings(pt, false);   // a bridge is part of its string
-    if (cables.length) {
-      return { routes: new Set(data.routes.filter(({ kind, string }) => kind !== 'ac' && cables.includes(string)).map(manualRouteKey)) };
-    }
-    if (data.visible.ac) {
-      const trench = data.trenches.findIndex((line) => nearLine(pt, line));
-      if (trench >= 0) return { trenches: new Set([trench]) };
-    }
-    const owner = module && app.layout?.manualAssignments?.get(module.key);
-    if (owner) return { strings: new Set([owner.string]) };
-    return null;
-  }
-  function eraseAt(pt, module) {
-    const target = eraseTarget(pt, module);
-    if (!target) return false;
-    selectedStrings = new Set();
+  const cableCount = (keys) => new Set([...keys].map((key) => { const { kind, string, inverter: id } = routeOf(key); return kind === 'ac' ? key : string ?? id; })).size;
+  /** Delete the target as one undo step, and say what went. */
+  function erase(target) {
+    const { inverters = new Set(), strings = new Set(), routes = new Set(), trenches = new Set(), outlet = false } = target;
+    selection = null;
     commit(without(project(), target));
-    return true;
+    const cables = new Set([...routes].filter((key) => { const { string } = routeOf(key); return string == null || !strings.has(string); }));
+    app.toastDeleted?.({
+      inverters: inverters.size, strings: strings.size, trenches: trenches.size, outlets: Number(outlet), cables: cableCount(cables),
+    });
   }
-  /** A box: every inverter, cable and string in it (or crossing it). False when there is none. */
-  function eraseIn(x0, y0, x1, y1) {
+
+  /** What the eraser would take at the point: one layer, the top one. Null when only a panel, or nothing, is there. */
+  function eraseTarget(pt, module) {
+    const equipment = equipmentAt(pt);
+    if (equipment) return equipment.kind === 'outlet' ? { outlet: true } : { inverters: equipment.ids };
+    const run = cableRunAt(pt);   // a bridge is part of its string
+    if (run) return { routes: new Set([...cablesOf(run)].filter((key) => project().routes.some((route) => manualRouteKey(route) === key))) };
+    const trench = trenchAt(pt);
+    if (trench >= 0) return { trenches: new Set([trench]) };
+    const owner = module && app.layout?.manualAssignments?.get(module.key);
+    return owner ? { strings: new Set([owner.string]) } : null;
+  }
+
+  /** The inverters, cables, strings and trenches in the box or crossing it. Null when there is none. */
+  function eraseBoxTarget(x0, y0, x1, y1) {
     const [lx, hx, ly, hy] = [Math.min(x0, x1), Math.max(x0, x1), Math.min(y0, y1), Math.max(y0, y1)];
-    const inside = (p) => { const [x, y] = map.lonLatToScreen(...p); return x >= lx && x <= hx && y >= ly && y <= hy; };
+    const inside = inBox({ x0, y0, x1, y1 });
     const crosses = (points) => {
       const screen = points.map((p) => map.lonLatToScreen(...p));
       return screen.some(([x, y], i) => {
@@ -754,79 +789,69 @@ export function createManualElectricalControls(app, { commit, begin, end, status
         if (!i) return false;
         // a straight run through the box: sample it
         const [ax, ay] = screen[i - 1];
-        for (let k = 1; k < 16; k++) {
-          const t = k / 16, sx = ax + (x - ax) * t, sy = ay + (y - ay) * t;
+        if (Math.max(ax, x) < lx || Math.min(ax, x) > hx || Math.max(ay, y) < ly || Math.min(ay, y) > hy) return false;
+        for (let k = 1; k < 64; k++) {
+          const t = k / 64, sx = ax + (x - ax) * t, sy = ay + (y - ay) * t;
           if (sx >= lx && sx <= hx && sy >= ly && sy <= hy) return true;
         }
         return false;
       });
     };
-    const data = project(), sol = solution();
+    const data = project();
     const target = {
-      inverters: new Set(data.visible.inverters ? data.inverters.filter(({ point }) => inside(point)).map(({ id }) => id) : []),
+      inverters: new Set(invertersIn({ x0, y0, x1, y1 })),
       strings: new Set(), routes: new Set(), trenches: new Set(),
       outlet: Boolean(data.acPoint && data.visible.ac && inside(data.acPoint)),
     };
-    if (app.layout && !app.stale) {
+    if (liveLayout()) {
       for (const mod of app.layout.mods) {
         const owner = app.layout.manualAssignments?.get(mod.key);
-        if (owner && inside(mod.center)) target.strings.add(owner.string);
+        if (owner && !target.strings.has(owner.string) && inside(mod.center)) target.strings.add(owner.string);
       }
     }
-    if (data.visible.dc) {
-      for (const { string, drawing: lines } of sol.dc || []) {
-        if (lines.some(({ kind, points }) => (kind === 'positive' || kind === 'negative') && crosses(points))) {
-          for (const route of data.routes) if (route.string === string && route.kind !== 'ac') target.routes.add(manualRouteKey(route));
-        }
-      }
+    const crossed = new Set(), strings = new Set();
+    for (const { key, kind, string, points } of cableLines(CABLES)) {
+      if ((string == null || !strings.has(string)) && crosses(points)) { if (kind === 'ac') crossed.add(key); else strings.add(string); }
     }
-    if (data.visible.ac) {
-      for (const route of sol.ac || []) if (crosses(route.points)) target.routes.add(manualRouteKey(route));
-      data.trenches.forEach((line, i) => { if (crosses(line)) target.trenches.add(i); });
-    }
+    for (const route of data.routes) if (crossed.has(manualRouteKey(route)) || (route.kind !== 'ac' && strings.has(route.string))) target.routes.add(manualRouteKey(route));
+    if (data.visible.ac) data.trenches.forEach((line, i) => { if (crosses(line)) target.trenches.add(i); });
     const count = target.inverters.size + target.strings.size + target.routes.size + target.trenches.size + Number(target.outlet);
-    if (!count) return false;
-    selectedStrings = new Set();
-    commit(without(data, target));
-    return true;
+    return count ? target : null;
+  }
+  function eraseIn(x0, y0, x1, y1) {
+    const target = eraseBoxTarget(x0, y0, x1, y1);
+    if (target) erase(target);
+    return Boolean(target);
   }
 
-  function pick(pt, module) {
-    const id = hitInverter(pt);
-    const toggle = pt.e.shiftKey || pt.e.ctrlKey || pt.e.metaKey;
-    if (id != null) selectedInverter = id;
-    else {
-      const string = module && app.layout?.manualAssignments?.get(module.key)?.string;
-      const cables = string == null ? cableStrings(pt) : [];
-      if (!toggle) selectedStrings.clear();
-      if (string != null) {
-        if (toggle && selectedStrings.has(string)) selectedStrings.delete(string);
-        else selectedStrings.add(string);
-      } else if (cables.length) for (const id of cables) selectedStrings.add(id);
-      else if (!toggle) selectedInverter = null;
-    }
-    refreshMap();
+  /** Delete what is selected. */
+  function deleteSelected() {
+    if (!selection) return;
+    const { kind, ids } = selection;
+    erase({ strings: { strings: ids }, inverter: { inverters: ids }, cable: { routes: ids }, trench: { trenches: ids }, outlet: { outlet: true } }[kind]);
   }
 
   function registerPoint(point) {
     if (!action) return;
     const data = project();
     if (action.type === 'inverter') {
-      selectedInverter = data.nextInverter;
-      // PVcase semi-auto: the strings selected beforehand go to the new inverter.
-      const taking = new Set(picked().map(({ id }) => id));
-      stop({
-        ...data, nextInverter: data.nextInverter + 1, inverters: [...data.inverters, { id: selectedInverter, point }],
-        strings: data.strings.map((string) => (taking.has(string.id) ? { ...string, inverter: selectedInverter } : string)),
-        routes: taking.size ? withoutRoutes(taking) : data.routes,
-      });
+      const id = data.nextInverter;
+      const { take } = stringsForInverter(data.strings, idsOf('strings'));
+      const placed = {
+        ...data, nextInverter: id + 1, inverters: [...data.inverters, { id, point }],
+        strings: data.strings.map((string) => (take.has(string.id) ? { ...string, inverter: id } : string)),
+        routes: take.size ? withoutRoutes(take) : data.routes,
+      };
+      selection = null;   // the strings are placed: a second inverter starts from none
+      stop(withCables(placed, new Set([id]), take));
+      if (take.size) connected(take, id, data);
     } else if (action.type === 'move') {
       stop(moveInverter(action.id, point));
     } else if (action.type === 'outlet') {
       stop({ ...data, acPoint: point });
     } else if (action.type === 'route' || action.type === 'trench') {
-      const anchors = action.type === 'route' && manualRouteAnchors(solution(), action.route);
-      if (samePoint(point, action.points.at(-1)) || samePoint(point, anchors?.start) || samePoint(point, anchors?.end)) return;
+      const anchors = (action.routes || []).map((route) => manualRouteAnchors(solution(), route));
+      if (samePoint(point, action.points.at(-1)) || anchors.some((ends) => samePoint(point, ends?.start) || samePoint(point, ends?.end))) return;
       action.points.push(point);
       refreshDraft();
       map.redraw();
@@ -839,8 +864,8 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     if (action?.type === 'string') return action.modules.length > 0 && liveLayout();
     if (action?.type === 'trench') return action.points.length >= 2 && action.points.some((point) => !samePoint(point, action.points[0]));
     if (action?.type === 'route') {
-      const anchors = manualRouteAnchors(solution(), action.route);
-      return anchors && (!samePoint(anchors.start, anchors.end) || action.points.length > 0);
+      const anchors = action.routes.map((route) => manualRouteAnchors(solution(), route));
+      return anchors.every((ends) => ends && (!samePoint(ends.start, ends.end) || action.points.length > 0));
     }
     return false;
   }
@@ -858,18 +883,24 @@ export function createManualElectricalControls(app, { commit, begin, end, status
       const item = { id, modules, inverter: old?.inverter ?? null, reversed: old?.reversed ?? false };
       const movedEnds = old && (manualModuleKey(old.modules[0]) !== manualModuleKey(modules[0])
         || manualModuleKey(old.modules.at(-1)) !== manualModuleKey(modules.at(-1)));
-      selectedStrings = new Set([id]);
-      stop({
+      selection = some('strings', new Set([id]));
+      const next = {
         ...data,
         strings: old ? data.strings.map((string) => (string.id === id ? item : string)) : [...data.strings, item],
         routes: movedEnds ? withoutRoutes(new Set([id])) : data.routes,
-      });
+      };
+      // its cables start elsewhere now: drawn again if it had any
+      const cabled = movedEnds && item.inverter != null && data.routes.some((route) => route.string === id);
+      const byHand = cabled && handDrawn(new Set([id]), data).length > 0;
+      stop(cabled ? withCables(next, new Set([item.inverter]), new Set([id])) : next);
+      if (byHand) app.toastUndo?.(t('ly.manual.handReplaced', { n: 1 }));
     } else if (action.type === 'trench') {
+      selection = some('trench', new Set([data.trenches.length]));
       stop({ ...data, trenches: [...data.trenches, action.points] });
     } else {
-      const route = { ...action.route, waypoints: action.points };
-      routeSelection = manualRouteKey(route);
-      stop({ ...data, routes: [...data.routes.filter((saved) => manualRouteKey(saved) !== routeSelection), route] });
+      const routes = action.routes.map((route) => ({ ...route, waypoints: action.points }));
+      const keys = new Set(routes.map(manualRouteKey));
+      stop({ ...data, routes: [...data.routes.filter((saved) => !keys.has(manualRouteKey(saved))), ...routes] });
     }
   }
 
@@ -890,22 +921,37 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     return true;
   }
 
-  function assign(id) {
+  /** After strings went to another inverter: how many, where, and whether drawn cables were replaced. */
+  function connected(strings, id, before) {
+    const drawn = new Set(handDrawn(strings, before).map(({ string }) => string)).size;
+    const text = id == null ? t('ly.manual.detached', { strings: app.countOf?.('string', strings.size) })
+      : t('ly.manual.connected', { strings: app.countOf?.('string', strings.size), inverter: inverterName(inverterById(id) || { id }) });
+    app.toastUndo?.(drawn ? `${text} · ${t('ly.manual.handReplaced', { n: drawn })}` : text);
+  }
+  /** The selected strings go to the inverter with their cables drawn, or off it (null). One undo step. */
+  function connect(id) {
     const data = project();
     const changed = new Set(picked().filter(({ inverter: owner }) => owner !== id).map((string) => string.id));
     if (!changed.size) return;
-    commit({ ...data, strings: data.strings.map((string) => (changed.has(string.id) ? { ...string, inverter: id } : string)), routes: withoutRoutes(changed) });
+    const next = { ...data, strings: data.strings.map((string) => (changed.has(string.id) ? { ...string, inverter: id } : string)), routes: withoutRoutes(changed) };
+    if (id != null) selection = null;
+    commit(id == null ? next : withCables(next, new Set([id]), changed));
+    connected(changed, id, data);
   }
 
+  /** What the overlay brings out: the selected strings, or those of the selected inverter or cable. */
   function focus() {
-    const ids = new Set(picked().flatMap(({ inverter: id }) => id == null ? [] : [id]));
-    if (selectedInverter != null) ids.add(selectedInverter);
-    if (!ids.size && !selectedStrings.size) return null;
-    return {
-      size: selectedStrings.size || ids.size,
-      has: (id, string = -1) => string < 0 ? ids.has(id)
-        : selectedStrings.size ? selectedStrings.has(string) : id === selectedInverter,
-    };
+    if (!selection) return null;
+    const { kind, ids } = selection;
+    if (kind === 'strings') {
+      const owners = new Set(picked().map(({ inverter: id }) => id));
+      return { size: ids.size, has: (id, string = -1) => (string < 0 ? id != null && owners.has(id) : ids.has(string)) };
+    }
+    if (kind === 'inverter') return { size: 1, inverter: [...ids][0], has: (id) => ids.has(id) };
+    if (kind !== 'cable') return null;
+    const routes = [...ids].map(routeOf), strings = new Set(), ac = new Set();
+    for (const route of routes) if (route.kind === 'ac') ac.add(route.inverter); else strings.add(route.string);
+    return { size: ids.size, cable: true, has: (id, string = -1) => (string < 0 ? ac.has(id) : strings.has(string)) };
   }
 
   function preview(pt, insideAoi) {
@@ -926,22 +972,77 @@ export function createManualElectricalControls(app, { commit, begin, end, status
       return { action: 'string', points: modules.map(({ center }) => center), modules };
     }
     if (action.type === 'route') {
-      const anchors = manualRouteAnchors(solution(), action.route);
+      const anchors = manualRouteAnchors(solution(), action.routes[0]);
       if (!anchors) return null;
       const points = [anchors.start, ...action.points];
       if (point && !samePoint(point, points.at(-1)) && !samePoint(point, anchors.end)) points.push(point);
       points.push(anchors.end);
       return { action: 'route', points };
     }
+    if (action.type === 'inverter') {
+      const { take } = stringsForInverter(project().strings, idsOf('strings'));
+      return { action: 'inverter', points: [], point, label: inverterLabel(), modules: modulesOf(project().strings.filter(({ id }) => take.has(id))) };
+    }
     return { action: action.type, points: action.points || [], point };
   }
+  const modulesOf = (strings) => (liveLayout() ? strings.flatMap(({ modules }) => modules).map((ref) => app.layout.moduleByRef.get(manualModuleKey(ref))).filter(Boolean) : []);
 
+  /* ── what the selection bar does ── */
+  const editString = () => { const [item] = picked(); if (item && picked().length === 1) startString(item); };
+  const placeInverter = () => { if (liveLayout()) start({ type: 'inverter' }); };
+  const placeOutlet = () => start({ type: 'outlet' });
+  /** The drawn lines of these cables. */
+  const linesOf = (keys) => cableLines(CABLES).filter(({ key }) => keys.has(key)).map(({ points }) => points);
+  const startMove = () => { if (inverter()) start({ type: 'move', id: inverter().id }); };
+  function rename(value) {
+    const item = inverter(), data = project(), name = value.trim();
+    if (item && name !== (item.name || '')) commit({ ...data, inverters: data.inverters.map((entry) => (entry.id === item.id ? { ...entry, name } : entry)) });
+  }
+  /** + and − change places; each conductor keeps its way. */
+  function swap() {
+    const ids = idsOf('strings'), data = project();
+    const other = { positive: 'negative', negative: 'positive' };
+    if (ids.size) commit({
+      ...data, strings: data.strings.map((entry) => (ids.has(entry.id) ? { ...entry, reversed: !entry.reversed } : entry)),
+      routes: data.routes.map(({ terminal, ...route }) => (route.kind !== 'ac' && ids.has(route.string) ? { ...route, kind: other[route.kind] } : { ...route, ...(terminal && { terminal }) })),
+    });
+  }
+  /** Draw a cable by hand: both conductors of a string on one way, one of them, or an AC cable. */
+  function drawRoutes(keys) {
+    const routes = keys.map(routeOf);
+    if (!routes.length || !routes.every((route) => manualRouteAnchors(solution(), route))) { toast(t('ly.manual.routeUnavailable')); return; }
+    start({ type: 'route', routes, points: [] });
+  }
+  /** The cable of one string or of one inverter, conductor by conductor: [{ key, kind, state, metres }]; null for several. */
+  function cableParts() {
+    const keys = [...idsOf('cable')], routes = keys.map(routeOf);
+    if (!keys.length || new Set(routes.map(({ kind, string, inverter: id }) => (kind === 'ac' ? `ac${id}` : string))).size > 1) return null;
+    return routes.map((route, i) => {
+      const saved = project().routes.find((entry) => manualRouteKey(entry) === keys[i]);
+      const run = route.kind === 'ac' ? solution().ac.find(({ inverter: id }) => id === route.inverter)
+        : solution().dc.find(({ string }) => string === route.string)?.drawing.find(({ kind }) => kind === route.kind);
+      return {
+        key: keys[i], ...route, metres: run?.metres ?? null,
+        state: !saved ? 'none' : saved.pending || !manualRouteAnchors(solution(), route) ? 'pending'
+          : run?.issue === 'outside-site' ? 'outside' : saved.automatic ? 'automatic' : 'saved',
+      };
+    });
+  }
+  const cableStrings = () => new Set([...idsOf('cable')].map(routeOf).filter(({ kind }) => kind !== 'ac').map(({ string }) => string));
+  const stringsOf = (id) => new Set(project().strings.filter(({ inverter: owner }) => owner === id).map(({ id: string }) => string));
+
+  /** Select by name, and bring it into view. */
+  function find(next, points) {
+    app.select(next);
+    if (points.length && !points.some((p) => { const [x, y] = map.lonLatToScreen(...p); return x > 0 && y > 0 && x < map.width && y < map.height; })) map.fitLonLat(points, 140, 20);
+  }
+
+  const tool = (name, type, begins) => el(name).addEventListener('click', () => { if (action?.type === type) stop(); else begins(); });
   el('add-string').addEventListener('click', () => { if (autoWiring()) stop(); else startString(); });
-  el('edit-string').addEventListener('click', () => {
-    const item = oneString();
-    if (item) startString(item);
-  });
-  el('join').addEventListener('click', () => { if (joining()) stop(); else if (liveLayout()) start({ type: 'join', tables: [] }); });
+  tool('join', 'join', () => { if (liveLayout()) start({ type: 'join', tables: [] }); });
+  tool('add-inverter', 'inverter', placeInverter);
+  tool('outlet', 'outlet', placeOutlet);
+  tool('trench', 'trench', () => start({ type: 'trench', points: [] }));
   el('auto-join').addEventListener('click', () => { if (drawing()) stop(); joinTables(); app.mapEl.focus(); });
   for (const button of wiringButtons) button.addEventListener('click', () => {
     stringing.wiring = button.dataset.joinWiring;
@@ -949,11 +1050,6 @@ export function createManualElectricalControls(app, { commit, begin, end, status
     refreshMap();
     if (joining()) app.mapEl.focus();
   });
-  el('add-inverter').addEventListener('click', () => { if (liveLayout()) start({ type: 'inverter' }); });
-  el('move').addEventListener('click', () => { if (inverter()) start({ type: 'move', id: selectedInverter }); });
-  el('outlet').addEventListener('click', () => start({ type: 'outlet' }));
-  el('trench').addEventListener('click', () => start({ type: 'trench', points: [] }));
-  el('pick').addEventListener('click', () => { if (picking()) stop(); else start({ type: 'pick' }); });
   el('finish').addEventListener('click', finish);
   el('cancel').addEventListener('click', () => stop());
   el('clear-draft').addEventListener('click', () => {
@@ -964,90 +1060,49 @@ export function createManualElectricalControls(app, { commit, begin, end, status
       map.redraw();
     }
   });
-  el('string').addEventListener('change', ({ target }) => {
-    if (target.value === 'multiple') return;
-    if (target.value === 'all') { selectedStrings = new Set(project().strings.map(({ id }) => id)); refreshMap(); return; }
-    const id = selectedId(target.value);
-    selectedStrings = new Set(id == null ? [] : [id]);
-    refreshMap();
+  el('string').addEventListener('change', ({ target: { value } }) => {
+    if (value === 'multiple') return;
+    const ids = new Set(value === 'all' ? project().strings.map(({ id }) => id) : value === '' ? [] : [Number(value)]);
+    find(some('strings', ids), value === 'all' ? [] : modulesOf(project().strings.filter(({ id }) => ids.has(id))).map(({ center }) => center));
   });
-  el('inverter').addEventListener('change', ({ target }) => { selectedInverter = selectedId(target.value); refreshMap(); });
-  el('assign').addEventListener('click', () => { if (inverter()) assign(selectedInverter); });
-  el('detach').addEventListener('click', () => assign(null));
-  el('inverter-name').addEventListener('change', ({ target }) => {
-    const item = inverter(), data = project(), name = target.value.trim();
-    if (item && name !== (item.name || '')) {
-      commit({ ...data, inverters: data.inverters.map((entry) => (entry.id === item.id ? { ...entry, name } : entry)) });
-    }
+  el('inverter').addEventListener('change', ({ target: { value } }) => {
+    const item = value === '' ? null : inverterById(Number(value));
+    find(item && { kind: 'inverter', ids: new Set([item.id]) }, item ? [item.point] : []);
   });
-  el('swap').addEventListener('click', () => {
-    const item = oneString(), data = project();
-    if (item) commit({ ...data, strings: data.strings.map((entry) => (entry.id === item.id ? { ...entry, reversed: !entry.reversed } : entry)),
-      routes: withoutRoutes(new Set([item.id])) });
+  el('orphans-pick').addEventListener('click', () => {
+    app.select(some('strings', new Set(solution().strings.filter(({ pending }) => pending).map(({ id }) => id))));
+    app.mapEl.focus();
   });
-  el('auto-route').addEventListener('click', autoRoute);
+  el('auto-route').addEventListener('click', () => { autoRoute(); app.mapEl?.focus?.(); });
   const saveStringing = () => localStorage.setItem(STRINGING_KEY, JSON.stringify(stringing));
   el('size').addEventListener('change', ({ target }) => {
     const value = Math.round(Number(target.value));
     if (value >= 2 && value <= 200) { stringing.size = value; saveStringing(); }
     target.value = String(stringSize());
-    if (joining()) { action.tables = []; refreshDraft(); map.redraw(); }
+    if (joining()) action.tables = [];
+    refreshMap();
   });
-  el('pattern').addEventListener('click', () => { if (drawing()) stop(); applyPattern(); });
-  el('delete-strings').addEventListener('click', () => {
-    const gone = new Set(picked().map(({ id }) => id)), data = project();
-    if (!gone.size) return;
-    selectedStrings = new Set();
-    commit({ ...data, strings: data.strings.filter(({ id }) => !gone.has(id)), routes: withoutRoutes(gone) });
-  });
-  el('delete-string').addEventListener('click', () => {
-    const item = oneString(), data = project();
-    if (item) commit({ ...data, strings: data.strings.filter(({ id }) => id !== item.id), routes: withoutRoutes(new Set([item.id])) });
-  });
-  el('delete-inverter').addEventListener('click', () => {
-    const item = inverter(), data = project();
-    if (!item) return;
-    commit({
-      ...data,
-      inverters: data.inverters.filter(({ id }) => id !== item.id),
-      strings: data.strings.map((entry) => (entry.inverter === item.id ? { ...entry, inverter: null } : entry)),
-      routes: data.routes.filter(({ inverter: id }) => id !== item.id),
-    });
-  });
-  el('remove-trench').addEventListener('click', () => {
-    const index = selectedId(el('trench-list').value), data = project();
-    if (index != null) commit({ ...data, trenches: data.trenches.filter((_, i) => i !== index) });
-  });
-  el('route').addEventListener('change', ({ target }) => { routeSelection = target.value; refreshMap(); });
-  el('draw-route').addEventListener('click', () => {
-    const route = routeChoices().find((item) => manualRouteKey(item) === routeSelection);
-    if (route && manualRouteAnchors(solution(), route)) start({ type: 'route', route, points: [] });
-  });
-  el('delete-route').addEventListener('click', () => {
-    const data = project();
-    commit({ ...data, routes: data.routes.filter((item) => manualRouteKey(item) !== routeSelection) });
-  });
+  el('pattern').addEventListener('click', () => { if (drawing()) stop(); applyPattern(); app.mapEl?.focus?.(); });
   for (const layer of layers) layer.addEventListener('change', () => {
     const data = project();
     commit({ ...data, visible: { ...data.visible, [layer.dataset.electricalLayer]: layer.checked } }, false);
   });
   panel.addEventListener('toggle', () => {
-    if (panel.open) return;
-    cancelInverterDrag();
-    clearSelection();
-    if (action) stop();
+    if (!panel.open && action) stop();
     else refreshMap();
   });
-  el('ac-tools').addEventListener('toggle', () => map.redraw());
 
   return {
-    refresh, reset, clearSelection, picking, drawing, focus, preview, pick, hitInverter, addModules, registerPoint, finish, back, createTableString, joining, pickTable, leftTables,
+    refresh, reset, drawing, focus, preview, hitInverter, addModules, registerPoint, finish, back, createTableString, joining, pickTable, leftTables,
     cancel: () => stop(),
     type: () => action?.type,
     snapRoute: () => action?.type === 'route' || action?.type === 'trench',
-    showTrenches: () => panel.open && (el('ac-tools').open || action?.type === 'route' || action?.type === 'trench'),
-    selectedModules: () => picked().flatMap(({ modules }) => modules),
-    autoWiring, pickBox, cableStrings, eraseTarget, eraseAt, eraseIn, segmentHandles, segmentAt, startSegmentDrag, dragSegment, endSegmentDrag,
-    inverterDragTarget, startInverterDrag, dragInverter, finishInverterDrag, cancelInverterDrag, inverterMovePreview, open,
+    selectedModules: () => modulesOf(picked()), modulesOfStrings: (ids) => modulesOf(project().strings.filter(({ id }) => ids.has(id))),
+    autoWiring, open,
+    selected, setSelection, stringsIn, invertersIn, equipmentAt, lineAt, deleteSelected,
+    dragTarget, startDrag, dragTo, finishDrag, cancelDrag, dragPreview, cablePreview, dragging: () => Boolean(drag),
+    eraseTarget, eraseBoxTarget, erase, eraseIn, followTables, dropStringsOn,
+    connect, placeInverter, editString, swap, startMove, rename, drawRoutes, cableParts, cableStrings, routeStrings, routeInverter, placeOutlet, linesOf, stringsOf, dcKeys,
+    names: { string: stringName, inverter: inverterName }, pickedStrings: picked, pickedInverter: inverter,
   };
 }

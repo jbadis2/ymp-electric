@@ -283,7 +283,7 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     if (x < -40 || y < -25 || x > map.width + 40 || y > map.height + 35) continue;
     ctx.fillStyle = color || inverterColor(inverter);
     ctx.fillRect(x - 7, y - 5, 14, 10);
-    stroke(selected(inverter) ? '#ffe14a' : '#f1f8f6', selected(inverter) ? 2 : 1);
+    stroke(focus?.inverter === inverter ? STRING : '#f1f8f6', focus?.inverter === inverter ? 2.4 : 1);
     ctx.strokeRect(x - 7, y - 5, 14, 10);
     const text = name ? (name.length > 22 ? `${name.slice(0, 21)}…` : name) : `INV-${inverter + 1}`;
     labels.push({ inverter, x, y: y - 8, text, halfWidth: Math.max(19, text.length * 3.6) });

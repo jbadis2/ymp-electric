@@ -42,7 +42,7 @@ function fixture(context) {
     map: { redraw() {}, setBasemap() {}, setClip() {}, setView(...args) { view = args; }, fitLonLat() { fits++; } },
     electricalControls: { refresh() {} }, underlay: { discard() {}, sync() {} },
     mapEl: $('#map'), cursorEl: $('#cursor'), allPoints: () => app.state.sites.flat(), aoiMercator: () => null,
-    setMode() {}, renderZones() {}, closePreview() {}, closeTerrain() {},
+    setMode() {}, select() {}, renderZones() {}, closePreview() {}, closeTerrain() {},
   };
   Object.assign(app, createStore(app), { save() {} });
   Object.assign(app, createResults(app), createProject(app));

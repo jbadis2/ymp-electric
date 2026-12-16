@@ -13,9 +13,9 @@ const frame = localFrame(...origin);
 const geo = (point) => frame.toLonLat(...point);
 const local = (point) => frame.toLocal(...point);
 const box = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-const pointer = ([x, y]) => {
+const pointer = ([x, y], keys = {}) => {
   const [lon, lat] = geo([x, y]);
-  return { sx: 20 * x, sy: 20 * y, lon, lat };
+  return { sx: 20 * x, sy: 20 * y, lon, lat, e: keys };
 };
 const same = (a, b) => a[0] === b[0] && a[1] === b[1];
 
@@ -37,7 +37,7 @@ function setup(context, rects, { sites = [box(-4, -4, 33, 22)], inverters = [[11
   }
   const $ = (selector) => {
     if (!h.has(selector)) h.set(selector, {
-      value: '', dataset: {}, open: true, events: {}, querySelectorAll: () => [], setAttribute() {},
+      value: '', dataset: {}, open: true, events: {}, querySelectorAll: () => [], setAttribute() {}, focus() {},
       replaceChildren(...options) { this.options = options; },
       addEventListener(type, cb) { this.events[type] = cb; },
     });
@@ -71,6 +71,9 @@ function setup(context, rects, { sites = [box(-4, -4, 33, 22)], inverters = [[11
     },
   });
   app.electricalControls = controls;
+  app.mapEl = $('#ly-map');
+  app.countOf = (kind, n) => `${n} ${kind}`;
+  app.select = (next) => { controls.setSelection(next); controls.refresh(); };
   app.afterEdit = () => {
     app.electricalSolution = solveManualElectrical({
       project: state.manualElectrical, sites: state.sites, layout, stale: app.stale, removed: state.removed,
@@ -80,13 +83,13 @@ function setup(context, rects, { sites = [box(-4, -4, 33, 22)], inverters = [[11
   app.afterEdit();
   const element = (id) => $(`#ly-el-${id}`);
   const click = (id) => element(id).events.click();
-  const select = (id, value) => element(id).events.change({ target: { value: String(value) } });
+  const select = (kind, ...ids) => app.select({ kind, ids: new Set(ids) });
   const move = (from, to) => {
-    assert.ok(controls.startInverterDrag(pointer(from)));
-    controls.dragInverter(pointer(to));
-    const view = controls.inverterMovePreview();
+    assert.ok(controls.startDrag(pointer(from)));
+    controls.dragTo(pointer(to));
+    const view = controls.dragPreview();
     assert.equal(view.routes, state.manualElectrical.routes, 'pointer movement never recalculates saved routes');
-    controls.finishInverterDrag(pointer(to), true);
+    controls.finishDrag(pointer(to), true);
   };
   return {
     app, controls, element, click, select, move, confirmations,
@@ -113,28 +116,22 @@ test('moving an inverter reroutes its automatic DC only and the whole move survi
   assert.equal(project().routes.filter(({ automatic }) => automatic).length, 8);
 
   // Drawing over an automatic path makes that conductor manual.
-  select('string', 1);
-  select('route', 'negative:1');
-  click('draw-route');
+  controls.drawRoutes(['negative:1']);
   controls.registerPoint(geo([4, 10]));
   controls.finish();
   assert.equal(route(1, 'negative').automatic, undefined);
   assert.deepEqual(route(1, 'negative').waypoints, [geo([4, 10])]);
 
-  // Dragging a segment also makes only the edited conductor manual.
-  select('string', 0);
+  // Dragging one conductor (Alt) also makes only that one manual.
   const { drawing } = app.electricalSolution.dc[0];
   const positive = drawing.find(({ kind }) => kind === 'positive').points;
   const negative = drawing.find(({ kind }) => kind === 'negative').points;
   const has = (points, { a, b }) => points.some((point, i) => i && same(points[i - 1], a) && same(point, b));
-  const handle = controls.segmentHandles().find((segment) => has(positive, segment) && !has(negative, segment));
-  assert.ok(handle);
-  const [x0, y0] = local(handle.a), [x1, y1] = local(handle.b);
-  const len = Math.hypot(x1 - x0, y1 - y0);
-  const [x, y] = local(handle.point);
-  controls.startSegmentDrag(handle);
-  controls.dragSegment(pointer([x - (y1 - y0) / len, y + (x1 - x0) / len]));
-  controls.endSegmentDrag();
+  const [x0, y0, x1, y1] = positive.slice(1).map((b, i) => ({ a: positive[i], b })).filter((segment) => !has(negative, segment))
+    .map(({ a, b }) => [...local(a), ...local(b)]).find(([ax, ay, bx, by]) => Math.hypot(bx - ax, by - ay) > 0.5);
+  const len = Math.hypot(x1 - x0, y1 - y0), at = [(x0 + x1) / 2, (y0 + y1) / 2];
+  assert.ok(controls.startDrag(pointer(at, { altKey: true }), true));
+  controls.finishDrag(pointer([at[0] - (y1 - y0) / len, at[1] + (x1 - x0) / len]), true);
   assert.equal(route(0).automatic, undefined);
   assert.equal(route(0, 'negative').automatic, true);
 
@@ -172,7 +169,7 @@ test('moving an inverter reroutes its automatic DC only and the whole move survi
 
   // The Move button uses the same commit path as dragging the map symbol.
   select('inverter', 0);
-  click('move');
+  controls.startMove();
   controls.registerPoint(geo([11.5, 5]));
   assert.notDeepEqual(route(1).waypoints, after.routes.find(({ string, kind }) => string === 1 && kind === 'positive').waypoints);
   assert.deepEqual(route(1, 'negative').waypoints, [geo([4, 10])]);
@@ -216,7 +213,7 @@ test('an out-of-site warning finds a narrow recess but accepts the union of adja
     { kind: 'positive', string: 0, inverter: 0, waypoints: [] },
     { kind: 'negative', string: 0, inverter: 0, waypoints: [] },
   ];
-  const { app, element, select } = setup(context, [
+  const { app, controls, element, select } = setup(context, [
     { corners: box(0.5, 3, 0.9, 2.2), points: [[1, 5], [1, 3.5]], inverter: 0 },
   ], { sites: [parcel], inverters: [[9, 5]], legacy });
   const [entry] = app.electricalSolution.dc;
@@ -224,10 +221,8 @@ test('an out-of-site warning finds a narrow recess but accepts the union of adja
   assert.equal(entry.drawing.find(({ kind }) => kind === 'positive').issue, 'outside-site', 'both endpoints and midpoint are inside');
   assert.equal(entry.drawing.find(({ kind }) => kind === 'negative').issue, undefined);
   assert.equal(element('route-warning').textContent, t('ly.manual.outsideRoutes', { n: 1 }));
-  select('string', 0);
-  const [positive, negative] = element('route').options;
-  assert.equal(positive.textContent, t('ly.manual.route.outside', { route: 'STR 1 · DC +' }));
-  assert.equal(negative.textContent, t('ly.manual.route.saved', { route: 'STR 1 · DC −' }));
+  select('cable', 'positive:0', 'negative:0');
+  assert.deepEqual(controls.cableParts().map(({ kind, state }) => [kind, state]), [['positive', 'outside'], ['negative', 'saved']]);
   const status = cableReportWorkbook(app.electricalSolution).sheets[1].rows.flat();
   assert.ok(status.some(({ v }) => v === t('ly.el.xlsx.dc.outside-site')));
 

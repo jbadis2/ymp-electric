@@ -13,7 +13,12 @@
  *   results.js      recompute, fill, the layout shown, results panel, summary / sheet data
  *   overlay.js      everything drawn on the map canvas (drawOverlay), scale bar
  *   interaction.js  pointer / keyboard dispatch to the modes, setMode, toolbar
- *   modes/*.js      one handler per map mode (pan, select, draw + zone, road, erase, aoi, measure, electrical)
+ *   modes/*.js      one handler per map mode: pan = the selection tool (the default), hand = move the map,
+ *                   select = tables, draw + zone, road, erase, aoi, measure, electrical (drawing strings and cables)
+ *   selection.js    what is selected, for every tool; rules in selection-rules.js
+ *   selection-bar.js      the bar on the map with the actions of the selection
+ *   selection-overlay.js  how the selection and the eraser's target look on the map
+ *   undo-toast.js   "240 strings deleted · Undo"
  *   sidebar.js      sites / zones / roads lists, inputs (syncControls)
  *   project.js      search, coordinates dialog, file open / import, clear, new project
  *   exports.js      DXF, KML, JSON, PNG, cable CSV downloads
@@ -45,6 +50,10 @@ import { createExports } from './exports.js?v=__BUILD__';
 import { createPrint } from './print.js?v=__BUILD__';
 import { createBetaGate } from './beta.js?v=__BUILD__';
 import { createShare } from './share.js?v=__BUILD__';
+import { createUndoToast } from './undo-toast.js?v=__BUILD__';
+import { createSelection } from './selection.js?v=__BUILD__';
+import { createSelectionBar } from './selection-bar.js?v=__BUILD__';
+import { createSelectionOverlay } from './selection-overlay.js?v=__BUILD__';
 import { createTerrainView } from './terrain-view.js?v=__BUILD__';
 import './strings.js?v=__BUILD__';
 
@@ -55,7 +64,7 @@ export function createLayoutTool({ root, toast, changed }) {
    * electrical controls, the session state below (app.mode, app.layout, …), app.modes (one
    * pointer / keyboard handler per mode, see interaction.js) and the functions each module returns.
    */
-  const app = { root, toast, changed, $, modes: {} };
+  const app = { root, toast: (text) => { app.hideUndo?.(); toast(text); }, changed, $, modes: {} };
 
   /* ── formatting ──────────────────────────────────────────────────── */
   const F = {};             // rebuilt in place on a language change
@@ -95,7 +104,7 @@ export function createLayoutTool({ root, toast, changed }) {
   app.stale = false;         // inputs changed since the last fill
   app.layout = null;         // { result, mods: [{ key, m: Float64Array(8) }], tabs: [Float64Array(8)], frame }
   app.layoutBase = null;     // the fill before the manual edits: { tables (with ids), geom, frame, params, fits }
-  app.selection = new Set(); // ids of the selected tables (mode 'select')
+  app.selection = new Set(); // ids of the selected tables
   app.selBox = null;         // { x0, y0, x1, y1, add } while dragging a selection box
   app.tableDrag = null;      // { start: [lon, lat], d: [mx, my] Mercator, grab, targets } while dragging tables
   app.cmd = null;            // { kind: 'move' | 'copy' | 'paste', ids, base: [lon, lat] | null }
@@ -121,7 +130,7 @@ export function createLayoutTool({ root, toast, changed }) {
   });
   // DXF underlay (topographic drawing): drawing, snapping, picking a polyline as a site / zone, its panel
   const underlay = createUnderlay({
-    root, map, mapEl, toast,
+    root, map, mapEl, toast: app.toast,
     getMeta: () => state.underlay,
     setMeta: (meta) => { state.underlay = meta; save(); },
     begin: () => app.setMode('pan'),
@@ -129,7 +138,7 @@ export function createLayoutTool({ root, toast, changed }) {
     onPick: (ring, kind) => {
       pushHistory();
       if (kind === 'site') app.addSite(ring);
-      else { state.zones.push(ring); app.selectedZone = state.zones.length - 1; app.selectedSite = -1; app.siteChanged(); }
+      else { state.zones.push(ring); app.siteChanged(); app.select({ kind: 'zone', ids: new Set([state.zones.length - 1]) }); }
     },
   });
   Object.assign(app, { form, mapEl, statusMsg, cursorEl, map, underlay });
@@ -150,8 +159,11 @@ export function createLayoutTool({ root, toast, changed }) {
   app.electricalControls = electricalControls;
 
   /* ── modules: each adds its functions to app; app.x() calls are resolved when they run ── */
+  Object.assign(app, createUndoToast(app));
   Object.assign(app, createHitTest(app));
+  Object.assign(app, createSelection(app));
   Object.assign(app, createResults(app));
+  Object.assign(app, createSelectionOverlay(app));
   Object.assign(app, createOverlay(app));
   Object.assign(app, createPanMode(app));
   Object.assign(app, createSelectMode(app));
@@ -161,6 +173,7 @@ export function createLayoutTool({ root, toast, changed }) {
   Object.assign(app, createAoiMode(app));
   Object.assign(app, createMeasureMode(app));
   createManualElectricalMode(app);
+  Object.assign(app, createSelectionBar(app));
   Object.assign(app, createInteraction(app));
   Object.assign(app, createSidebar(app));
   Object.assign(app, createProject(app));

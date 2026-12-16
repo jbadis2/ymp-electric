@@ -13,6 +13,7 @@ import { manualElectricalLayers, manualModuleKey, solveManualElectrical } from '
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS } from './state.js?v=__BUILD__';
+import { designOfFill } from './design-inputs.js?v=__BUILD__';
 
 export function createResults(app) {
   const { changed, toast, root, $, F, fmtLen, fmtArea, state, save, form, map, electricalControls, pushHistory, underlay } = app;
@@ -74,7 +75,7 @@ export function createResults(app) {
     return p;
   };
   const errText = (e, p) => {
-    if (e.field === 'tableSizes') return t('ly.tableSizes.invalid', { max: F.int.format(LIMITS.cols.max * p.stack) });
+    if (e.field === 'tableSizes' || e.field === 'cols') return t('ly.tableSizes.invalid', { max: F.int.format(LIMITS.cols.max * p.stack) });
     if (e.code === 'range') return t('err.range', { min: F.plain.format(e.params.min), max: F.plain.format(e.params.max) });
     return t(`err.${e.code}`);
   };
@@ -99,7 +100,7 @@ export function createResults(app) {
   }
   function siteChanged() {
     app.renderZones();
-    recompute(false, { geometryChanged: true });
+    recompute();
   }
   function afterEdit() {
     renderResults();
@@ -115,7 +116,7 @@ export function createResults(app) {
    * (the "Fill" button); after any change an existing layout stays on the map,
    * marked as out of date, until the next fill.
    */
-  function recompute(doFill = false, { geometryChanged = false, restoring = false } = {}) {
+  function recompute(doFill = false, { restoring = false } = {}) {
     const p = readParams();
     const lat = state.origin ? state.origin[1] : state.view.lat;
     if (state.autoPitch) {
@@ -161,8 +162,10 @@ export function createResults(app) {
         || JSON.stringify(fillGeometry(saved)) !== JSON.stringify(fillGeometry(state)));
     } else if (doFill && lastParams && siteLocal && !lastError) {
       placeTables({ ...fillGeometry(state), params: p }, siteLocal);
-    } else if (app.layout && (geometryChanged || paramsChanged(p, app.layout.params))) {
-      app.stale = true;
+    } else if (app.layout) {
+      // out of date only while something differs from the fill: putting a value back is enough
+      app.stale = paramsChanged(p, app.layout.params) || !state.fill
+        || JSON.stringify(fillGeometry(state.fill)) !== JSON.stringify(fillGeometry(state));
     }
     if (restoring && !app.layout) state.filled = false;
     if (!state.filled) state.fill = null;
@@ -268,20 +271,31 @@ export function createResults(app) {
     app.syncEditUi();
   }
   function runFill() {
+    // one undo step brings back the panels on the map, the manual edits and the values they were made with
+    const before = app.geomState(designOfFill(state, F.plain.format)), { edits, fill: previous } = state;
     // a new fill starts from scratch: manual table edits are lost (after asking)
-    if (hasEdits(state.edits)) {
+    if (hasEdits(edits)) {
       if (!window.confirm(t('ly.edit.discard'))) return;
-      pushHistory();
       state.edits = emptyEdits();
-      app.selection = new Set();
-      app.cmd = null;
     }
+    app.select(null);
+    app.cmd = null;
     recompute(true);
+    if (state.fill === previous) { state.edits = edits; app.rebuildLayout(); } else pushHistory(before);
     app.syncEditUi();
-    if (lastError) toast(lastError);
+    if (lastError) { toast(lastError); return; }
+    const lost = app.electricalSolution.strings.filter(({ pending }) => pending).length;
+    if (lost) app.toastUndo(t('ly.refill.lost', { n: F.int.format(lost) }));
   }
   $('#ly-fill').addEventListener('click', runFill);
-  $('#ly-unfill').addEventListener('click', () => { pushHistory(); app.layout = null; state.filled = false; state.removed.clear(); state.edits = emptyEdits(); recompute(); });
+  $('#ly-unfill').addEventListener('click', () => {
+    const panels = lastSummary?.modules || 0;
+    pushHistory();
+    app.select(null);
+    app.layout = null; state.filled = false; state.removed.clear(); state.edits = emptyEdits();
+    recompute();
+    app.toastDeleted({ panels });
+  });
 
   function renderResults() {
     const p = lastParams;

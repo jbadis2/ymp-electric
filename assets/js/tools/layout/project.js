@@ -18,8 +18,8 @@ export function createProject(app) {
     const r = ring.map((p) => [p[0], p[1]]);
     state.sites.push(r);
     if (!state.origin) state.origin = siteCentre(r);
-    app.selectedSite = state.sites.length - 1; app.selectedZone = -1;
     app.siteChanged();
+    app.select({ kind: 'site', ids: new Set([state.sites.length - 1]) });
     if (fit) map.fitLonLat(r);
     const f = localFrame(...state.origin);
     toast(t('ly.toast.site', { a: fmtArea(area(r.map(([lon, lat]) => f.toLocal(lon, lat)))) }));
@@ -106,13 +106,16 @@ export function createProject(app) {
   });
   $('#ly-btn-clear').addEventListener('click', () => {
     if (!state.sites.length && !state.zones.length && !state.roads.length) return;
+    const gone = { sites: state.sites.length, zones: state.zones.length };
     pushHistory();
+    app.select(null);
     app.layout = null; state.filled = false;
     state.sites = []; state.zones = []; state.roads = []; state.origin = null; state.removed.clear(); state.edits = emptyEdits();
     if (app.mode === 'road') app.setMode('pan');
-    app.drawing = null; app.selectedZone = -1; app.selectedSite = -1; app.selectedVertex = null;
+    app.drawing = null;
     app.renderZones();
     app.siteChanged();
+    app.toastDeleted(gone);
   });
   $('#ly-restore').addEventListener('click', () => { pushHistory(); state.removed.clear(); app.afterEdit(); });
 
@@ -138,7 +141,7 @@ export function createProject(app) {
     map.setClip(aoiMercator());
     map.setView(lon, lat, z);
     app.setMode('pan');
-    app.selectedZone = -1; app.selectedSite = -1; app.selectedVertex = null;
+    app.select(null);
     app.renderZones();
     app.restoreLayout();
     underlay.sync();

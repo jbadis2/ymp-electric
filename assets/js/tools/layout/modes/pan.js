@@ -1,13 +1,20 @@
 /**
- * PV Layout — Pan mode: drag the map, edit and select sites and zones, or move inverters and cable
- * runs with the electrical panel open.
+ * PV Layout — the Select tool, the default one: a click selects what is under the pointer, a drag
+ * moves an object or draws a selection box. Also the hand tool ('hand'), where a drag always moves
+ * the map and a click still selects.
  */
+import { isAdd } from '../selection-rules.js?v=__BUILD__';
+import { t } from '../../../i18n.js?v=__BUILD__';
+
 export function createPanMode(app) {
-  const { state, map, pushHistory, ringRef, scr, hitHandle, zoneAt, siteAt, insideAoi } = app;
+  const { state, map, pushHistory, ringRef, scr, hitHandle, moduleAt, tableAt, insideAoi } = app;
+  const controls = () => app.electricalControls;
+  let press = null;   // what took the press: 'object' | 'corner' | 'tables' | 'box'
 
   function deleteVertex(v) {
     const ring = v && ringRef(v.ring);
-    if (!ring || ring.length <= 3) return false;
+    if (!ring) return false;
+    if (ring.length <= 3) { app.toast(t('ly.vertex.min')); return false; }
     pushHistory();
     ring.splice(v.index, 1);
     app.selectedVertex = null;
@@ -15,31 +22,43 @@ export function createPanMode(app) {
     return true;
   }
 
+  /** A cable or trench to drag: not through a string's panel, unless that cable is the selected one. */
+  function lineToDrag(pt) {
+    const module = moduleAt(pt), taken = module && app.layout.manualAssignments?.has(module.key);
+    if (!taken) return true;
+    const now = app.selected(), line = now?.kind === 'cable' && controls().lineAt(pt);
+    return line?.kind === 'cable' && [...line.ids].some((id) => now.ids.has(id));
+  }
+  const onSelectedTable = (pt) => app.selection.size > 0 && app.selection.has(tableAt(pt));
+
   app.modes.pan = {
     down(pt) {
+      press = null;
       if (!insideAoi(pt.lon, pt.lat)) return false;
-      if (app.electricalControls?.startInverterDrag(pt)) return true;
+      const add = isAdd(pt.e);
+      if (!add && controls().startDrag(pt)) { press = 'object'; return true; }
       const h = hitHandle(pt);
-      // a cable of the selected strings: drag the middle of a straight run to move it
-      const segment = !h && app.electricalControls?.open?.() && app.electricalControls.segmentAt(pt);
-      if (segment) {
-        app.electricalControls.startSegmentDrag(segment);
-        app.dragging = { kind: 'cable' };
-        return true;
-      }
-      if (h) {
+      if (h && !pt.e.shiftKey) {
         // Ctrl (⌘) + drag on a corner: a new corner comes out of it
         app.dragging = h.kind === 'vertex' && (pt.e.ctrlKey || pt.e.metaKey) ? { ...h, kind: 'dup', sx: pt.sx, sy: pt.sy } : h;
+        press = 'corner';
         return true;
       }
-      return false;
+      if (!add && onSelectedTable(pt) && app.modes.select.down(pt)) { press = 'tables'; return true; }
+      if (!add && lineToDrag(pt) && controls().startDrag(pt, true)) { press = 'object'; return true; }
+      // a finger moves the map, and so does the mouse while there is nothing to box
+      if (pt.e.pointerType === 'touch' || (!app.layout && !state.manualElectrical.inverters.length)) return false;
+      app.electricalBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, add };
+      press = 'box';
+      return true;
     },
     drag(pt) {
-      if (app.electricalControls?.dragInverter(pt)) return;
+      if (press === 'object') { controls().dragTo(pt); return; }
+      if (press === 'tables') { app.modes.select.drag(pt); return; }
+      if (press === 'box') { app.electricalBox.x1 = pt.sx; app.electricalBox.y1 = pt.sy; map.redraw(); return; }
       if (!app.dragging) return;
-      if (app.dragging.kind === 'cable') { app.electricalControls.dragSegment(pt); return; }
       const ring = ringRef(app.dragging.ring);
-      if (!app.dragging.pushed) { pushHistory(); app.dragging.pushed = true; }
+      if (!app.dragging.pushed) { app.select(null); pushHistory(); app.dragging.pushed = true; }
       if (app.dragging.kind === 'mid') {
         ring.splice(app.dragging.index + 1, 0, [pt.lon, pt.lat]);
         app.dragging = { kind: 'vertex', ring: app.dragging.ring, index: app.dragging.index + 1, pushed: true };
@@ -57,52 +76,57 @@ export function createPanMode(app) {
       map.redraw();
     },
     up(pt, moved) {
-      if (app.electricalControls?.finishInverterDrag(pt, moved)) return;
-      if (app.dragging?.kind === 'cable') { app.dragging = null; app.electricalControls.endSegmentDrag(); return; }
-      if (app.dragging) {
+      const held = press;
+      press = null;
+      if (held === 'object') controls().finishDrag(pt, moved);
+      else if (held === 'tables') { if (moved) app.modes.select.up(pt, true); else app.tableDrag = null; }
+      else if (held === 'box') {
+        const box = app.electricalBox;
+        app.electricalBox = null;
+        if (moved) app.pickBox(box); else map.redraw();
+      } else if (app.dragging) {
         app.dragging = null;
-        if (moved) app.siteChanged();
+        if (moved) { app.siteChanged(); app.syncEditUi(); }
       }
     },
     cancel() {
-      if (app.electricalControls?.cancelInverterDrag()) return;
-      if (app.dragging?.kind === 'cable') app.electricalControls.endSegmentDrag();
-      else if (app.dragging?.pushed) app.siteChanged();
+      press = null;
+      controls().cancelDrag();
+      app.tableDrag = null;
+      app.electricalBox = null;
+      if (app.dragging?.pushed) app.siteChanged();
       app.dragging = null;
     },
-    click(pt) {
-      if (!insideAoi(pt.lon, pt.lat)) return;
-      const h = hitHandle(pt);
-      // With the electrical panel open, a click on a string or an inverter selects it.
-      const controls = app.electricalControls;
-      if (!h && controls?.open?.()) {
-        const module = app.moduleAt(pt);
-        if (controls.hitInverter(pt) != null || (module && app.layout?.manualAssignments?.has(module.key)) || controls.cableStrings(pt).length) {
-          controls.pick(pt, module);
-          return;
-        }
-      }
-      app.selectedVertex = h?.kind === 'vertex' ? { ring: h.ring, index: h.index } : null;
-      const z = app.selectedVertex ? (typeof app.selectedVertex.ring === 'number' ? app.selectedVertex.ring : -1) : zoneAt(pt);
-      const st = app.selectedVertex ? (typeof app.selectedVertex.ring === 'string' ? Number(app.selectedVertex.ring.slice(1)) : -1) : (z < 0 ? siteAt(pt) : -1);
-      if (z !== app.selectedZone || st !== app.selectedSite) { app.selectedZone = z; app.selectedSite = st; app.renderZones(); }
-      map.redraw();
-    },
+    click(pt) { if (insideAoi(pt.lon, pt.lat)) app.pickAt(pt, true); },
     dblclick(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return true;
+      if (isAdd(pt.e)) { app.pickAt(pt, true); return true; }   // two quick clicks of a multiple selection
       const h = hitHandle(pt);
       if (h?.kind === 'vertex') { deleteVertex(h); return true; }
-      return false;
+      const hit = app.objectAt(pt, true);
+      return Boolean(hit) && hit.kind !== 'site' && hit.kind !== 'zone';   // empty ground zooms in
     },
     context(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return;
-      if (app.drawing?.length) { app.drawing.pop(); map.redraw(); return; }
       const h = hitHandle(pt);
       if (h?.kind === 'vertex') deleteVertex(h);
     },
-    cursor: (pt) => (app.electricalControls?.inverterDragTarget(pt) != null || hitHandle(pt)
-      || (app.electricalControls?.open?.() && app.electricalControls.segmentAt(pt)) ? 'move' : ''),
-    key: (e) => e.key === 'Escape' && app.electricalControls?.cancelInverterDrag(),
+    cursor(pt) {
+      if (controls().dragTarget(pt) || hitHandle(pt) || onSelectedTable(pt)) return 'move';
+      if (lineToDrag(pt) && controls().dragTarget(pt, true)) return 'move';
+      return moduleAt(pt) ? 'pointer' : app.layout ? 'default' : '';
+    },
+    key(e) {
+      if (e.key === 'Escape' && (controls().dragging() || app.electricalBox || app.tableDrag || app.dragging)) { app.modes.pan.cancel(); map.redraw(); return true; }
+      return app.selectionKey(e);
+    },
+  };
+
+  app.modes.hand = {
+    click(pt) { if (insideAoi(pt.lon, pt.lat)) app.pickAt(pt); },
+    dblclick: (pt) => isAdd(pt.e) && (app.modes.hand.click(pt), true),
+    cursor: () => '',
+    key: (e) => app.selectionKey(e),
   };
 
   return { deleteVertex };

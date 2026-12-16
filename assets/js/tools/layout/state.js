@@ -9,6 +9,7 @@ import { emptyEdits, parseEdits } from './edit.js?v=__BUILD__';
 import { parseRoad } from './roads.js?v=__BUILD__';
 import { manualElectricalFromProject, parseManualElectrical } from './manual-electrical.js?v=__BUILD__';
 import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD__';
+import { designOf } from './design-inputs.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:layout:v1';
 export const NUM_FIELDS = ['setback', 'keepout', 'modLen', 'modWid', 'wp', 'cols', 'gapTable', 'tilt', 'azimuth', 'gapMod', 'pitch'];
@@ -144,17 +145,21 @@ export function createStore(app) {
     return f.toLonLat(cx, cy);
   }
 
-  /* ── undo / redo (geometry and removed modules) ──────────────────── */
+  /* ── undo / redo (geometry, the fill with its inputs, removed modules) ── */
   const undoStack = [], redoStack = [];
-  const geomState = () => JSON.stringify({
+  const fillState = ({ origin, sites, zones, roads, params }) => ({ origin, sites, zones, roads, params });
+  const geomState = (design = designOf(state)) => JSON.stringify({
     b: state.sites, z: state.zones, roads: state.roads, o: state.origin,
     r: [...state.removed], e: state.edits, el: state.manualElectrical,
+    f: state.filled && state.fill ? fillState(state.fill) : null, i: design,
   });
-  function pushHistory() {
-    undoStack.push(geomState());
+  /** One undo step: the state now, or one taken earlier with geomState(). */
+  function pushHistory(before = geomState()) {
+    undoStack.push(before);
     if (undoStack.length > 100) undoStack.shift();
     redoStack.length = 0;
     syncHistory();
+    app.onHistory?.();
   }
   function restoreGeom(from, to) {
     if (!from.length) return;
@@ -166,12 +171,22 @@ export function createStore(app) {
     state.manualElectrical = parseManualElectrical(g.el);
     app.selectedVertex = null; app.selectedZone = -1; app.selectedSite = -1; app.drawing = null;
     app.cmd = null; app.tableDrag = null; app.selBox = null;
-    if (app.mode === 'road' || (app.mode === 'electrical' && !app.electricalControls?.picking?.())) app.setMode('pan');
-    if (JSON.stringify(before.e) !== JSON.stringify(g.e)) app.rebuildLayout();
-    if (JSON.stringify(before.roads) !== JSON.stringify(g.roads)) app.roadsChanged();
-    else if (JSON.stringify(before.b) === JSON.stringify(g.b) && JSON.stringify(before.z) === JSON.stringify(g.z)) app.afterEdit();
-    else app.siteChanged();
+    if (app.mode === 'road' || app.mode === 'electrical') app.setMode('pan');
+    if (JSON.stringify(before.f) !== JSON.stringify(g.f)) {
+      // the panels come back as they were, with the inputs that made them
+      Object.assign(state, g.i);
+      state.fill = g.f && parseSavedFill(g.f);
+      state.filled = Boolean(state.fill);
+      app.renderZones();
+      app.restoreLayout();
+    } else {
+      if (JSON.stringify(before.e) !== JSON.stringify(g.e)) app.rebuildLayout();
+      if (JSON.stringify(before.b) === JSON.stringify(g.b) && JSON.stringify(before.z) === JSON.stringify(g.z)
+        && JSON.stringify(before.roads) === JSON.stringify(g.roads)) app.afterEdit();
+      else app.siteChanged();
+    }
     syncHistory();
+    app.onHistory?.();
   }
   const undo = () => restoreGeom(undoStack, redoStack);
   const redo = () => restoreGeom(redoStack, undoStack);
@@ -187,7 +202,7 @@ export function createStore(app) {
   $('#ly-redo').addEventListener('click', redo);
 
   return {
-    projectDefaults, state, loadState, snapshot, save, siteCentre, pushHistory, undo, redo, syncHistory,
+    projectDefaults, state, loadState, snapshot, save, siteCentre, geomState, pushHistory, undo, redo, syncHistory,
     clearHistory,
   };
 }

@@ -6,7 +6,7 @@
 import { lonLatToMerc, localFrame } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
 import { drawElectricalOverlay } from './electrical-overlay.js?v=__BUILD__';
-import { manualElectricalLayers, manualModuleKey } from './manual-electrical.js?v=__BUILD__';
+import { manualElectricalLayers } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 
 // Map overlay colours: the map is always a dark photo, so these do not follow the theme.
@@ -19,7 +19,7 @@ const C = {
 
 export function createOverlay(app) {
   const {
-    $, F, fmtLen, state, map, electricalControls, ringRef, scr, moduleAt, liveTable, localDelta, snapPt, snapDraw,
+    $, F, fmtLen, state, map, electricalControls, ringRef, scr, liveTable, localDelta, snapPt, snapDraw,
     snapRoadPoint, insideAoi, underlay,
   } = app;
 
@@ -346,23 +346,6 @@ export function createOverlay(app) {
     ctx.strokeRect(x, y, w, h);
     ctx.restore();
   }
-  /** Draw the operator's string selection or the panels in a draft. */
-  function drawStringSelection(ctx, m, modules) {
-    if (!modules.length) return;
-    const [west, north] = m.screenToMerc(-4, -4), [east, south] = m.screenToMerc(m.width + 4, m.height + 4);
-    ctx.save();
-    ctx.beginPath();
-    for (const { key, m: q } of modules) {
-      if (state.removed.has(key) || Math.max(q[0], q[2], q[4], q[6]) < west || Math.min(q[0], q[2], q[4], q[6]) > east
-        || Math.max(q[1], q[3], q[5], q[7]) < south || Math.min(q[1], q[3], q[5], q[7]) > north) continue;
-      ctx.moveTo(...m.mercToScreen(q[0], q[1]));
-      for (let i = 2; i < 8; i += 2) ctx.lineTo(...m.mercToScreen(q[i], q[i + 1]));
-      ctx.lineTo(...m.mercToScreen(q[0], q[1]));
-    }
-    ctx.lineWidth = 1.4; ctx.strokeStyle = C.sel; ctx.stroke();
-    ctx.restore();
-  }
-
   function drawOverlay(ctx, m, forExport) {
     const showHandles = !forExport && app.mode === 'pan';
     if (!forExport) underlay.draw(ctx, m);        // the DXF drawing, below our own geometry
@@ -410,17 +393,8 @@ export function createOverlay(app) {
     }
     // modules
     if (app.layout) {
-      const quad = (q) => {
-        const [x0, y0] = m.mercToScreen(q[0], q[1]); ctx.moveTo(x0, y0);
-        for (let i = 1; i < 4; i++) { const [x, y] = m.mercToScreen(q[i * 2], q[i * 2 + 1]); ctx.lineTo(x, y); }
-        ctx.closePath();
-      };
       drawModules(ctx, m, app.stale && !forExport);
       if (!forExport) drawEdit(ctx, m);
-      if (!forExport && app.mode === 'erase' && app.hoverPt && !app.eraseBox) {
-        const md = moduleAt(app.hoverPt);
-        if (md) { ctx.beginPath(); quad(md.m); ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke(); }
-      }
     }
     // modules still without a string, light, so the rest of the work shows
     if (!forExport && app.layout && !app.stale && state.manualElectrical.strings.length && electricalControls.open()) {
@@ -457,27 +431,27 @@ export function createOverlay(app) {
     if (elHover && electricalControls.snapRoute() && !elHover.e.altKey) elHover = snapDraw(elHover);
     if (elHover) drawSnap(ctx, elHover);
     const draft = drawing ? electricalControls.preview(elHover, insideAoi) : null;
-    if (draft?.modules) drawStringSelection(ctx, m, draft.modules);
-    else if (focus && app.layout && !app.stale) {
-      const modules = electricalControls.selectedModules().map((ref) => app.layout.moduleByRef.get(manualModuleKey(ref))).filter(Boolean);
-      drawStringSelection(ctx, m, modules);
-    }
-    const previewProject = !forExport && electricalControls.inverterMovePreview();
+    if (draft?.modules) app.drawPanels(ctx, m, draft.modules);
+    const previewProject = !forExport && electricalControls.dragPreview();
+    if (!forExport && !drawing && !previewProject) app.drawSelection(ctx, m);
     const data = previewProject
       ? manualElectricalLayers(app.electricalSolutionFor(previewProject), previewProject.visible)
       : app.electricalDrawing;
-    const trenches = forExport || electricalControls.showTrenches() ? data.trenches : [];
+    const { trenches } = data;
     if (data.inverters.length || data.outlet || data.dc.length || data.ac.length || draft || trenches?.length) {
       drawElectricalOverlay(ctx, m, { data, focus, detail: forExport, draft, trenches, terminals: stringing });
     }
-    // handles to move the cables of the selected strings
-    if (!forExport && electricalControls.open()) {
+    if (!forExport) {
+      // the cables being dragged, at their new place
       ctx.setLineDash([]);
-      for (const { point } of electricalControls.segmentHandles()) {
-        const [x, y] = scr(...point);
-        ctx.fillStyle = '#f4f7f5'; ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
-        ctx.lineWidth = 1.2; ctx.strokeStyle = '#171d19'; ctx.strokeRect(x - 3.5, y - 3.5, 7, 7);
+      for (const line of electricalControls.cablePreview()) {
+        ctx.beginPath();
+        line.forEach((p, i) => { const q = scr(...p); if (i) ctx.lineTo(...q); else ctx.moveTo(...q); });
+        ctx.lineWidth = 4; ctx.strokeStyle = C.halo; ctx.stroke();
+        ctx.lineWidth = 2; ctx.strokeStyle = C.site; ctx.stroke();
       }
+      if (draft?.label && elHover) label(ctx, draft.label, elHover.sx + 14, elHover.sy - 14, { align: 'left', color: C.site, bold: true, size: 12 });
+      if (app.mode === 'erase') app.drawEraseTarget(ctx, m);
     }
     if (showHandles) {
       const rings = [];
@@ -563,13 +537,13 @@ export function createOverlay(app) {
     // table editing: move / copy preview and the selection box
     if (!forExport && app.layout && app.mode === 'select') drawEditPreview(ctx, m);
     if (!forExport && app.selBox) drawSelBox(ctx, app.selBox);
-    // erase box
+    // selection box of the default tool, then the eraser's box
     if (!forExport && app.electricalBox) {
       const b = app.electricalBox;
       ctx.beginPath();
       ctx.rect(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1), Math.abs(b.x1 - b.x0), Math.abs(b.y1 - b.y0));
       ctx.fillStyle = 'rgba(200, 240, 60, 0.12)'; ctx.fill();
-      ctx.setLineDash([5, 4]); ctx.lineWidth = 1.4; ctx.strokeStyle = C.sel; ctx.stroke(); ctx.setLineDash([]);
+      ctx.setLineDash([5, 4]); ctx.lineWidth = 1.4; ctx.strokeStyle = C.site; ctx.stroke(); ctx.setLineDash([]);
     }
     if (!forExport && app.eraseBox) {
       ctx.beginPath();

@@ -118,7 +118,7 @@ test('dragging an inverter previews both cable endpoints and commits a single mo
   assert.equal(pan.cursor(grab), 'move');
   assert.equal(pan.down(grab), true);
   pan.drag(point);
-  const preview = controls.inverterMovePreview();
+  const preview = controls.dragPreview();
   const moved = preview.inverters[0].point;
   local(moved).forEach((value, i) => near(value, [6, 2][i]));
   const solution = solveManualElectrical({ project: preview, layout });
@@ -131,7 +131,7 @@ test('dragging an inverter previews both cable endpoints and commits a single mo
   assert.deepEqual(state.manualElectrical.inverters, [{ ...inverter, point: moved }, saved.inverters[1]]);
   assert.deepEqual(state.manualElectrical.strings, saved.strings);
   assert.deepEqual(state.manualElectrical.routes, saved.routes);
-  assert.equal(controls.inverterMovePreview(), null);
+  assert.equal(controls.dragPreview(), null);
 
   const nextGrab = pointer(x + 40, y + 50);
   assert.equal(pan.down(nextGrab), true);

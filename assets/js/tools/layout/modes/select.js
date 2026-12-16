@@ -1,32 +1,31 @@
 /**
- * PV Layout — Select mode (table editing, AutoCAD-like): selection by click or box, drag with snap,
- * Move / Copy / Paste commands with a base point, nudge with the arrows, delete, and the edit
- * status line.
+ * PV Layout — the Tables tool (AutoCAD-like): selection by click or box, also of tables with strings,
+ * drag with snap, Move / Copy / Paste commands with a base point, nudge with the arrows, delete, and
+ * the status line. The default tool uses the same commands on the tables it selects.
  */
+import { isAdd } from '../selection-rules.js?v=__BUILD__';
 import { moveTables, shiftRemoved, copyTables, deleteTables } from '../edit.js?v=__BUILD__';
 import { t } from '../../../i18n.js?v=__BUILD__';
 
 export function createSelectMode(app) {
   const { $, F, state, mapEl, statusMsg, map, pushHistory, scr, liveTable, tableAt, tablesInBox, localDelta, snapPt } = app;
 
-  function setSelection(ids) {
-    app.selection = new Set(ids);
-    syncEditUi();
-    map.redraw();
-  }
+  const setSelection = (ids) => app.select(ids.length || ids.size ? { kind: 'tables', ids: new Set(ids) } : null);
 
   /** One edit command: an undo step, the new edits, the removed modules following the tables. */
-  function commitEdit(next, removed = state.removed) {
+  function commitEdit(next, removed = state.removed, after = null) {
     pushHistory();
     state.edits = next;
     state.removed = removed;
     app.rebuildLayout();
+    after?.();                       // the strings and cables of these tables, in the same undo step
     app.afterEdit();
   }
   const selectedTables = () => (app.layout ? app.layout.result.tables.filter((tb) => app.selection.has(tb.id)) : []);
   function moveSelection(d) {
     if (!app.selection.size || Math.hypot(d[0], d[1]) < 1e-6) return;
-    commitEdit(moveTables(state.edits, [...app.selection], d), shiftRemoved(state.removed, selectedTables(), d));
+    commitEdit(moveTables(state.edits, [...app.selection], d), shiftRemoved(state.removed, selectedTables(), d),
+      () => app.electricalControls.followTables([...app.selection]));
   }
   function copySelection(d, ids = [...app.selection]) {
     if (!ids.length) return [];
@@ -41,8 +40,10 @@ export function createSelectMode(app) {
     const removed = new Set(state.removed);
     for (const tb of selectedTables()) for (const md of tb.modules) removed.delete(md.key);
     const ids = [...app.selection];
-    app.selection = new Set();
-    commitEdit(deleteTables(state.edits, ids), removed);
+    app.select(null);
+    let strings = 0;
+    commitEdit(deleteTables(state.edits, ids), removed, () => { strings = app.electricalControls.dropStringsOn(ids); });
+    app.toastDeleted({ tables: ids.length, strings });
   }
   /** Arrow keys: 0.1 m (Shift 1 m) along the rows (←/→) or across them (↑/↓ towards the back). */
   function nudge(key, big) {
@@ -51,14 +52,22 @@ export function createSelectMode(app) {
     const [u, v] = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, s], ArrowDown: [0, -s] }[key];
     moveSelection([u * r[0] + v * b[0], u * r[1] + v * b[1]]);
   }
+  /** A command runs in this mode; the tool it was called from comes back when it ends. */
+  let before = null;
+  function toTables() {
+    if (app.mode === 'select') return;
+    before = app.mode;
+    app.setMode('select');
+  }
   function startCmd(kind) {
     if (!app.layout) return;
     if (kind === 'paste') {
       if (!app.clipboard) return;
-      if (app.mode !== 'select') app.setMode('select');
+      toTables();
       app.cmd = { kind, ids: app.clipboard.ids, base: app.clipboard.base };
     } else {
       if (!app.selection.size) return;
+      toTables();
       app.cmd = { kind, ids: [...app.selection], base: null };
     }
     app.tableDrag = null; app.selBox = null;
@@ -67,7 +76,9 @@ export function createSelectMode(app) {
   }
   function endCmd() {
     app.cmd = null;
-    syncEditUi();
+    const tool = before;
+    before = null;
+    if (tool) app.setMode(tool); else syncEditUi();
     map.redraw();
   }
   /** A point of a move / copy command picked on the map (snapped as the ruler). */
@@ -139,17 +150,18 @@ export function createSelectMode(app) {
   /** End of a table drag: the destination of the grabbed point → one move. */
   const dragEnd = () => map.screenToLonLat(app.tableDrag.sx + app.tableDrag.sd[0], app.tableDrag.sy + app.tableDrag.sd[1]);
 
-  /** Table editing: action buttons and the status line (selection count, command prompt, conflicts). */
+  /** The prompt of the command on its way. */
+  const cmdPrompt = () => app.cmd && t(!app.cmd.base ? 'ly.cmd.base' : app.cmd.kind === 'copy' ? 'ly.cmd.copyTo' : app.cmd.kind === 'paste' ? 'ly.cmd.paste' : 'ly.cmd.dest');
+
+  /** The selection bar, and the status line of the tools that select. */
   function syncEditUi() {
-    const has = app.mode === 'select' && app.selection.size > 0 && !!app.layout;
-    for (const id of ['#ly-sel-move', '#ly-sel-copy', '#ly-sel-del']) $(id).disabled = !has;
-    $('#ly-sel-string').disabled = !has || app.selection.size < 2 || !!app.cmd;
-    for (const [id, kind] of [['#ly-sel-move', 'move'], ['#ly-sel-copy', 'copy']]) $(id).setAttribute('aria-pressed', String(app.cmd?.kind === kind));
-    if (app.mode !== 'select') return;
+    app.syncBar?.();
+    if (!['pan', 'hand', 'select'].includes(app.mode) || app.underlay.picking) return;
     const parts = [];
-    if (app.cmd) parts.push(t(!app.cmd.base ? 'ly.cmd.base' : app.cmd.kind === 'copy' ? 'ly.cmd.copyTo' : app.cmd.kind === 'paste' ? 'ly.cmd.paste' : 'ly.cmd.dest'));
-    else parts.push(t('ly.st.select'));
-    if (app.selection.size) parts.push(t('ly.sel.n', { n: F.int.format(app.selection.size) }));
+    if (app.cmd) parts.push(cmdPrompt());
+    else if (app.mode === 'select') parts.push(t('ly.st.select'));
+    else if (app.layout) parts.push(t(app.mode === 'hand' ? 'ly.st.hand' : 'ly.st.pan'));
+    if (state.aoi && !app.cmd) parts.push(t('ly.aoi.locked'));
     if (app.layout?.conflicts.size) parts.push(t('ly.sel.conflicts', { n: F.int.format(app.layout.conflicts.size) }));
     statusMsg.textContent = parts.join(' · ');
   }
@@ -161,7 +173,7 @@ export function createSelectMode(app) {
       if (app.tableDrag || app.selBox) { app.tableDrag = null; app.selBox = null; map.redraw(); }
       else if (app.cmd) endCmd();
       else if (app.selection.size) setSelection([]);
-      else return false;                       // nothing to clear: Esc goes back to Pan
+      else return false;                       // nothing to clear: Esc goes back to the default tool
       return true;
     }
     if (k === 'Enter' && app.cmd) { endCmd(); return true; }
@@ -170,12 +182,15 @@ export function createSelectMode(app) {
     if (ctrl || e.altKey) return false;
     if (k === 'm' || k === 'M') { startCmd('move'); return true; }
     if (k === 'c' || k === 'C') { startCmd('copy'); return true; }
-    if ((k === 'Delete' || k === 'Backspace') && app.selection.size && !app.cmd) { deleteSelection(); return true; }
     if (k.startsWith('Arrow') && app.selection.size && !app.cmd && !app.tableDrag) { nudge(k, e.shiftKey); return true; }
     return false;
   }
-  for (const [id, fn] of [['#ly-sel-move', () => (app.cmd?.kind === 'move' ? endCmd() : startCmd('move'))],
-    ['#ly-sel-copy', () => (app.cmd?.kind === 'copy' ? endCmd() : startCmd('copy'))], ['#ly-sel-del', deleteSelection]]) {
+  /** The table keys while the default tool or the hand has tables selected (or copied ones to paste). */
+  function selectionKey(e) {
+    const paste = (e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V');
+    return (app.selection.size > 0 || (paste && Boolean(app.clipboard))) && selectKey(e);
+  }
+  for (const [id, fn] of [['#ly-sel-move', () => startCmd('move')], ['#ly-sel-copy', () => startCmd('copy')], ['#ly-cmd-end', endCmd]]) {
     $(id).addEventListener('click', () => { fn(); mapEl.focus(); });
   }
   $('#ly-sel-string').addEventListener('click', () => {
@@ -190,13 +205,13 @@ export function createSelectMode(app) {
       const id = tableAt(pt);
       if (!id) {
         if (pt.e.pointerType === 'touch') return false;
-        app.selBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, add: pt.e.shiftKey };
+        app.selBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, add: isAdd(pt.e) };
         return true;
       }
       const tq = app.layout.tq.find((x) => x.id === id);
       const grab = [];
       for (let k = 0; k < 4; k++) grab.push(...map.mercToScreen(tq.q[k * 2], tq.q[k * 2 + 1]));
-      app.tableDrag = { id, sx: pt.sx, sy: pt.sy, start: [pt.lon, pt.lat], grab, targets: null, sd: [0, 0], shift: pt.e.shiftKey };
+      app.tableDrag = { id, sx: pt.sx, sy: pt.sy, start: [pt.lon, pt.lat], grab, targets: null, sd: [0, 0], shift: isAdd(pt.e) };
       return true;
     },
     drag(pt) {
@@ -256,5 +271,5 @@ export function createSelectMode(app) {
     key: selectKey,
   };
 
-  return { setSelection, dragEnd, syncEditUi };
+  return { deleteTables: deleteSelection, selectedTables, selectionKey, cmdPrompt, dragEnd, syncEditUi };
 }

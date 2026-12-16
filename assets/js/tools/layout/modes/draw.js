@@ -11,7 +11,7 @@ export function createDrawMode(app) {
     if (!ring || ring.length < 3) { map.redraw(); return; }
     pushHistory();
     if (app.mode === 'draw') app.addSite(ring);
-    else { state.zones.push(ring); app.selectedZone = state.zones.length - 1; app.renderZones(); app.siteChanged(); }
+    else { state.zones.push(ring); app.siteChanged(); app.select({ kind: 'zone', ids: new Set([state.zones.length - 1]) }); }
     app.setMode('pan');
   }
 

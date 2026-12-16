@@ -38,15 +38,17 @@ export function createSidebar(app) {
     pushHistory();
     state.sites.splice(i, 1);
     if (!state.sites.length) { state.origin = null; app.layout = null; state.filled = false; state.removed.clear(); state.edits = emptyEdits(); }
-    app.selectedSite = -1; app.selectedVertex = null;
+    app.select(null);
     app.siteChanged();
+    app.toastDeleted({ sites: 1 });
   }
   function deleteZone(i) {
     pushHistory();
     state.zones.splice(i, 1);
-    app.selectedZone = -1;
+    app.select(null);
     renderZones();
     app.siteChanged();
+    app.toastDeleted({ zones: 1 });
   }
   function renderZones() {
     const f = state.origin ? localFrame(...state.origin) : null;
@@ -62,7 +64,7 @@ export function createSidebar(app) {
         nm.innerHTML = '<b></b><span></span>';
         nm.querySelector('b').textContent = name(i + 1);
         nm.querySelector('span').textContent = `${F.int.format(Math.round(a))} m²`;
-        nm.addEventListener('click', () => { onSel(i); renderZones(); map.redraw(); map.fitLonLat(z, 120, 20); });
+        nm.addEventListener('click', () => { onSel(i); map.fitLonLat(z, 120, 20); });
         const del = document.createElement('button');
         del.type = 'button';
         del.className = 'ly-zone-del';
@@ -74,8 +76,8 @@ export function createSidebar(app) {
         ul.append(li);
       });
     };
-    fill1($('#ly-sites'), state.sites, app.selectedSite, (n) => t('ly.site.n', { n }), (i) => { app.selectedSite = i; app.selectedZone = -1; }, deleteSite);
-    fill1($('#ly-zones'), state.zones, app.selectedZone, (n) => t('ly.zone.n', { n }), (i) => { app.selectedZone = i; app.selectedSite = -1; }, deleteZone);
+    fill1($('#ly-sites'), state.sites, app.selectedSite, (n) => t('ly.site.n', { n }), (i) => app.select({ kind: 'site', ids: new Set([i]) }), deleteSite);
+    fill1($('#ly-zones'), state.zones, app.selectedZone, (n) => t('ly.zone.n', { n }), (i) => app.select({ kind: 'zone', ids: new Set([i]) }), deleteZone);
     const roads = document.createDocumentFragment();
     state.roads.forEach(({ width, offset }, i) => {
       const li = document.createElement('li');

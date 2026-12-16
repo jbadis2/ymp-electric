@@ -45,6 +45,12 @@ export function createHitTest(app) {
     for (const md of app.layout.mods) if (!state.removed.has(md.key) && inQuad(mx, my, md.m)) return md;
     return null;
   }
+  /** The removed module that was under the pointer: the one Shift brings back with the eraser. */
+  function removedAt(pt) {
+    if (!app.layout || !state.removed.size) return null;
+    const [mx, my] = map.screenToMerc(pt.sx, pt.sy);
+    return app.layout.mods.find((md) => state.removed.has(md.key) && inQuad(mx, my, md.m)) || null;
+  }
   /** Modules crossed by a pointer drag, in travel order even when pointer events skip a module. */
   function modulesAlong(from, to) {
     const layout = app.layout;
@@ -203,7 +209,7 @@ export function createHitTest(app) {
     ? [...lonLatToMerc(state.aoi[0], state.aoi[1]), ...lonLatToMerc(state.aoi[2], state.aoi[3])] : null;
 
   return {
-    ringRef, scr, hitHandle, moduleAt, modulesAlong, liveTable, tableAt, tablesInBox, localDelta, zoneAt, siteAt, snapPt,
+    ringRef, scr, hitHandle, moduleAt, removedAt, modulesAlong, liveTable, tableAt, tablesInBox, localDelta, zoneAt, siteAt, snapPt,
     snapDraw, snapRoadPoint, allPoints, insideAoi, aoiMercator,
   };
 }

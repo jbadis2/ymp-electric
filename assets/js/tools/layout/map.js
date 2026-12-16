@@ -250,6 +250,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
   const pointers = new Map();
   let drag = null;          // { kind: 'pan' | 'handler' | 'pinch', … }
   let lastClick = { t: 0, x: 0, y: 0 };
+  let rightDrag = false;    // the menu event that follows a right drag is not a right click
   const evPoint = (e) => {
     const r = container.getBoundingClientRect();
     const sx = e.clientX - r.left, sy = e.clientY - r.top;
@@ -258,7 +259,8 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
   };
 
   canvas.addEventListener('pointerdown', (e) => {
-    const middle = e.button === 1 && e.pointerType === 'mouse';      // middle drag always pans
+    const middle = (e.button === 1 || e.button === 2) && e.pointerType === 'mouse';   // middle or right drag always pans
+    rightDrag = false;
     if (e.button !== 0 && e.pointerType === 'mouse' && !middle) return;
     if (middle) e.preventDefault();
     canvas.setPointerCapture(e.pointerId);
@@ -300,6 +302,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     pointers.delete(e.pointerId);
     if (!drag) return;
     const d = drag;
+    rightDrag = e.button === 2 && d.moved;
     if (d.kind === 'pinch') { if (!pointers.size) drag = null; return; }
     drag = null;
     container.classList.remove('panning');
@@ -317,7 +320,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
   canvas.addEventListener('pointerleave', () => { if (!drag) handler.leave?.(); });
-  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); handler.context?.(evPoint(e)); });
+  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!rightDrag) handler.context?.(evPoint(e)); rightDrag = false; });
   canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });   // no autoscroll
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
