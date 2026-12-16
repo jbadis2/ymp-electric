@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { afterBox, afterClick, countDeleted, hasSmallTables, isAdd, stringsForInverter, stringsOnTables } from '../assets/js/tools/layout/selection-rules.js';
+import { afterBox, afterClick, countDeleted, hasSmallTables, isAdd, stringsForInverter, stringsOnTables, tapAdds } from '../assets/js/tools/layout/selection-rules.js';
 import { sharedRun, shiftRun } from '../assets/js/tools/layout/cable-run.js';
 import { designOfFill, tableSizeEntry, tableTotal } from '../assets/js/tools/layout/design-inputs.js';
 
@@ -25,6 +25,14 @@ test('an added click toggles objects of one kind and never mixes kinds', () => {
   assert.deepEqual(afterClick(sel('inverter', 1), sel('inverter', 2), true), sel('inverter', 1), 'one inverter at a time');
   assert.deepEqual(afterClick(sel('cable', 'positive:1', 'negative:1'), sel('cable', 'positive:2', 'negative:2'), true),
     sel('cable', 'positive:1', 'negative:1', 'positive:2', 'negative:2'));
+});
+
+test('a tap adds to a selection of the same kind, and starts anew otherwise', () => {
+  assert.equal(tapAdds(sel('strings', 1), sel('strings', 2)), true);
+  assert.equal(tapAdds(null, sel('strings', 2)), false);
+  assert.equal(tapAdds(sel('strings', 1), null), false);
+  assert.equal(tapAdds(sel('strings', 1), sel('inverter', 2)), false);
+  assert.equal(tapAdds(sel('inverter', 1), sel('inverter', 2)), false);
 });
 
 test('a box takes strings before tables before an inverter, and adds only the same kind', () => {

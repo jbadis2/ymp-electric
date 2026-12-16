@@ -160,7 +160,7 @@ export function createSelectMode(app) {
     const parts = [];
     if (app.cmd) parts.push(cmdPrompt());
     else if (app.mode === 'select') parts.push(t('ly.st.select'));
-    else if (app.layout) parts.push(t(app.mode === 'hand' ? 'ly.st.hand' : 'ly.st.pan'));
+    else if (app.layout) parts.push(t(app.mode === 'hand' ? 'ly.st.hand' : matchMedia('(pointer: coarse)').matches ? 'ly.st.touch' : 'ly.st.pan'));
     if (state.aoi && !app.cmd) parts.push(t('ly.aoi.locked'));
     if (app.layout?.conflicts.size) parts.push(t('ly.sel.conflicts', { n: F.int.format(app.layout.conflicts.size) }));
     statusMsg.textContent = parts.join(' · ');

@@ -9,6 +9,9 @@ const MANY = new Set(['strings', 'cable', 'tables']);   // kinds that hold sever
 /** Ctrl, Cmd and Shift all mean "add to the selection". */
 export const isAdd = (e) => Boolean(e && (e.ctrlKey || e.metaKey || e.shiftKey));
 
+/** A finger has no Ctrl: once something of a kind is selected, a tap on another of that kind adds it. */
+export const tapAdds = (current, hit) => Boolean(current && hit && hit.kind === current.kind && MANY.has(hit.kind));
+
 const some = (kind, ids) => (ids.size ? { kind, ids } : null);
 
 /**

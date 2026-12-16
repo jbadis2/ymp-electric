@@ -31,6 +31,11 @@ export function createPanMode(app) {
   }
   const onSelectedTable = (pt) => app.selection.size > 0 && app.selection.has(tableAt(pt));
 
+  function onSelectedString(pt) {
+    const module = moduleAt(pt), owner = module && app.layout.manualAssignments?.get(module.key), now = app.selected();
+    return Boolean(owner) && now?.kind === 'strings' && now.ids.has(owner.string);
+  }
+
   app.modes.pan = {
     down(pt) {
       press = null;
@@ -46,9 +51,11 @@ export function createPanMode(app) {
       }
       if (!add && onSelectedTable(pt) && app.modes.select.down(pt)) { press = 'tables'; return true; }
       if (!add && lineToDrag(pt) && controls().startDrag(pt, true)) { press = 'object'; return true; }
-      // a finger moves the map, and so does the mouse while there is nothing to box
-      if (pt.e.pointerType === 'touch' || (!app.layout && !state.manualElectrical.inverters.length)) return false;
-      app.electricalBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, add };
+      // a finger moves the map, except from a selected string: there it draws a box that adds;
+      // the mouse moves it while there is nothing to box
+      const finger = pt.e.pointerType === 'touch';
+      if (finger ? !onSelectedString(pt) : (!app.layout && !state.manualElectrical.inverters.length)) return false;
+      app.electricalBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, add: add || finger };
       press = 'box';
       return true;
     },

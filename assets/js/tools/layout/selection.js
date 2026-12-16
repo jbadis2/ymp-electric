@@ -3,7 +3,7 @@
  * under the pointer or in a box, selecting it, clearing it and deleting it. The strings,
  * inverters and cables are kept by the electrical controls, the rest by the app.
  */
-import { afterBox, afterClick, isAdd } from './selection-rules.js?v=__BUILD__';
+import { afterBox, afterClick, isAdd, tapAdds } from './selection-rules.js?v=__BUILD__';
 
 const ELECTRICAL = new Set(['strings', 'cable', 'inverter', 'outlet', 'trench']);
 const only = (id) => new Set([id]);
@@ -66,7 +66,10 @@ export function createSelection(app) {
     const site = siteUnder(pt);
     return site >= 0 ? { kind: 'site', ids: only(site) } : null;
   }
-  const pickAt = (pt, handles) => select(afterClick(selected(), objectAt(pt, handles), isAdd(pt.e)));
+  function pickAt(pt, handles) {
+    const now = selected(), hit = objectAt(pt, handles);
+    select(afterClick(now, hit, isAdd(pt.e) || (pt.e?.pointerType === 'touch' && tapAdds(now, hit))));
+  }
 
   /** A box touches what it overlaps, whichever way it was drawn. */
   function pickBox({ x0, y0, x1, y1, add }) {
