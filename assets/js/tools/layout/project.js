@@ -152,7 +152,9 @@ export function createProject(app) {
     app.cancelCalc();
     clearHistory();
     app.stale = false;
+    app.selectedZone = app.selectedSite = -1; app.selectedVertex = null;   // a selection points into the project being closed
     app.hoverPt = app.dragging = app.eraseBox = null;
+    app.electricalControls?.setSelection(null);
     app.selection = new Set(); app.cmd = app.clipboard = app.tableDrag = app.selBox = app.layoutBase = null;
     mapEl.dataset.cursor = '';
     cursorEl.textContent = '';

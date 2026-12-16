@@ -40,7 +40,7 @@ function fixture(context) {
     F: { plain: format, m0: format, m2: format, kwp: format, int: format, pct: format },
     fmtLen: String, fmtArea: String, syncControls() {}, syncEditUi() {}, stale: false, selection: new Set(),
     map: { redraw() {}, setBasemap() {}, setClip() {}, setView(...args) { view = args; }, fitLonLat() { fits++; } },
-    electricalControls: { refresh() {} }, underlay: { discard() {}, sync() {} },
+    electricalControls: { refresh() {}, setSelection() {} }, underlay: { discard() {}, sync() {} },
     mapEl: $('#map'), cursorEl: $('#cursor'), allPoints: () => app.state.sites.flat(), aoiMercator: () => null,
     setMode() {}, select() {}, renderZones() {}, closePreview() {}, closeTerrain() {},
   };
@@ -131,6 +131,18 @@ test('JSON import preserves the exact active panel assignments, and accepts proj
   assert.equal(app.stale, false);
   assert.deepEqual([...app.layout.manualAssignments], assignments);
   assert.equal(fits(), 1);
+});
+
+test('opening a project lets go of a selected zone that the new one does not have', async (context) => {
+  const { app, state, reopen } = fixture(context);
+  app.recompute(true);
+  const data = JSON.stringify({ ...app.snapshot(), zones: [] });
+  app.selectedZone = 0;
+  let seen;
+  app.setMode = () => { seen ??= [app.selectedZone, state.zones.length]; };   // the tools redraw at once
+  await reopen(data);
+  assert.deepEqual(seen, [-1, 0]);
+  assert.equal(app.selectedZone, -1);
 });
 
 test('B3: undo brings the removed panels back as they were, and a refill too', (context) => {

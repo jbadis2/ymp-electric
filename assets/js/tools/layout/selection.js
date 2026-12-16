@@ -17,8 +17,8 @@ export function createSelection(app) {
     if (electrical) return electrical;
     if (app.selection.size && app.layout) return { kind: 'tables', ids: app.selection };
     if (app.selectedVertex) return { kind: 'corner', ids: only(0), vertex: app.selectedVertex };
-    if (app.selectedZone >= 0) return { kind: 'zone', ids: only(app.selectedZone) };
-    if (app.selectedSite >= 0) return { kind: 'site', ids: only(app.selectedSite) };
+    if (state.zones[app.selectedZone]) return { kind: 'zone', ids: only(app.selectedZone) };
+    if (state.sites[app.selectedSite]) return { kind: 'site', ids: only(app.selectedSite) };
     return null;
   }
 
