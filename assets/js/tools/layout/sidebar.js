@@ -69,8 +69,8 @@ export function createSidebar(app) {
         const del = document.createElement('button');
         del.type = 'button';
         del.className = 'ly-zone-del';
-        del.title = t('ly.del');
-        del.setAttribute('aria-label', `${t('ly.del')} ${name(i + 1)}`);
+        del.title = `${t('ly.del')}: ${name(i + 1)}`;
+        del.setAttribute('aria-label', del.title);
         del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
         del.addEventListener('click', () => onDel(i));
         li.append(nm, del);
@@ -94,8 +94,8 @@ export function createSidebar(app) {
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'ly-zone-del';
-      del.title = t('ly.del');
-      del.setAttribute('aria-label', `${t('ly.del')} ${name.textContent}`);
+      del.title = `${t('ly.del')}: ${name.textContent}`;
+      del.setAttribute('aria-label', del.title);
       del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
       del.addEventListener('click', () => {
         pushHistory();
