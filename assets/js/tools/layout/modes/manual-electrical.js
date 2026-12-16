@@ -31,6 +31,7 @@ export function createManualElectricalMode(app) {
       const type = controls.type();
       if (type === 'string') controls.addModules([moduleAt(pt)], true);
       else if (type === 'join') controls.pickTable(tableAt(pt));
+      else if (type === 'route' && controls.atRouteEnd(pt)) controls.finish();
       else {
         const point = pointFor(pt);
         if (insideAoi(point.lon, point.lat)) controls.registerPoint([point.lon, point.lat]);

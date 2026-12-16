@@ -1465,6 +1465,8 @@ html[data-tool="layout"] .footer { display: none; }
   background: rgba(10, 11, 10, .86); border: 1px solid rgba(255, 255, 255, .16); border-radius: 12px; backdrop-filter: blur(8px);
   color: #edf0e9; font-size: 13px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); pointer-events: auto;
 }
+/* the tool in use is lime on its button, in both themes */
+:is(.ly-btns, .ly-electrical-fields) .btn:is(.on, [aria-pressed="true"]) { background: var(--brand-lime); color: var(--brand-black); border-color: var(--brand-lime); }
 .ly-tool-pair { display: flex; gap: 2px; }
 .ly-bar-group { display: contents; }
 .ly-bar-connect, .ly-bar-chips { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; }
@@ -1498,6 +1500,7 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-electrical-fields .ly-el-inline { display: flex; align-items: center; justify-content: space-between; }
 .ly-electrical-fields .ly-el-inline input { width: 84px; }
 .ly-electrical :is(select, input:not([type="checkbox"])) { padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; }
+.ly-electrical-more input[type="checkbox"] { accent-color: var(--sun); }
 .ly-electrical-more .ly-el-check { display: flex; gap: 6px; align-items: center; min-height: 34px; font-size: 12px; }
 
 /* Locked preview */

@@ -80,6 +80,7 @@ export function createSelectionBar(app) {
       show('#ly-bar-draw', Boolean(one));
       show('#ly-bar-cable-auto', strings.size > 0);
       show('#ly-bar-cable-strings', strings.size > 0);
+      remove.hidden = Boolean(parts) && parts.every((item) => item.state === 'none');
       part.value = ids.size > 1 ? 'both' : one?.kind || 'both';
       if (!one) return [strings.size ? t('ly.bar.cables', { n: F.int.format(strings.size) }) : count('cable', ids.size)];
       const inverter = project().inverters.find(({ id }) => id === one.inverter);
@@ -142,7 +143,12 @@ export function createSelectionBar(app) {
   on('#ly-bar-cable', () => app.select({ kind: 'cable', ids: new Set(controls.dcKeys(first('strings'))) }));
   on('#ly-bar-inverter-strings', () => app.select({ kind: 'strings', ids: controls.stringsOf(first('inverter')) }));
   on('#ly-bar-inverter-route', () => controls.routeInverter(first('inverter')));
-  on('#ly-bar-inverter-ac', () => app.select({ kind: 'cable', ids: new Set([`ac:${first('inverter')}`]) }));
+  // the cable there is, or straight to drawing it
+  on('#ly-bar-inverter-ac', () => {
+    const id = first('inverter'), key = `ac:${id}`;
+    if (project().routes.some(({ kind, inverter }) => kind === 'ac' && inverter === id)) app.select({ kind: 'cable', ids: new Set([key]) });
+    else controls.drawRoutes([key]);
+  });
   on('#ly-el-move', controls.startMove);
   on('#ly-bar-outlet-move', controls.placeOutlet);
   on('#ly-bar-draw', () => controls.drawRoutes([...app.selected().ids]));

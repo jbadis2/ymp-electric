@@ -154,8 +154,9 @@ export function createInteraction(app) {
     else if (at !== typed && undoKey(e)) e.preventDefault();
     else if (at.matches('button') && ['Escape', 'Delete', 'Backspace'].includes(e.key)) mapKey(e);
   });
-  mapEl.addEventListener('keyup', (e) => { if (e.key === ' ') app.spaceDown = false; });
+  document.addEventListener('keyup', (e) => { if (e.key === ' ') app.spaceDown = false; });
   mapEl.addEventListener('blur', () => { app.spaceDown = false; });
+  window.addEventListener('blur', () => { app.spaceDown = false; });
 
   return { onDown, onDrag, onCancel, onUp, onClick, onDblClick, onContext, onHover, setMode };
 }

@@ -343,6 +343,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     if (joining()) return joinHint();
     if (action.type === 'string') return `${t('ly.manual.hint.string')} ${t('ly.manual.selectedPanels', { n: action.modules.length })}`;
     if (action.type === 'inverter') return [t(hint('inverter')), inverterLabel()].filter(Boolean).join(' · ');
+    if (action.type === 'route') return t(action.routes[0].kind === 'ac' ? 'ly.manual.hint.routeAc' : 'ly.manual.hint.route');
     return t(hint(action.type));
   }
   /** What the inverter about to be placed takes: "7 strings", "7 of 10 strings (the free ones)". */
@@ -354,7 +355,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
 
   const hint = (type) => ({
     inverter: 'ly.manual.hint.inverter', move: 'ly.el.hint.move',
-    outlet: 'ly.el.hint.outlet', trench: 'ly.el.hint.trench', route: 'ly.manual.hint.route',
+    outlet: 'ly.el.hint.outlet', trench: 'ly.el.hint.trench',
   })[type];
   /** A new string from its first and last module, wired by the chosen method. */
   const autoWiring = () => action?.type === 'string' && action.id == null;
@@ -859,6 +860,14 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
 
   const withoutRoutes = (changed) => project().routes.filter(({ kind, string }) => kind === 'ac' || !changed.has(string));
 
+  /** A click on the inverter or the AC panel where the cable ends finishes it. */
+  function atRouteEnd(pt) {
+    const end = action?.type === 'route' && manualRouteAnchors(solution(), action.routes[0])?.end;
+    if (!end) return false;
+    const [x, y] = map.lonLatToScreen(...end);
+    return Math.hypot(x - pt.sx, y - pt.sy) < 12;
+  }
+
   function canFinish() {
     if (action?.type === 'string') return action.modules.length > 0 && liveLayout();
     if (action?.type === 'trench') return action.points.length >= 2 && action.points.some((point) => !samePoint(point, action.points[0]));
@@ -1100,7 +1109,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     autoWiring, open,
     selected, setSelection, stringsIn, invertersIn, equipmentAt, lineAt, deleteSelected,
     dragTarget, startDrag, dragTo, finishDrag, cancelDrag, dragPreview, cablePreview, dragging: () => Boolean(drag),
-    eraseTarget, eraseBoxTarget, erase, eraseIn, followTables, dropStringsOn,
+    atRouteEnd, eraseTarget, eraseBoxTarget, erase, eraseIn, followTables, dropStringsOn,
     connect, placeInverter, editString, swap, startMove, rename, drawRoutes, cableParts, cableStrings, routeStrings, routeInverter, placeOutlet, linesOf, stringsOf, dcKeys,
     names: { string: stringName, inverter: inverterName }, pickedStrings: picked, pickedInverter: inverter,
   };
