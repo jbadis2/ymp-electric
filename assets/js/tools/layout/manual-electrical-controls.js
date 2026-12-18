@@ -1,11 +1,11 @@
 import { t } from '../../i18n.js?v=__BUILD__';
 import { availableStringIds, manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
-import { applyStringPattern, groupTables, stringFromTables, stringFromTerminals } from './manual-stringing.js?v=__BUILD__';
+import { applyStringPattern, bridgeFinder, groupTables, joinedTables, joinProblem, stringFromTables, stringPlan } from './manual-stringing.js?v=__BUILD__';
 import { routeStringCables } from './cable-router.js?v=__BUILD__';
 import { quadHitsBox } from './edit.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
 import { sharedRun, shiftRun } from './cable-run.js?v=__BUILD__';
-import { hasSmallTables, stringsForInverter, stringsOnTables } from './selection-rules.js?v=__BUILD__';
+import { stringsForInverter, stringsOnTables } from './selection-rules.js?v=__BUILD__';
 
 const stringName = (id) => `STR ${id + 1}`;
 const inverterName = ({ id, name }) => name || `INV-${id + 1}`;
@@ -89,10 +89,6 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     return Boolean(mod) && !state.removed.has(mod.key) && ownerOf(mod) == null;
   };
 
-  /** The string from the clicked + to the hovered or clicked −. */
-  function fromTerminals(minus) {
-    return stringFromTerminals({ tables: app.layout.result.tables, plus: action.first, minus, size: stringSize(), free: freeModule });
-  }
 
   const freeCount = () => (liveLayout() ? app.layout.mods.filter((mod) => !state.removed.has(mod.key) && !app.layout.manualAssignments?.has(mod.key)).length : 0);
 
@@ -282,7 +278,6 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     tool('trench', 'trench');
     el('outlet').disabled = el('trench').disabled = active && !free && action.type !== 'outlet' && action.type !== 'trench';
     el('auto-join').disabled = !free || !live;
-    el('join-tools').hidden = !joining() && !smallTables();
     for (const button of wiringButtons) button.setAttribute('aria-pressed', String(button.dataset.joinWiring === joinWiring()));
     el('pattern').disabled = !free || !data.strings.length || !live;
     el('auto-route').disabled = active || !autoRouteTargets().length;
@@ -317,17 +312,6 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     el('csv').disabled = !solution().dc.some(({ metres }) => metres > 0) && !solution().ac.some(({ metres }) => metres > 0);
 
     refreshDraft();
-  }
-
-  /** Tables smaller than a string, with free panels: only then do the joining tools show. */
-  let small = null;
-  function smallTables() {
-    if (!liveLayout()) return false;
-    const { layout } = app, owners = layout.manualAssignments, size = stringSize(), gone = state.removed.size;
-    if (small?.layout !== layout || small.owners !== owners || small.size !== size || small.gone !== gone) {
-      small = { layout, owners, size, gone, found: hasSmallTables(layout.result.tables, size, tableRules()) };
-    }
-    return small.found;
   }
 
   function refreshDraft() {
@@ -387,36 +371,6 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     return owner && owner.string !== action.id ? owner.string : null;
   }
 
-  function autoEnd(module) {
-    if (!module?.ref) return;
-    const taken = ownerOf(module);
-    if (taken != null) { toast(t('ly.manual.panelTaken', { string: stringName(taken) })); return; }
-    if (!action.first) {
-      action.first = module.ref;
-      refreshDraft();
-      map.redraw();
-      return;
-    }
-    const result = fromTerminals(module.ref);
-    if (result.error) {
-      if (result.error === 'same') return;
-      const key = { long: 'ly.manual.err.long', shape: 'ly.manual.err.shape', odd: 'ly.manual.err.odd', row: 'ly.manual.err.row' }[result.error];
-      toast(key ? t(key, { n: stringSize() }) : t('ly.manual.routeUnavailable'));
-      return;
-    }
-    const mods = result.modules.map(({ tableId, slot }) => findModule(tableId, slot)).filter(Boolean);
-    const busy = mods.map(ownerOf).find((owner) => owner != null);
-    if (busy != null) { toast(t('ly.manual.panelTaken', { string: stringName(busy) })); return; }
-    const data = project(), id = data.nextString;
-    app.select?.(null);
-    selection = some('strings', new Set([id]));
-    action.first = null;
-    commit({ ...data, strings: [...data.strings, { id, modules: mods.map(({ ref }) => ref), inverter: null, reversed: false }] });
-    toast(result.short ? t('ly.manual.shortString', { string: stringName(id), n: mods.length, size: stringSize() })
-      : t('ly.manual.autoSaved', { string: stringName(id), n: mods.length }));
-    refreshDraft();
-  }
-
   const slotIndex = new WeakMap();
   function findModule(tableId, slot) {
     let index = slotIndex.get(app.layout);
@@ -427,7 +381,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     return index.get(`${tableId}|${slot}`) || null;
   }
 
-  /* ── one string from small tables: picked one by one, or grouped automatically ── */
+  /* ── one string from its + and −: on one table or row (String), or on the tables picked (Ένωση τραπεζιών) ── */
   const joinWiring = () => (stringing.wiring === 'leapfrog' ? 'leapfrog' : 'daisy');
   const tableRules = () => ({
     size: stringSize(),
@@ -435,69 +389,190 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       const module = findModule(id, slot);
       return Boolean(module) && !state.removed.has(module.key);
     },
-    free: (id, slot) => !app.layout.manualAssignments?.has(findModule(id, slot).key),
+    free: (id, slot) => { const module = findModule(id, slot); return Boolean(module) && !app.layout.manualAssignments?.has(module.key); },
   });
+  const sameRef = (a, b) => a && b && a.tableId === b.tableId && a.slot === b.slot;
 
-  function createTableString(tables) {
-    if (!liveLayout()) { toast(t('ly.manual.hint.fill')); return; }
-    const size = stringSize();
-    const result = stringFromTables({ tables, wiring: joinWiring(), ...tableRules() });
-    if (result.error) {
-      toast(t(`ly.manual.tableString.${result.error}`, { n: result.count, size }));
-      return;
-    }
-    const data = project(), id = data.nextString;
-    const modules = result.modules.map(({ tableId, slot }) => findModule(tableId, slot).ref);
+  /** Save the string the + and − gave, select it, and wait for the next one. */
+  function saveString(result) {
+    const mods = result.modules.map(({ tableId, slot }) => findModule(tableId, slot)).filter(Boolean);
+    const busy = mods.map(ownerOf).find((owner) => owner != null);
+    if (busy != null) { toast(t('ly.manual.panelTaken', { string: stringName(busy) })); return false; }
+    const data = project(), id = data.nextString, size = stringSize();
     app.select?.(null);
     selection = some('strings', new Set([id]));
-    commit({ ...data, strings: [...data.strings, { id, modules, inverter: null, reversed: false }] });
-    toast(t('ly.manual.autoSaved', { string: stringName(id), n: modules.length }));
+    commit({ ...data, strings: [...data.strings, { id, modules: mods.map(({ ref }) => ref), inverter: null, reversed: false }] });
+    toast(mods.length < size ? t('ly.manual.shortString', { string: stringName(id), n: mods.length, size })
+      : t('ly.manual.autoSaved', { string: stringName(id), n: mods.length }));
+    return true;
+  }
+  const errorText = (error) => {
+    const key = { minus: 'ly.manual.err.minus', plus: 'ly.manual.err.plus', long: 'ly.manual.err.long', shape: 'ly.manual.err.shape', odd: 'ly.manual.err.odd', row: 'ly.manual.err.row' }[error];
+    return key ? t(key, { n: stringSize() }) : t('ly.manual.routeUnavailable');
+  };
+  /** What the preview says beside the pointer: "Leapfrog · 28 · 2 extensions 15.6 m". */
+  function stringLabel(result) {
+    const { m1 } = app.F || {};
+    const metres = m1 ? m1.format(result.metres) : result.metres.toFixed(1);
+    return [
+      t(result.style === 'leapfrog' ? 'ly.manual.join.leapfrog' : 'ly.manual.join.daisy'),
+      String(result.modules.length),
+      result.extensions ? t(result.extensions === 1 ? 'ly.manual.ext.one' : 'ly.manual.ext', { n: result.extensions, m: metres }) : '',
+      result.farEnd ? t('ly.manual.farEnd') : '',
+    ].filter(Boolean).join(' · ');
+  }
+  const finders = new WeakMap();
+  /** The extension cable from module a to module b, as the saved string will draw it; null where the leads reach. */
+  const bridgeOf = (a, b) => {
+    const { tables } = app.layout.result;
+    if (!finders.has(tables)) finders.set(tables, bridgeFinder(tables));
+    return finders.get(tables)(a, b);
+  };
+  /** The map preview of a string: its modules, the path with its extension cables, the label. */
+  function stringDraft(result) {
+    const modules = result.modules.map(({ tableId, slot }) => findModule(tableId, slot)).filter(Boolean);
+    const { frame } = app.layout, points = [], bridges = [];
+    modules.forEach((mod, i) => {
+      const bridge = i && bridgeOf(result.modules[i - 1], result.modules[i]);
+      if (bridge) {
+        const way = bridge.points.slice(1, -1).map((p) => frame.toLonLat(...p));
+        points.push(...way);
+        bridges.push([modules[i - 1].center, ...way, mod.center]);
+      }
+      points.push(mod.center);
+    });
+    return { modules, points, dots: modules.map(({ center }) => center), bridges, label: stringLabel(result) };
+  }
+  const centres = (refs) => refs.map((ref) => findModule(ref.tableId, ref.slot)?.center).filter(Boolean);
+
+  /** The String tool: the first click sets +, the second −. */
+  function autoEnd(module) {
+    if (!module?.ref) return;
+    const taken = ownerOf(module);
+    if (taken != null) { toast(t('ly.manual.panelTaken', { string: stringName(taken) })); return; }
+    if (!action.first) {
+      const plan = stringPlan({ tables: app.layout.result.tables, plus: module.ref, ...tableRules() });
+      if (plan.error) { toast(errorText(plan.error)); return; }
+      action.first = module.ref;
+      action.plan = plan;
+      action.marks = centres(plan.minus());
+      action.preview = null;
+      refreshDraft();
+      map.redraw();
+      return;
+    }
+    const result = action.plan.string(module.ref, joinWiring());
+    if (result.error) {
+      if (result.error !== 'same') toast(errorText(result.error));
+      return;
+    }
+    if (saveString(result)) { action.first = action.plan = action.marks = action.preview = null; }
+    refreshDraft();
   }
 
   const tablesOf = (ids) => ids.map((id) => app.layout.result.tables.find((table) => table.id === id)).filter(Boolean);
-  const liveModules = (table) => table.modules.map((_, slot) => findModule(table.id, slot)).filter((mod) => mod && !state.removed.has(mod.key));
-  const joinedCount = () => tablesOf(action.tables).reduce((n, table) => n + liveModules(table).length, 0);
-  const joinHint = () => (action.tables.length
-    ? t('ly.manual.join.count', { n: joinedCount(), size: stringSize() }) : t('ly.manual.hint.join'));
+  const freeModules = (table) => {
+    const { live, free } = tableRules();
+    return table.modules.reduce((n, _, slot) => n + (live(table.id, slot) && free(table.id, slot) ? 1 : 0), 0);
+  };
+  const joinedCount = () => tablesOf(action.tables).reduce((n, table) => n + freeModules(table), 0);
+  function joinHint() {
+    if (!action.tables.length) return t('ly.manual.hint.join');
+    const count = t('ly.manual.join.count', { n: joinedCount(), size: stringSize() });
+    if (!action.joined) return count;
+    return `${count} · ${t(action.first ? 'ly.manual.hint.endsLast' : 'ly.manual.hint.ends')}`;
+  }
 
   /** Why a table cannot join the picked ones, as a message; null when it can. */
   function joinError(table) {
-    const mods = liveModules(table), size = stringSize(), left = size - joinedCount();
-    if (mods.some((mod) => app.layout.manualAssignments?.has(mod.key))) return t('ly.manual.join.taken');
-    if (mods.length >= size) return t('ly.manual.join.big', { n: mods.length, size });
-    return mods.length > left ? t('ly.manual.join.over', { n: mods.length, left }) : null;
+    const n = freeModules(table), left = stringSize() - joinedCount();
+    if (!n) return t('ly.manual.join.taken');
+    const problem = joinProblem(tablesOf(action.tables), table);
+    if (problem) return t(`ly.manual.join.${problem}`);
+    return n > left ? t('ly.manual.join.over', { n, left }) : null;
+  }
+  /** Once the picked tables hold exactly one string: one virtual table, waiting for + and −. */
+  function settleJoin() {
+    action.first = action.marks = action.preview = null;
+    action.joined = joinedCount() === stringSize()
+      ? joinedTables({ tables: tablesOf(action.tables), ...tableRules(), around: app.layout.result.tables }) : null;
+    action.starts = action.joined ? centres(action.joined.plus()) : null;
+  }
+  /** Add tables to the picked ones, in order; the first that does not fit says why. */
+  function addTables(ids) {
+    let error = null;
+    for (const id of ids) {
+      if (action.joined || action.tables.includes(id)) continue;
+      const [table] = tablesOf([id]);
+      const why = table && joinError(table);
+      if (!table || why) { error ||= why; continue; }
+      action.tables.push(id);
+      settleJoin();
+    }
+    if (error && ids.length === 1) toast(error);
+    else if (error && !action.joined) toast(error);
   }
 
-  function pickTable(id) {
-    const [table] = joining() && liveLayout() && id ? tablesOf([id]) : [];
-    if (!table) return;
-    if (action.tables.includes(id)) action.tables = action.tables.filter((other) => other !== id);
-    else {
-      const error = joinError(table);
-      if (error) { toast(error); return; }
-      action.tables.push(id);
-      if (joinedCount() === stringSize()) {
-        const tables = tablesOf(action.tables);
-        action.tables = [];
-        createTableString(tables);
-      }
+  /** A click while joining: a table to add or take out; then the + and the − on the joined tables. */
+  function pickJoin(module, id) {
+    if (!joining() || !liveLayout()) return;
+    const ref = module?.ref;
+    if (!action.joined) {
+      if (!id) return;
+      if (action.tables.includes(id)) { action.tables = action.tables.filter((other) => other !== id); settleJoin(); }
+      else addTables([id]);
+    } else if (!action.first) {
+      if (!ref || !action.joined.has(ref)) return;   // outside the joined tables: nothing
+      if (!action.joined.minus(ref).length) { toast(t('ly.manual.err.plus')); return; }
+      action.first = ref;
+      action.marks = centres(action.joined.minus(ref));
+    } else {
+      if (!ref || sameRef(ref, action.first)) return;
+      const result = action.joined.has(ref) && action.joined.string(action.first, ref, joinWiring());
+      if (!result) { toast(t('ly.manual.err.minus')); return; }
+      if (saveString(result)) { action.tables = []; settleJoin(); }
     }
     refreshDraft();
     map.redraw();
   }
+  /** Shift or Ctrl + drag while joining: every table in the box. */
+  function pickJoinBox(ids) {
+    if (!joining() || !liveLayout() || action.joined) return;
+    addTables(ids);
+    refreshDraft();
+    map.redraw();
+  }
+  const collecting = () => joining() && !action.joined;
 
-  /** The picked tables with the one under the pointer: wired as they will be once they make a string. */
+  /** From the selection bar: the selected tables, ready for + and − in the joining tool. */
+  function createTableString(tables) {
+    if (!liveLayout()) { toast(t('ly.manual.hint.fill')); return; }
+    const size = stringSize(), { live, free } = tableRules();
+    const count = tables.reduce((n, table) => n + table.modules.reduce((m, _, slot) => m + (live(table.id, slot) && free(table.id, slot) ? 1 : 0), 0), 0);
+    if (count !== size) { toast(t('ly.manual.tableString.count', { n: count, size })); return; }
+    start({ type: 'join', tables: [], joined: null });
+    addTables(tables.map(({ id }) => id));
+    refreshDraft();
+    map.redraw();
+  }
+
+  /** While joining: the picked tables (with the one under the pointer when it fits), then + and − on them. */
   function joinPreview(pt) {
-    const ids = [...action.tables], hover = pt && app.tableAt(pt);
-    if (hover && !ids.includes(hover) && !joinError(tablesOf([hover])[0])) ids.push(hover);
-    const key = JSON.stringify([ids, joinWiring(), stringSize()]);
-    if (action.preview?.key !== key) {
-      const tables = tablesOf(ids);
-      const result = stringFromTables({ tables, wiring: joinWiring(), ...tableRules() });
-      const modules = result.modules ? result.modules.map(({ tableId, slot }) => findModule(tableId, slot)) : tables.flatMap(liveModules);
-      action.preview = { key, modules, points: result.modules ? modules.map(({ center }) => center) : [] };
-    }
-    return { action: 'string', points: action.preview.points, modules: action.preview.modules };
+    if (!action.joined) return { action: 'string', points: [], modules: [] };
+    const modules = tablesOf(action.tables).flatMap((table) => table.modules.map((_, slot) => findModule(table.id, slot)))
+      .filter((mod) => mod && tableRules().live(mod.ref.tableId, mod.ref.slot) && tableRules().free(mod.ref.tableId, mod.ref.slot));
+    if (!action.first) return { action: 'string', points: [], modules, marks: action.starts };
+    const plus = findModule(action.first.tableId, action.first.slot);
+    const hover = pt && app.moduleAt?.(pt);
+    const result = hover?.ref && !sameRef(hover.ref, action.first) && action.joined.has(hover.ref) ? cachedString(hover.ref, () => action.joined.string(action.first, hover.ref, joinWiring())) : null;
+    if (!result) return { action: 'string', points: [], modules, marks: action.marks, plus: plus?.center };
+    return { action: 'string', ...stringDraft(result), plus: plus?.center, marks: action.marks };
+  }
+  /** One string per hovered − and wiring, while the pointer stays on it. */
+  function cachedString(minus, make) {
+    const key = `${minus.tableId}|${minus.slot}|${joinWiring()}`;
+    if (action.preview?.key !== key) { const result = make(); action.preview = { key, result: result && !result.error ? result : null }; }
+    return action.preview.result;
   }
 
   /** Every small table without a string, joined where a few of them make one. */
@@ -506,7 +581,8 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     const rules = tableRules(), tables = new Map(app.layout.result.tables.map((table) => [table.id, table]));
     const { groups, left } = groupTables({ tables: [...tables.values()], ...rules });
     const data = project(), ids = availableStringIds(new Set(data.strings.map(({ id }) => id)));
-    const added = groups.map((group) => stringFromTables({ tables: group.map((id) => tables.get(id)), wiring: joinWiring(), ...rules }))
+    const around = app.layout.result.tables;
+    const added = groups.map((group) => stringFromTables({ tables: group.map((id) => tables.get(id)), wiring: joinWiring(), ...rules, around }))
       .filter(({ modules }) => modules).map(({ modules }) => ({
         id: ids.next().value, inverter: null, reversed: false,
         modules: modules.map(({ tableId, slot }) => findModule(tableId, slot).ref),
@@ -520,8 +596,16 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       : t(left.length ? 'ly.manual.join.doneLeft' : 'ly.manual.join.done', { n: added.length, left: left.length }));
     map.redraw();
   }
-  /** The tables left without a partner, marked until the next change. */
-  const leftTables = () => (leftover?.project === project() && liveLayout() ? leftover.ids : null);
+  /** The tables outlined on the plan: the ones picked for joining (and the one under the pointer when it fits), else those the automatic joining left without a partner. */
+  function leftTables() {
+    if (!liveLayout()) return null;
+    if (joining()) {
+      const ids = new Set(action.tables), hover = !action.joined && app.hoverPt && app.tableAt(app.hoverPt);
+      if (hover && !ids.has(hover) && !joinError(tablesOf([hover])[0])) ids.add(hover);
+      return ids.size ? ids : null;
+    }
+    return leftover?.project === project() ? leftover.ids : null;
+  }
 
   function addModules(modules, click = false) {
     if (action?.type !== 'string' || !liveLayout()) return;
@@ -915,9 +999,11 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   function back() {
     if (autoWiring()) {
       if (!action.first) return false;
-      action.first = null;
+      action.first = action.plan = action.marks = action.preview = null;
     } else if (joining()) {
-      if (!action.tables.pop()) return false;
+      if (action.first) { action.first = action.marks = action.preview = null; }
+      else if (!action.tables.pop()) return false;
+      else settleJoin();
     } else if (action?.type === 'string') {
       const removed = action.modules.pop();
       if (removed) action.keys.delete(manualModuleKey(removed));
@@ -969,9 +1055,9 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       const first = action.first && app.layout?.moduleByRef?.get(manualModuleKey(action.first));
       if (!first) return { action: 'string', points: [], modules: [] };
       const hover = pt && app.moduleAt?.(pt);
-      const result = hover?.ref ? fromTerminals(hover.ref) : null;
-      const modules = result?.modules ? result.modules.map(({ tableId, slot }) => findModule(tableId, slot)).filter(Boolean) : [first];
-      return { action: 'string', points: modules.map(({ center }) => center), modules };
+      const result = hover?.ref && !sameRef(hover.ref, action.first) ? cachedString(hover.ref, () => action.plan.string(hover.ref, joinWiring())) : null;
+      if (!result) return { action: 'string', points: [], modules: [first], plus: first.center, marks: action.marks };
+      return { action: 'string', ...stringDraft(result), plus: first.center, marks: action.marks };
     }
     if (joining()) return joinPreview(pt);
     if (action.type === 'string') {
@@ -1047,7 +1133,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
 
   const tool = (name, type, begins) => el(name).addEventListener('click', () => { if (action?.type === type) stop(); else begins(); });
   el('add-string').addEventListener('click', () => { if (autoWiring()) stop(); else startString(); });
-  tool('join', 'join', () => { if (liveLayout()) start({ type: 'join', tables: [] }); });
+  tool('join', 'join', () => { if (liveLayout()) start({ type: 'join', tables: [], joined: null }); });
   tool('add-inverter', 'inverter', placeInverter);
   tool('outlet', 'outlet', placeOutlet);
   tool('trench', 'trench', () => start({ type: 'trench', points: [] }));
@@ -1056,7 +1142,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     stringing.wiring = button.dataset.joinWiring;
     saveStringing();
     refreshMap();
-    if (joining()) app.mapEl.focus();
+    if (joining() || autoWiring()) app.mapEl.focus();
   });
   el('finish').addEventListener('click', finish);
   el('cancel').addEventListener('click', () => stop());
@@ -1087,7 +1173,8 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     const value = Math.round(Number(target.value));
     if (value >= 2 && value <= 200) { stringing.size = value; saveStringing(); }
     target.value = String(stringSize());
-    if (joining()) action.tables = [];
+    if (joining()) { action.tables = []; settleJoin(); }
+    if (autoWiring()) action.first = action.plan = action.marks = action.preview = null;
     refreshMap();
   });
   el('pattern').addEventListener('click', () => { if (drawing()) stop(); applyPattern(); app.mapEl?.focus?.(); });
@@ -1101,8 +1188,10 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   });
 
   return {
-    refresh, reset, drawing, focus, preview, hitInverter, addModules, registerPoint, finish, back, createTableString, joining, pickTable, leftTables,
+    refresh, reset, drawing, focus, preview, hitInverter, addModules, registerPoint, finish, back, createTableString, joining, pickJoin, pickJoinBox, collecting, leftTables,
     cancel: () => stop(),
+    /** Esc: the + and − tools step back (− → + → tables) before they close. */
+    escape: () => { if (!((autoWiring() || joining()) && back())) stop(); },
     type: () => action?.type,
     snapRoute: () => action?.type === 'route' || action?.type === 'trench',
     selectedModules: () => modulesOf(picked()), modulesOfStrings: (ids) => modulesOf(project().strings.filter(({ id }) => ids.has(id))),

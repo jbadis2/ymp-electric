@@ -861,16 +861,14 @@
             <p class="ly-electrical-head" data-i18n="ly.manual.grp.strings">Strings</p>
             <div class="ly-electrical-fields">
               <label class="ly-el-wide ly-el-inline"><span data-i18n="ly.manual.size">Πάνελ ανά string</span><input id="ly-el-size" type="number" min="2" max="200" step="1" inputmode="numeric"></label>
-              <button type="button" class="btn" id="ly-el-add-string" data-i18n="ly.manual.addString" aria-pressed="false">Νέο string</button>
-              <button type="button" class="btn" id="ly-el-pattern" data-i18n="ly.manual.pattern" data-i18n-title="ly.manual.pattern.title">Αντιγραφή σε όμοια</button>
-            </div>
-            <div class="ly-electrical-fields" id="ly-el-join-tools" hidden>
-              <button type="button" class="btn" id="ly-el-join" data-i18n="ly.manual.join" aria-pressed="false">Ένωση τραπεζιών</button>
-              <button type="button" class="btn" id="ly-el-auto-join" data-i18n="ly.manual.join.auto" data-i18n-title="ly.manual.join.auto.title">Αυτόματη ένωση</button>
-              <div class="ly-seg ly-el-wide" role="group" data-i18n-aria="ly.manual.join.wiring" aria-label="Σύνδεση ενωμένων τραπεζιών">
+              <div class="ly-seg ly-el-wide" role="group" data-i18n-aria="ly.manual.join.wiring" aria-label="Συνδεσμολογία">
                 <button type="button" data-join-wiring="daisy" data-i18n="ly.manual.join.daisy" data-i18n-title="ly.manual.join.daisy.title">Daisy chain</button>
                 <button type="button" data-join-wiring="leapfrog" data-i18n="ly.manual.join.leapfrog" data-i18n-title="ly.manual.join.leapfrog.title">Leapfrog</button>
               </div>
+              <button type="button" class="btn" id="ly-el-add-string" data-i18n="ly.manual.addString" aria-pressed="false">Νέο string</button>
+              <button type="button" class="btn" id="ly-el-join" data-i18n="ly.manual.join" aria-pressed="false">Ένωση τραπεζιών</button>
+              <button type="button" class="btn" id="ly-el-auto-join" data-i18n="ly.manual.join.auto" data-i18n-title="ly.manual.join.auto.title">Αυτόματη ένωση</button>
+              <button type="button" class="btn" id="ly-el-pattern" data-i18n="ly.manual.pattern" data-i18n-title="ly.manual.pattern.title">Αντιγραφή σε όμοια</button>
             </div>
             <p class="ly-electrical-note" id="ly-el-free" aria-live="polite" hidden></p>
             <p class="err" id="ly-el-orphans" hidden><span id="ly-el-orphans-text"></span> <button type="button" class="link-btn" id="ly-el-orphans-pick" data-i18n="ly.manual.orphans.pick">Επιλογή τους</button></p>

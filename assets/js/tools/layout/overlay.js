@@ -451,7 +451,7 @@ export function createOverlay(app) {
         ctx.lineWidth = 2; ctx.strokeStyle = C.site; ctx.stroke();
       }
       if (draft?.label && elHover) {
-        const left = elHover.sx > m.width - 200;      // on the side with room
+        const left = elHover.sx > m.width - Math.max(200, draft.label.length * 7.5 + 30);      // on the side with room
         label(ctx, draft.label, elHover.sx + (left ? -14 : 14), elHover.sy - 14, { align: left ? 'right' : 'left', color: C.site, bold: true, size: 12 });
       }
       if (app.mode === 'erase') app.drawEraseTarget(ctx, m);
