@@ -6,6 +6,8 @@ import { localFrame } from '../assets/js/tools/layout/geo.js';
 import { shiftTable } from '../assets/js/tools/layout/edit.js';
 import { buildPvsyst } from '../assets/js/tools/layout/pvsyst.js';
 import { createTerrain, tableSurface } from '../assets/js/tools/layout/terrain.js';
+import { blockedTables, newSubstation, substationGeometry } from '../assets/js/tools/layout/substation.js';
+import { createHash } from 'node:crypto';
 import '../assets/js/tools/layout/strings.js';
 
 const origin = [22.42, 39.62];
@@ -116,4 +118,106 @@ test('PVsyst button downloads a clearly identified flat scene when elevations fa
   assert.equal(download, null);
   assert.equal(requests, 1);
   assert.equal(toasts.length, 2);
+});
+
+
+const now = new Date('2026-12-18T10:00:00Z');
+const golden = (extra = {}) => buildPvsyst({ layout, removed, terrain, clearance, project: { name: 'Golden', model: 'M' }, now, ...extra });
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+/** Two stations beside the field: a plain one and one turned 30°, its name full of XML characters. */
+const stations = [
+  { ...newSubstation(0, frame.toLonLat(0, 22)), name: 'ΥΣ-1' },
+  { ...newSubstation(1, frame.toLonLat(-10, -21), { rotation: 30, kva: 630 }), height: 3.1, name: 'Kiosk "A" & <B>' },
+];
+
+test('a project without substations gives exactly the file it gave before stations existed', () => {
+  // the hash of the file built by the export before substations were added (commit 5ab43f7)
+  const before = '1a5e28d7f7a9fb82e0943702b4198933373d2150a5f43e4aa2d7e113663a8141';
+  assert.equal(sha(golden()), before);
+  assert.equal(sha(golden({ substations: [] })), before);
+  assert.doesNotMatch(golden(), /substation/);
+});
+
+test('each substation is a named closed box with its real footprint, rotation and height, on the ground', () => {
+  const xml = golden({ substations: stations });
+  const altitude = terrain.height([0, 0]);
+  // the PV part of the file is untouched
+  assert.equal(count(xml, 'table_count'), 4);
+  assert.equal(count(xml, 'module_count'), 15);
+  assert.equal(xml.replace(/\n<(geometry|node) id="substation-\d+(-node)?"[\s\S]*?<\/\1>/g, '')
+    .replace(/\n<(effect|material) id="substation[^]*?<\/\1>/g, ''), golden());
+  assert.match(xml, /<material id="substation" name="substation">/);
+  stations.forEach((station, k) => {
+    const n = k + 1;
+    const geometry = xml.match(new RegExp(`<geometry id="substation-${n}">([\\s\\S]*?)</geometry>`))[1];
+    // no PVCollada tag: PVsyst reads it as a generic shading object
+    assert.doesNotMatch(geometry, /<extra>|pv:/);
+    const node = xml.match(new RegExp(`<node id="substation-${n}-node" name="([^"]*)">\\s*<translate>([^<]+)</translate>\\s*<instance_geometry url="#substation-${n}">`));
+    assert.ok(node, `node ${n}`);
+    assert.equal(node[1], k ? 'Kiosk &quot;A&quot; &amp; &lt;B&gt;' : 'ΥΣ-1');
+    const [tx, ty, tz] = numbers(node[2]);
+    const vertex = numbers(geometry.match(/<float_array[^>]+count="24">([^<]+)/)[1]);
+    const points = Array.from({ length: 8 }, (_, i) => [vertex[3 * i] + tx, vertex[3 * i + 1] + ty, vertex[3 * i + 2] + tz + altitude]);
+    const footprint = substationGeometry(station).corners.map((p) => frame.toLocal(...p));
+    const ground = Math.min(...[...footprint, frame.toLocal(...station.point)].map((p) => terrain.height(p)));
+    footprint.forEach(([x, y], i) => {
+      for (const [z, point] of [[ground, points[i]], [ground + station.height, points[i + 4]]]) {
+        assert.ok(Math.hypot(point[0] - x, point[1] - y, point[2] - z) < 1e-5, `${n}:${i} ${point} ≠ ${[x, y, z]}`);
+      }
+    });
+    // twelve triangles facing out: the divergence theorem gives the box volume, positive
+    const indices = numbers(geometry.match(/<p>([^<]+)<\/p>/)[1]);
+    assert.match(geometry, /<triangles material="substation" count="12">/);
+    let volume = 0;
+    for (let i = 0; i < indices.length; i += 3) {
+      const [a, b, c] = indices.slice(i, i + 3).map((v) => points[v]);
+      volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+    }
+    assert.ok(Math.abs(volume - station.length * station.width * station.height) < 1e-3, `volume ${volume}`);
+  });
+  const [bx, by] = numbers(xml.match(/<node id="substation-2-node"[^>]*>\s*<translate>([^<]+)/)[1]);
+  const along = numbers(xml.match(/<geometry id="substation-2">[\s\S]*?count="24">([^<]+)/)[1]);
+  // the long side turns 30° counter-clockwise from east
+  assert.ok(Math.abs(Math.atan2(along[4] - along[1], along[3] - along[0]) * (180 / Math.PI) - 30) < 0.01);
+  assert.ok(Math.hypot(bx + 10, by + 21) < 1e-3);
+});
+
+test('tables under a station or its keep-out, left out of the layout, are not in the scene', () => {
+  const numbered = tables.map((table, id) => ({ ...table, id }));
+  const station = newSubstation(0, frame.toLonLat(...numbered[1].corners[0]));
+  const blocked = blockedTables(numbered, [station], frame, params.keepout);
+  assert.deepEqual([...blocked], [1]);
+  const shown = { ...layout, result: { tables: numbered.filter(({ id }) => !blocked.has(id)) } };
+  const xml = buildPvsyst({ layout: shown, removed, terrain, clearance, substations: [station], now });
+  assert.equal(count(xml, 'module_count'), tables[0].modules.length - 1);
+  assert.equal([...xml.matchAll(/<node id="substation-\d+-node"/g)].length, 1);
+});
+
+test('the PVsyst button exports the placed stations under their plan names', async (context) => {
+  const buttons = new Map();
+  const $ = (id) => {
+    if (!buttons.has(id)) buttons.set(id, { addEventListener(_type, click) { this.click = click; } });
+    return buttons.get(id);
+  };
+  let data;
+  Object.defineProperty(globalThis, 'document', {
+    value: { body: { append() {} }, createElement() { return { click() {}, remove() {} }; } }, configurable: true,
+  });
+  context.after(() => { delete globalThis.document; });
+  context.mock.method(URL, 'createObjectURL', (blob) => { data = blob.text(); return 'blob:layout'; });
+  context.mock.method(globalThis, 'setTimeout', () => 0);
+  const unnamed = stations.map(({ name: _, ...station }) => station);
+  const state = {
+    origin, sites: [boundary.map((p) => frame.toLonLat(...p))], roads: [], mountHeight: clearance, removed,
+    project: {}, manualElectrical: { substations: unnamed },
+  };
+  const app = {
+    $, state, layout, toast() {}, electricalControls: { names: { substation: ({ id }) => `SS-${id + 1}` } },
+    async loadProjectTerrain() { return terrain; },
+  };
+  createExports(app);
+  await $('#ly-x-pvsyst').click();
+  const xml = await data;
+  assert.match(xml, /<node id="substation-1-node" name="SS-1">/);
+  assert.match(xml, /<node id="substation-2-node" name="SS-2">/);
 });

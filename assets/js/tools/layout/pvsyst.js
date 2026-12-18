@@ -1,11 +1,13 @@
 /** PVCollada 2.0 shading-scene export for PVsyst 8.1.5 and later. */
 import { tableSurface } from './terrain.js?v=__BUILD__';
+import { substationGeometry } from './substation.js?v=__BUILD__';
 
 const COLLADA = 'http://www.collada.org/2008/03/COLLADASchema';
 const PVCOLLADA = 'https://pvcollada.org/2026/XMLSchema';
 const esc = (value) => String(value)
   .replace(/[^\u0009\u000a\u000d\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '')
   .replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+const attr = (value) => esc(value).replace(/"/g, '&quot;');
 const scalar = (value) => Number(value.toFixed(7));
 const coords = (values) => values.map(scalar).join(' ');
 const technique = (content) => `<extra><technique profile="PVCollada-2.0">${content}</technique></extra>`;
@@ -56,8 +58,8 @@ function mesh(id, points, indices, material, details) {
     <triangles material="${material}" count="${indices.length / 3}">
       <input semantic="VERTEX" source="#${vertices}" offset="0"/><p>${indices.join(' ')}</p>
     </triangles>
-  </mesh>
-  ${technique(details)}
+  </mesh>${details === undefined ? '' : `
+  ${technique(details)}`}
 </geometry>`;
 }
 
@@ -82,8 +84,36 @@ function groundGeometry(terrain, altitude) {
 </pv:terrain>`);
 }
 
+/** Bottom, top and the four walls of a box over a counter-clockwise footprint, faces outward. */
+const BOX = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
+  ...[0, 1, 2, 3].flatMap((i) => { const j = (i + 1) % 4; return [i, j, j + 4, i, j + 4, i + 4]; })];
+
+/**
+ * Each substation as a closed box with its real footprint, rotation and
+ * height, standing on the lowest ground under it like the 3D kiosk. Plain
+ * COLLADA geometry without a PVCollada tag: PVsyst imports it as a generic
+ * shading object, under the station's name.
+ */
+function substationObjects(substations, frame, terrain, altitude) {
+  return substations.map((station, k) => {
+    const n = k + 1, id = `substation-${n}`;
+    const centre = frame.toLocal(...station.point);
+    const ring = substationGeometry(station).corners.map((p) => frame.toLocal(...p));
+    const ground = Math.min(...[...ring, centre].map((p) => terrain.height(p)));
+    const points = [0, station.height].flatMap((z) => ring.map(([x, y]) => [x - centre[0], y - centre[1], z]));
+    const name = attr(station.name?.trim() || `Substation ${n}`);
+    return {
+      geometry: mesh(id, points, BOX, 'substation'),
+      node: `<node id="${id}-node" name="${name}">
+  <translate>${coords([centre[0], centre[1], ground - altitude])}</translate>
+  <instance_geometry url="#${id}">${materialBinding('substation')}</instance_geometry>
+</node>`,
+    };
+  });
+}
+
 /** The layout frame and PVCollada both use east/north/up in metres. */
-export function buildPvsyst({ layout, removed, terrain, clearance, project, flat = false, now = new Date() }) {
+export function buildPvsyst({ layout, removed, terrain, clearance, project, substations = [], flat = false, now = new Date() }) {
   const { frame, params, result } = layout;
   const { gapMod, modLen, modWid, wp, tilt, azimuth } = params;
   const [lon, lat] = frame.toLonLat(0, 0);
@@ -141,7 +171,10 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, flat
   <pv:length>${scalar(Math.max(modLen, modWid) * 1000)}</pv:length><pv:width>${scalar(Math.min(modLen, modWid) * 1000)}</pv:width>
   <pv:depth>0</pv:depth>
 </pv:module></pv:modules></pv:components>`;
-  const materials = [['modules', '0.12 0.26 0.48 1'], ['terrain', '0.42 0.51 0.31 1']];
+  const stations = substationObjects(substations, frame, terrain, altitude);
+  const materials = [['modules', '0.12 0.26 0.48 1'], ['terrain', '0.42 0.51 0.31 1'],
+    ...(stations.length ? [['substation', '0.8 0.79 0.74 1']] : [])];
+  const after = (items) => items.map((item) => `\n${item}`).join('');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <COLLADA xmlns="${COLLADA}" xmlns:pv="${PVCOLLADA}" version="1.5.0">
 <asset>
@@ -166,7 +199,7 @@ ${materials.map(([id]) => `<material id="${id}" name="${id}"><instance_effect ur
 </library_materials>
 <library_geometries>
 ${groundGeometry(terrain, altitude)}
-${[...models.values()].map(({ geometry }) => geometry).join('\n')}
+${[...models.values()].map(({ geometry }) => geometry).join('\n')}${after(stations.map(({ geometry }) => geometry))}
 </library_geometries>
 <library_nodes>
 ${[...models.values()].map(({ node }) => node).join('\n')}
@@ -177,7 +210,7 @@ ${[...models.values()].map(({ node }) => node).join('\n')}
     ${technique('<pv:instance_terrain id="site-terrain"/>')}
   </instance_geometry>
 </node>
-${scene.join('\n')}
+${scene.join('\n')}${after(stations.map(({ node }) => node))}
 </visual_scene></library_visual_scenes>
 <scene><instance_visual_scene url="#site"/></scene>
 </COLLADA>

@@ -123,6 +123,10 @@ export function createExports(app) {
     }
     const { bounds } = terrainDesign(state, layout, app.electricalSolution, layout.frame);
     const clearance = heightFromProject(state.mountHeight), project = { ...state.project };
+    // the stations as buildings that shade the panels, under the names shown on the plan
+    const substations = (state.manualElectrical?.substations || []).map((station) => ({
+      ...station, name: app.electricalControls?.names.substation(station) ?? station.name,
+    }));
     pvsystButton.disabled = true;
     try {
       let terrain, flat = false;
@@ -132,7 +136,7 @@ export function createExports(app) {
         terrain = createTerrain(bounds, 1, 1, [0, 0, 0, 0]);
         flat = true;
       }
-      const file = buildPvsyst({ layout, removed, terrain, clearance, project, flat });
+      const file = buildPvsyst({ layout, removed, terrain, clearance, project, substations, flat });
       download(`pv-layout-${stamp()}.pvc2`, file, 'application/xml');
       if (flat) toast(t('ly.x.pvsystFlat'));
     } finally {
