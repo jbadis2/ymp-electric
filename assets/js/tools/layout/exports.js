@@ -143,6 +143,32 @@ export function createExports(app) {
       pvsystButton.disabled = false;
     }
   });
+  /** Every name and label of the KML in the language of the app: folders, equipment, cables. */
+  function kmlNames() {
+    const solution = app.electricalSolution, names = app.electricalControls?.names;
+    return {
+      site: (n) => t('ly.site.n', { n }), zone: (n) => t('ly.zone.n', { n }),
+      road: (n) => t('ly.x.roadName', { n }), roadMargin: (n) => t('ly.x.roadMarginName', { n }),
+      folders: {
+        sites: t('ly.x.kml.sites'), modules: t('ly.x.modules'), substations: t('ly.x.kml.substations'), inverters: t('ly.x.kml.inverters'),
+        dc: t('ly.x.kml.dc'), ac: t('ly.x.kml.ac'), trenches: t('ly.el.trenches'),
+        dcPos: t('ly.el.xlsx.item.dcPos'), dcNeg: t('ly.el.xlsx.item.dcNeg'), extensions: t('ly.el.xlsx.item.extension'), jumpers: t('ly.el.xlsx.item.jumper'),
+      },
+      fields: {
+        tag: t('ly.el.xlsx.col.tag'), kind: t('ly.el.xlsx.col.kind'), from: t('ly.el.xlsx.col.from'), to: t('ly.el.xlsx.col.to'),
+        route: t('ly.el.xlsx.col.route'), installed: t('ly.el.xlsx.col.installed'), type: t('ly.el.xlsx.col.type'),
+        station: t('ly.ss'), kva: t('ly.ss.kva.title'), size: t('ly.x.kml.size'), clearance: t('ly.x.kml.clearance'),
+        inverters: t('ly.el.xlsx.inverters'), strings: t('ly.el.xlsx.strings'), length: t('ly.el.xlsx.col.length'),
+        depth: t('ly.x.kml.depth'), ac: t('ly.el.xlsx.col.ac'),
+      },
+      inverter: (id) => (names ? names.inverter(solution?.inverterById?.get(id) || { id }) : `INV-${id + 1}`),
+      station: (id) => (names ? names.substation(solution?.substationById?.get(id) || { id }) : t('ly.ss.n', { n: id + 1 })),
+      string: (id) => (names ? names.string(id) : `STR ${id + 1}`),
+      outlet: t('ly.el.outlet'), trench: (n) => t('ly.el.trench.n', { n }),
+      keepout: (name, m) => t('ly.x.kml.keepout', { name, m }),
+      kind: (kind) => t(`ly.el.xlsx.kind.${kind}`), kva: (value) => F.int.format(value),
+    };
+  }
   const kmlButton = $('#ly-x-kml');
   kmlButton.addEventListener('click', async () => {
     if (!state.sites.length) { toast(t('ly.err.export')); return; }
@@ -151,10 +177,8 @@ export function createExports(app) {
     const data = {
       ...structuredClone({ sites, zones, roads, origin }),
       title: t('ly.x.title'), lines: [...app.summaryLines()], modules: [],
-      names: {
-        site: (n) => t('ly.site.n', { n }), zone: (n) => t('ly.zone.n', { n }), modules: t('ly.x.modules'),
-        road: (n) => t('ly.x.roadName', { n }), roadMargin: (n) => t('ly.x.roadMarginName', { n }),
-      },
+      names: { ...kmlNames(), modules: t('ly.x.modules') },
+      electrical: app.electricalSolution, keepout: app.layout?.params.keepout,
     };
     const removed = new Set(state.removed);
     if (layout?.result.tables.some(({ modules }) => modules.some(({ key }) => !removed.has(key)))) {
