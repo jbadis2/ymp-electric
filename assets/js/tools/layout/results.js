@@ -15,6 +15,7 @@ import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { blockedTables, fillKeepouts } from './substation.js?v=__BUILD__';
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS } from './state.js?v=__BUILD__';
+import { heightFromProject } from './terrain.js?v=__BUILD__';
 
 export function createResults(app) {
   const { changed, toast, root, $, F, fmtLen, fmtArea, state, save, form, map, electricalControls, pushHistory, underlay } = app;
@@ -28,6 +29,7 @@ export function createResults(app) {
   const electricalSolutionFor = (project) => solveManualElectrical({
     project, layout: app.layout, removed: state.removed, origin: state.origin, stale: app.stale,
     sites: project === state.manualElectrical ? state.sites : [],
+    geometry: { mountHeight: heightFromProject(state.mountHeight) },
   });
 
   function refreshElectrical() {

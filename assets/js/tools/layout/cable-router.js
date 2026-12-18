@@ -1,8 +1,12 @@
 /**
- * DC home runs of the manual design, along the aisles, through table gaps
- * and across shared road crossings. Paths that meet share the rest of their
- * route to the inverter. Equal-length paths prefer to run beside the tables.
- * Pure geometry in the local metric frame.
+ * DC home runs of the manual design. A conductor first runs on the structure,
+ * under the modules along its own line, to the end of its table (across gaps
+ * of up to 1 m on to the next table of the row), drops there into the ground
+ * and goes on along the drawn trenches, the row ends and the aisles, through
+ * table gaps and across shared road crossings. It leaves by a long edge only
+ * where the inverter or a drawn trench lies right in front of it. Paths that
+ * meet share the rest of their route to the inverter. Equal-length paths
+ * prefer to run beside the tables. Pure geometry in the local metric frame.
  */
 
 import { cableRoadCuts, cableRoadShapes, restrictCableRoads, roadBridgeOptions, roadNearTable } from './cable-road-crossings.js?v=__BUILD__';
@@ -13,6 +17,10 @@ const EDGE_OFFSET = 0.15;  // metres: draw the guide lanes beside the tables
 const VERGE_OFFSET = 0.04; // an extra lane for a tight gap between tables and the road
 const MARGIN = 0.6;        // metres beyond the row ends / outer rows
 const MIN_GAP = 0.3;       // narrowest gap between tables a cable passes through
+const STRUCTURE_GAP = 1.0; // metres: a gap the cable crosses on the structure, to the next table
+const AISLE_COST = 1.5;    // a run along an aisle costs more than one on the structure
+const TRENCH_COST = 0.8;   // a run in a drawn trench costs less
+const TRENCH_BAND = 0.5;   // metres from a trench centreline that still lie in it
 
 function axesOf(corners) {
   const e = [corners[1][0] - corners[0][0], corners[1][1] - corners[0][1]];
@@ -45,26 +53,54 @@ function nearestIndex(values, value) {
   return i;
 }
 
-/** Leave the terminal's own table by any of its four sides. */
-function exits({ uv: [u, v], tableId }, own, U, V, { valid, onU, onV, roadBlocksExit }) {
+/** The tables of the row the cable runs on from `own`, across gaps of up to 1 m, toward one end (side −1 or +1). */
+function structureChain(own, v, side, boxes) {
+  const chain = [own];
+  for (let current = own; ;) {
+    const next = boxes.find((box) => !chain.includes(box) && v > box.v0 + EPS && v < box.v1 - EPS
+      && (side > 0 ? box.u0 - current.u1 : current.u0 - box.u1) > -EPS
+      && (side > 0 ? box.u0 - current.u1 : current.u0 - box.u1) <= STRUCTURE_GAP + EPS);
+    if (!next) return chain;
+    chain.push(next);
+    current = next;
+  }
+}
+
+/**
+ * Leave the terminal's own table: along its module line under the modules to a
+ * short end of the table (or across small gaps to the end of the row), or by a
+ * long edge only where the inverter or a drawn trench lies right in front of it.
+ * The cost of an exit is the run on the structure (3D) plus the drop into the trench.
+ */
+function exits({ uv: [u, v], tableId }, own, U, V, { valid, onU, onV, roadBlocksExit }, context) {
   if (!own) return [];
+  const { boxes, facing, lift } = context;
   const i = nearestIndex(U, u), j = nearestIndex(V, v);
-  const stations = [
-    [lowerBound(U, own.u0 - EPS) - 1, j],
-    [lowerBound(U, own.u1 + EPS), j],
-    [i, lowerBound(V, own.v0 - EPS) - 1],
-    [i, lowerBound(V, own.v1 + EPS)],
-  ];
-  return stations.flatMap(([x, y]) => {
+  const along = (x, skip) => ({ x, y: j, skip, z: lift.at(own, v) });
+  const stations = [along(lowerBound(U, own.u0 - EPS) - 1, [own]), along(lowerBound(U, own.u1 + EPS), [own])];
+  for (const side of [-1, 1]) {
+    const chain = structureChain(own, v, side, boxes);
+    if (chain.length < 2) continue;
+    const end = chain.at(-1);
+    stations.push(along(side < 0 ? lowerBound(U, end.u0 - EPS) - 1 : lowerBound(U, end.u1 + EPS), chain));
+  }
+  if (facing(own, -1)) stations.push({ x: i, y: lowerBound(V, own.v0 - EPS) - 1, skip: [own], z: lift.at(own, own.v0) });
+  if (facing(own, 1)) stations.push({ x: i, y: lowerBound(V, own.v1 + EPS), skip: [own], z: lift.at(own, own.v1) });
+  const seen = new Set();
+  return stations.flatMap(({ x, y, skip, z }) => {
     if (x < 0 || x >= U.length || y < 0 || y >= V.length) return [];
     const id = y * U.length + x;
-    if (!valid[id]) return [];
+    if (!valid[id] || seen.has(id)) return [];
     const a = U[x], b = V[y];
     if (y === j ? roadBlocksExit?.(0, j, u, a) : roadBlocksExit?.(1, i, v, b)) return [];
+    const ids = new Set(skip.map((box) => box.id).concat(tableId));
     const blocked = y === j
-      ? onV[j].some((box) => box.id !== tableId && box.u0 + EPS < Math.max(u, a) && box.u1 - EPS > Math.min(u, a))
-      : onU[i].some((box) => box.id !== tableId && box.v0 + EPS < Math.max(v, b) && box.v1 - EPS > Math.min(v, b));
-    return blocked ? [] : [{ id, lead: Math.hypot(a - u, b - v), stride: y === j ? 1 : U.length }];
+      ? onV[j].some((box) => !ids.has(box.id) && box.u0 + EPS < Math.max(u, a) && box.u1 - EPS > Math.min(u, a))
+      : onU[i].some((box) => !ids.has(box.id) && box.v0 + EPS < Math.max(v, b) && box.v1 - EPS > Math.min(v, b));
+    if (blocked) return [];
+    seen.add(id);
+    const onStructure = y === j ? Math.abs(a - u) : Math.abs(b - v) / lift.cos;
+    return [{ id, lead: onStructure + z + lift.trench, stride: y === j ? 1 : U.length }];
   });
 }
 
@@ -173,7 +209,7 @@ function compareCost(a, b) {
 const strideOf = (a, b, nu) => Math.floor(a / nu) === Math.floor(b / nu) ? 1 : nu;
 
 /** One path tree per inverter, so cables that join keep the same route. */
-function shortestFrom(grid, us, vs, source, targets, bridges) {
+function shortestFrom(grid, us, vs, source, targets, bridges, weights) {
   const { nu, nv, hOK, vOK } = grid;
   const costs = new Array(nu * nv), prev = new Int32Array(nu * nv).fill(-1);
   const queue = heap(compareCost);
@@ -196,10 +232,11 @@ function shortestFrom(grid, us, vs, source, targets, bridges) {
         queue.push(next, to);
       }
     };
-    if (i + 1 < nu) step(id + 1, hOK[id], us[i + 1] - us[i], 1);
-    if (i > 0) step(id - 1, hOK[id - 1], us[i] - us[i - 1], 1);
-    if (j + 1 < nv) step(id + nu, vOK[id], vs[j + 1] - vs[j], nu);
-    if (j > 0) step(id - nu, vOK[id - nu], vs[j] - vs[j - 1], nu);
+    const { h, v } = weights;
+    if (i + 1 < nu) step(id + 1, hOK[id], (us[i + 1] - us[i]) * h[id], 1);
+    if (i > 0) step(id - 1, hOK[id - 1], (us[i] - us[i - 1]) * h[id - 1], 1);
+    if (j + 1 < nv) step(id + nu, vOK[id], (vs[j + 1] - vs[j]) * v[id], nu);
+    if (j > 0) step(id - nu, vOK[id - nu], (vs[j] - vs[j - 1]) * v[id - nu], nu);
     const links = bridges?.get(id);
     if (links) for (const { to, length } of links) step(to, 1, length, strideOf(id, to, nu));
   }
@@ -209,20 +246,21 @@ function shortestFrom(grid, us, vs, source, targets, bridges) {
 const kinds = ['positive', 'negative'];
 
 /** Choose one set of road crossings for the whole inverter, using solved cable lengths. */
-function chooseInverterPaths({ requests, grid, U, V, boxById, source, inverter }) {
+function chooseInverterPaths({ requests, grid, U, V, boxById, source, inverter, context }) {
   const group = requests.flatMap((string) => {
-    const entries = string.sides.map((kind) => exits(string[kind], boxById.get(string[kind].tableId), U, V, grid));
+    const entries = string.sides.map((kind) => exits(string[kind], boxById.get(string[kind].tableId), U, V, grid, context));
     return entries.every((side) => side.length) ? [{ string, entries }] : [];
   });
   if (!group.length) return { paths: new Map(), prev: [] };
   const targets = group.flatMap(({ entries }) => entries.flatMap((side) => side.map(({ id }) => id)));
+  // a lower bound of the cost: the corner distance (cheaper in a trench) and the least drop
   const lowerLength = group.reduce((sum, { string }) => sum + string.sides.reduce((total, kind) => {
     const [u, v] = string[kind].uv;
-    return total + Math.abs(u - inverter[0]) + Math.abs(v - inverter[1]);
+    return total + (Math.abs(u - inverter[0]) + Math.abs(v - inverter[1])) * context.cheapest + context.lift.least;
   }, 0), 0);
   let winner;
   for (const bridges of roadBridgeOptions(grid, source, inverter)) {
-    const { costs, prev } = shortestFrom(grid, U, V, source, new Set(targets), bridges);
+    const { costs, prev } = shortestFrom(grid, U, V, source, new Set(targets), bridges, context.weights);
     const paths = new Map(), total = [0, 0, 0];
     for (const { string, entries } of group) {
       const best = entries.map((side) => {
@@ -263,6 +301,63 @@ function straighten(points) {
   return out;
 }
 
+/** Squared distance from p to the segment a → b. */
+function segmentDistance(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len)) : 0;
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+
+/**
+ * What the routing costs depend on: edge weights (aisles dearer, drawn
+ * trenches cheaper), the height of the tables where a cable drops, and which
+ * long edges face the inverter or a trench.
+ */
+function routingContext({ boxes, bands, U, V, trenchLines, inverterUV, tilt, mountHeight, trench }) {
+  const nu = U.length, nv = V.length;
+  const onTrench = (a, b) => trenchLines.some((line) => line.some((p, k) => k > 0
+    && segmentDistance(a, line[k - 1], p) <= TRENCH_BAND + EPS && segmentDistance(b, line[k - 1], p) <= TRENCH_BAND + EPS));
+  const u0 = Math.min(...boxes.map((b) => b.u0)), u1 = Math.max(...boxes.map((b) => b.u1));
+  const inBand = (v) => bands.some((band) => v > band.v0 + EPS && v < band.v1 - EPS);
+  const between = (v) => v > bands[0].v1 && v < bands.at(-1).v0;
+  // along an aisle between two rows of the field
+  const aisleAt = (v, mid) => !inBand(v) && between(v) && mid > u0 && mid < u1;
+  const h = new Float32Array(nu * nv).fill(1), v = new Float32Array(nu * nv).fill(1);
+  for (let j = 0; j < nv; j++) {
+    for (let i = 0; i < nu; i++) {
+      const id = j * nu + i;
+      if (i + 1 < nu) {
+        const mid = (U[i] + U[i + 1]) / 2;
+        if (trenchLines.length && onTrench([U[i], V[j]], [U[i + 1], V[j]])) h[id] = TRENCH_COST;
+        else if (aisleAt(V[j], mid)) h[id] = AISLE_COST;
+      }
+      if (j + 1 < nv && trenchLines.length && onTrench([U[i], V[j]], [U[i], V[j + 1]])) v[id] = TRENCH_COST;
+    }
+  }
+  const tan = Math.tan(tilt * Math.PI / 180), cos = Math.cos(tilt * Math.PI / 180) || 1;
+  const lift = { at: (box, at) => mountHeight + (Math.min(box.v1, Math.max(box.v0, at)) - box.v0) * tan, trench, cos, least: mountHeight + trench };
+  /** The long edge on `side` (−1 front, +1 back) faces the inverter or a trench, with no table in between. */
+  const facing = (own, side) => {
+    const candidates = [];
+    for (const [u, w] of inverterUV.values()) if (u > own.u0 + EPS && u < own.u1 - EPS) candidates.push(w);
+    for (const line of trenchLines) {
+      for (let k = 1; k < line.length; k++) {
+        const [a, b] = [line[k - 1], line[k]];
+        const lo = Math.max(own.u0, Math.min(a[0], b[0])), hi = Math.min(own.u1, Math.max(a[0], b[0]));
+        if (hi < lo - EPS) continue;
+        const at = (u) => (Math.abs(b[0] - a[0]) < 1e-9 ? [a[1], b[1]] : [a[1] + (b[1] - a[1]) * (u - a[0]) / (b[0] - a[0])]);
+        candidates.push(...at(lo), ...at(hi));
+      }
+    }
+    const ahead = candidates.filter((w) => (side < 0 ? w < own.v0 - EPS : w > own.v1 + EPS));
+    if (!ahead.length) return false;
+    const nearest = side < 0 ? Math.max(...ahead) : Math.min(...ahead);
+    return !boxes.some((box) => box !== own && box.u1 > own.u0 + EPS && box.u0 < own.u1 - EPS
+      && (side < 0 ? box.v1 <= own.v0 + EPS && box.v1 > nearest + EPS : box.v0 >= own.v1 - EPS && box.v0 < nearest - EPS));
+  };
+  return { weights: { h, v }, lift, facing, boxes, cheapest: trenchLines.length ? TRENCH_COST : 1 };
+}
+
 /**
  * @param {object} o
  * @param {Array<{id:string, corners:number[][]}>} o.tables local frame
@@ -270,10 +365,13 @@ function straighten(points) {
  * @param {Array<{points:number[][], width:number}>} [o.roads] road axes and widths, local frame
  * @param {Array<{key:string, inverter:number, positive:{tableId:string, point:number[]}, negative:{tableId:string, point:number[]}, sides?:string[]}>} o.strings
  * @param {Map<number, number[]>} o.inverters inverter points, local frame
+ * @param {number[][][]} [o.trenches] drawn trench centrelines, local frame: preferred to the aisles
+ * @param {number} [o.tilt] table tilt (degrees), [o.mountHeight] lowest table edge and [o.trench] trench depth (m):
+ *   the drop from the table into the trench, so that the fewest drops win
  * @returns {Map<string, {positive?:number[][], negative?:number[][]}>} waypoints in the local frame
  *   for the requested sides (both by default), with the terminal and inverter left out
  */
-export function routeStringCables({ tables, sites = null, roads = [], strings, inverters }) {
+export function routeStringCables({ tables, sites = null, roads = [], strings, inverters, trenches = [], tilt = 0, mountHeight = 0.8, trench = 0.7 }) {
   const result = new Map();
   if (!tables.length || !strings.length) return result;
   const { d, n } = axesOf(tables[0].corners);
@@ -322,6 +420,16 @@ export function routeStringCables({ tables, sites = null, roads = [], strings, i
   }
   const inverterUV = new Map([...inverters].map(([id, p]) => [id, toUV(p)]));
   for (const [u, v] of inverterUV.values()) { us.push(u); vs.push(v); }
+  // drawn trenches: their straight runs square to the rows become routing lines
+  const trenchLines = (trenches || []).filter((line) => line?.length >= 2).map((line) => line.map(toUV));
+  for (const line of trenchLines) {
+    for (let k = 1; k < line.length; k++) {
+      const [a, b] = [line[k - 1], line[k]];
+      if (Math.abs(a[0] - b[0]) < 1e-6) us.push(a[0]);
+      if (Math.abs(a[1] - b[1]) < 1e-6) vs.push(a[1]);
+      us.push(a[0], b[0]); vs.push(a[1], b[1]);
+    }
+  }
   const ends = strings.map((s) => ({
     ...s, sides: s.sides ?? kinds,
     positive: { ...s.positive, uv: toUV(s.positive.point) }, negative: { ...s.negative, uv: toUV(s.negative.point) },
@@ -343,6 +451,7 @@ export function routeStringCables({ tables, sites = null, roads = [], strings, i
     if (withRoads) return openRoadGrid ||= restrict(openGrid);
     return openGrid;
   };
+  const context = routingContext({ boxes, bands, U, V, trenchLines, inverterUV, tilt, mountHeight, trench });
   const groups = new Map();
   for (const string of ends) {
     if (!inverterUV.has(string.inverter)) continue;
@@ -351,7 +460,7 @@ export function routeStringCables({ tables, sites = null, roads = [], strings, i
   }
   for (const [inverterId, group] of groups) {
     const inverter = inverterUV.get(inverterId), source = nodeOf(inverter);
-    const solve = (requests, grid) => chooseInverterPaths({ requests, grid, U, V, boxById, source, inverter });
+    const solve = (requests, grid) => chooseInverterPaths({ requests, grid, U, V, boxById, source, inverter, context });
     const record = (requests, { paths, prev }) => {
       for (const string of requests) {
         const ports = paths.get(string.key);

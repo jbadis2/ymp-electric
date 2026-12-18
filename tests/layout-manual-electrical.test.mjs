@@ -53,7 +53,9 @@ test('fill and old coordinates do not create an electrical design or constrain t
   assert.deepEqual(legacy.manual.routes, []);
   const opened = solveManualElectrical({ project: legacy.manual, layout });
   assert.equal(opened.inverters.length, 1);
-  assert.deepEqual(opened.ac, [], 'a panel, inverter and trench alone do not create AC cables');
+  // with no AC route drawn, the AC cable follows the drawn trench to the panel (never a silent 0)
+  assert.deepEqual(opened.ac.map(({ inverter, automatic }) => ({ inverter, automatic })), [{ inverter: 3, automatic: true }]);
+  assert.deepEqual(opened.ac[0].points.at(-1), outlet);
 });
 
 test('manual object IDs, panel order and committed waypoints round-trip independently of fill', () => {

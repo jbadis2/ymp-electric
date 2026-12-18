@@ -129,7 +129,8 @@ test('moving an inverter reroutes its automatic DC only and the whole move survi
   const has = (points, { a, b }) => points.some((point, i) => i && same(points[i - 1], a) && same(point, b));
   const [x0, y0, x1, y1] = positive.slice(1).map((b, i) => ({ a: positive[i], b })).filter((segment) => !has(negative, segment))
     .map(({ a, b }) => [...local(a), ...local(b)]).find(([ax, ay, bx, by]) => Math.hypot(bx - ax, by - ay) > 0.5);
-  const len = Math.hypot(x1 - x0, y1 - y0), at = [(x0 + x1) / 2, (y0 + y1) / 2];
+  // + and − leave along one module line under the table: grab the + just on its side (left toward the inverter)
+  const len = Math.hypot(x1 - x0, y1 - y0), at = [(x0 + x1) / 2 + 0.02 * (y1 - y0) / len, (y0 + y1) / 2 - 0.02 * (x1 - x0) / len];
   assert.ok(controls.startDrag(pointer(at, { altKey: true }), true));
   controls.finishDrag(pointer([at[0] - (y1 - y0) / len, at[1] + (x1 - x0) / len]), true);
   assert.equal(route(0).automatic, undefined);

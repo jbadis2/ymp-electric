@@ -177,7 +177,8 @@ test('staggered tables share one crossing per inverter, including across split s
       assert.deepEqual(stations.map((values) => values.size), [1, 1]);
       assert.notEqual([...stations[0]][0], [...stations[1]][0]);
       // The more oblique road adds some distance, but no trips around the far ends of the rows.
-      const lengthLimit = slope === 0.3 ? 1.03 : 1.07;
+      // (Cables leave by the table ends, under the modules, so the steep stagger costs a little more.)
+      const lengthLimit = slope === 0.3 ? 1.03 : 1.12;
       assert.ok(total <= unconstrainedTotal * lengthLimit, `${slope}: ${total.toFixed(2)} m vs ${unconstrainedTotal.toFixed(2)} m`);
     }
   }

@@ -8,6 +8,8 @@ import { segmentWithinSites } from './fill.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
 import { sharedManualSegments } from './manual-route-overview.js?v=__BUILD__';
 import { bridgeFinder } from './manual-stringing.js?v=__BUILD__';
+import { buildACRoutes } from './ac-routes.js?v=__BUILD__';
+import { cableSchedule, conductorLanes, parseCableSettings, routeRuns, tableFrames } from './cable-quantities.js?v=__BUILD__';
 import { MAX_SUBSTATIONS, SUBSTATION_LIMITS, parseSubstation, substationGeometry, substationOwners } from './substation.js?v=__BUILD__';
 
 const SIDES = ['positive', 'negative'];
@@ -119,6 +121,7 @@ export function parseManualElectrical(raw = {}) {
     substations: [...substations.values()], nextSubstation: nextId(raw.nextSubstation, substations),
     trenches: list(raw.trenches).slice(0, MAX_WAYPOINTS).map((line) => parseLine(line, 2)).filter(Boolean),
     routes: [...routes.values()], visible: Object.fromEntries(LAYERS.map((key) => [key, raw.visible?.[key] !== false])),
+    cable: parseCableSettings(raw.cable),
   };
 }
 
@@ -166,7 +169,7 @@ function stringWiring(layout, modules, points) {
     if (bridge) {
       // the module centres themselves at the ends
       const way = bridge.points.slice(1, -1).map((p) => layout.frame.toLonLat(...p));
-      bridges.push({ kind: 'bridge', points: [points[i - 1], ...way, points[i]], metres: bridge.metres });
+      bridges.push({ kind: 'bridge', points: [points[i - 1], ...way, points[i]], metres: bridge.metres, after: i });
       links.push(run);
       run = [];
     }
@@ -177,7 +180,7 @@ function stringWiring(layout, modules, points) {
 }
 
 /** Resolve authored connections against the displayed panels and measure committed polylines. */
-export function solveManualElectrical({ project = parseManualElectrical(), layout = null, removed = new Set(), origin = null, stale = false, sites = [] } = {}) {
+export function solveManualElectrical({ project = parseManualElectrical(), layout = null, removed = new Set(), origin = null, stale = false, sites = [], geometry = null } = {}) {
   const inverters = project.inverters.map((entry) => ({ ...entry, inverter: entry.id, color: inverterColor(entry.id) }));
   const inverterById = new Map(inverters.map((entry) => [entry.id, entry]));
   const stringByModule = new Map();
@@ -215,6 +218,12 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
   const frame = layout?.frame || (reference && localFrame(...reference));
   const toLocal = (point) => frame.toLocal(...point);
   const boundaries = frame ? sites.map((ring) => ring.map(toLocal)) : [];
+  const tables = !stale && frame && layout?.result?.tables ? layout.result.tables : [];
+  const frames = tables.length ? tableFrames(tables) : [];
+  const allTables = frames.length ? () => frames : () => [];
+  // tables a hand-drawn cable may run under: those of its own string
+  const tablesOfString = (id) => new Set((stringById.get(id)?.modules || []).map(({ tableId }) => tableId));
+  const crossesTable = (local, own) => frames.length > 0 && routeRuns(local, allTables).some(({ table }) => table && !own.has(table.id));
   const dcRoutes = new Map(), ac = [], segmentRoutes = [];
   for (const route of project.routes) {
     if (route.pending) continue;
@@ -227,16 +236,46 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
     const metres = spans.reduce((sum, [x, y], i) => sum + Math.hypot(x - local[i][0], y - local[i][1]), 0);
     const outside = route.kind !== 'ac' && boundaries.length
       && spans.some((point, i) => !segmentWithinSites(local[i], point, boundaries));
-    const path = { ...route, points, metres, ...(outside && { issue: 'outside-site' }) };
-    if (route.kind === 'ac') ac.push({ ...path, issue: null });
+    // a cable drawn by hand straight over a table
+    const crosses = !route.automatic && !outside && crossesTable(local, route.kind === 'ac' ? new Set() : tablesOfString(route.string));
+    const issue = outside ? 'outside-site' : crosses ? 'crosses-table' : null;
+    const path = { ...route, points, metres, ...(issue && { issue }) };
+    if (route.kind === 'ac') ac.push({ ...path, issue: crosses ? 'crosses-table' : null });
     else {
       if (!dcRoutes.has(route.string)) dcRoutes.set(route.string, []);
       dcRoutes.get(route.string).push(path);
       segmentRoutes.push(path);
     }
   }
+  // AC with no route drawn: along the drawn trenches to the inverter's own panel; else flagged, never a silent 0
+  const acMissing = [];
+  if (frame) {
+    const drawn = new Set(ac.map(({ inverter }) => inverter));
+    const groups = new Map();
+    for (const entry of inverters) {
+      const end = outletOf(entry.id);
+      if (drawn.has(entry.id) || !end) continue;
+      const key = end.join(',');
+      if (!groups.has(key)) groups.set(key, { end, inverters: [] });
+      groups.get(key).inverters.push(entry);
+    }
+    const trenches = project.trenches.map((line) => line.map(toLocal));
+    for (const { end, inverters: group } of groups.values()) {
+      const found = trenches.length ? buildACRoutes({
+        trenches, inverters: group.map(({ id, point }) => ({ inverter: id, point: toLocal(point) })), acPoint: toLocal(end), approaches: true,
+      }) : [];
+      for (const entry of group) {
+        const route = found.find(({ inverter }) => inverter === entry.id);
+        if (route && !route.issue && route.points.length >= 2) {
+          const points = dedupeLine([entry.point, ...route.points.slice(1, -1).map((p) => frame.toLonLat(...p)), end]);
+          ac.push({ kind: 'ac', inverter: entry.id, points, metres: route.metres, automatic: true, issue: null });
+        } else acMissing.push({ inverter: entry.id, points: [entry.point, end] });
+      }
+    }
+  }
+  const lanes = conductorLanes(strings);
   const dc = strings.map(({ id, modules, points, pending, terminals, inverter }) => {
-    const drawn = dcRoutes.get(id) || [];
+    const drawn = (dcRoutes.get(id) || []).map((route) => (lanes.has(id) ? { ...route, lane: lanes.get(id)[route.kind] } : route));
     const { links, bridges } = pending ? { links: [], bridges: [] } : stringWiring(layout, modules, points);
     const drawing = [...links, ...bridges, ...drawn];
     for (const { points: line } of bridges) segmentRoutes.push({ string: id, inverter, points: line });
@@ -247,6 +286,7 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
     else if (inverter == null) issues.push('no-inverter');
     else if (drawn.length < SIDES.length) issues.push('manual-unrouted');
     if (drawn.some(({ issue }) => issue === 'outside-site')) issues.push('outside-site');
+    if (drawn.some(({ issue }) => issue === 'crosses-table')) issues.push('crosses-table');
     return {
       inverter, string: id, mode: 'manual', expected: modules.length, placed: modules.length - pending,
       drawing, terminals, issues,
@@ -256,8 +296,16 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
   });
   // The committed DC polylines were constructed in this same metric plane.
   const bundles = sharedManualSegments(segmentRoutes, (point) => frame.toLocal(...point));
-  return { ...solution, dc, ac, bundles, acBundles: sharedManualSegments(ac) };
+  const solved = { ...solution, dc, ac, acMissing, bundles, acBundles: sharedManualSegments(ac) };
+  const params = layout?.params || {};
+  solved.schedule = cableSchedule({
+    solution: solved, frame: frame || null, tables,
+    geometry: { ...pickGeometry(params), ...(geometry || {}) }, settings: project.cable,
+  });
+  return solved;
 }
+const GEOMETRY_KEYS = ['tilt', 'mountHeight', 'modLen', 'modWid', 'orient', 'gapMod'];
+const pickGeometry = (params) => Object.fromEntries(GEOMETRY_KEYS.filter((key) => params[key] != null).map((key) => [key, params[key]]));
 
 /** Visibility-filtered input shared by the map, the printed plan and DXF. */
 export function manualElectricalLayers(solution, visible = {}) {
@@ -266,11 +314,14 @@ export function manualElectricalLayers(solution, visible = {}) {
     inverters: visible.inverters === false ? [] : solution.inverters,
     outlet: visible.ac === false ? null : solution.outlet,
     dc: visible.dc === false ? [] : solution.dc.flatMap(({ inverter, string, drawing }) =>
-      drawing.map(({ kind, points, issue }) => ({ inverter, string, kind, points, ...(issue && { issue }) }))),
+      drawing.map(({ kind, points, issue, lane }) => ({ inverter, string, kind, points, ...(issue && { issue }), ...(lane != null && { lane }) }))),
+    risers: visible.dc === false ? [] : solution.schedule?.risers || [],
+    jumpers: visible.dc === false ? [] : solution.schedule?.jumpers || [],
     bundles: visible.dc === false ? [] : solution.bundles,
     terminals: visible.dc === false ? [] : solution.dc.flatMap(({ inverter, string, terminals }) =>
       terminals ? SIDES.map((polarity) => ({ inverter, string, polarity, point: terminals[polarity] })) : []),
     ac: visible.ac === false ? [] : solution.ac,
+    acMissing: visible.ac === false ? [] : solution.acMissing || [],
     acBundles: visible.ac === false ? [] : solution.acBundles,
     // the stations are buildings and keep panels off: always on the plan
     substations: (solution.substations || []).map(({ id, name, kva, clearance, corners, panel, walls, point, rotation, length, width, height, inverters }) => ({
