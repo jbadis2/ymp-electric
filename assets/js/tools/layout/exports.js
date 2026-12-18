@@ -47,7 +47,7 @@ export function createExports(app) {
     return (solution.substations || []).map((station) => {
       const load = loads.get(station.id);
       return {
-        name: controls.names.substation(station), kva: station.kva, length: station.length, width: station.width,
+        id: station.id, name: controls.names.substation(station), kva: station.kva, length: station.length, width: station.width,
         inverters: (load?.inverters || []).map((id) => controls.names.inverter(solution.inverterById.get(id) || { id })),
         ac: load?.ac ?? 0, dc: load?.dc ?? 0, estimated: Boolean(load?.estimated && load.inverters.length), over: Boolean(load?.over),
       };

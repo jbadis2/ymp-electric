@@ -6,6 +6,11 @@ import {
 } from '../assets/js/tools/layout/cable-quantities.js';
 import { manualModuleKey, parseManualElectrical, solveManualElectrical } from '../assets/js/tools/layout/manual-electrical.js';
 import { routeStringCables } from '../assets/js/tools/layout/cable-router.js';
+import { manualElectricalLayers } from '../assets/js/tools/layout/manual-electrical.js';
+import { cableReportWorkbook, cableReportXlsx } from '../assets/js/tools/layout/cable-report.js';
+import { buildLayoutDXF } from '../assets/js/tools/layout/export.js';
+import { setLang, t } from '../assets/js/i18n.js?v=__BUILD__';
+import '../assets/js/tools/layout/strings.js';
 
 // The plant of spec (e): 2P portrait 14 columns, module 2.278 × 1.134, gap 0.02, tilt 20°, H0 0.8.
 const COS = Math.cos(20 * Math.PI / 180);
@@ -194,4 +199,106 @@ test('a hand-drawn cable over another table is flagged', () => {
     }),
   });
   assert.ok(solution.dc[0].issues.includes('crosses-table'));
+});
+
+/* ── the Excel report reads the same schedule as the map, the bar and the DXF ── */
+
+const cells = (row) => (Array.isArray(row) ? row : row.cells);
+const values = (sheet) => sheet.rows.map((row) => cells(row).map((c) => (c && typeof c === 'object' && !(c instanceof Date) ? c.v : c)));
+const at = (sheet, ref) => {
+  const [, col, row] = ref.match(/([A-Z]+)(\d+)/);
+  return cells(sheet.rows[row - 1])[col.charCodeAt(0) - 65];
+};
+const stations = [{ id: 0, name: 'SS-1', kva: 100, length: 3, width: 2.5, inverters: ['INV-1'], ac: 50, dc: 60, estimated: false, over: false }];
+function workbook(lang, options = {}) {
+  setLang(lang);
+  const solution = example({ trenches: [[[17, 0.5], [17, 12.8]], [[17, 6], [60, 6]]], ...options });
+  const book = cableReportWorkbook(solution, { name: 'Test', modules: 56, wp: 650, kwp: 36.4, substations: options.withStations ? stations : [] });
+  setLang('el');
+  return { solution, book };
+}
+
+test('the Excel report: seven sheets, in the UI language, from the one schedule', () => {
+  for (const lang of ['el', 'en']) {
+    const { book } = workbook(lang, { withStations: true });
+    setLang(lang);
+    assert.deepEqual(book.sheets.map(({ name }) => name), ['ly.el.xlsx.sheet.summary', 'ly.el.xlsx.sheet.dc', 'ly.el.xlsx.sheet.cables',
+      'ly.el.xlsx.sheet.inverters', 'ly.ss.xlsx.sheet', 'ly.el.xlsx.sheet.trenches', 'ly.el.xlsx.sheet.assumptions'].map((key) => t(key)));
+    // every header is a translated string, not a key
+    for (const sheet of book.sheets) {
+      for (const v of values(sheet).flat()) if (typeof v === 'string') assert.ok(!/^ly\./.test(v), `${sheet.name}: ${v}`);
+    }
+    setLang('el');
+  }
+  assert.equal(workbook('el').book.sheets.length, 6, 'no Substations sheet without stations');
+});
+
+test('the Excel report: purchase list, DC strings, cable list and inverters agree', () => {
+  const { solution, book } = workbook('en');
+  const [summary, dc, list, inverters, trenches, assumptions] = book.sheets;
+  const schedule = solution.schedule;
+  // cable list: one row per cable, totals with formulas
+  const rows = values(list).slice(2).filter((row) => typeof row[0] === 'string' && /^INV/.test(row[0]));
+  assert.deepEqual(rows.map((row) => row[0]), schedule.cables.map(({ tag }) => tag));
+  rows.forEach((row, i) => near(row[8], schedule.cables[i].total, 1e-9));
+  assert.equal(at(list, 'I3').f, 'E3+F3+G3+H3');
+  assert.deepEqual(values(list)[2].slice(9, 11), ['H1Z2Z2-K 1×6 mm²', 'Red']);
+  // DC strings: the per-string totals and the wiring in words
+  const strings = values(dc).filter((row) => /^STR/.test(row[1]));
+  assert.deepEqual(strings.map((row) => row[3]), ['U', 'U']);
+  assert.deepEqual(strings.map((row) => row[4]), [1, 1]);
+  near(strings[0][7], 13.637); near(strings[0][8], 12.220); near(strings[0][9], 13.637 + 12.220 + 1.0);
+  assert.equal(at(dc, 'J3').f, 'F3+G3+H3+I3');
+  // purchase list: installed = Σ cable list, reserve, ROUNDUP order
+  const find = (sheet, label) => sheet.rows.find((row) => cells(row)[0]?.v === label);
+  const red = cells(find(summary, 'DC cable +'));
+  near(red[4].v, 26.398); near(red[5].v, 1.320); assert.equal(red[6].v, 28);
+  assert.match(red[4].f, /^SUMIF\('Cable list'!\$B\$3:\$B\$\d+,"DC\+",'Cable list'!\$I\$3:\$I\$\d+\)$/);
+  assert.match(red[6].f, /^ROUNDUP\(E\d+\+F\d+,0\)$/);
+  assert.equal(cells(find(summary, 'DC cable −'))[6].v, 30);
+  assert.equal(cells(find(summary, 'Module jumpers'))[6].v, 3);
+  assert.equal(cells(find(summary, 'AC cable'))[6].v, 48);
+  near(cells(find(summary, 'Trenches (drawn)'))[4].v, 55.3);
+  assert.equal(find(summary, 'Extensions between tables'), undefined, 'no zero lines');
+  assert.ok(values(summary).some((row) => row[5] === 'Reserve 5% (m)'));
+  const dcTotal = cells(find(summary, 'DC total'));
+  near(dcTotal[4].v, 26.398 + 27.971 + 2.0);
+  // inverters & AC
+  const inv = values(inverters)[2];
+  assert.equal(inv[0], 'INV-1'); near(inv[6], 45.2); assert.equal(inv[8], 'OK');
+  // trenches: total and the ground without trench
+  assert.ok(values(trenches).some((row) => row[0] === 'Cable route in ground without drawn trench'));
+  // assumptions list the inputs
+  assert.ok(values(assumptions).some((row) => row[0] === 'Module lead length (each pole)' && row[1] === 1.2));
+  // the bar and the DXF tags read the same numbers
+  const tags = manualElectricalLayers(solution).cableTags;
+  near(tags.find(({ kind, string }) => kind === 'dc+' && string === 0).total, 13.637);
+  // no always-empty column in a table sheet
+  for (const sheet of [dc, list, inverters]) {
+    const data = values(sheet).slice(2).filter((row) => row.length);
+    const width = values(sheet)[1].length;
+    for (let col = 0; col < width; col++) assert.ok(data.some((row) => row[col] != null && row[col] !== ''), `${sheet.name} column ${col}`);
+  }
+});
+
+test('the Excel report flags an inverter without an AC route and counts it on its station', () => {
+  setLang('en');
+  const solution = example({ acRoute: false });
+  const book = cableReportWorkbook(solution, { substations: [] });
+  const inv = values(book.sheets[3])[2];
+  assert.equal(inv[8], 'AC route missing');
+  assert.equal(inv[6], null, 'never a silent 0');
+  setLang('el');
+  const bytes = cableReportXlsx(solution, {});
+  assert.ok(bytes.length > 1000);
+});
+
+test('the DXF writes the cable tags, risers and jumper marks on their own layers', () => {
+  const solution = example();
+  const electrical = manualElectricalLayers(solution);
+  const dxf = buildLayoutDXF({ origin, electrical, labels: { inverter: () => 'INV-1', outlet: 'AC panel' } });
+  for (const layer of ['PV-DC-TAGS', 'PV-AC-TAGS', 'PV-DC-JUMPER-INV-1']) assert.ok(dxf.includes(`\r\n${layer}\r\n`), layer);
+  assert.ok(dxf.includes('INV-1 STR 1 + 13.6 m'));
+  assert.match(dxf, /INV-1 .+ AC panel AC 45\.2 m/);
+  assert.equal(dxf.match(/\r\nINV-1 STR \d .+ m\r\n/g).length, 4, 'one tag per home run');
 });

@@ -152,10 +152,12 @@ test('DXF has the substation layers; the cable report a Substations sheet', () =
   const book = cableReportWorkbook({ dc: [], ac: [], strings: [], inverters: [] }, {
     substations: [{ name: 'SS-1', kva: 800, length: 4.5, width: 2.5, inverters: ['INV-1', 'INV-2'], ac: 900, dc: 950, estimated: false, over: true }],
   });
-  const sheet = book.sheets.at(-1);
+  const sheet = book.sheets[4];
   assert.equal(sheet.name, 'Substations');
   const text = JSON.stringify(sheet.rows);
   assert.match(text, /INV-1, INV-2/);
-  assert.match(text, /IF\(B3>0,F3\/B3,0\)/);
-  assert.equal(cableReportWorkbook({ dc: [], ac: [], strings: [], inverters: [] }, {}).sheets.length, 3, 'no stations, no sheet');
+  assert.match(text, /IF\(B3>0,G3\/B3,0\)/);
+  // length and width are numbers of their own, not one "4.5 × 2.5" text
+  assert.deepEqual(sheet.rows[2].slice(2, 4).map(({ v }) => v), [4.5, 2.5]);
+  assert.equal(cableReportWorkbook({ dc: [], ac: [], strings: [], inverters: [] }, {}).sheets.length, 6, 'no stations, no sheet');
 });

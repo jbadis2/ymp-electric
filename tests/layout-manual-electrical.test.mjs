@@ -4,6 +4,7 @@ import { localFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
 import { buildLayoutDXF } from '../assets/js/tools/layout/export.js';
 import { DEFAULTS } from '../assets/js/tools/layout/fill.js';
 import { cableReportWorkbook } from '../assets/js/tools/layout/cable-report.js';
+import { t } from '../assets/js/i18n.js?v=__BUILD__';
 import { createResults } from '../assets/js/tools/layout/results.js';
 import { createManualElectricalControls } from '../assets/js/tools/layout/manual-electrical-controls.js';
 import { createPanMode } from '../assets/js/tools/layout/modes/pan.js';
@@ -289,14 +290,19 @@ test('the bridge of a joined string is a measured cable, apart from the module l
 
 test('the Excel report counts the bridge once, in the extensions and in the total', () => {
   const solution = solveManualElectrical({ project: parseManualElectrical({ v: 1, strings: [joinedString] }), layout: joinedTables() });
-  const [summary, dc] = cableReportWorkbook(solution, {}).sheets;
+  const [summary, dc, list] = cableReportWorkbook(solution, {}).sheets;
+  // DC strings: inverter, string, modules, wiring, jumpers, jumper m, extensions, +, −, total
   const values = dc.rows[2].map(({ v }) => v);
-  near(values[5], 6);
-  assert.deepEqual([values[4], values[6], values[7], values[8]], [null, null, null, null]);
-  near(values[9], 6);
-  const totals = summary.rows.flatMap((row) => row.cells || row).filter(({ f }) => /!J\d+$/.test(f || ''));
-  assert.ok(totals.length > 0);
-  for (const { v } of totals) near(v, 6);
+  const bridge = solution.schedule.strings[0].extension;
+  assert.ok(bridge > 0);
+  near(values[6], bridge);
+  assert.deepEqual([values[7], values[8]], [null, null]);
+  near(values[9], bridge + (values[5] || 0));
+  // one extension cable in the cable list, and once in the purchase list
+  const extensions = list.rows.slice(2).filter((row) => (row.cells || row)[1]?.v === t('ly.el.xlsx.kind.extension'));
+  assert.equal(extensions.length, 1);
+  const purchase = summary.rows.map((row) => row.cells || row).find((row) => row[0]?.v === t('ly.el.xlsx.item.extension'));
+  near(purchase[4].v, bridge);
 });
 
 test('the DXF has the bridge once on the DC routes and once on its own layer', () => {
