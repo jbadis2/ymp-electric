@@ -126,17 +126,22 @@ export function createSelectionBar(app) {
       part.value = ids.size > 1 ? 'both' : one?.kind || 'both';
       if (!one) return [strings.size ? t('ly.bar.cables', { n: F.int.format(strings.size) }) : count('cable', ids.size)];
       const inverter = project().inverters.find(({ id }) => id === one.inverter);
-      const state = ['pending', 'none', 'outside', 'saved', 'automatic'].find((value) => parts.some((item) => item.state === value));
-      const metres = parts.map((item) => item.metres).filter(Number.isFinite);
+      const state = ['pending', 'none', 'outside', 'crosses', 'saved', 'automatic', 'trench'].find((value) => parts.some((item) => item.state === value));
+      // installed length from the cable schedule (as in the Excel), the route length beside it
+      const installed = parts.map((item) => item.installed).filter(Number.isFinite);
+      const routes = parts.map((item) => item.route).filter(Number.isFinite);
+      const total = (values) => values.reduce((sum, m) => sum + m, 0);
       return [
         one.kind === 'ac' ? t('ly.bar.cableAc', { inverter: controls.names.inverter(inverter) }) : t('ly.bar.cable', { string: controls.names.string(one.string) }),
-        metres.length ? fmtLen(metres.reduce((sum, m) => sum + m, 0)) : null, t(`ly.bar.cable.${state}`),
+        installed.length ? `${fmtLen(total(installed))} (${t('ly.bar.route', { m: fmtLen(total(routes)) })})` : null, t(`ly.bar.cable.${state}`),
       ];
     },
     outlet: () => [t('ly.el.outlet')],
     trench([i]) {
       const line = project().trenches[i], f = localFrame(...line[0]), points = line.map((p) => f.toLocal(...p));
-      return [t('ly.el.trench.n', { n: i + 1 }), fmtLen(points.slice(1).reduce((sum, [x, y], k) => sum + Math.hypot(x - points[k][0], y - points[k][1]), 0))];
+      const load = app.electricalSolution.schedule?.trenches[i];
+      return [t('ly.el.trench.n', { n: i + 1 }), fmtLen(points.slice(1).reduce((sum, [x, y], k) => sum + Math.hypot(x - points[k][0], y - points[k][1]), 0)),
+        load?.dc ? t('ly.bar.trench.dc', { n: F.int.format(load.dc) }) : null, load?.ac ? t('ly.bar.trench.ac', { n: F.int.format(load.ac) }) : null];
     },
     tables(ids) {
       const tables = app.selectedTables();

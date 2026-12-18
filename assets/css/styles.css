@@ -1292,6 +1292,9 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-electrical-fields .ly-seg { margin: 0; }
 .ly-electrical-fields .btn[aria-pressed="true"] { background: var(--pop); color: var(--on-pop); border-color: var(--pop); }
 .ly-electrical-fields .link-btn { justify-self: start; text-align: left; }
+.ly-electrical-cable { border: 0; padding: 0; margin: 8px 0 0; min-width: 0; }
+.ly-electrical-cable > legend { padding: 0; color: var(--ink-2); font-size: 12px; font-weight: 600; }
+.ly-electrical-cable .ly-electrical-fields { margin-top: 4px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ly-electrical-layers { display: flex; flex-wrap: wrap; gap: 3px 8px; border: 0; padding: 4px 0; margin: 8px 0 0; font-size: 12px; }
 .ly-electrical-layers label { display: inline-flex; gap: 3px; align-items: center; }
 .ly-electrical-note { margin: 0; color: var(--muted); font-size: 12px; }

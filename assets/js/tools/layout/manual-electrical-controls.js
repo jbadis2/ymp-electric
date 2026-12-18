@@ -8,12 +8,15 @@ import { sharedRun, shiftRun } from './cable-run.js?v=__BUILD__';
 import { hasSmallTables, stringsForInverter, stringsOnTables } from './selection-rules.js?v=__BUILD__';
 import { newSubstation, normalAngle, substationGeometry, substationLoads, withKva } from './substation.js?v=__BUILD__';
 import { parseNum } from '../../i18n.js?v=__BUILD__';
+import { heightFromProject } from './terrain.js?v=__BUILD__';
+import { CABLE_DEFAULTS, parseCableSettings, scheduleLengths } from './cable-quantities.js?v=__BUILD__';
 
 const stringName = (id) => `STR ${id + 1}`;
 const inverterName = ({ id, name }) => name || `INV-${id + 1}`;
 const substationName = ({ id, name }) => name || t('ly.ss.n', { n: id + 1 });
 const samePoint = (a, b) => a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-10;
 const DC_SIDES = ['positive', 'negative'];
+const CABLE_KEYS = ['lead', 'trench', 'reserve', 'dcType', 'acType'];
 
 /**
  * The electrical panel, what is selected of the electrical design, and every edit of it.
@@ -142,6 +145,9 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
         positive: terminal(string.id, 'positive'), negative: terminal(string.id, 'negative'),
       })),
       inverters: new Map(data.inverters.filter(({ id }) => owners.has(id)).map(({ id, point }) => [id, local(point)])),
+      // under the modules to the table end, then along the drawn trenches
+      trenches: data.trenches.map((line) => line.map(local)),
+      tilt: app.layout.params?.tilt ?? 0, mountHeight: heightFromProject(state.mountHeight), trench: data.cable?.trench ?? 0.7,
     });
     const routes = new Map();
     for (const { id: string, inverter: owner, sides = DC_SIDES } of targets) {
@@ -311,6 +317,11 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     const outside = solution().dc.reduce((n, { drawing: lines }) => n + lines.filter(({ issue }) => issue === 'outside-site').length, 0);
     const unrouted = data.routes.filter(({ pending }) => pending).length;
     if (outside) warnings.push(t('ly.manual.outsideRoutes', { n: outside }));
+    const crossing = solution().dc.reduce((n, { drawing: lines }) => n + lines.filter(({ issue }) => issue === 'crosses-table').length, 0)
+      + solution().ac.filter(({ issue }) => issue === 'crosses-table').length;
+    if (crossing) warnings.push(t('ly.manual.crossingRoutes', { n: crossing }));
+    const noAc = solution().acMissing?.length || 0;
+    if (noAc) warnings.push(t('ly.manual.acMissing', { n: noAc }));
     if (unrouted) warnings.push(t('ly.manual.unroutedConductors', { n: unrouted }));
     el('route-warning').textContent = warnings.join(' · ');
     el('route-warning').hidden = !warnings.length;
@@ -324,6 +335,10 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     el('orphans-text').textContent = orphans ? t('ly.manual.orphans', { n: orphans }) : '';
 
     for (const layer of layers) layer.checked = data.visible[layer.dataset.electricalLayer];
+    for (const key of CABLE_KEYS) {
+      const field = el(`cable-${key}`);
+      if (field && field !== document.activeElement) field.value = String(data.cable?.[key] ?? CABLE_DEFAULTS[key]);
+    }
     el('csv').disabled = !solution().dc.some(({ metres }) => metres > 0) && !solution().ac.some(({ metres }) => metres > 0) && !data.substations?.length;
     refreshStations();
 
@@ -1180,10 +1195,12 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       const saved = project().routes.find((entry) => manualRouteKey(entry) === keys[i]);
       const run = route.kind === 'ac' ? solution().ac.find(({ inverter: id }) => id === route.inverter)
         : solution().dc.find(({ string }) => string === route.string)?.drawing.find(({ kind }) => kind === route.kind);
+      // the installed length and its route, from the cable schedule
+      const lengths = run ? scheduleLengths(solution().schedule, route) : null;
       return {
-        key: keys[i], ...route, metres: run?.metres ?? null,
-        state: !saved ? 'none' : saved.pending || !manualRouteAnchors(solution(), route) ? 'pending'
-          : run?.issue === 'outside-site' ? 'outside' : saved.automatic ? 'automatic' : 'saved',
+        key: keys[i], ...route, metres: run?.metres ?? null, installed: lengths?.total ?? null, route: lengths?.route ?? null,
+        state: !saved ? (run?.automatic ? 'trench' : 'none') : saved.pending || !manualRouteAnchors(solution(), route) ? 'pending'
+          : run?.issue === 'outside-site' ? 'outside' : run?.issue === 'crosses-table' ? 'crosses' : saved.automatic ? 'automatic' : 'saved',
       };
     });
   }
@@ -1247,6 +1264,19 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     refreshMap();
   });
   el('pattern').addEventListener('click', () => { if (drawing()) stop(); applyPattern(); app.mapEl?.focus?.(); });
+  // the cable inputs: module lead, trench depth, reserve and the two cable types
+  for (const key of CABLE_KEYS) {
+    const field = el(`cable-${key}`);
+    field?.addEventListener('change', () => {
+      const data = project(), text = String(field.value).trim();
+      const value = key.endsWith('Type') ? text : parseNum(text);
+      const next = parseCableSettings({ ...data.cable, [key]: value });
+      const accepted = typeof value === 'string' ? next[key] === value.slice(0, 60) : Math.abs(next[key] - value) < 1e-3;
+      if (!accepted || next[key] === data.cable?.[key]) { refresh(); return; }
+      commit({ ...data, cable: next });
+    });
+    field?.addEventListener('keydown', (e) => { if (e.key === 'Enter') field.blur(); });
+  }
   for (const layer of layers) layer.addEventListener('change', () => {
     const data = project();
     commit({ ...data, visible: { ...data.visible, [layer.dataset.electricalLayer]: layer.checked } }, false);

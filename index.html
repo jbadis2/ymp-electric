@@ -906,6 +906,16 @@
                 <label><span data-i18n="ly.manual.findString">Βρες string</span><select id="ly-el-string"></select></label>
                 <label><span data-i18n="ly.manual.findInverter">Βρες inverter</span><select id="ly-el-inverter"></select></label>
               </div>
+              <fieldset class="ly-electrical-cable">
+                <legend data-i18n="ly.cable.grp">Καλώδια</legend>
+                <div class="ly-electrical-fields">
+                  <label data-i18n-title="ly.cable.lead.title"><span data-i18n="ly.cable.lead">Καλώδιο πλαισίου (m)</span><input id="ly-el-cable-lead" type="number" min="0.1" max="3" step="0.1" inputmode="decimal"></label>
+                  <label data-i18n-title="ly.cable.trench.title"><span data-i18n="ly.cable.trench">Βάθος χαντακιού (m)</span><input id="ly-el-cable-trench" type="number" min="0" max="2" step="0.1" inputmode="decimal"></label>
+                  <label data-i18n-title="ly.cable.reserve.title"><span data-i18n="ly.cable.reserve">Απόθεμα (%)</span><input id="ly-el-cable-reserve" type="number" min="0" max="30" step="1" inputmode="numeric"></label>
+                  <label class="ly-el-wide"><span data-i18n="ly.cable.dcType">Καλώδιο DC</span><input id="ly-el-cable-dcType" type="text" maxlength="60" autocomplete="off"></label>
+                  <label class="ly-el-wide"><span data-i18n="ly.cable.acType">Καλώδιο AC</span><input id="ly-el-cable-acType" type="text" maxlength="60" autocomplete="off" placeholder="—"></label>
+                </div>
+              </fieldset>
               <fieldset class="ly-electrical-layers">
                 <legend data-i18n="ly.el.layers">Στο σχέδιο και στην εξαγωγή</legend>
                 <label><input type="checkbox" data-electrical-layer="inverters"> Inverters</label>

@@ -1,5 +1,6 @@
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { acCableShape, laneShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
+import { offsetLine } from './cable-quantities.js?v=__BUILD__';
 
 const TRENCH = '#bfb08c';
 const DC = '#ffc768';
@@ -35,24 +36,6 @@ function bounds(points) {
 function laneOffsets(lanes, metresPerPixel) {
   return lanes.map(({ offset, count, width, gap = 0 }) => (count > 1
     ? offset * Math.min(Math.max(gap / metresPerPixel, 1.5), Math.max((0.7 * width) / metresPerPixel, 10) / (count - 1)) : 0));
-}
-
-/** A polyline moved sideways by d pixels, with mitred corners. */
-function offsetLine(points, d) {
-  if (!d || points.length < 2) return points;
-  const normals = [];
-  for (let i = 1; i < points.length; i++) {
-    const dx = points[i][0] - points[i - 1][0], dy = points[i][1] - points[i - 1][1], len = Math.hypot(dx, dy) || 1;
-    normals.push([-dy / len, dx / len]);
-  }
-  return points.map(([x, y], i) => {
-    const a = normals[Math.max(0, i - 1)], b = normals[Math.min(normals.length - 1, i)];
-    let nx = a[0] + b[0], ny = a[1] + b[1];
-    const len = Math.hypot(nx, ny);
-    if (len < 1e-6) [nx, ny] = b; else { nx /= len; ny /= len; }
-    const scale = 1 / Math.max(0.35, nx * b[0] + ny * b[1]);
-    return [x + nx * d * scale, y + ny * d * scale];
-  });
 }
 
 export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, trenches = [], detail = false, terminals: allTerminals = false }) {
@@ -129,10 +112,10 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
         cable(points.map(project), DC, Math.min(3.8, 1.65 + 0.45 * (count - 1)), JACKET);
       }
     }
-    // Keep a route needing site review visible even when the shared bundle is shown.
+    // Keep a route needing review (outside the site, over a table) visible even when the shared bundle is shown.
     stroke('#ff8572', 2.4, [5, 4]);
     for (const { points, issue } of data.dc) {
-      if (issue === 'outside-site' && onScreen(points)) path(points);
+      if ((issue === 'outside-site' || issue === 'crosses-table') && onScreen(points)) path(points);
     }
 
     // Stroke all the centre lines together so shared AC sections have one opacity.
@@ -192,16 +175,13 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
       const raw = (route.centre || route.points).map(project);
       if (raw.length >= 2) conductors.push([route.lanes ? laneShape(raw, laneOffsets(route.lanes, mpp), 3) : raw, route]);
     }
-    // Manual design: + and − of a string share one cable route; opened on
-    // selection, side by side (red +, black −), each string beside the next.
+    // Manual design: + and − of a string share one cable route, drawn side by side in
+    // metres (0.10 m apart, strings 0.25 m apart, + on the left toward the inverter),
+    // at least 1.5 px apart when zoomed out. Screen y runs down: left is a negative offset.
     if (data.manual && conductors.length) {
-      const order = [...new Set(conductors.map(([, { string }]) => string))].sort((a, b) => a - b);
-      const gap = 3.2, lanes = Math.min(order.length, 6);
+      const scale = Math.max(1 / mpp, 1.5 / 0.10);
       conductors.forEach((entry) => {
-        const { string, kind } = entry[1];
-        const pair = order.indexOf(string) % lanes;
-        const offset = (2 * pair + (kind === 'negative' ? 1 : 0) - (2 * lanes - 1) / 2) * gap;
-        entry[0] = offsetLine(entry[0], offset);
+        if (entry[1].lane) entry[0] = offsetLine(entry[0], -entry[1].lane * scale);
       });
     }
     const width = Math.min(2.2, Math.max(1, 0.05 / mpp)) * (active ? 1.3 : 1);
@@ -223,6 +203,12 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
         laneCache.set(data.ac, acLanes);
       }
     }
+    // an inverter with no AC route: a dashed grey line to its panel, not counted
+    if (data.acMissing?.length) {
+      stroke('#9aa19a', 1.6, [6, 5]);
+      for (const { inverter, points } of data.acMissing) if ((detail || acActive({ inverter }) || data.manual) && onScreen(points)) path(points);
+      ctx.setLineDash([]);
+    }
     for (const route of acLanes) {
       if (!detail && !acActive(route)) continue;
       const raw = route.points.map(project);
@@ -235,6 +221,19 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
         if (distance > 26) label(`AC · INV-${route.inverter + 1}`, (first[0] + second[0]) / 2, (first[1] + second[1]) / 2 - 4, '#e1caff');
       }
     }
+  }
+  // where a cable leaves the structure and drops to the trench: a small circle (0.15 m)
+  if (data.risers?.length && mpp <= 0.12) {
+    const radius = Math.max(2.2, 0.15 / mpp);
+    stroke('#f1f8f6', 1.2);
+    ctx.beginPath();
+    for (const { point } of data.risers) {
+      const [x, y] = project(point);
+      if (x < -10 || y < -10 || x > map.width + 10 || y > map.height + 10) continue;
+      ctx.moveTo(x + radius, y);
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+    }
+    ctx.stroke();
   }
   // + / − badges on the terminal modules of the strings, once a module is large enough.
   if ((detail || hasSelection || allTerminals) && mpp <= 0.2) {

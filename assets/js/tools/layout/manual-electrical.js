@@ -317,6 +317,9 @@ export function manualElectricalLayers(solution, visible = {}) {
       drawing.map(({ kind, points, issue, lane }) => ({ inverter, string, kind, points, ...(issue && { issue }), ...(lane != null && { lane }) }))),
     risers: visible.dc === false ? [] : solution.schedule?.risers || [],
     jumpers: visible.dc === false ? [] : solution.schedule?.jumpers || [],
+    // the installed length of each home run and AC cable, where its tag goes
+    cableTags: (solution.schedule?.cables || []).filter(({ kind, tagAt }) => tagAt && (kind === 'ac' ? visible.ac !== false : ['dc+', 'dc-'].includes(kind) && visible.dc !== false))
+      .map(({ kind, inverter, string, station, total, tagAt }) => ({ kind, inverter, string, station, total, at: tagAt })),
     bundles: visible.dc === false ? [] : solution.bundles,
     terminals: visible.dc === false ? [] : solution.dc.flatMap(({ inverter, string, terminals }) =>
       terminals ? SIDES.map((polarity) => ({ inverter, string, polarity, point: terminals[polarity] })) : []),

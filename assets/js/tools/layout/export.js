@@ -34,6 +34,7 @@ import { joinSegments, nearestAci, simplifyPath, triangulate, unionOutline } fro
 import { placeEquipment } from './dxf-annotation.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 import { keepoutOf, substationRing } from './substation.js?v=__BUILD__';
+import { offsetLine } from './cable-quantities.js?v=__BUILD__';
 
 export const DXF_LAYERS = {
   BOUNDARY: 'PV-BOUNDARY', ROADS: 'PV-ROADS', ROADS_FILL: 'PV-ROADS-FILL', MODULES: 'PV-MODULES',
@@ -44,6 +45,7 @@ export const DXF_ELECTRICAL_LAYERS = {
   LEADERS: 'PV-EQUIPMENT-LEADERS', SUBSTATION: 'PV-SUBSTATION', SUBSTATION_KEEPOUT: 'PV-SUBSTATION-KEEPOUT',
   DC: 'PV-DC', DC_POS: 'PV-DC-POS', DC_NEG: 'PV-DC-NEG', DC_STRING: 'PV-DC-STRING', DC_BRIDGE: 'PV-DC-BRIDGE', TERMINALS: 'PV-DC-TERMINALS',
   DC_ROUTES: 'PV-DC-ROUTES', AC_ROUTES: 'PV-AC-ROUTES', STRINGS: 'PV-STRINGS',
+  DC_TAGS: 'PV-DC-TAGS', AC_TAGS: 'PV-AC-TAGS', DC_JUMPER: 'PV-DC-JUMPER', DC_RISERS: 'PV-DC-RISERS',
 };
 const perInverter = (base, inverter) => (Number.isInteger(inverter) && inverter >= 0 ? `${base}-INV-${inverter + 1}` : base);
 
@@ -110,6 +112,11 @@ class Drawing {
     if (width) this.w.g(40, width).g(41, width);
     for (const [x, y] of pts) { this.w.g(0, 'VERTEX').g(8, layer).pt(x, y); this.grow(x, y); }
     this.w.g(0, 'SEQEND').g(8, layer);
+  }
+  circle(layer, centre, r) {
+    const [x, y] = this.at(centre);
+    this.w.g(0, 'CIRCLE').g(8, layer).pt(x, y).g(40, r);
+    this.grow(x - r, y - r); this.grow(x + r, y + r);
   }
   line(layer, from, to) {
     const a = this.at(from), b = this.at(to);
@@ -277,9 +284,11 @@ function cableSets(electrical, E, overview) {
     if (ok(points)) add(EL.AC_ROUTES, ACI.acRoute, 'CONTINUOUS', E(points), { shared: true });
   }
   const byInverter = (a, b) => (a.inverter ?? -1) - (b.inverter ?? -1);
-  for (const { inverter, kind, points } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
+  for (const { inverter, kind, points, lane } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
     const [base, color] = DC_KINDS[kind] || [EL.DC, ACI.dc];
-    add(perInverter(base, inverter), color, 'CONTINUOUS', E(points), { under: base === EL.DC_STRING, off: kind === 'bridge' ? dcRoutes.length > 0 : routed });
+    // + and − of a string side by side (0.10 m), strings 0.25 m apart, as on the map
+    const drawn = lane ? offsetLine(E(points), lane) : E(points);
+    add(perInverter(base, inverter), color, 'CONTINUOUS', drawn, { under: base === EL.DC_STRING, off: kind === 'bridge' ? dcRoutes.length > 0 : routed });
   }
   for (const { inverter, points } of acRoutes.sort(byInverter)) {
     const projected = E(points);
@@ -290,6 +299,30 @@ function cableSets(electrical, E, overview) {
     }
   }
   return [...sets.values()];
+}
+
+/**
+ * The cable schedule on the drawing: a mark at each module jumper, a circle where a
+ * cable drops from the structure to the trench, and the installed length of each
+ * home run (off at first) and AC cable.
+ */
+function cableMarks(dw, layer, d, project, u) {
+  const EL = DXF_ELECTRICAL_LAYERS, el = d.electrical || {};
+  for (const { inverter, points } of el.jumpers || []) dw.line(layer(perInverter(EL.DC_JUMPER, inverter), ACI.dcString), project(points[0]), project(points[1]));
+  for (const { point } of el.risers || []) dw.circle(layer(EL.DC_RISERS, ACI.dc), project(point), 0.15);
+  const inverterName = (id) => d.labels?.inverter?.(id) || el.inverters?.find(({ inverter }) => inverter === id)?.name || `INV-${id + 1}`;
+  const destination = (station) => (station == null ? d.labels?.outlet || 'AC' : d.labels?.station?.(station) || `SS-${station + 1}`);
+  const h = Math.max(0.25, 1.2 * u);
+  for (const tag of el.cableTags || []) {
+    if (!tag.at) continue;
+    const metres = `${tag.total.toFixed(1)} m`;
+    if (tag.kind === 'ac') {
+      dw.text(layer(EL.AC_TAGS, ACI.ac), `${inverterName(tag.inverter)} → ${destination(tag.station)} AC ${metres}`, project(tag.at), h, { align: 1, middle: true });
+    } else {
+      dw.text(layer(EL.DC_TAGS, ACI.dc, 'CONTINUOUS', true), `${inverterName(tag.inverter)} STR ${tag.string + 1} ${tag.kind === 'dc+' ? '+' : '−'} ${metres}`,
+        project(tag.at), h, { align: 1, middle: true, color: tag.kind === 'dc+' ? ACI.dcPos : ACI.dcNeg });
+    }
+  }
 }
 
 /** A shape in the frame of angle θ (radians) around centre c: local [u, v] → drawing [x, y]. */
@@ -579,6 +612,7 @@ export function buildLayoutDXF(d) {
     dw.level = false;
   }
   drawCables(false);
+  cableMarks(dw, layer, d, project, u);
   if (d.electrical?.stringLabels?.length) stringLabels(dw, layer(EL.STRINGS, ACI.text), d.electrical.stringLabels, pv.modules, project);
   for (const item of annotated) {
     if (item.leader) dw.line(layer(EL.LEADERS, ACI.grid), ...item.leader);

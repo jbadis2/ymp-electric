@@ -104,7 +104,11 @@ export function createExports(app) {
     const dxf = buildLayoutDXF({
       sites: state.sites, roads: state.roads, origin: state.origin, ...dxfModules(),
       electrical: app.electricalDrawing, cableOverview: true, info: dxfInfo(),
-      labels: { outlet: t('ly.el.outlet'), substation: (station) => `${app.electricalControls.names.substation(station)} · ${F.int.format(station.kva)} kVA` },
+      labels: {
+        outlet: t('ly.el.outlet'), substation: (station) => `${app.electricalControls.names.substation(station)} · ${F.int.format(station.kva)} kVA`,
+        inverter: (id) => app.electricalControls.names.inverter(app.electricalSolution.inverterById.get(id) || { id }),
+        station: (id) => app.electricalControls.names.substation(app.electricalSolution.substationById?.get(id) || { id }),
+      },
       keepout: app.layout?.params.keepout,
     });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');

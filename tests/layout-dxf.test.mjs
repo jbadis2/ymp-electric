@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { egsaToWgs, localFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
 import { buildLayoutDXF, DXF_ELECTRICAL_LAYERS, DXF_LAYERS } from '../assets/js/tools/layout/export.js';
 import { joinColumns, joinSegments, nearestAci, panelCells } from '../assets/js/tools/layout/dxf-geometry.js';
+import { offsetLine } from '../assets/js/tools/layout/cable-quantities.js';
 import { routeStringCables } from '../assets/js/tools/layout/cable-router.js';
 import { manualElectricalLayers, manualModuleKey, parseManualElectrical, solveManualElectrical } from '../assets/js/tools/layout/manual-electrical.js';
 
@@ -508,14 +509,16 @@ test('a shared road crossing exports once in the overview with each DC conductor
     const details = polylines(dxf).filter((entry) => entry.layer === layer);
     assert.equal(details.length, strings.length);
     details.forEach(({ points }, i) => {
-      const expected = electrical.dc.find((entry) => entry.kind === kind && entry.string === i).points.map((point) => wgsToEgsa(...point));
+      // the route, moved to its lane: + and − of a string 0.10 m apart, strings 0.25 m apart
+      const route = electrical.dc.find((entry) => entry.kind === kind && entry.string === i);
+      const expected = offsetLine(route.points.map((point) => wgsToEgsa(...point)), route.lane);
       assert.equal(points.length, expected.length);
       points.forEach((point, j) => assert.ok(len(point, expected[j]) < 0.00008));
-      const local = points.map(toLocal);
-      const metres = local.slice(1).reduce((sum, point, j) => sum + len(local[j], point), 0);
-      assert.ok(Math.abs(metres - solution.dc[i].lengths[kind]) < 0.002, kind);
     });
   }
+  // at the inverter, where + and − of a string share the route, they lie 0.10 m apart
+  const end = (layer, i) => polylines(dxf).filter((entry) => entry.layer === layer)[i].points.at(-1);
+  for (const i of [0, 1]) assert.ok(Math.abs(len(end(`${DC_POS}-INV-1`, i), end(`${DC_NEG}-INV-1`, i)) - 0.10) < 0.01, '+ and − are not one polyline');
 });
 
 test('electrical DXF: + and − home runs on their own layers, the string wiring under the modules, nothing twice', () => {
