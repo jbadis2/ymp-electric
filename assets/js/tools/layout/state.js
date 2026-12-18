@@ -27,11 +27,12 @@ function ring(r) {
 }
 
 function parseSavedFill(value) {
-  const { origin, sites, zones, roads, params, stale } = value || {};
+  const { origin, sites, zones, roads, params, stale, keep = [] } = value || {};
   const centre = point(origin);
   if (!centre || !Array.isArray(sites) || !sites.length || !Array.isArray(zones) || !Array.isArray(roads) || !params) return null;
   const boundaries = sites.map(ring), exclusions = zones.map(ring), access = roads.map(parseRoad);
-  if (boundaries.includes(null) || exclusions.includes(null) || access.includes(null)) return null;
+  const stations = Array.isArray(keep) ? keep.map(ring) : [null];
+  if (boundaries.includes(null) || exclusions.includes(null) || access.includes(null) || stations.includes(null)) return null;
   const { orient, stack, tableMode, align, autoPitch } = params;
   if (!['P', 'L'].includes(orient) || !['table', 'row'].includes(tableMode)
     || !ALIGNMENTS.includes(align) || typeof autoPitch !== 'boolean') return null;
@@ -39,7 +40,10 @@ function parseSavedFill(value) {
   for (const f of NUM_FIELDS) p[f] = typeof params[f] === 'number' ? params[f] : NaN;
   if (align === 'custom' && tableMode === 'table') p.tableSizes = parseTableSizes(params.tableSizes, stack);
   if (validate(p).length || !Number.isFinite(p.pitch) || p.pitch < tableGeom(p).a - 1e-9) return null;
-  return { origin: centre, sites: boundaries, zones: exclusions, roads: access, params: p, stale: stale === true };
+  return {
+    origin: centre, sites: boundaries, zones: exclusions, roads: access, params: p, stale: stale === true,
+    ...(stations.length && { keep: stations }),   // the substations kept clear at that fill
+  };
 }
 
 export function createStore(app) {
@@ -147,7 +151,7 @@ export function createStore(app) {
 
   /* ── undo / redo (geometry, the fill with its inputs, removed modules) ── */
   const undoStack = [], redoStack = [];
-  const fillState = ({ origin, sites, zones, roads, params }) => ({ origin, sites, zones, roads, params });
+  const fillState = ({ origin, sites, zones, roads, params, keep }) => ({ origin, sites, zones, roads, params, ...(keep && { keep }) });
   const geomState = (design = designOf(state)) => JSON.stringify({
     b: state.sites, z: state.zones, roads: state.roads, o: state.origin,
     r: [...state.removed], e: state.edits, el: state.manualElectrical,
@@ -180,7 +184,9 @@ export function createStore(app) {
       app.renderZones();
       app.restoreLayout();
     } else {
-      if (JSON.stringify(before.e) !== JSON.stringify(g.e)) app.rebuildLayout();
+      // the tables under the substations come and go with them
+      if (JSON.stringify(before.e) !== JSON.stringify(g.e)
+        || JSON.stringify(before.el?.substations) !== JSON.stringify(state.manualElectrical.substations)) app.rebuildLayout();
       if (JSON.stringify(before.b) === JSON.stringify(g.b) && JSON.stringify(before.z) === JSON.stringify(g.z)
         && JSON.stringify(before.roads) === JSON.stringify(g.roads)) app.afterEdit();
       else app.siteChanged();

@@ -147,7 +147,14 @@ export function createLayoutTool({ root, toast, changed }) {
       const parsed = parseManualElectrical(next);
       if (JSON.stringify(parsed) === JSON.stringify(state.manualElectrical)) return;
       if (history) pushHistory();
+      const stations = JSON.stringify(state.manualElectrical.substations);
       state.manualElectrical = parsed;
+      if (JSON.stringify(parsed.substations) !== stations) {
+        // the tables under the substations come and go with them
+        app.rebuildLayout();
+        app.afterEdit();
+        return;
+      }
       app.refreshElectrical();
       map.redraw();
       save();

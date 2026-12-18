@@ -8,6 +8,7 @@ import { segmentWithinSites } from './fill.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
 import { sharedManualSegments } from './manual-route-overview.js?v=__BUILD__';
 import { bridgeFinder } from './manual-stringing.js?v=__BUILD__';
+import { MAX_SUBSTATIONS, SUBSTATION_LIMITS, parseSubstation, substationGeometry, substationOwners } from './substation.js?v=__BUILD__';
 
 const SIDES = ['positive', 'negative'];
 const LAYERS = ['inverters', 'dc', 'ac'];
@@ -56,13 +57,22 @@ export function* availableStringIds(taken) {
 /** Validate project data, including unique panel membership and meaningful route endpoints. */
 export function parseManualElectrical(raw = {}) {
   if (raw?.v !== 1) raw = {};
-  const inverters = new Map(), strings = new Map(), routes = new Map(), used = new Set();
+  const inverters = new Map(), strings = new Map(), routes = new Map(), used = new Set(), substations = new Map();
+  for (const station of list(raw.substations).slice(0, MAX_SUBSTATIONS)) {
+    const parsed = parseSubstation(station);
+    if (parsed && !substations.has(parsed.id)) substations.set(parsed.id, parsed);
+  }
+  const [minKw, maxKw] = SUBSTATION_LIMITS.kw;
   for (const inverter of list(raw.inverters).slice(0, MAX_PLAN_INVERTERS)) {
     if (!validId(inverter?.id) || inverters.has(inverter.id)) continue;
     const point = lonLat(inverter.point);
     if (!point) continue;
     const name = typeof inverter.name === 'string' ? inverter.name.trim().slice(0, 60) : '';
-    inverters.set(inverter.id, { id: inverter.id, point, ...(name && { name }) });
+    const kw = Number.isFinite(inverter.kw) && inverter.kw >= minKw && inverter.kw <= maxKw ? Math.round(inverter.kw * 1000) / 1000 : null;
+    const substation = substations.has(inverter.substation) ? inverter.substation : null;
+    inverters.set(inverter.id, {
+      id: inverter.id, point, ...(name && { name }), ...(kw != null && { kw }), ...(substation != null && { substation }),
+    });
   }
   for (const string of list(raw.strings).slice(0, MAX_PLAN_MODULES)) {
     if (!validId(string?.id) || strings.has(string.id)) continue;
@@ -87,7 +97,7 @@ export function parseManualElectrical(raw = {}) {
     if (!waypoints) continue;
     const { kind, inverter } = route;
     const key = manualRouteKey(route);
-    if (kind === 'ac' && acPoint) routes.set(key, { kind, inverter, waypoints });
+    if (kind === 'ac' && (acPoint || substations.size)) routes.set(key, { kind, inverter, waypoints });
     if (!SIDES.includes(kind)) continue;
     const string = strings.get(route.string);
     if (!string || string.inverter !== inverter) continue;
@@ -106,6 +116,7 @@ export function parseManualElectrical(raw = {}) {
   return {
     v: 1, nextString: availableStringIds(strings).next().value, nextInverter: nextId(raw.nextInverter, inverters),
     strings: [...strings.values()], inverters: [...inverters.values()], acPoint,
+    substations: [...substations.values()], nextSubstation: nextId(raw.nextSubstation, substations),
     trenches: list(raw.trenches).slice(0, MAX_WAYPOINTS).map((line) => parseLine(line, 2)).filter(Boolean),
     routes: [...routes.values()], visible: Object.fromEntries(LAYERS.map((key) => [key, raw.visible?.[key] !== false])),
   };
@@ -130,7 +141,10 @@ export function manualElectricalFromProject(project = {}) {
 export function manualRouteAnchors(solution, { kind, inverter, string }) {
   const endDevice = solution.inverterById.get(inverter);
   if (!endDevice) return null;
-  if (kind === 'ac') return solution.outlet ? { start: endDevice.point, end: solution.outlet } : null;
+  if (kind === 'ac') {
+    const end = solution.outletOf ? solution.outletOf(inverter) : solution.outlet;
+    return end ? { start: endDevice.point, end } : null;
+  }
   const source = solution.stringById.get(string);
   if (!SIDES.includes(kind) || source?.inverter !== inverter || !source.terminals) return null;
   return { start: source.terminals[kind], end: endDevice.point };
@@ -182,9 +196,22 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
     return { ...string, points, pending, terminals };
   });
   const stringById = new Map(strings.map((entry) => [entry.id, entry]));
-  const solution = { manual: true, inverters, inverterById, strings, stringById, stringByModule, outlet: project.acPoint, trenches: project.trenches };
+  // Each inverter feeds the AC panel of its substation; without substations, the one AC panel.
+  const stations = project.substations || [];
+  const owners = substationOwners(project.inverters, stations);
+  const substations = stations.map((station) => ({
+    ...station, ...substationGeometry(station),
+    inverters: project.inverters.filter(({ id }) => owners.get(id) === station.id).map(({ id }) => id),
+  }));
+  const substationById = new Map(substations.map((station) => [station.id, station]));
+  const outletOf = (id) => (substations.length ? substationById.get(owners.get(id))?.panel ?? null : project.acPoint);
+  for (const entry of inverters) entry.owner = owners.get(entry.id) ?? null;
+  const solution = {
+    manual: true, inverters, inverterById, strings, stringById, stringByModule, outlet: project.acPoint, trenches: project.trenches,
+    substations, substationById, owners, outletOf,
+  };
 
-  const reference = origin || inverters[0]?.point || project.acPoint;
+  const reference = origin || inverters[0]?.point || project.acPoint || stations[0]?.point;
   const frame = layout?.frame || (reference && localFrame(...reference));
   const toLocal = (point) => frame.toLocal(...point);
   const boundaries = frame ? sites.map((ring) => ring.map(toLocal)) : [];
@@ -245,6 +272,10 @@ export function manualElectricalLayers(solution, visible = {}) {
       terminals ? SIDES.map((polarity) => ({ inverter, string, polarity, point: terminals[polarity] })) : []),
     ac: visible.ac === false ? [] : solution.ac,
     acBundles: visible.ac === false ? [] : solution.acBundles,
+    // the stations are buildings and keep panels off: always on the plan
+    substations: (solution.substations || []).map(({ id, name, kva, clearance, corners, panel, walls, point, rotation, length, width, height, inverters }) => ({
+      id, name, kva, clearance, corners, panel, walls, point, rotation, length, width, height, inverters,
+    })),
     trenches: visible.ac === false ? [] : solution.trenches,
     // the number of each string, in the middle of its modules
     stringLabels: visible.dc === false ? [] : solution.strings.filter(({ pending, points }) => !pending && points.length)

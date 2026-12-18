@@ -12,6 +12,7 @@ import { geographicRoads } from './roads.js?v=__BUILD__';
 import { designOfFill } from './design-inputs.js?v=__BUILD__';
 import { manualElectricalLayers, manualModuleKey, solveManualElectrical } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
+import { blockedTables, fillKeepouts } from './substation.js?v=__BUILD__';
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS } from './state.js?v=__BUILD__';
 
@@ -162,7 +163,9 @@ export function createResults(app) {
       app.stale = !!app.layout && (saved.stale || paramsChanged(p, saved.params)
         || JSON.stringify(fillGeometry(saved)) !== JSON.stringify(fillGeometry(state)));
     } else if (doFill && lastParams && siteLocal && !lastError) {
-      placeTables({ ...fillGeometry(state), params: p }, siteLocal);
+      // the substations as keep-out zones, as they stand at this fill
+      const keep = fillKeepouts(state.manualElectrical.substations, p.keepout);
+      placeTables({ ...fillGeometry(state), params: p, ...(keep.length && { keep }) }, siteLocal);
     } else if (app.layout) {
       // out of date only while something differs from the fill: putting a value back is enough
       app.stale = paramsChanged(p, app.layout.params) || !state.fill
@@ -193,7 +196,7 @@ export function createResults(app) {
 
     const p = source.params;
     const local = (ring) => ring.map(([lon, lat]) => f.toLocal(lon, lat));
-    const zones = source.zones.map(local);
+    const zones = [...source.zones, ...(source.keep || [])].map(local);
     const roads = source.roads.map(({ points, width, offset }) => ({ points: local(points), width, offset }));
     const candidates = [];
     let geom = null;
@@ -238,7 +241,11 @@ export function createResults(app) {
       }
       return q;
     };
-    const { tables, edited: editedIds } = applyEdits(lb.tables, state.edits);
+    const edited = applyEdits(lb.tables, state.edits);
+    // no panels on a substation or within its keep-out: those tables are left out, as a zone would leave them
+    const blocked = blockedTables(edited.tables, state.manualElectrical.substations, f, lb.params.keepout);
+    const tables = blocked.size ? edited.tables.filter(({ id }) => !blocked.has(id)) : edited.tables;
+    const editedIds = edited.edited;
     const mods = [], tabs = [], tq = [];
     const moduleByRef = new Map();
     const { modLen, modWid, orient, stack, gapMod, tilt, azimuth } = lb.params;
@@ -259,7 +266,7 @@ export function createResults(app) {
     }
     const conflicts = findConflicts(tables, editedIds, lb.fits);
     return {
-      result: { tables, geom: lb.geom }, mods, tabs, tq, frame: f, params: lb.params, moduleByRef, conflicts,
+      result: { tables, geom: lb.geom }, mods, tabs, tq, frame: f, params: lb.params, moduleByRef, conflicts, blocked,
     };
   }
   /** After an edit, undo or redo: the shown layout again from the same fill (no new fill). */
