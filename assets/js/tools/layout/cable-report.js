@@ -7,6 +7,7 @@
  */
 import { LOCALES, getLang, t } from '../../i18n.js?v=__BUILD__';
 import { buildXlsx, cellRef, footerText, sheetRef } from './xlsx.js?v=__BUILD__';
+import { substationSheet } from './substation-report.js?v=__BUILD__';
 
 // YMP palette: lime brand (--brand-lime) with the ink greys of styles.css.
 const C = {
@@ -263,7 +264,7 @@ function summarySheet(solution, project, dc, ac, footer) {
 
 /**
  * solution: the electrical solution (dc, ac, inverters).
- * project: { name, modules, wp, kwp, date } — any of them may be missing.
+ * project: { name, modules, wp, kwp, date, substations } — any of them may be missing.
  */
 export function cableReportWorkbook(solution, project = {}) {
   const date = project.date || new Date();
@@ -272,7 +273,8 @@ export function cableReportWorkbook(solution, project = {}) {
   const dc = dcSheet(solution, t('ly.el.xlsx.sheet.dc'), footer);
   const ac = acSheet(solution, t('ly.el.xlsx.sheet.ac'), footer);
   const summary = summarySheet(solution, { ...project, date }, dc, ac, footer);
-  return { title, creator: 'YMP Electric', date, sheets: [summary, dc.sheet, ac.sheet] };
+  const stations = substationSheet(project.substations, footer);
+  return { title, creator: 'YMP Electric', date, sheets: [summary, dc.sheet, ac.sheet, ...(stations ? [stations] : [])] };
 }
 
 export const cableReportXlsx = (solution, project) => buildXlsx(cableReportWorkbook(solution, project));

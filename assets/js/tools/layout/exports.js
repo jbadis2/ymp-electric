@@ -30,15 +30,29 @@ export function createExports(app) {
   const liveModules = () => (app.layout ? app.layout.result.tables.flatMap((tb) => tb.modules.filter((md) => !state.removed.has(md.key))) : []);
   const toLL = (c) => c.map(([x, y]) => app.layout.frame.toLonLat(x, y));
   $('#ly-el-csv')?.addEventListener('click', () => {
-    if (!app.electricalSolution?.dc.length && !app.electricalSolution?.ac.length) return;
+    if (!app.electricalSolution?.dc.length && !app.electricalSolution?.ac.length && !app.electricalSolution?.substations?.length) return;
     const live = app.layout ? summary(app.layout.result, app.layout.params, state.removed) : null;
     const xlsx = cableReportXlsx(app.electricalSolution, {
       name: state.project?.name?.trim(), modules: live?.modules, kwp: live?.kwp,
       wp: app.layout?.params.wp,
+      substations: substationRows(),
     });
     download(`pv-cables-${stamp()}.xlsx`, xlsx, XLSX_MIME);
   });
 
+  /** The substations for the cable report: rating, size, inverters and their power. */
+  function substationRows() {
+    const controls = app.electricalControls, solution = app.electricalSolution;
+    const loads = new Map(controls.loads().map((load) => [load.id, load]));
+    return (solution.substations || []).map((station) => {
+      const load = loads.get(station.id);
+      return {
+        name: controls.names.substation(station), kva: station.kva, length: station.length, width: station.width,
+        inverters: (load?.inverters || []).map((id) => controls.names.inverter(solution.inverterById.get(id) || { id })),
+        ac: load?.ac ?? 0, dc: load?.dc ?? 0, estimated: Boolean(load?.estimated && load.inverters.length), over: Boolean(load?.over),
+      };
+    });
+  }
   /** Live modules for DXF, including the default layer for unassigned panels. */
   function dxfModules() {
     const live = liveModules();
@@ -89,7 +103,9 @@ export function createExports(app) {
     if (!state.sites.length) { toast(t('ly.err.export')); return; }
     const dxf = buildLayoutDXF({
       sites: state.sites, roads: state.roads, origin: state.origin, ...dxfModules(),
-      electrical: app.electricalDrawing, cableOverview: true, info: dxfInfo(), labels: { outlet: t('ly.el.outlet') },
+      electrical: app.electricalDrawing, cableOverview: true, info: dxfInfo(),
+      labels: { outlet: t('ly.el.outlet'), substation: (station) => `${app.electricalControls.names.substation(station)} · ${F.int.format(station.kva)} kVA` },
+      keepout: app.layout?.params.keepout,
     });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
   });
