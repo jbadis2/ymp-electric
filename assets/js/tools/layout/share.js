@@ -7,6 +7,7 @@ import { parseRoad } from './roads.js?v=__BUILD__';
 import { parseNum } from '../../i18n.js?v=__BUILD__';
 import { URL_KEYS, CONFIGS, ALIGNMENTS, TABLE_SIZES_TEXT_MAX } from './state.js?v=__BUILD__';
 import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD__';
+import { parseManualElectrical } from './manual-electrical.js?v=__BUILD__';
 
 export function createShare(app) {
   const { F, projectDefaults, state, siteCentre } = app;
@@ -28,6 +29,13 @@ export function createShare(app) {
     const points = coords.map((p) => p.map(Number));
     return parseRoad({ points, width, offset });
   };
+  // a substation: "lon,lat,length,width,rotation,kva,clearance[,height]" (they keep panels off, so the link carries them)
+  const stationStr = ({ point, length, width, rotation, kva, clearance, height }) =>
+    [point[0].toFixed(7), point[1].toFixed(7), length, width, rotation, kva, clearance, height].join(',');
+  const parseStations = (s) => String(s || '').split('|').map((item, id) => {
+    const [lon, lat, length, width, rotation, kva, clearance, height] = item.split(',').map(Number);
+    return { id, point: [lon, lat], length, width, rotation, kva, clearance, height };
+  });
   function hashParams() {
     const p = new URLSearchParams();
     p.set('v', `${state.view.lat.toFixed(6)},${state.view.lon.toFixed(6)},${state.view.z.toFixed(2)}`);
@@ -47,6 +55,7 @@ export function createShare(app) {
     if (state.filled) p.set('f', '1');
     if (state.zones.length) p.set('zones', state.zones.map(ringStr).join('|'));
     if (state.roads.length) p.set('roads', state.roads.map(roadStr).join('|'));
+    if (state.manualElectrical.substations.length) p.set('ss', state.manualElectrical.substations.map(stationStr).join('|'));
     return p;
   }
   function applyHash(p) {
@@ -84,6 +93,7 @@ export function createShare(app) {
     state.roads = roads.filter(Boolean);
     state.filled = p.get('f') === '1' && state.roads.length === roads.length;
     if (p.has('zones')) state.zones = (p.get('zones') || '').split('|').map(parseRing).filter(Boolean);
+    if (p.has('ss')) state.manualElectrical = parseManualElectrical({ v: 1, substations: parseStations(p.get('ss')) });
     app.afterLoad();
   }
 
