@@ -12,10 +12,11 @@ import { geographicRoads } from './roads.js?v=__BUILD__';
 import { designOfFill } from './design-inputs.js?v=__BUILD__';
 import { manualElectricalLayers, manualModuleKey, solveManualElectrical } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
-import { blockedTables, fillKeepouts } from './substation.js?v=__BUILD__';
+import { blockedTables, fillKeepouts, keepoutOf } from './substation.js?v=__BUILD__';
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS } from './state.js?v=__BUILD__';
 import { heightFromProject } from './terrain.js?v=__BUILD__';
+import { sheetCableRows, sheetStationRows } from './sheet.js?v=__BUILD__';
 
 export function createResults(app) {
   const { changed, toast, root, $, F, fmtLen, fmtArea, state, save, form, map, electricalControls, pushHistory, underlay } = app;
@@ -350,6 +351,20 @@ export function createResults(app) {
     ];
   }
 
+  /** The substations as the reports give them: rating, size, inverters (names) and their AC / DC power. */
+  function substationRows() {
+    const controls = app.electricalControls, solution = app.electricalSolution;
+    const loads = new Map(controls.loads().map((load) => [load.id, load]));
+    return (solution.substations || []).map((station) => {
+      const load = loads.get(station.id);
+      return {
+        id: station.id, name: controls.names.substation(station), kva: station.kva, length: station.length, width: station.width,
+        inverters: (load?.inverters || []).map((id) => controls.names.inverter(solution.inverterById.get(id) || { id })),
+        ac: load?.ac ?? 0, dc: load?.dc ?? 0, estimated: Boolean(load?.estimated && load.inverters.length), over: Boolean(load?.over),
+      };
+    });
+  }
+
   function sheetData() {
     const p = app.layout?.params || lastParams, s = lastSummary;
     const all = state.sites.flat();
@@ -385,6 +400,23 @@ export function createResults(app) {
       rows.push([t('ly.m.gcr'), `${F.pct.format((g.D / p.pitch) * 100)}%`]);
       rows.push([t('ly.p.setbacks'), `${fmtLen(p.setback)} / ${fmtLen(p.keepout)}`]);
     }
+    const solution = app.electricalSolution, drawing = app.electricalDrawing;
+    const placed = solution.inverters.length, strung = solution.strings.length;
+    if (placed || strung) rows.push([t('ly.p.invStrings'), `${F.int.format(placed)} / ${F.int.format(strung)}`]);
+    const acMissing = solution.schedule?.ac.filter(({ status }) => status === 'ac-missing').length || 0;
+    if (acMissing) rows.push([t('ly.el.xlsx.inv.ac-missing'), F.int.format(acMissing), true]);
+    const stationRows = substationRows(), byId = new Map(stationRows.map((row) => [row.id, row]));
+    const zoneKeepout = app.layout?.params?.keepout ?? p?.keepout ?? 0;
+    const electrical = {
+      ...drawing,
+      substations: (drawing.substations || []).map((station) => ({
+        ...station, reach: keepoutOf(station, zoneKeepout), over: Boolean(byId.get(station.id)?.over),
+        label: `${byId.get(station.id)?.name ?? station.name ?? ''} · ${F.int.format(station.kva)} kVA`,
+      })),
+    };
+    const fmt = { m1: (v) => F.m1.format(v), int: (v) => F.int.format(v), label: t };
+    const stations = sheetStationRows(stationRows, fmt);
+    const reserve = solution.schedule?.settings.reserve ?? 0;
     const sources = [[t('ly.p.siteSource'), pr.siteSource?.trim() || t('ly.p.sourceMissing')]];
     if (state.zones.length) sources.push([t('ly.p.zoneSource'), pr.zoneSource?.trim() || t('ly.p.sourceMissing')]);
     const printedModules = (mods) => mods.filter((md) => !state.removed.has(md.key)).map((md) => md.m);
@@ -395,13 +427,20 @@ export function createResults(app) {
     return {
       size: state.sheet.size, orient: state.sheet.orient,
       fmtRatio: (v) => F.int.format(v),
-      sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin, pv, pvGroups, electrical: app.electricalDrawing,
+      sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin, pv, pvGroups, electrical,
       underlay: underlay.sheetPaths(),
       tx: {
         sub: t('ly.p.drawing'), dataHead: t('ly.p.data'), legendHead: t('ly.p.legend'),
         legend: [t('ly.p.site'), t('ly.zones'), t('ly.p.pv')],
         road: t('ly.p.road'), roadMargin: t('ly.p.roadMargin'),
-        inverter: 'Inverter', trench: t('ly.el.trenches'), dc: 'DC', ac: 'AC', outlet: t('ly.el.outlet'),
+        inverter: t('ly.p.inverter'), trench: t('ly.el.trenches'), dc: t('ly.p.dc'), ac: t('ly.el.xlsx.item.ac'), outlet: t('ly.el.outlet'),
+        dcPos: t('ly.el.xlsx.item.dcPos'), dcNeg: t('ly.el.xlsx.item.dcNeg'), extension: t('ly.p.extension'), acMissing: t('ly.p.acMissing'),
+        substation: t('ly.p.substation'), keepout: t('ly.p.keepout'),
+        compartments: [t('ly.p.ss.mv'), t('ly.p.ss.tr'), t('ly.p.ss.lv')],
+        cablesHead: t('ly.p.cables', { r: F.plain.format(reserve) }), cables: sheetCableRows(solution.schedule, fmt),
+        stationsHead: t('ly.el.xlsx.substations'), stations,
+        stationCols: [t('ly.ss.xlsx.col.name'), 'kVA', t('ly.ss.xlsx.col.count'), t('ly.ss.xlsx.col.ac')],
+        stationNote: stations.some(({ over }) => over) ? `! ${t('ly.ss.over')}` : '',
         rows, sources, sourcesHead: t('ly.p.sources'), sourceNote: t('ly.p.sourceNote'),
         scaleLbl: t('ly.p.scale'), stamp: t('ly.p.stamp'),
         block: [
@@ -416,6 +455,6 @@ export function createResults(app) {
 
   return {
     refreshElectrical, electricalSolutionFor, roadsChanged, cancelCalc, schedule, siteChanged, afterEdit, recompute,
-    restoreLayout, rebuildLayout, summaryLines, sheetData,
+    restoreLayout, rebuildLayout, summaryLines, sheetData, substationRows,
   };
 }

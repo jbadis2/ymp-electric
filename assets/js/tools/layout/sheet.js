@@ -5,6 +5,9 @@
 import { lonLatToMerc, mercToLonLat } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
 import { acCableShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
+import { offsetLine } from './cable-quantities.js?v=__BUILD__';
+import { COMPARTMENTS, substationRing } from './substation.js?v=__BUILD__';
+import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 
 export const PAPER = { A4: [297, 210], A3: [420, 297] };
 const RATIOS = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 25000, 50000, 100000];
@@ -15,7 +18,15 @@ const CABLE = {
   trenches: { colour: '#993f16', width: 0.75, dash: '1.8 0.95' },
   dc: { colour: '#865b15', width: 0.33 },
   ac: { colour: '#7545aa', width: 0.38 },
+  extension: { colour: '#865b15', width: 0.3 },
+  dcPos: { colour: '#c8102e', width: 0.16 },
+  dcNeg: { colour: '#16181b', width: 0.16 },
+  acMissing: { colour: '#8a918a', width: 0.3, dash: '1.2 0.9' },
 };
+// The substation as on the map: a concrete kiosk, the transformer compartment darker, the LV (AC) panel, the keep-out dashed.
+const SS = { concrete: '#d9dbd4', transformer: '#a9aea6', panel: '#ceadf3', keepout: '#e5483b', warn: '#b91c1c' };
+// + and − of a string 0.10 m apart and strings 0.25 m apart, as on the map and in the DXF; never under this on paper
+const PAIR_MIN_MM = 0.26;
 const SANS = 'Commissioner, Arial, sans-serif', MONO = "'JetBrains Mono', Consolas, monospace";
 
 const esc = (s) => String(s ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
@@ -27,6 +38,8 @@ const cableStroke = (path, { colour, width, dash }) =>
   `<path d="${path}" fill="none" stroke="${colour}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
 const inverterMark = (x, y, colour) =>
   `<rect x="${r2(x - 1.25)}" y="${r2(y - 0.9)}" width="2.5" height="1.8" rx="0.22" fill="#fff" stroke="${esc(colour)}" stroke-width="0.42"/>`;
+const stationMark = (w, h) => `<rect width="${r2(w)}" height="${r2(h)}" fill="${SS.concrete}" stroke="${INK}" stroke-width="0.25"/>`
+  + `<rect x="${r2(w * COMPARTMENTS[0])}" width="${r2(w * COMPARTMENTS[1])}" height="${r2(h)}" fill="${SS.transformer}" stroke="${INK}" stroke-width="0.12"/>`;
 const outletMark = (x, y) => `<rect x="${r2(x - 1.65)}" y="${r2(y - 1.5)}" width="3.3" height="3" rx="0.25" fill="#fff" stroke="${CABLE.ac.colour}" stroke-width="0.42"/>`;
 
 /** Shorten a string to fit about `mm` millimetres at font size fs. */
@@ -88,6 +101,35 @@ function projectBounds(sites, viewport, workArea) {
   return sitesIn(visible) || sitesIn(workArea) || workArea || mergeBounds(boxes);
 }
 
+const DC_ITEMS = ['dcPos', 'dcNeg', 'extension', 'jumper'];
+/**
+ * The purchase list of the cable schedule for the sheet: the same lines and numbers as the
+ * Excel summary, installed metres (one decimal) / metres to order with the reserve (whole metres),
+ * the DC total when there is more than one DC line, and the trenches.
+ * fmt: { m1(v), int(v), label(key) } → [[label, value]].
+ */
+export function sheetCableRows(schedule, { m1, int, label }) {
+  if (!schedule?.purchase) return [];
+  const lines = schedule.purchase.filter(({ installed }) => installed > 1e-9);
+  const both = ({ installed, order }) => `${m1(installed)} / ${int(order)} m`;
+  const dc = lines.filter(({ item }) => DC_ITEMS.includes(item));
+  const out = dc.map((line) => [label(`ly.el.xlsx.item.${line.item}`), both(line)]);
+  if (dc.length > 1) {
+    out.push([label('ly.el.xlsx.sumDc'), both({ installed: dc.reduce((n, l) => n + l.installed, 0), order: dc.reduce((n, l) => n + l.order, 0) })]);
+  }
+  for (const line of lines.filter(({ item }) => item === 'ac')) out.push([label('ly.el.xlsx.item.ac'), both(line)]);
+  for (const line of lines.filter(({ item }) => item === 'trench')) out.push([label('ly.el.xlsx.item.trench'), `${m1(line.installed)} m`]);
+  return out;
+}
+
+/** The substation rows of the reports ({ name, kva, inverters: [names], ac, estimated, over }) as table cells. */
+export function sheetStationRows(rows = [], { m1, int }) {
+  return rows.map((row) => ({
+    over: row.over,
+    cells: [row.name, int(row.kva), row.inverters.join(', ') || '—', `${row.estimated ? '≈ ' : ''}${m1(row.ac)}${row.over ? ' !' : ''}`],
+  }));
+}
+
 /**
  * @param {object} d
  *   size 'A4'|'A3', orient 'landscape'|'portrait'
@@ -95,9 +137,12 @@ function projectBounds(sites, viewport, workArea) {
  *   sites, zones [[[lon, lat]]]; roads [{ points: [[lon, lat]], width, offset }]
  *   pv [Float64Array(8) Mercator module quads]
  *   pvGroups [{ color, modules: [Mercator module quads] }] (optional inverter colors)
- *   electrical visible inverters, AC outlet, trench centrelines, and DC/AC cable paths in WGS84
+ *   electrical visible inverters, AC outlet, trench centrelines, and DC/AC cable paths in WGS84; in the manual
+ *     design (manual: true) dc holds the extensions ('bridge') and the + / − home runs with their lanes (m),
+ *     acMissing the inverters without an AC route, substations the stations with { reach, label, over }
  *   underlay [{ xy: Mercator [x, y, …], box, closed }] (optional DXF drawing, thin grey lines)
- *   tx { sub, legend, legendHead, dataHead, rows, sourcesHead, sources, sourceNote, block, scaleLbl, stamp }
+ *   tx { sub, legend, legendHead, dataHead, rows, sourcesHead, sources, sourceNote, block, scaleLbl, stamp,
+ *        cablesHead, cables (sheetCableRows), stationsHead, stationCols, stations (sheetStationRows), stationNote, … }
  * @returns {{ svg: string, W: number, H: number, ratio: number }}
  */
 export function renderSheet(d) {
@@ -120,7 +165,13 @@ export function renderSheet(d) {
   const o = [];
 
   /* ── scale and the map window ───────────────────────────────────────── */
-  const [minX, minY, maxX, maxY] = projectBounds(d.sites, d.viewport, d.workArea);
+  // the plot, and the substations with their keep-out (buildings, always on the plan, often outside the fence);
+  // cables never change the scale
+  const extent = [
+    ...d.sites,
+    ...(d.electrical?.substations || []).filter(({ point }) => point).map((station) => substationRing(station, station.reach ?? station.clearance ?? 0)),
+  ];
+  const [minX, minY, maxX, maxY] = projectBounds(extent, d.viewport, d.workArea);
   const centreX = (minX + maxX) / 2, centreY = (minY + maxY) / 2;
   const [, lat] = mercToLonLat(centreX, centreY);
   const k = Math.cos((lat * Math.PI) / 180);
@@ -143,16 +194,63 @@ export function renderSheet(d) {
   const project = ([lon, lat]) => P(...lonLatToMerc(lon, lat));
   const paperPath = (points) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`).join('');
   const linePath = (points) => paperPath(points.map(project));
-  const { inverters = [], outlet, trenches = [], dc = [], ac = [], manual, bundles = [], acBundles = [] } = d.electrical || {};
-  const dcPaths = manual ? bundles : dc;
-  const acPaths = manual ? acBundles : ac;
+  const { inverters = [], outlet, trenches = [], dc = [], ac = [], manual, acMissing = [], substations = [] } = d.electrical || {};
+  const ok = (points) => points?.length >= 2;
   const equipment = inverters.filter(({ point }) => point);
-  const cableLayers = [
+  // The manual design as on the map and in the DXF: extensions between tables, + and − home runs on
+  // their lanes, AC per inverter, and an inverter without an AC route dashed to its panel (not counted).
+  const homeRuns = manual ? dc.filter(({ kind, points }) => (kind === 'positive' || kind === 'negative') && ok(points)) : [];
+  const ofKind = (kind) => homeRuns.filter((route) => route.kind === kind).map(({ points }) => points);
+  const cableLayers = (manual ? [
     ['trenches', 'trench', trenches],
-    ['dc', 'dc', dcPaths.map(({ points }) => points)],
-    ['ac', 'ac', acPaths.map(({ points }) => points)],
-  ].filter(([, , paths]) => paths.some((points) => points?.length >= 2));
+    ['extension', 'extension', dc.filter(({ kind }) => kind === 'bridge').map(({ points }) => points)],
+    ['dcPos', 'dcPos', ofKind('positive')],
+    ['dcNeg', 'dcNeg', ofKind('negative')],
+    ['ac', 'ac', ac.map(({ points }) => points)],
+    ['acMissing', 'acMissing', acMissing.map(({ points }) => points)],
+  ] : [
+    ['trenches', 'trench', trenches],
+    ['dc', 'dc', dc.map(({ points }) => points)],
+    ['ac', 'ac', ac.map(({ points }) => points)],
+  ]).filter(([, , paths]) => paths.some(ok));
   const ringPath = (ring) => linePath(ring) + 'Z';
+  /** A substation: keep-out ring dashed, footprint with its MV | transformer | LV compartments, the AC panel and its label. */
+  const substationShape = (station) => {
+    const { corners, walls = [], panel, reach = station.clearance || 0, label, over } = station;
+    const out = [`<g data-layer="substation" data-substation="${esc(station.id)}">`];
+    if (reach > 0 && station.point) {
+      out.push(`<path data-keepout="${r2(reach)}" d="${ringPath(substationRing(station, reach))}" fill="none" stroke="${SS.keepout}" stroke-width="0.25" stroke-dasharray="1.2 0.8"/>`);
+    }
+    out.push(`<path d="${ringPath(corners)}" fill="${SS.concrete}"/>`);
+    if (walls.length === 2) out.push(`<path d="${ringPath([walls[0][0], walls[1][0], walls[1][1], walls[0][1]])}" fill="${SS.transformer}"/>`);
+    if (walls.length) out.push(`<path d="${walls.map(linePath).join('')}" fill="none" stroke="${INK}" stroke-width="0.12"/>`);
+    out.push(`<path d="${ringPath(corners)}" fill="none" stroke="${over ? SS.warn : INK}" stroke-width="${over ? 0.4 : 0.3}" stroke-linejoin="round"/>`);
+    const paper = corners.map(project), [a, b, , dd] = paper;
+    const along = edge(a, b), across = edge(a, dd);
+    if (panel) {
+      const [x, y] = project(panel), half = Math.max(0.3, Math.min(across * 0.3, 0.45 * 1000 / ratio));
+      out.push(`<rect x="${r2(x - half)}" y="${r2(y - half)}" width="${r2(2 * half)}" height="${r2(2 * half)}" fill="${SS.panel}" stroke="${INK}" stroke-width="0.1"/>`);
+    }
+    // MV | TR | LV in the compartments, once the kiosk is large enough on paper to read them
+    const small = Math.min(fs * 0.62, across * 0.32);
+    if (d.tx.compartments && along >= 9 && small >= 0.9) {
+      let from = 0;
+      COMPARTMENTS.forEach((share, i) => {
+        const k = from + share / 2, x = a[0] + (b[0] - a[0]) * k + (dd[0] - a[0]) * 0.5, y = a[1] + (b[1] - a[1]) * k + (dd[1] - a[1]) * 0.5;
+        from += share;
+        out.push(text(x, y + small * 0.35, d.tx.compartments[i], { fs: small, mono: true, anchor: 'middle', fill: GREY }));
+      });
+    }
+    out.push('</g>');
+    return out.join('');
+  };
+  /** «ΥΣ-1 · 1.600 kVA» above the keep-out, over the cables like the inverter names. */
+  const substationLabel = ({ corners, reach = 0, label, over }) => {
+    if (!label) return '';
+    const paper = corners.map(project);
+    const top = Math.min(...paper.map(([, y]) => y)), cx = paper.reduce((sum, [x]) => sum + x, 0) / paper.length;
+    return text(cx, top - (reach > 0 ? reach * 1000 / ratio : 0) - 0.9, label, { fs: fs * 0.78, mono: true, bold: true, anchor: 'middle', halo: true, fill: over ? SS.warn : INK });
+  };
   const visible = (q) => Math.min(q[0], q[2], q[4], q[6]) < clipEast && Math.max(q[0], q[2], q[4], q[6]) > clipWest
     && Math.min(q[1], q[3], q[5], q[7]) < clipNorth && Math.max(q[1], q[3], q[5], q[7]) > clipSouth;
   const coord = ([x, y]) => `${r2(x)} ${r2(y)}`;
@@ -211,18 +309,32 @@ export function renderSheet(d) {
   }
   for (const z0 of d.zones) o.push(`<path d="${ringPath(z0)}" fill="rgba(255,90,75,0.25)" stroke="#e5483b" stroke-width="0.35" stroke-dasharray="1.6 1"/>`);
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="none" stroke="${GREEN}" stroke-width="0.5" stroke-linejoin="round"/>`);
+  // the substations under the cables and the equipment
+  for (const station of substations) o.push(substationShape(station));
+  const halo = (path, width) => cableStroke(path, { colour: '#fff', width });
+  const laneMm = Math.max(1000 / ratio, PAIR_MIN_MM / 0.10);     // paper mm per metre of lane offset
   for (const [key, , paths] of cableLayers) {
-    const path = paths.filter((points) => points?.length >= 2).map(linePath).join('');
+    if (key === 'dcNeg') continue;                  // drawn with the + conductors
+    const path = paths.filter(ok).map(linePath).join('');
+    if (key === 'dcPos') {
+      // each conductor on its lane (paper y runs down: left is a negative offset), edged in its inverter's colour
+      const shapes = homeRuns.map((route) => [route, paperPath(route.lane ? offsetLine(route.points.map(project), -route.lane * laneMm) : route.points.map(project))]);
+      o.push('<g data-layer="electrical-dc">');
+      for (const [{ inverter }, shape] of shapes) o.push(cableStroke(shape, { colour: inverterColor(inverter ?? 0), width: CABLE.dcPos.width + 0.12 }));
+      for (const [{ kind, inverter, string }, shape] of shapes) {
+        o.push(`<path data-cable="${kind === 'positive' ? '+' : '-'}" data-inverter="${esc(inverter)}" data-string="${esc(string)}" d="${shape}" fill="none"`
+          + ` stroke="${kind === 'positive' ? CABLE.dcPos.colour : CABLE.dcNeg.colour}" stroke-width="${CABLE.dcPos.width}" stroke-linecap="round" stroke-linejoin="round"/>`);
+      }
+      o.push('</g>');
+      continue;
+    }
     o.push(`<g data-layer="electrical-${key}">`);
-    if (manual && (key === 'dc' || key === 'ac')) {
-      o.push(cableStroke(path, { colour: '#fff', width: 0.55 }), cableStroke(path, CABLE[key]));
-    } else if (key === 'dc') {
-      o.push(cableStroke(path, { colour: '#fff', width: 0.55 }), cableStroke(path, CABLE.dc));
+    if (key === 'dc' || key === 'extension') {
+      o.push(halo(path, 0.55), cableStroke(path, CABLE[key]));
     } else if (key === 'ac') {
-      for (const { inverter, points, lanes } of trenchCableLanes(ac.filter(({ points }) => points?.length >= 2))) {
+      for (const { inverter, points, lanes } of trenchCableLanes(ac.filter(({ points }) => ok(points)))) {
         const segment = paperPath(acCableShape(points.map(project), lanes, 0.65, 2.5));
-        o.push(`<g data-inverter="INV-${inverter + 1}">`, cableStroke(segment, { colour: '#fff', width: 0.55 }),
-          cableStroke(segment, CABLE.ac), '</g>');
+        o.push(`<g data-inverter="INV-${inverter + 1}">`, halo(segment, 0.55), cableStroke(segment, CABLE.ac), '</g>');
       }
     } else o.push(cableStroke(path, CABLE[key]));
     o.push('</g>');
@@ -232,6 +344,7 @@ export function renderSheet(d) {
     o.push(inverterMark(x, y, color || INK),
       text(x + 1.9, y + 0.58, name || `INV-${inverter + 1}`, { fs: fs * 0.78, mono: true, bold: true, halo: true }));
   }
+  for (const station of substations) o.push(substationLabel(station));
   if (outlet) {
     const [x, y] = P(...lonLatToMerc(...outlet));
     o.push(outletMark(x, y), text(x + 1.9, y + 0.58, 'AC', { fs: fs * 0.78, mono: true, bold: true, halo: true }));
@@ -280,12 +393,39 @@ export function renderSheet(d) {
   const head = (c, y, s) => { o.push(text(c.x + pad, y + fs, s.toUpperCase(), { fs: fs * 0.8, bold: true, fill: GREEN })); return y + fs * 1.9; };
   const rows = (c, y, list) => {
     const w = c.w - 2 * pad;
-    for (const [lbl, val] of list) {
+    for (const [lbl, val, warn] of list) {
       o.push(text(c.x + pad, y + fs, fit(lbl, w * 0.46, fs * 0.85), { fs: fs * 0.85, fill: GREY }));
-      o.push(text(c.x + c.w - pad, y + fs, fit(val, w * 0.56, fs * 0.9, true), { fs: fs * 0.9, mono: true, bold: true, anchor: 'end' }));
+      o.push(text(c.x + c.w - pad, y + fs, fit(val, w * 0.56, fs * 0.9, true), { fs: fs * 0.9, mono: true, bold: true, anchor: 'end', fill: warn ? SS.warn : INK }));
       y += lh;
     }
     return y;
+  };
+  /** The cable purchase list of the schedule: a heading and its rows, as in the Excel. */
+  const cables = (c, y) => (d.tx.cables?.length ? rows(c, head(c, y, d.tx.cablesHead), d.tx.cables) + 2 : y);
+  /** The substations: name, kVA, inverters, AC kW; red where the inverters exceed the rating. */
+  const stationTable = (c, y) => {
+    const list = d.tx.stations || [];
+    if (!list.length) return y;
+    y = head(c, y, d.tx.stationsHead);
+    const w = c.w - 2 * pad, share = [0.24, 0.17, 0.37, 0.22];
+    const xs = share.map((_, i) => c.x + pad + share.slice(0, i).reduce((a, b) => a + b, 0) * w);
+    const cell = (i, s, o2) => {
+      const right = i === 1 || i === 3, gap = i === 2 ? 1.8 : 0;
+      o.push(text(right ? xs[i] + share[i] * w - 0.4 : xs[i] + gap, y + fs, fit(s, share[i] * w - 1.2 - gap, o2.fs, o2.mono), { ...o2, anchor: right ? 'end' : undefined }));
+    };
+    (d.tx.stationCols || []).forEach((s, i) => cell(i, s, { fs: fs * 0.72, fill: GREY }));
+    y += lh * 0.85;
+    o.push(`<rect x="${r2(c.x + pad)}" y="${r2(y - lh * 0.12)}" width="${r2(w)}" height="0.15" fill="${LINE}"/>`);
+    // the rows that fit the panel; the over-rated stations first among those left out
+    const max = big ? 10 : 6;
+    const shown = list.length <= max ? list : [...list.filter(({ over }) => over), ...list.filter(({ over }) => !over)].slice(0, max - 1);
+    for (const { cells, over } of shown) {
+      cells.forEach((s, i) => cell(i, s, { fs: fs * 0.85, mono: i !== 2, bold: i === 0 || (over && i === 3), fill: over ? SS.warn : INK }));
+      y += lh;
+    }
+    if (shown.length < list.length) { cell(0, `+ ${list.length - shown.length}`, { fs: fs * 0.85, mono: true, fill: GREY }); y += lh; }
+    if (d.tx.stationNote) { o.push(text(c.x + pad, y + fs * 0.8, d.tx.stationNote, { fs: fs * 0.78, fill: SS.warn, bold: true })); y += lh; }
+    return y + 2;
   };
   const legend = (c, y) => {
     const sw = fs * 2.4, h = fs * 1.2;
@@ -298,6 +438,10 @@ export function renderSheet(d) {
     if (roads.some(({ margin }) => margin.length)) items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ROAD_MARGIN}" stroke="${GREEN}" stroke-width="0.15"/>`, d.tx.roadMargin]);
     if (equipment.length && d.tx.inverter) items.push([inverterMark(sw / 2, h / 2, INK), d.tx.inverter]);
     if (outlet && d.tx.outlet) items.push([outletMark(sw / 2, h / 2), d.tx.outlet]);
+    if (substations.length && d.tx.substation) items.push([stationMark(sw, h), d.tx.substation]);
+    if (substations.some(({ reach, clearance }) => (reach ?? clearance) > 0) && d.tx.keepout) {
+      items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="none" stroke="${SS.keepout}" stroke-width="0.25" stroke-dasharray="1.2 0.8"/>`, d.tx.keepout]);
+    }
     for (const [key, label] of cableLayers) {
       if (!d.tx[label]) continue;
       const sample = cableStroke(`M0 ${r2(h / 2)}L${r2(sw)} ${r2(h / 2)}`, CABLE[key]);
@@ -350,6 +494,7 @@ export function renderSheet(d) {
     let y = header(c, top);
     y = head(c, y, d.tx.dataHead);
     y = rows(c, y, d.tx.rows) + 2;
+    y = stationTable(c, cables(c, y));
     y = head(c, y, d.tx.legendHead);
     y = legend(c, y);
     const ys = sources(c, y + 3);
@@ -365,7 +510,7 @@ export function renderSheet(d) {
     y = legend(cols[0], y);
     sources(cols[0], y + 3);
     y = head(cols[1], top, d.tx.dataHead);
-    rows(cols[1], y, d.tx.rows);
+    stationTable(cols[1], cables(cols[1], rows(cols[1], y, d.tx.rows) + 2));
     const c = cols[2], yb = block(c, panel.y + panel.h - pad);
     const sh = yb - top - 2;
     if (sh > 12) {

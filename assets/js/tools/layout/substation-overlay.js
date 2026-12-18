@@ -10,7 +10,7 @@ const KEEPOUT = '#ff6b5e', AC = '#ceadf3', HALO = 'rgba(10, 11, 10, 0.78)', LIME
  * options: { name(station) → text, over: Set of overloaded ids, keepout(station) → m,
  *            ghost: { corners, walls, panel } | null (a station about to be placed) }
  */
-export function drawSubstations(ctx, map, stations, { name = () => '', over = new Set(), keepout = (s) => s.clearance, ghost = null, detail = false } = {}) {
+export function drawSubstations(ctx, map, stations, { name = () => '', over = new Set(), keepout = (s) => s.clearance, ghost = null, detail = false, labels = true } = {}) {
   if (!stations.length && !ghost) return;
   const P = (point) => map.lonLatToScreen(...point);
   const mpp = map.metresPerPixel();
@@ -63,18 +63,8 @@ export function drawSubstations(ctx, map, stations, { name = () => '', over = ne
     ctx.fillRect(px - half, py - half, 2 * half, 2 * half);
     ctx.lineWidth = 1.2; ctx.strokeStyle = ROOF_EDGE;
     ctx.strokeRect(px - half, py - half, 2 * half, 2 * half);
-    // the label above the station
-    const text = name(station);
-    if (text) {
-      const top = Math.min(...screen.map(([, y]) => y)), cx = screen.reduce((s, [x]) => s + x, 0) / 4;
-      ctx.font = `700 ${detail ? 12 : 11}px "JetBrains Mono", ui-monospace, monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
-      ctx.lineWidth = 4; ctx.strokeStyle = HALO; ctx.strokeText(text, cx, top - 4);
-      ctx.fillStyle = over.has(station.id) ? WARN : '#ffffff';
-      ctx.fillText(text, cx, top - 4);
-    }
   }
+  if (labels) drawSubstationLabels(ctx, map, stations, { name, over, detail });
   if (ghost) {
     ring(ghost.corners);
     ctx.fillStyle = 'rgba(200, 240, 60, 0.18)'; ctx.fill();
@@ -82,6 +72,26 @@ export function drawSubstations(ctx, map, stations, { name = () => '', over = ne
     ctx.lineWidth = 3; ctx.strokeStyle = HALO; ctx.stroke();
     ctx.lineWidth = 1.6; ctx.strokeStyle = LIME; ctx.stroke();
     ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+
+/** The label above each station; drawn after the cables so that none runs over it. */
+export function drawSubstationLabels(ctx, map, stations, { name = () => '', over = new Set(), detail = false } = {}) {
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.lineJoin = 'round';
+  ctx.font = `700 ${detail ? 12 : 11}px "JetBrains Mono", ui-monospace, monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  for (const station of stations) {
+    const text = name(station);
+    if (!text) continue;
+    const screen = station.corners.map((point) => map.lonLatToScreen(...point));
+    const top = Math.min(...screen.map(([, y]) => y)), cx = screen.reduce((s, [x]) => s + x, 0) / screen.length;
+    ctx.lineWidth = 4; ctx.strokeStyle = HALO; ctx.strokeText(text, cx, top - 4);
+    ctx.fillStyle = over.has(station.id) ? WARN : '#ffffff';
+    ctx.fillText(text, cx, top - 4);
   }
   ctx.restore();
 }

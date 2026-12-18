@@ -35,24 +35,11 @@ export function createExports(app) {
     const xlsx = cableReportXlsx(app.electricalSolution, {
       name: state.project?.name?.trim(), modules: live?.modules, kwp: live?.kwp,
       wp: app.layout?.params.wp,
-      substations: substationRows(),
+      substations: app.substationRows(),
     });
     download(`pv-cables-${stamp()}.xlsx`, xlsx, XLSX_MIME);
   });
 
-  /** The substations for the cable report: rating, size, inverters and their power. */
-  function substationRows() {
-    const controls = app.electricalControls, solution = app.electricalSolution;
-    const loads = new Map(controls.loads().map((load) => [load.id, load]));
-    return (solution.substations || []).map((station) => {
-      const load = loads.get(station.id);
-      return {
-        id: station.id, name: controls.names.substation(station), kva: station.kva, length: station.length, width: station.width,
-        inverters: (load?.inverters || []).map((id) => controls.names.inverter(solution.inverterById.get(id) || { id })),
-        ac: load?.ac ?? 0, dc: load?.dc ?? 0, estimated: Boolean(load?.estimated && load.inverters.length), over: Boolean(load?.over),
-      };
-    });
-  }
   /** Live modules for DXF, including the default layer for unassigned panels. */
   function dxfModules() {
     const live = liveModules();
