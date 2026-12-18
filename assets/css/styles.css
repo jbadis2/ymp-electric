@@ -1301,6 +1301,8 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-res-head { margin-top: 4px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
 .ly-export { display: grid; gap: 6px; }
 .ly-export .btn { justify-content: flex-start; width: 100%; }
+.ly-export .btn:disabled { opacity: .48; cursor: default; }
+.ly-sld-status { margin: -2px 2px 4px; font-size: 11px; line-height: 1.4; color: var(--ink-2); }
 .ly-export-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 
 /* coordinates dialog */

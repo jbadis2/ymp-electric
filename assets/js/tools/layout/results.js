@@ -58,6 +58,7 @@ export function createResults(app) {
       layout.inverterGroups = groups.size ? groups : null;
     }
     electricalControls.refresh();
+    app.refreshSingleLineExport?.();
   }
 
   function roadsChanged() {
@@ -100,6 +101,7 @@ export function createResults(app) {
   function schedule(now = false) {
     app.syncControls();
     clearTimeout(calcTimer);
+    app.invalidateSingleLineExport?.();
     if (now) recompute(); else calcTimer = setTimeout(recompute, 120);
   }
   function siteChanged() {

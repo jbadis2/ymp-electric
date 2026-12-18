@@ -3,6 +3,8 @@
  */
 import { BASEMAPS } from './map.js?v=__BUILD__';
 import { buildLayoutDXF, buildLayoutKML } from './export.js?v=__BUILD__';
+import { buildSldModel } from './sld-model.js?v=__BUILD__';
+import { buildSldDXF } from './sld-dxf.js?v=__BUILD__';
 import { buildPvsyst } from './pvsyst.js?v=__BUILD__';
 import { cableReportXlsx } from './cable-report.js?v=__BUILD__';
 import { XLSX_MIME } from './xlsx.js?v=__BUILD__';
@@ -99,6 +101,36 @@ export function createExports(app) {
       keepout: app.layout?.params.keepout,
     });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
+  });
+  // The schematic is a different export: it represents committed electrical
+  // connections, not the map geometry or the currently visible cable layers.
+  const sldButton = $('#ly-x-sld-dxf');
+  const sldStatus = $('#ly-x-sld-status');
+  function refreshSingleLineExport() {
+    const report = buildSldModel({
+      layout: app.layout, removed: state.removed, stale: app.stale,
+      solution: app.electricalSolution, project: state.project,
+    });
+    if (sldButton) sldButton.disabled = !report.ready;
+    if (sldStatus) {
+      sldStatus.textContent = report.ready
+        ? t(report.warnings?.length ? 'ly.sld.readyWarning' : 'ly.sld.ready')
+        : report.issues.map((issue) => t(`ly.sld.issue.${issue}`)).join(' ');
+    }
+    return report;
+  }
+  function invalidateSingleLineExport() {
+    if (sldButton) sldButton.disabled = true;
+    if (sldStatus) sldStatus.textContent = t('ly.sld.checking');
+  }
+  sldButton?.addEventListener('click', () => {
+    // Re-check the actual current design at download time, not just the UI flag.
+    app.cancelCalc?.();
+    app.recompute?.();
+    const report = refreshSingleLineExport();
+    if (!report.ready) { toast(t('ly.sld.incomplete')); return; }
+    const dxf = buildSldDXF(report.model);
+    download(`pv-single-line-${stamp()}.dxf`, dxf, 'application/dxf');
   });
   const pvsystButton = $('#ly-x-pvsyst');
   pvsystButton?.addEventListener('click', async () => {
@@ -229,5 +261,5 @@ export function createExports(app) {
     cv.toBlob((b) => { if (b) download(`pv-layout-${stamp()}.png`, b, 'image/png'); }, 'image/png');
   });
 
-  return { stamp };
+  return { stamp, refreshSingleLineExport, invalidateSingleLineExport };
 }
