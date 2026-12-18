@@ -798,6 +798,18 @@
                   <button type="button" class="ly-bar-btn" id="ly-bar-inverter-route" data-i18n="ly.manual.autoRoute" data-i18n-title="ly.bar.route.title">Αυτόματα καλώδια</button>
                   <button type="button" class="ly-bar-btn" id="ly-bar-inverter-ac" data-i18n="ly.bar.ac">Καλώδιο AC</button>
                   <button type="button" class="ly-bar-btn" id="ly-el-move" data-i18n="ly.el.move" data-i18n-title="ly.el.move.title">Μετακίνηση</button>
+                  <select id="ly-el-inverter-ss" data-i18n-aria="ly.ss.of" data-i18n-title="ly.ss.of" hidden></select>
+                  <label class="ly-bar-field" data-i18n-title="ly.ss.kw.title"><input id="ly-el-inverter-kw" type="number" min="0.1" max="100000" step="any" inputmode="decimal" placeholder="—" data-i18n-aria="ly.ss.kw.title"><span>kW AC</span></label>
+                </div>
+                <div class="ly-bar-group" data-bar="substation" hidden>
+                  <input id="ly-ss-name" type="text" maxlength="60" autocomplete="off" data-i18n-aria="ly.ss.name" data-i18n-title="ly.ss.name">
+                  <label class="ly-bar-field" data-i18n-title="ly.ss.kva.title"><input id="ly-ss-kva" type="number" min="10" max="20000" step="any" inputmode="decimal" list="ly-ss-kva-list" data-i18n-aria="ly.ss.kva.title"><span>kVA</span></label>
+                  <datalist id="ly-ss-kva-list"><option value="250"></option><option value="400"></option><option value="630"></option><option value="800"></option><option value="1000"></option><option value="1250"></option><option value="1600"></option><option value="2000"></option><option value="2500"></option><option value="3150"></option></datalist>
+                  <label class="ly-bar-field" data-i18n-title="ly.ss.size"><input id="ly-ss-length" type="number" min="1.5" max="40" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.length"><span>×</span><input id="ly-ss-width" type="number" min="1.2" max="15" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.width"><span>m</span></label>
+                  <label class="ly-bar-field" data-i18n-title="ly.ss.clearance"><span data-i18n="ly.ss.clearance.short">Απόσταση</span><input id="ly-ss-clearance" type="number" min="0" max="30" step="0.1" inputmode="decimal" data-i18n-aria="ly.ss.clearance"><span>m</span></label>
+                  <label class="ly-bar-field" data-i18n-title="ly.ss.rotation"><input id="ly-ss-rotation" type="number" min="-180" max="180" step="1" inputmode="decimal" data-i18n-aria="ly.ss.rotation"><span>°</span></label>
+                  <button type="button" class="ly-bar-btn" id="ly-ss-rotate" data-i18n-title="ly.ss.rotate.title">↻ 90°</button>
+                  <button type="button" class="ly-bar-btn" id="ly-ss-move" data-i18n="ly.el.move" data-i18n-title="ly.ss.hint.move">Μετακίνηση</button>
                 </div>
                 <div class="ly-bar-group" data-bar="cable" hidden>
                   <select id="ly-bar-part" data-i18n-aria="ly.bar.part">
@@ -882,8 +894,10 @@
             </div>
             <p class="ly-electrical-head" data-i18n="ly.manual.grp.ac">AC</p>
             <div class="ly-electrical-fields">
+              <button type="button" class="btn" id="ly-el-substation" data-i18n="ly.ss" aria-pressed="false">Υποσταθμός</button>
               <button type="button" class="btn" id="ly-el-outlet" data-i18n="ly.el.outlet" aria-pressed="false">Πίνακας AC</button>
               <button type="button" class="btn" id="ly-el-trench" data-i18n="ly.el.trench" aria-pressed="false">Χαντάκι</button>
+              <div class="ly-el-stations ly-el-wide" id="ly-el-stations" aria-live="polite" hidden></div>
             </div>
             <details class="ly-electrical-more" id="ly-el-more">
               <summary data-i18n="ly.manual.more">Περισσότερα</summary>

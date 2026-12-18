@@ -5,7 +5,7 @@
  */
 import { afterBox, afterClick, isAdd, tapAdds } from './selection-rules.js?v=__BUILD__';
 
-const ELECTRICAL = new Set(['strings', 'cable', 'inverter', 'outlet', 'trench']);
+const ELECTRICAL = new Set(['strings', 'cable', 'inverter', 'outlet', 'substation', 'trench']);
 const only = (id) => new Set([id]);
 
 export function createSelection(app) {

@@ -64,7 +64,7 @@ export function createInteraction(app) {
   /* ── modes ───────────────────────────────────────────────────────── */
   /** Does the tool keep what is selected? The others start from an empty selection. */
   const keeps = (m, { kind }) => m === 'pan' || m === 'hand' || (m === 'select' && kind === 'tables')
-    || (m === 'electrical' && ['strings', 'cable', 'inverter', 'outlet', 'trench'].includes(kind));
+    || (m === 'electrical' && ['strings', 'cable', 'inverter', 'outlet', 'substation', 'trench'].includes(kind));
   function setMode(m) {
     underlay.setPicking(false);
     if (m === 'aoi' && state.aoi) m = 'pan';

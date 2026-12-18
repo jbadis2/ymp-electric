@@ -12,12 +12,39 @@ export function createSelectionBar(app) {
   const { $, F, fmtLen, state, mapEl, electricalControls: controls } = app;
   const bar = $('#ly-bar'), title = $('#ly-bar-title'), chips = $('#ly-bar-inverters'), list = $('#ly-bar-inverter-list');
   const part = $('#ly-bar-part'), nameField = $('#ly-el-inverter-name');
+  const ownerField = $('#ly-el-inverter-ss'), kwField = $('#ly-el-inverter-kw');
+  const ss = {
+    name: $('#ly-ss-name'), kva: $('#ly-ss-kva'), length: $('#ly-ss-length'), width: $('#ly-ss-width'),
+    clearance: $('#ly-ss-clearance'), rotation: $('#ly-ss-rotation'),
+  };
   const sections = [...bar.querySelectorAll('[data-bar]')];
   const remove = $('#ly-bar-delete');
   const project = () => state.manualElectrical;
   const count = (kind, n) => app.countOf(kind, n);
   const show = (id, on) => { $(id).hidden = !on; };
-  let owners = '';
+  let owners = '', ownerKey = '';
+
+  /** The substation of the inverter: "Nearest (ΥΣ-1)" or one chosen. */
+  function syncOwner(item) {
+    const { substations } = project();
+    ownerField.hidden = !substations.length;
+    if (!substations.length) return;
+    const nearest = app.electricalSolution.owners?.get(item.id);
+    const auto = item.substation == null ? substations.find(({ id }) => id === nearest) : null;
+    const options = [['', t('ly.ss.auto', { name: auto ? controls.names.substation(auto) : '—' })],
+      ...substations.map((station) => [String(station.id), controls.names.substation(station)])];
+    const key = JSON.stringify(options);
+    if (key !== ownerKey) {
+      ownerKey = key;
+      ownerField.replaceChildren(...options.map(([id, text]) => {
+        const option = document.createElement('option');
+        option.value = id;
+        option.textContent = text;
+        return option;
+      }));
+    }
+    ownerField.value = item.substation == null ? '' : String(item.substation);
+  }
 
   /** The inverters to connect to: buttons while they are few, else a list. */
   function syncInverters(strings) {
@@ -71,8 +98,23 @@ export function createSelectionBar(app) {
       if (document.activeElement !== nameField) { nameField.value = controls.names.inverter(item); }
       show('#ly-bar-inverter-strings', strings.size > 0);
       show('#ly-bar-inverter-route', strings.size > 0);
-      show('#ly-bar-inverter-ac', Boolean(project().acPoint));
-      return [count('string', strings.size)];
+      show('#ly-bar-inverter-ac', controls.hasOutlet());
+      syncOwner(item);
+      if (document.activeElement !== kwField) kwField.value = item.kw ?? '';
+      const owner = app.electricalSolution.owners?.get(item.id), station = project().substations.find(({ id }) => id === owner);
+      return [count('string', strings.size), station && `→ ${controls.names.substation(station)}`];
+    },
+    substation() {
+      const item = controls.pickedSubstation(), load = controls.loads().find(({ id }) => id === item.id);
+      const value = (field, v) => { if (document.activeElement !== field) field.value = v; };
+      value(ss.name, controls.names.substation(item));
+      value(ss.kva, item.kva);
+      value(ss.length, item.length);
+      value(ss.width, item.width);
+      value(ss.clearance, item.clearance);
+      value(ss.rotation, Math.round(item.rotation * 10) / 10);
+      const kw = load && `${load.estimated ? '≈ ' : ''}${F.int.format(Math.round(load.ac))} kW`;
+      return [count('inverter', load?.inverters.length || 0), kw, load?.over ? t('ly.ss.over') : null];
     },
     cable(ids) {
       const parts = controls.cableParts(), strings = controls.cableStrings(), [one] = parts || [];
@@ -117,12 +159,13 @@ export function createSelectionBar(app) {
     if (!mode) return;
     for (const section of sections) section.hidden = section.dataset.bar !== mode;
     remove.hidden = !now;
+    bar.classList.toggle('ly-bar-warn', mode === 'substation' && controls.loads().some(({ id, over }) => over && now.ids.has(id)));
     const text = now ? kinds[mode](mode === 'outlet' || mode === 'trench' || mode === 'zone' || mode === 'site' ? [...now.ids] : now.ids, now).filter(Boolean).join(' · ') : '';
     if (title.textContent !== text) title.textContent = text;
     title.hidden = !text;
     if (command) $('#ly-cmd-info').textContent = app.cmdPrompt();
     if (now) {
-      const what = mode === 'inverter' ? nameField.value : text;
+      const what = mode === 'inverter' ? nameField.value : mode === 'substation' ? ss.name.value : text;
       remove.title = `${t('ly.del')} (Delete)`;
       remove.setAttribute('aria-label', `${t('ly.del')} ${what}`);
     }
@@ -160,6 +203,19 @@ export function createSelectionBar(app) {
     if (id != null) app.select({ kind: 'cable', ids: new Set(part.value === 'both' ? controls.dcKeys(id) : controls.dcKeys(id).filter((key) => key.startsWith(part.value))) });
   });
   nameField.addEventListener('change', () => controls.rename(nameField.value));
+  ownerField.addEventListener('change', () => { controls.setInverterSubstation(ownerField.value === '' ? null : Number(ownerField.value)); mapEl.focus(); });
+  const number = (field) => { const v = Number(String(field.value).replace(',', '.')); return Number.isFinite(v) ? v : null; };
+  kwField.addEventListener('change', () => controls.setInverterKw(kwField.value === '' ? null : number(kwField)));
+  ss.name.addEventListener('change', () => {
+    const item = controls.pickedSubstation();
+    if (item) controls.updateSubstation({ name: ss.name.value.trim() === controls.names.substation({ id: item.id }) ? '' : ss.name.value.trim() });
+  });
+  for (const key of ['kva', 'length', 'width', 'clearance', 'rotation']) {
+    ss[key].addEventListener('change', () => { const v = number(ss[key]); if (v != null) controls.updateSubstation({ [key]: v }); else syncBar(); });
+  }
+  for (const field of Object.values(ss)) field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { field.blur(); mapEl.focus(); } });
+  on('#ly-ss-rotate', () => controls.rotateSubstation(90));
+  on('#ly-ss-move', controls.startMoveSubstation);
   nameField.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { nameField.blur(); mapEl.focus(); }
     if (e.key === 'Escape') { nameField.value = controls.names.inverter(controls.pickedInverter()); mapEl.focus(); }

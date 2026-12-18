@@ -199,6 +199,7 @@ export function createHitTest(app) {
     ...state.sites.flat(), ...state.zones.flat(), ...state.roads.flatMap(({ points }) => points),
     ...state.manualElectrical.inverters.map(({ point }) => point),
     ...(state.manualElectrical.acPoint ? [state.manualElectrical.acPoint] : []),
+    ...state.manualElectrical.substations.map(({ point }) => point),
     ...state.manualElectrical.trenches.flat(),
   ];
 

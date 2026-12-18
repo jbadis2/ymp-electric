@@ -8,6 +8,8 @@ import { geographicRoads } from './roads.js?v=__BUILD__';
 import { drawElectricalOverlay } from './electrical-overlay.js?v=__BUILD__';
 import { manualElectricalLayers } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
+import { drawSubstations } from './substation-overlay.js?v=__BUILD__';
+import { keepoutOf } from './substation.js?v=__BUILD__';
 
 // Map overlay colours: the map is always a dark photo, so these do not follow the theme.
 const C = {
@@ -433,10 +435,19 @@ export function createOverlay(app) {
     const draft = drawing ? electricalControls.preview(elHover, insideAoi) : null;
     if (draft?.modules) app.drawPanels(ctx, m, draft.modules);
     const previewProject = !forExport && electricalControls.dragPreview();
-    if (!forExport && !drawing && !previewProject) app.drawSelection(ctx, m);
     const data = previewProject
       ? manualElectricalLayers(app.electricalSolutionFor(previewProject), previewProject.visible)
       : app.electricalDrawing;
+    // the substations under the cables and the equipment
+    const over = new Set(electricalControls.loads().filter((load) => load.over).map(({ id }) => id));
+    drawSubstations(ctx, m, data.substations || [], {
+      name: (station) => {
+        const name = electricalControls.names.substation(station);
+        return m.metresPerPixel() < 0.6 || forExport ? `${name} · ${F.int.format(station.kva)} kVA` : name;
+      },
+      over, keepout: (station) => keepoutOf(station, app.layout?.params?.keepout ?? 0), ghost: draft?.ghost, detail: forExport,
+    });
+    if (!forExport && !drawing && !previewProject) app.drawSelection(ctx, m);
     const { trenches } = data;
     if (data.inverters.length || data.outlet || data.dc.length || data.ac.length || draft || trenches?.length) {
       drawElectricalOverlay(ctx, m, { data, focus, detail: forExport, draft, trenches, terminals: stringing });

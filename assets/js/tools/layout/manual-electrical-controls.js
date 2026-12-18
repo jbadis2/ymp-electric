@@ -6,9 +6,12 @@ import { quadHitsBox } from './edit.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
 import { sharedRun, shiftRun } from './cable-run.js?v=__BUILD__';
 import { hasSmallTables, stringsForInverter, stringsOnTables } from './selection-rules.js?v=__BUILD__';
+import { newSubstation, normalAngle, substationGeometry, substationLoads, withKva } from './substation.js?v=__BUILD__';
+import { parseNum } from '../../i18n.js?v=__BUILD__';
 
 const stringName = (id) => `STR ${id + 1}`;
 const inverterName = ({ id, name }) => name || `INV-${id + 1}`;
+const substationName = ({ id, name }) => name || t('ly.ss.n', { n: id + 1 });
 const samePoint = (a, b) => a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-10;
 const DC_SIDES = ['positive', 'negative'];
 
@@ -24,8 +27,8 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   const wiringButtons = [...panel.querySelectorAll('[data-join-wiring]')];
   const optionsCache = new WeakMap();
   let action = null;
-  let drag = null;       // an inverter, the AC panel, a cable or a trench on its way
-  let selection = null;  // { kind: 'strings' | 'cable' | 'inverter' | 'outlet' | 'trench', ids: Set }; cables by route key
+  let drag = null;       // an inverter, the AC panel, a substation, a cable or a trench on its way
+  let selection = null;  // { kind: 'strings' | 'cable' | 'inverter' | 'outlet' | 'substation' | 'trench', ids: Set }; cables by route key
   let leftover = null;   // small tables the automatic joining found no partner for
   // modules per string and the wiring of joined tables, kept between sessions
   const STRINGING_KEY = 'ymp:ly-stringing';
@@ -43,6 +46,10 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   const stringById = (id) => project().strings.find((entry) => entry.id === id);
   const inverterById = (id) => project().inverters.find((entry) => entry.id === id);
   const inverter = () => { const [id] = idsOf('inverter'); return id == null ? null : inverterById(id); };
+  const substationById = (id) => (project().substations || []).find((entry) => entry.id === id);
+  const substation = () => { const [id] = idsOf('substation'); return id == null ? null : substationById(id); };
+  /** Where AC cables can end: the AC panel, or the panels of the substations. */
+  const hasOutlet = (data = project()) => Boolean(data.acPoint || data.substations?.length);
   const routeOf = (key) => {
     const [kind, id] = key.split(':'), owner = Number(id);
     return kind === 'ac' ? { kind, inverter: owner } : { kind, string: owner, inverter: stringById(owner)?.inverter ?? null };
@@ -60,8 +67,9 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     if (now.kind === 'strings') { const live = new Set(data.strings.map(({ id }) => id)); return keep((id) => live.has(id)); }
     if (now.kind === 'inverter') return keep((id) => inverterById(id));
     if (now.kind === 'outlet') return data.acPoint ? now : null;
+    if (now.kind === 'substation') return keep((id) => substationById(id));
     if (now.kind === 'trench') return keep((i) => i < data.trenches.length);
-    return keep((key) => { const route = routeOf(key); return route.inverter != null && inverterById(route.inverter) && (route.kind !== 'ac' || data.acPoint); });
+    return keep((key) => { const route = routeOf(key); return route.inverter != null && inverterById(route.inverter) && (route.kind !== 'ac' || hasOutlet(data)); });
   }
 
   function setOptions(select, options, value) {
@@ -279,8 +287,10 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     tool('join', 'join');
     tool('add-inverter', 'inverter');
     tool('outlet', 'outlet');
+    tool('substation', 'substation');
     tool('trench', 'trench');
-    el('outlet').disabled = el('trench').disabled = active && !free && action.type !== 'outlet' && action.type !== 'trench';
+    el('outlet').disabled = el('trench').disabled = el('substation').disabled
+      = active && !free && !['outlet', 'trench', 'substation'].includes(action.type);
     el('auto-join').disabled = !free || !live;
     el('join-tools').hidden = !joining() && !smallTables();
     for (const button of wiringButtons) button.setAttribute('aria-pressed', String(button.dataset.joinWiring === joinWiring()));
@@ -314,7 +324,8 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     el('orphans-text').textContent = orphans ? t('ly.manual.orphans', { n: orphans }) : '';
 
     for (const layer of layers) layer.checked = data.visible[layer.dataset.electricalLayer];
-    el('csv').disabled = !solution().dc.some(({ metres }) => metres > 0) && !solution().ac.some(({ metres }) => metres > 0);
+    el('csv').disabled = !solution().dc.some(({ metres }) => metres > 0) && !solution().ac.some(({ metres }) => metres > 0) && !data.substations?.length;
+    refreshStations();
 
     refreshDraft();
   }
@@ -355,7 +366,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
 
   const hint = (type) => ({
     inverter: 'ly.manual.hint.inverter', move: 'ly.el.hint.move',
-    outlet: 'ly.el.hint.outlet', trench: 'ly.el.hint.trench',
+    outlet: 'ly.el.hint.outlet', trench: 'ly.el.hint.trench', substation: 'ly.ss.hint', 'move-substation': 'ly.ss.hint.move',
   })[type];
   /** A new string from its first and last module, wired by the chosen method. */
   const autoWiring = () => action?.type === 'string' && action.id == null;
@@ -583,10 +594,27 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     return Math.hypot(pt.sx - (ax + t * dx), pt.sy - (ay + t * dy));
   };
 
+  /** The substation under the pointer: inside its footprint, or on its AC panel. */
+  function hitSubstation(pt) {
+    for (const station of [...solution().substations].reverse()) {
+      const ring = station.corners.map((p) => map.lonLatToScreen(...p));
+      let hit = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [xi, yi] = ring[i], [xj, yj] = ring[j];
+        if ((yi > pt.sy) !== (yj > pt.sy) && pt.sx < ((xj - xi) * (pt.sy - yi)) / (yj - yi) + xi) hit = !hit;
+      }
+      const [px, py] = map.lonLatToScreen(...station.panel);
+      if (hit || Math.hypot(px - pt.sx, py - pt.sy) < 10) return station.id;
+    }
+    return null;
+  }
+
   /* ── what lies under the pointer ── */
   function equipmentAt(pt) {
     const id = hitInverter(pt);
     if (id != null) return { kind: 'inverter', ids: new Set([id]) };
+    const station = hitSubstation(pt);
+    if (station != null) return { kind: 'substation', ids: new Set([station]) };
     const { acPoint, visible } = project();
     if (!acPoint || !visible.ac) return null;
     const [x, y] = map.lonLatToScreen(...acPoint);
@@ -675,7 +703,8 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       if (!run) return false;
       drag = { ...target, data, run, shift: 0 };
     } else {
-      const from = target.type === 'inverter' ? inverterById(target.id).point : target.type === 'outlet' ? data.acPoint : [pt.lon, pt.lat];
+      const from = target.type === 'inverter' ? inverterById(target.id).point : target.type === 'outlet' ? data.acPoint
+        : target.type === 'substation' ? substationById(target.id).point : [pt.lon, pt.lat];
       const [x, y] = map.lonLatToScreen(...from);
       drag = { ...target, data, from, dx: x - pt.sx, dy: y - pt.sy, point: null };
     }
@@ -708,6 +737,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     if (!liveDrag() || !drag.point) return null;
     if (drag.type === 'inverter') return inverterAt(drag.id, drag.point);
     if (drag.type === 'outlet') return { ...drag.data, acPoint: drag.point };
+    if (drag.type === 'substation') return substationAt(drag.data, drag.id, { point: drag.point });
     return { ...drag.data, trenches: movedTrenches() };
   }
   /** The cables being dragged, at their new place (lon/lat lines). */
@@ -731,7 +761,9 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     drag = null;
     if (!next) { map.redraw(); return; }
     if (app.select) app.select(now); else setSelection(now);
+    const before = blockedCount();
     commit(next);
+    if (done.type === 'substation') underStation(done.id, before);
   }
   function cancelDrag() {
     if (!drag) return false;
@@ -742,14 +774,21 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
 
 /* ── eraser: what lies on top goes first (inverter, cables, string), then the modules ── */
   /** The project without the given inverters, strings and routes. */
-  function without(data, { inverters = new Set(), strings = new Set(), routes = new Set(), trenches = new Set(), outlet = false }) {
+  function without(data, { inverters = new Set(), strings = new Set(), routes = new Set(), trenches = new Set(), outlet = false, substations = new Set() }) {
+    const stations = (data.substations || []).filter(({ id }) => !substations.has(id));
+    const owners = solution().owners || new Map();
+    // an AC cable goes with the panel it ends at
+    const panelGone = (id) => (substations.size && substations.has(owners.get(id))) || (outlet && !stations.length)
+      || (!stations.length && !data.acPoint);
     return {
       ...data,
-      inverters: data.inverters.filter(({ id }) => !inverters.has(id)),
+      substations: stations,
+      inverters: data.inverters.filter(({ id }) => !inverters.has(id))
+        .map((entry) => (substations.has(entry.substation) ? (({ substation: _, ...rest }) => rest)(entry) : entry)),
       strings: data.strings.filter(({ id }) => !strings.has(id))
         .map((entry) => (inverters.has(entry.inverter) ? { ...entry, inverter: null } : entry)),
       routes: data.routes.filter((route) => !inverters.has(route.inverter) && !strings.has(route.string)
-        && !routes.has(manualRouteKey(route)) && !(outlet && route.kind === 'ac')),
+        && !routes.has(manualRouteKey(route)) && !(route.kind === 'ac' && panelGone(route.inverter))),
       trenches: data.trenches.filter((_, i) => !trenches.has(i)),
       acPoint: outlet ? null : data.acPoint,
     };
@@ -757,19 +796,24 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   const cableCount = (keys) => new Set([...keys].map((key) => { const { kind, string, inverter: id } = routeOf(key); return kind === 'ac' ? key : string ?? id; })).size;
   /** Delete the target as one undo step, and say what went. */
   function erase(target) {
-    const { inverters = new Set(), strings = new Set(), routes = new Set(), trenches = new Set(), outlet = false } = target;
+    const { inverters = new Set(), strings = new Set(), routes = new Set(), trenches = new Set(), outlet = false, substations = new Set() } = target;
     selection = null;
-    commit(without(project(), target));
+    const before = project();
+    commit(without(before, target));
+    const goneAc = before.routes.filter((route) => route.kind === 'ac' && !routes.has(manualRouteKey(route)) && !inverters.has(route.inverter)
+      && !project().routes.some((other) => manualRouteKey(other) === manualRouteKey(route))).map(manualRouteKey);
+    for (const key of goneAc) routes.add(key);
     const cables = new Set([...routes].filter((key) => { const { string } = routeOf(key); return string == null || !strings.has(string); }));
     app.toastDeleted?.({
       inverters: inverters.size, strings: strings.size, trenches: trenches.size, outlets: Number(outlet), cables: cableCount(cables),
+      substations: substations.size,
     });
   }
 
   /** What the eraser would take at the point: one layer, the top one. Null when only a panel, or nothing, is there. */
   function eraseTarget(pt, module) {
     const equipment = equipmentAt(pt);
-    if (equipment) return equipment.kind === 'outlet' ? { outlet: true } : { inverters: equipment.ids };
+    if (equipment) return equipment.kind === 'outlet' ? { outlet: true } : equipment.kind === 'substation' ? { substations: equipment.ids } : { inverters: equipment.ids };
     const run = cableRunAt(pt);   // a bridge is part of its string
     if (run) return { routes: new Set([...cablesOf(run)].filter((key) => project().routes.some((route) => manualRouteKey(route) === key))) };
     const trench = trenchAt(pt);
@@ -802,6 +846,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       inverters: new Set(invertersIn({ x0, y0, x1, y1 })),
       strings: new Set(), routes: new Set(), trenches: new Set(),
       outlet: Boolean(data.acPoint && data.visible.ac && inside(data.acPoint)),
+      substations: new Set((data.substations || []).filter(({ point }) => inside(point)).map(({ id }) => id)),
     };
     if (liveLayout()) {
       for (const mod of app.layout.mods) {
@@ -815,7 +860,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     }
     for (const route of data.routes) if (crossed.has(manualRouteKey(route)) || (route.kind !== 'ac' && strings.has(route.string))) target.routes.add(manualRouteKey(route));
     if (data.visible.ac) data.trenches.forEach((line, i) => { if (crosses(line)) target.trenches.add(i); });
-    const count = target.inverters.size + target.strings.size + target.routes.size + target.trenches.size + Number(target.outlet);
+    const count = target.inverters.size + target.strings.size + target.routes.size + target.trenches.size + Number(target.outlet) + target.substations.size;
     return count ? target : null;
   }
   function eraseIn(x0, y0, x1, y1) {
@@ -828,7 +873,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   function deleteSelected() {
     if (!selection) return;
     const { kind, ids } = selection;
-    erase({ strings: { strings: ids }, inverter: { inverters: ids }, cable: { routes: ids }, trench: { trenches: ids }, outlet: { outlet: true } }[kind]);
+    erase({ strings: { strings: ids }, inverter: { inverters: ids }, cable: { routes: ids }, trench: { trenches: ids }, outlet: { outlet: true }, substation: { substations: new Set(ids) } }[kind]);
   }
 
   function registerPoint(point) {
@@ -849,6 +894,17 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       stop(moveInverter(action.id, point));
     } else if (action.type === 'outlet') {
       stop({ ...data, acPoint: point });
+    } else if (action.type === 'substation') {
+      const id = data.nextSubstation, station = newSubstation(id, point, { rotation: rowAngle() });
+      selection = some('substation', new Set([id]));
+      const before = blockedCount();
+      stop({ ...data, nextSubstation: id + 1, substations: [...data.substations, station] });
+      underStation(id, before);
+    } else if (action.type === 'move-substation') {
+      const id = action.id, before = blockedCount();
+      selection = some('substation', new Set([id]));
+      stop(substationAt(data, id, { point }));
+      underStation(id, before);
     } else if (action.type === 'route' || action.type === 'trench') {
       const anchors = (action.routes || []).map((route) => manualRouteAnchors(solution(), route));
       if (samePoint(point, action.points.at(-1)) || anchors.some((ends) => samePoint(point, ends?.start) || samePoint(point, ends?.end))) return;
@@ -956,6 +1012,10 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       return { size: ids.size, has: (id, string = -1) => (string < 0 ? id != null && owners.has(id) : ids.has(string)) };
     }
     if (kind === 'inverter') return { size: 1, inverter: [...ids][0], has: (id) => ids.has(id) };
+    if (kind === 'substation') {
+      const own = new Set(solution().substations.filter(({ id }) => ids.has(id)).flatMap(({ inverters }) => inverters));
+      return { size: own.size || 1, has: (id) => own.has(id) };
+    }
     if (kind !== 'cable') return null;
     const routes = [...ids].map(routeOf), strings = new Set(), ac = new Set();
     for (const route of routes) if (route.kind === 'ac') ac.add(route.inverter); else strings.add(route.string);
@@ -991,6 +1051,10 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       const { take } = stringsForInverter(project().strings, idsOf('strings'));
       return { action: 'inverter', points: [], point, label: inverterLabel(), modules: modulesOf(project().strings.filter(({ id }) => take.has(id))) };
     }
+    if (action.type === 'substation' || action.type === 'move-substation') {
+      const ghost = point && ghostStation(point);
+      return { action: 'substation', points: [], ghost };
+    }
     return { action: action.type, points: action.points || [], point };
   }
   const modulesOf = (strings) => (liveLayout() ? strings.flatMap(({ modules }) => modules).map((ref) => app.layout.moduleByRef.get(manualModuleKey(ref))).filter(Boolean) : []);
@@ -999,6 +1063,93 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   const editString = () => { const [item] = picked(); if (item && picked().length === 1) startString(item); };
   const placeInverter = () => { if (liveLayout()) start({ type: 'inverter' }); };
   const placeOutlet = () => start({ type: 'outlet' });
+  const placeSubstation = () => start({ type: 'substation' });
+  const startMoveSubstation = () => { if (substation()) start({ type: 'move-substation', id: substation().id }); };
+
+  /* ── substations ── */
+  /** The direction of the rows, so a new station lines up with them (degrees from east). */
+  function rowAngle() {
+    const azimuth = app.layout?.params?.azimuth ?? parseNum(state.inputs?.azimuth);
+    return Number.isFinite(azimuth) ? normalAngle(-azimuth) : 0;
+  }
+  /** The project with one station changed. */
+  function substationAt(data, id, patch) {
+    return { ...data, substations: data.substations.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)) };
+  }
+  /** The outline of the station about to be placed or moved, at the pointer. */
+  function ghostStation(point) {
+    const moving = action?.type === 'move-substation' && substationById(action.id);
+    const station = moving ? { ...moving, point } : newSubstation(project().nextSubstation, point, { rotation: rowAngle() });
+    return station && substationGeometry(station);
+  }
+  /** After a station is placed or moved: how many tables give way to it. */
+  const blockedCount = () => app.layout?.blocked?.size || 0;
+  function underStation(id, before) {
+    const blocked = blockedCount() - before;
+    const station = substationById(id);
+    if (blocked && station) toast(t('ly.ss.blocked', { name: substationName(station), n: blocked }));
+  }
+  function updateSubstation(patch) {
+    const item = substation();
+    if (!item) return;
+    const next = patch.kva != null ? { ...withKva(item, patch.kva), ...(({ kva: _, ...rest }) => rest)(patch) } : { ...item, ...patch };
+    if (patch.rotation != null) next.rotation = normalAngle(patch.rotation);
+    commit(substationAt(project(), item.id, next));
+  }
+  const rotateSubstation = (by) => { const item = substation(); if (item) updateSubstation({ rotation: item.rotation + by }); };
+  /** The DC kWp of each inverter: the panels of its strings. */
+  function dcKwp() {
+    const wp = app.layout?.params?.wp ?? parseNum(state.inputs?.wp);
+    const panels = new Map();
+    for (const { inverter: id, modules } of project().strings) if (id != null) panels.set(id, (panels.get(id) || 0) + modules.length);
+    return (id) => ((panels.get(id) || 0) * (Number.isFinite(wp) ? wp : 0)) / 1000;
+  }
+  const loads = () => substationLoads(project().substations || [], project().inverters, solution().owners || new Map(), dcKwp());
+  /** The inverter goes to this substation (null: the nearest). */
+  function setInverterSubstation(id) {
+    const item = inverter(), data = project();
+    if (!item) return;
+    commit({ ...data, inverters: data.inverters.map((entry) => {
+      if (entry !== item) return entry;
+      const { substation: _, ...rest } = entry;
+      return id == null ? rest : { ...rest, substation: id };
+    }) });
+  }
+  function setInverterKw(kw) {
+    const item = inverter(), data = project();
+    if (!item) return;
+    commit({ ...data, inverters: data.inverters.map((entry) => {
+      if (entry !== item) return entry;
+      const { kw: _, ...rest } = entry;
+      return Number.isFinite(kw) && kw > 0 ? { ...rest, kw } : rest;
+    }) });
+  }
+  /** The substations in the panel: one line each, red when the inverters exceed it. */
+  function refreshStations() {
+    const list = el('stations');
+    if (!list) return;
+    const rows = loads().map((load) => {
+      const station = substationById(load.id), { F } = app;
+      const kw = F ? F.int.format(Math.round(load.ac)) : String(Math.round(load.ac));
+      const text = t(load.estimated ? 'ly.ss.lineEst' : 'ly.ss.line', {
+        name: substationName(station), kva: F ? F.int.format(station.kva) : station.kva,
+        inverters: app.countOf ? app.countOf('inverter', load.inverters.length) : load.inverters.length, kw,
+      });
+      return [load.id, load.over ? `${text} · ${t('ly.ss.over')}` : text, load.over];
+    });
+    const key = JSON.stringify(rows);
+    if (list.dataset.key === key) return;
+    list.dataset.key = key;
+    list.replaceChildren(...rows.map(([id, text, over]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = over ? 'link-btn ly-el-station err' : 'link-btn ly-el-station';
+      button.dataset.substation = id;
+      button.textContent = text;
+      return button;
+    }));
+    list.hidden = !rows.length;
+  }
   /** The drawn lines of these cables. */
   const linesOf = (keys) => cableLines(CABLES).filter(({ key }) => keys.has(key)).map(({ points }) => points);
   const startMove = () => { if (inverter()) start({ type: 'move', id: inverter().id }); };
@@ -1050,6 +1201,11 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   tool('join', 'join', () => { if (liveLayout()) start({ type: 'join', tables: [] }); });
   tool('add-inverter', 'inverter', placeInverter);
   tool('outlet', 'outlet', placeOutlet);
+  tool('substation', 'substation', placeSubstation);
+  el('stations')?.addEventListener('click', ({ target }) => {
+    const button = target.closest('[data-substation]'), item = button && substationById(Number(button.dataset.substation));
+    if (item) find({ kind: 'substation', ids: new Set([item.id]) }, [item.point]);
+  });
   tool('trench', 'trench', () => start({ type: 'trench', points: [] }));
   el('auto-join').addEventListener('click', () => { if (drawing()) stop(); joinTables(); app.mapEl.focus(); });
   for (const button of wiringButtons) button.addEventListener('click', () => {
@@ -1111,6 +1267,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     dragTarget, startDrag, dragTo, finishDrag, cancelDrag, dragPreview, cablePreview, dragging: () => Boolean(drag),
     atRouteEnd, eraseTarget, eraseBoxTarget, erase, eraseIn, followTables, dropStringsOn,
     connect, placeInverter, editString, swap, startMove, rename, drawRoutes, cableParts, cableStrings, routeStrings, routeInverter, placeOutlet, linesOf, stringsOf, dcKeys,
-    names: { string: stringName, inverter: inverterName }, pickedStrings: picked, pickedInverter: inverter,
+    placeSubstation, startMoveSubstation, updateSubstation, rotateSubstation, setInverterSubstation, setInverterKw, loads, hasOutlet,
+    names: { string: stringName, inverter: inverterName, substation: substationName }, pickedStrings: picked, pickedInverter: inverter, pickedSubstation: substation,
   };
 }
