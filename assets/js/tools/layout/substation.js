@@ -191,10 +191,7 @@ export function blockedTables(tables, substations, frame, zoneKeepout = 0) {
  */
 export function fillKeepouts(substations, zoneKeepout = 0) {
   return substations.map((station) => {
-    const grow = Math.max(0, keepoutOf(station, zoneKeepout) - (zoneKeepout || 0));
-    const { local } = substationGeometry(station);
-    const L = station.length / 2 + grow, W = station.width / 2 + grow;
-    return [local(-L, -W), local(L, -W), local(L, W), local(-L, W)];
+    return substationRing(station, Math.max(0, keepoutOf(station, zoneKeepout) - (zoneKeepout || 0)));
   });
 }
 
