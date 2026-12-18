@@ -1,6 +1,7 @@
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { geographicRoads } from './roads.js?v=__BUILD__';
 import { boundsOf, clipGround, lerpPoint, tableSurface } from './terrain.js?v=__BUILD__';
+import { COMPARTMENTS } from './substation.js?v=__BUILD__';
 
 export function terrainDesign(state, layout, electrical, frame) {
   const local = (ring) => ring.map((point) => frame.toLocal(...point));
@@ -12,10 +13,12 @@ export function terrainDesign(state, layout, electrical, frame) {
   const equipment = electrical?.outlet
     ? [...inverters, { point: frame.toLocal(...electrical.outlet), color: '#e8b34d' }]
     : inverters;
-  const [w, s, e, n] = boundsOf([...sites, ...roads, equipment.map(({ point }) => point), ...tables.map(({ corners }) => corners)]);
+  const substations = (electrical?.substations || []).map(({ corners, height }) => ({ corners: local(corners), height }));
+  const [w, s, e, n] = boundsOf([...sites, ...roads, equipment.map(({ point }) => point), ...tables.map(({ corners }) => corners),
+    ...substations.map(({ corners }) => corners)]);
   const pad = Math.max(5, Math.max(e - w, n - s) * 0.10);
   return {
-    sites, roads, equipment, tables, bounds: [w - pad, s - pad, e + pad, n + pad],
+    sites, roads, equipment, tables, substations, bounds: [w - pad, s - pad, e + pad, n + pad],
     projectBounds: [w, s, e, n], tilt: layout?.params.tilt ?? 0,
     removed: state.removed, assignments: layout?.manualAssignments,
   };
@@ -230,6 +233,61 @@ export function terrainScene(terrain, design) {
     for (const z of [0.48, 0.57, 0.66]) {
       line([a - 0.36, b - size - 0.005, h + z], [a + 0.36, b - size - 0.005, h + z], rgbBytes([0.28, 0.31, 0.32]));
     }
+  }
+  for (const station of design.substations || []) kiosk(station);
+  /**
+   * A prefabricated concrete station on its plinth: walls, a roof slab that
+   * overhangs a little, metal doors on the front for the MV, transformer and
+   * LV compartments (the transformer's louvred), a vent grille at the back.
+   */
+  function kiosk({ corners, height }) {
+    const [a, b, , d] = corners;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]), width = Math.hypot(d[0] - a[0], d[1] - a[1]);
+    if (!(length > 0.1 && width > 0.1)) return;
+    const U = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], V = [(d[0] - a[0]) / width, (d[1] - a[1]) / width];
+    const at = (u, v) => [a[0] + U[0] * u + V[0] * v, a[1] + U[1] * u + V[1] * v];
+    const ground = Math.min(...[...corners, at(length / 2, width / 2)].map((p) => terrain.height(p)));
+    const box = (u0, v0, u1, v1, z0, z1, rgb) => {
+      const ring = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
+      solid(ring.map((p) => [...p, ground + z0]), ring.map((p) => [...p, ground + z1]), rgbBytes(rgb));
+    };
+    const top = Math.max(2, height), plinth = 0.22, eave = top - 0.22;
+    const CONCRETE = [0.80, 0.79, 0.74], BASEMENT = [0.55, 0.55, 0.52], ROOF = [0.60, 0.61, 0.58];
+    const METAL = [0.44, 0.49, 0.47], GRILLE = [0.30, 0.33, 0.32], SLOT = rgbBytes([0.18, 0.20, 0.19]);
+    box(-0.12, -0.12, length + 0.12, width + 0.12, -0.35, plinth, BASEMENT);       // plinth, partly buried
+    box(0, 0, length, width, plinth, eave, CONCRETE);                              // walls
+    box(-0.14, -0.14, length + 0.14, width + 0.14, eave, top - 0.06, ROOF);         // roof slab with overhang
+    box(0.12, 0.12, length - 0.12, width - 0.12, top - 0.06, top, ROOF);            // its raised centre
+    // the doors, one per compartment, standing 3 cm proud of the front wall
+    const doorTop = Math.min(eave - 0.25, 2.25), louvres = [];
+    let u = 0;
+    COMPARTMENTS.forEach((share, i) => {
+      const span = share * length, mid = u + span / 2;
+      const doorWidth = Math.min(span - 0.3, i === 1 ? 1.9 : 1.1);
+      if (doorWidth > 0.3) {
+        box(mid - doorWidth / 2, -0.03, mid + doorWidth / 2, 0, plinth + 0.05, doorTop, METAL);
+        if (i === 1) {
+          // double doors with louvres for the transformer's air
+          line([...at(mid, -0.035), ground + plinth + 0.05], [...at(mid, -0.035), ground + doorTop], SLOT);
+          for (let z = plinth + 0.25; z < doorTop - 0.15; z += 0.11) louvres.push([mid - doorWidth / 2 + 0.1, mid + doorWidth / 2 - 0.1, z]);
+        } else {
+          line([...at(mid + doorWidth / 2 - 0.12, -0.035), ground + 1.05], [...at(mid + doorWidth / 2 - 0.12, -0.035), ground + 1.2], SLOT);
+          for (const z of [doorTop - 0.45, doorTop - 0.34, doorTop - 0.23]) louvres.push([mid - doorWidth / 2 + 0.15, mid + doorWidth / 2 - 0.15, z]);
+        }
+      }
+      u += span;
+    });
+    for (const [u0, u1, z] of louvres) line([...at(u0, -0.035), ground + z], [...at(u1, -0.035), ground + z], SLOT);
+    // the vent grille at the back of the transformer compartment
+    const t0 = COMPARTMENTS[0] * length, t1 = t0 + COMPARTMENTS[1] * length, grille = Math.min(1.2, (t1 - t0) - 0.4);
+    if (grille > 0.3) {
+      const mid = (t0 + t1) / 2;
+      box(mid - grille / 2, width, mid + grille / 2, width + 0.03, eave - 0.85, eave - 0.2, GRILLE);
+      for (let z = eave - 0.78; z < eave - 0.25; z += 0.09) line([...at(mid - grille / 2 + 0.06, width + 0.035), ground + z], [...at(mid + grille / 2 - 0.06, width + 0.035), ground + z], SLOT);
+    }
+    // the edges of the walls, so the block reads from any side
+    const edge = rgbBytes([0.36, 0.37, 0.34]);
+    for (const [pu, pv] of [[0, 0], [length, 0], [length, width], [0, width]]) line([...at(pu, pv), ground + plinth], [...at(pu, pv), ground + eave], edge);
   }
   return {
     triangles: triangles.data(), lines: lines.data(),
