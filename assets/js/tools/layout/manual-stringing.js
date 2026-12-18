@@ -71,18 +71,12 @@ export function applyStringPattern({ tables, source, strings, mirror = false, ta
 
 /* ── one string from its + and − module, with the set module count ─────── */
 
-const ROW_GAP = 1;        // metres between two tables of a row that the module leads still cover
-const ROW_OFFSET = 0.3;   // metres two tables of one row may differ across it
-const EPS = 1e-6;
-const parallel = (a, b) => dot(tableAxes(a.corners).d, tableAxes(b.corners).d) > 0.999;
-
 const same = (a, b) => a.tableId === b.tableId && a.slot === b.slot;
-const refKey = ({ tableId, slot }) => `${tableId}|${slot}`;
-/** Out on every second module, back on the others. It ends beside where it starts. */
+/** Out on every second module, back on the others. */
 const leapfrog = (cells) => [...cells.filter((_, k) => k % 2 === 0), ...cells.filter((_, k) => k % 2 === 1).reverse()];
 
 /** The tables of the row of `table`, in order along it; a gap over `gap` metres ends the row. */
-function rowOf(tables, table, gap = ROW_GAP) {
+function rowOf(tables, table, gap = 5) {
   const { d, n } = tableAxes(table.corners);
   const span = (tb) => {
     const us = tb.corners.map((p) => dot(p, d)), vs = tb.corners.map((p) => dot(p, n));
@@ -90,17 +84,31 @@ function rowOf(tables, table, gap = ROW_GAP) {
   };
   const own = span(table), lines = gridOf(table).lines;
   const row = tables.filter((tb) => dot(tableAxes(tb.corners).d, d) > 0.999 && gridOf(tb).lines === lines)
-    .map(span).filter(({ v0 }) => Math.abs(v0 - own.v0) < ROW_OFFSET).sort((a, b) => a.u0 - b.u0);
+    .map(span).filter(({ v0 }) => Math.abs(v0 - own.v0) < 0.3).sort((a, b) => a.u0 - b.u0);
   const i = row.findIndex(({ tb }) => tb === table);
   let lo = i, hi = i;
-  while (lo > 0 && row[lo].u0 - row[lo - 1].u1 < gap + EPS) lo--;
-  while (hi < row.length - 1 && row[hi + 1].u0 - row[hi].u1 < gap + EPS) hi++;
+  while (lo > 0 && row[lo].u0 - row[lo - 1].u1 < gap) lo--;
+  while (hi < row.length - 1 && row[hi + 1].u0 - row[hi].u1 < gap) hi++;
   return { tables: row.slice(lo, hi + 1).map(({ tb }) => tb), lines };
 }
 
-/** Every module of a row, line by line, in order along it: lines[line][column] = ref. */
-function rowLines(row) {
-  return Array.from({ length: row.lines }, (_, l) => row.tables.flatMap((tb) => {
+/**
+ * PVcase-style manual stringing: the user clicks the + module and the − module,
+ * the string takes `size` modules and the wiring follows from where they are:
+ *  - − beside + on the same line: leapfrog, away from + toward −
+ *    (the other way round when there is no room);
+ *  - − further along the same line: daisy chain of every module in between;
+ *  - − on another line, in the same column: a U, away from what lies beside them.
+ * Lines run on across the neighbouring tables of the row. Where the free modules
+ * are fewer than `size` (the end of a row) the string takes what is there.
+ * @returns {{modules:{tableId:string, slot:number}[], wiring:string, short:boolean} | {error:string}}
+ */
+export function stringFromTerminals({ tables, plus, minus, size, free = () => true }) {
+  const table = tables.find(({ id }) => id === plus.tableId);
+  if (!table?.modules[plus.slot] || !tables.some(({ id, modules }) => id === minus.tableId && modules[minus.slot])) return { error: 'missing' };
+  if (same(plus, minus)) return { error: 'same' };
+  const row = rowOf(tables, table);
+  const lines = Array.from({ length: row.lines }, (_, l) => row.tables.flatMap((tb) => {
     const g = gridOf(tb), cells = [];
     for (let c = 0; c < g.cols; c++) {
       const slot = g.at.get(`${l}:${c}`);
@@ -108,26 +116,6 @@ function rowLines(row) {
     }
     return cells;
   }));
-}
-
-/**
- * PVcase-style manual stringing on part of a row: the user clicks the + module
- * and the − module, the string takes `size` modules and the wiring follows from
- * where they are:
- *  - − beside + on the same line: leapfrog, away from + toward −
- *    (the other way round when there is no room); where the line holds fewer
- *    than `size` free modules, a leapfrog over every line of the first columns;
- *  - − further along the same line: daisy chain of every module in between;
- *  - − on another line, in the same column: a U, away from what lies beside them.
- * Lines run on across the neighbouring tables of the row (gaps up to a metre).
- * Where the free modules are fewer than `size` (the end of a row) the string takes what is there.
- * @returns {{modules:{tableId:string, slot:number}[], wiring:string, short:boolean} | {error:string}}
- */
-export function stringFromTerminals({ tables, plus, minus, size, free = () => true }) {
-  const table = tables.find(({ id }) => id === plus.tableId);
-  if (!table?.modules[plus.slot] || !tables.some(({ id, modules }) => id === minus.tableId && modules[minus.slot])) return { error: 'missing' };
-  if (same(plus, minus)) return { error: 'same' };
-  const row = rowOf(tables, table), lines = rowLines(row);
   const where = (ref) => {
     for (let l = 0; l < lines.length; l++) {
       const i = lines[l].findIndex((cell) => same(cell, ref));
@@ -146,29 +134,12 @@ export function stringFromTerminals({ tables, plus, minus, size, free = () => tr
     return out;
   };
   const done = (modules, wiring) => ({ modules, wiring, short: modules.length < size });
-  /** From an end module on an outer line: the serpentine over every line of the first columns, `size` long. */
-  const block = (line, from, dir) => {
-    const k = lines.length, width = Math.ceil(size / k);
-    if (k < 2 || (line !== 0 && line !== k - 1)) return null;
-    const order = line === 0 ? [...lines.keys()] : [...lines.keys()].reverse();
-    const cells = order.flatMap((l, i) => {
-      const part = Array.from({ length: width }, (_, c) => lines[l][from + dir * c]);
-      return i % 2 ? part.reverse() : part;
-    });
-    const used = cells.slice(0, size);
-    return used.length === size && used.every(ok) ? used : null;
-  };
 
   if (p[0] === q[0]) {
     const gap = Math.abs(q[1] - p[1]), dir = Math.sign(q[1] - p[1]);
     if (gap === 1 && size > 2) {
       const ahead = run(p[0], p[1], dir, size), back = run(q[0], q[1], -dir, size);
-      if (ahead.length === size) return done(leapfrog(ahead), 'leapfrog');
-      if (back.length === size) return done(leapfrog(back).reverse(), 'leapfrog');
-      const wide = block(p[0], p[1], dir), other = !wide && block(q[0], q[1], -dir);
-      if (wide) return done(leapfrog(wide), 'leapfrog');
-      if (other) return done(leapfrog(other).reverse(), 'leapfrog');
-      if (ahead.length >= back.length) return done(leapfrog(ahead), 'leapfrog');
+      if (ahead.length === size || ahead.length >= back.length) return done(leapfrog(ahead), 'leapfrog');
       return done(leapfrog(back).reverse(), 'leapfrog');
     }
     if (gap + 1 > size) return { error: 'long' };
@@ -194,7 +165,12 @@ function gridOf(table) {
   return g;
 }
 
-/* ── the virtual table: every way to wire a set of modules as one string ── */
+/* ── one string from whole tables ─────────────────────────────────────── */
+
+const ROW_GAP = 1;        // metres between two tables of a row that the module leads still cover
+const ROW_OFFSET = 0.3;   // metres two tables of one row may differ across it
+const EPS = 1e-6;
+const parallel = (a, b) => dot(tableAxes(a.corners).d, tableAxes(b.corners).d) > 0.999;
 
 /** Bounds of a ring along the axes d and n. */
 function boundsOf(corners, { d, n }) {
@@ -202,12 +178,7 @@ function boundsOf(corners, { d, n }) {
   return { u0: Math.min(...us), u1: Math.max(...us), v0: Math.min(...vs), v1: Math.max(...vs) };
 }
 
-/**
- * Tables side by side in a row, read as one: their module lines run on from
- * table to table. Each block: its lines in line order (front first), each line
- * its cells { ref, u, v, line } in order along the row; `top` and `bottom` the
- * highest and lowest line with a cell.
- */
+/** Tables side by side in a row, read as one: their module lines run on from table to table. */
 function rowBlocks(entries, axes) {
   const blocks = [];
   const items = entries.map((entry) => ({ ...entry, ...boundsOf(entry.table.corners, axes), count: gridOf(entry.table).lines }));
@@ -220,310 +191,72 @@ function rowBlocks(entries, axes) {
   return blocks.map(({ items: tables }) => {
     const lines = [];
     for (const { table, slots } of tables) for (const slot of slots) {
-      const point = centre(table.modules[slot].corners), line = gridOf(table).of[slot][0];
-      (lines[line] ||= []).push({ ref: { tableId: table.id, slot }, u: dot(point, axes.d), v: dot(point, axes.n), line });
+      const point = centre(table.modules[slot].corners);
+      (lines[gridOf(table).of[slot][0]] ||= []).push({ ref: { tableId: table.id, slot }, u: dot(point, axes.d), v: dot(point, axes.n) });
     }
-    const kept = lines.filter(Boolean).map((line) => line.sort((a, b) => a.u - b.u));
-    return {
-      u0: tables[0].u0, u1: tables.at(-1).u1, v0: Math.min(...tables.map(({ v0 }) => v0)), v1: Math.max(...tables.map(({ v1 }) => v1)),
-      id: tables[0].table.id, lines: kept, top: kept.at(-1)?.[0].line, bottom: kept[0]?.[0].line,
-    };
-  }).filter(({ lines }) => lines.length)
-    .sort((a, b) => (Math.abs(a.v0 - b.v0) > EPS ? a.v0 - b.v0 : a.u0 - b.u0) || a.id.localeCompare(b.id));
+    return { u0: tables[0].u0, v0: tables[0].v0, id: tables[0].table.id, lines: lines.filter(Boolean).map((line) => line.sort((a, b) => a.u - b.u)) };
+  }).sort((a, b) => (Math.abs(a.v0 - b.v0) > EPS ? a.v0 - b.v0 : a.u0 - b.u0) || a.id.localeCompare(b.id));
 }
 
-/** The ways through one block: daisy serpentines and leapfrog loops (every line from and to one end), from every corner. */
-function blockWays(lines) {
-  const orders = lines.length > 1 ? [lines, [...lines].reverse()] : [lines], out = [];
-  const serpentine = (rows, flip) => rows.flatMap((row, i) => ((i % 2 === 1) !== flip ? [...row].reverse() : row));
-  for (const rows of orders) for (const flip of [false, true]) {
-    out.push({ kind: 'daisy', cells: serpentine(rows, flip) });
-    for (const far of [false, true]) out.push({ kind: 'loops', cells: serpentine(rows.map((row) => leapfrog(far ? [...row].reverse() : row)), flip) });
-  }
-  return out;
+/** The ways through the lines of a block: daisy as a serpentine, leapfrog with every line from and to one end. */
+function blockRoutes(lines, wiring) {
+  const orders = lines.length > 1 ? [lines, [...lines].reverse()] : [lines];
+  const alternate = (rows, flip) => rows.flatMap((row, i) => (flip !== Boolean(i % 2) ? [...row].reverse() : row));
+  if (wiring !== 'leapfrog') return orders.flatMap((rows) => [false, true].map((flip) => ({ cells: alternate(rows, flip) })));
+  return [false, true].flatMap((far) => orders.flatMap((rows) => {
+    const loops = rows.map((row) => leapfrog(far ? [...row].reverse() : row));
+    return [true, false].map((flip) => ({ cells: alternate(loops, flip), far }));
+  }));
 }
 
-/**
- * From one block to the next: to another row, out on the line nearest to it and
- * in on its line nearest to the last; along the same row, in on the same line.
- */
-function entryOk(from, out, to, way) {
-  const first = way.cells[0], last = out.cells.at(-1);
-  if (Math.abs(from.v0 - to.v0) < ROW_OFFSET) return first.line === last.line;
-  const ahead = to.v0 < from.v0;
-  return first.line === (ahead ? to.top : to.bottom) && last.line === (ahead ? from.bottom : from.top);
-}
-
-const MAX_ORDERS = 4;   // blocks whose every order is tried; beyond that, nearest next from each one
-/** The orders to visit the blocks `ids` in. */
-function blockOrders(blocks, ids) {
-  if (ids.length <= MAX_ORDERS) {
-    const all = [];
-    const permute = (done, left) => {
-      if (!left.length) { all.push(done); return; }
-      for (const id of left) permute([...done, id], left.filter((other) => other !== id));
-    };
-    permute([], ids);
-    return all;
-  }
-  const mid = (b) => [(b.u0 + b.u1) / 2, (b.v0 + b.v1) / 2];
-  const apart = (a, b) => { const p = mid(blocks[a]), q = mid(blocks[b]); return Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]); };
-  return ids.map((start) => {
-    const order = [start], left = ids.filter((id) => id !== start);
+const SAME_END = 3;           // metres a bridge must save for leapfrog to go on from the other end of a table
+const MAX_CHAIN_SEARCH = 4;   // blocks whose every order is tried; beyond that, the nearest next
+/** The order of the blocks and the way through each: shortest bridges first, then + and − closest. */
+function shortestChain(blocks) {
+  const apart = (a, b) => Math.abs(a.u - b.u) + Math.abs(a.v - b.v);
+  const step = (from, to) => apart(from.cells.at(-1), to.cells[0]) + (from.far === to.far ? 0 : SAME_END);
+  const TIE = 0.001;
+  let best = null;
+  const keep = (chain, bridge) => {
+    const ends = apart(chain[0].cells[0], chain.at(-1).cells.at(-1));
+    if (!best || bridge < best.bridge - TIE || (bridge < best.bridge + TIE && ends < best.ends - TIE)) best = { chain, bridge, ends };
+  };
+  const search = (chain, left, bridge) => {
+    if (best && bridge > best.bridge + TIE) return;
+    if (!left.length) { keep(chain, bridge); return; }
+    for (const routes of left) {
+      const rest = left.filter((other) => other !== routes);
+      for (const route of routes) search([...chain, route], rest, bridge + (chain.length ? step(chain.at(-1), route) : 0));
+    }
+  };
+  if (blocks.length <= MAX_CHAIN_SEARCH) search([], blocks, 0);
+  else for (const first of blocks) for (const start of first) {
+    const chain = [start], left = blocks.filter((other) => other !== first);
+    let bridge = 0;
     while (left.length) {
-      left.sort((a, b) => apart(order.at(-1), a) - apart(order.at(-1), b));
-      order.push(left.shift());
-    }
-    return order;
-  });
-}
-
-/** Chains of ways of one kind through the blocks in this order, each entry by the rule above. */
-function chainsIn(blocks, ways, order, kind, out) {
-  const walk = (i, acc) => {
-    if (i === order.length) { out(acc); return; }
-    for (const way of ways[order[i]]) {
-      if (way.kind !== kind || (i && !entryOk(blocks[order[i - 1]], acc.at(-1), blocks[order[i]], way))) continue;
-      walk(i + 1, [...acc, way]);
-    }
-  };
-  walk(0, []);
-}
-
-/**
- * Every candidate wiring of the blocks: { wiring, style, cells }, each also reversed.
- *  daisy     the blocks one after the other, each line opposite to the last;
- *  leapfrog  out on every other module of that daisy pass, back on the others: − beside +;
- *  loops     every line a leapfrog loop from and to one end, the lines and tables in turn;
- *  return    from a two-line block: its + line, the other blocks, back on its other line.
- */
-function candidates(blocks) {
-  const ways = blocks.map(({ lines }) => blockWays(lines)), ids = [...blocks.keys()];
-  const out = [], seen = new Set();
-  const add = (wiring, style, cells) => {
-    for (const list of [cells, [...cells].reverse()]) {
-      const key = `${wiring}:${list.map(({ id }) => id).join(',')}`;
-      if (!seen.has(key)) { seen.add(key); out.push({ wiring, style, cells: list }); }
-    }
-  };
-  for (const order of blockOrders(blocks, ids)) {
-    chainsIn(blocks, ways, order, 'daisy', (chain) => {
-      const cells = chain.flatMap((way) => way.cells);
-      add('daisy', 'daisy', cells);
-      add('leapfrog', 'leapfrog', leapfrog(cells));
-    });
-    chainsIn(blocks, ways, order, 'loops', (chain) => add('loops', 'leapfrog', chain.flatMap((way) => way.cells)));
-  }
-  if (blocks.length > 1) blocks.forEach((home, i) => {
-    if (home.lines.length !== 2) return;
-    const others = ids.filter((id) => id !== i), reverse = (row) => [...row].reverse();
-    for (const kind of ['daisy', 'loops']) {
-      const shapes = (row) => (kind === 'daisy' ? [row, reverse(row)]
-        : [leapfrog(row), reverse(leapfrog(row)), leapfrog(reverse(row)), reverse(leapfrog(reverse(row)))]);
-      for (const [a, b] of [home.lines, reverse(home.lines)]) for (const order of blockOrders(blocks, others)) {
-        const next = blocks[order[0]];
-        chainsIn(blocks, ways, order, kind, (chain) => {
-          if (Math.abs(next.v0 - home.v0) >= ROW_OFFSET && chain[0].cells[0].line !== (next.v0 < home.v0 ? next.top : next.bottom)) return;
-          const middle = chain.flatMap((way) => way.cells);
-          for (const x of shapes(a)) for (const y of shapes(b)) add('return', kind === 'daisy' ? 'daisy' : 'leapfrog', [...x, ...middle, ...y]);
-        });
-      }
-    }
-  });
-  return out;
-}
-
-const finders = new WeakMap();
-const finderFor = (tables) => {
-  if (!finders.has(tables)) finders.set(tables, bridgeFinder(tables));
-  return finders.get(tables);
-};
-const SAME_END = 3;   // metres of extension that choose the other end of a table for + (automatic joining)
-
-/**
- * The modules of `tables` that `ok` lets in, read as one virtual table: every
- * way to wire them as one string, found once and asked by + and −.
- * `around`: every table of the plan, for the extension cables to go round.
- */
-function virtualTable(tables, ok, around) {
-  const entries = tables.map((table) => ({ table, slots: table.modules.flatMap((module, slot) => (ok(table.id, slot) ? [slot] : [])) }))
-    .filter(({ slots }) => slots.length);
-  if (!entries.length) return null;
-  // the axes come from one table whatever the order they were picked in
-  const axes = tableAxes([...tables].sort((a, b) => a.id.localeCompare(b.id))[0].corners);
-  const blocks = rowBlocks(entries, axes), cells = new Map();
-  for (const { lines } of blocks) for (const line of lines) for (const cell of line) { cell.id = cells.size; cells.set(refKey(cell.ref), cell); }
-  const us = [...cells.values()].map(({ u }) => u);
-  const span = Math.max(...us) - Math.min(...us);
-  const find = finderFor(around || tables);
-  let routes = null, starts = null;
-  const all = () => {
-    if (!routes) {
-      routes = candidates(blocks);
-      starts = new Map();
-      for (const route of routes) {
-        const key = refKey(route.cells[0].ref);
-        if (!starts.has(key)) starts.set(key, []);
-        starts.get(key).push(route);
-      }
-    }
-    return routes;
-  };
-  const from = (plus) => { all(); return starts.get(refKey(plus)) || []; };
-  const score = (route) => {
-    if (!route.score) {
-      const bridges = [];
-      let turns = 0;
-      route.cells.forEach((cell, i) => {
-        if (!i) return;
-        const prev = route.cells[i - 1], bridge = find(prev.ref, cell.ref);
-        if (bridge) bridges.push(bridge);
-        else if (prev.line !== cell.line) turns++;
+      const last = chain.at(-1);
+      let next = null;
+      left.forEach((routes, i) => {
+        for (const route of routes) {
+          const distance = step(last, route);
+          if (!next || distance < next.distance - TIE) next = { route, distance, i };
+        }
       });
-      route.score = { bridges, turns, metres: bridges.reduce((sum, { metres }) => sum + metres, 0) };
+      chain.push(next.route);
+      bridge += next.distance;
+      left.splice(next.i, 1);
     }
-    return route.score;
-  };
-  const before = (x, y) => (x.tableId !== y.tableId ? x.tableId.localeCompare(y.tableId) : x.slot - y.slot);
-  /** A fixed order of routes with the same ends, read from the lower end, so − to + is + to − reversed. */
-  const order = (a, b) => {
-    const n = a.cells.length, flip = before(a.cells[0].ref, a.cells[n - 1].ref) > 0;
-    for (let k = 0; k < n; k++) {
-      const i = flip ? n - 1 - k : k, x = a.cells[i].ref, y = b.cells[i].ref;
-      if (x.tableId !== y.tableId) return x.tableId.localeCompare(y.tableId);
-      if (x.slot !== y.slot) return x.slot - y.slot;
-    }
-    return 0;
-  };
-  /** Fewer extensions, then shorter ones, then fewer changes of line, then a fixed order. */
-  const rank = (a, b) => {
-    const p = score(a), q = score(b);
-    return (p.bridges.length - q.bridges.length) || (Math.abs(p.metres - q.metres) > 1e-6 ? p.metres - q.metres : 0)
-      || (p.turns - q.turns) || order(a, b);
-  };
-  const best = (list, style) => [...list].sort((a, b) => (Number(a.style !== style) - Number(b.style !== style)) || rank(a, b))[0] || null;
-  const result = (route) => {
-    const { bridges, metres } = score(route), ends = [route.cells[0], route.cells.at(-1)];
-    return {
-      modules: route.cells.map(({ ref }) => ref), wiring: route.wiring, style: route.style,
-      extensions: bridges.length, metres, bridges, farEnd: span > EPS && Math.abs(ends[0].u - ends[1].u) > span / 2,
-    };
-  };
-  const ends = (list) => [...new Map(list.map(({ cells }) => [refKey(cells.at(-1).ref), cells.at(-1).ref])).values()];
-  return {
-    count: cells.size, blocks,
-    has: (ref) => cells.has(refKey(ref)),
-    /** Where + may go: the corners of the virtual table and the modules beside them. */
-    plus: () => ends(all().map((route) => ({ cells: [route.cells.at(-1)] }))),
-    /** Where − may go once + is set. */
-    minus: (plus) => ends(from(plus)),
-    /** The string from + to −, the wiring of the toggle first; null where none ends there. */
-    string(plus, minus, style = 'leapfrog') {
-      const key = refKey(minus), route = best(from(plus).filter(({ cells }) => refKey(cells.at(-1).ref) === key), style);
-      return route && result(route);
-    },
-    /** Automatic joining: + on the back line of the back block, at the end with the shorter extensions (the right end when they differ by less than SAME_END); − as the wiring has it. */
-    standard(style) {
-      const wiring = style === 'leapfrog' ? 'leapfrog' : 'daisy';
-      const back = blocks.reduce((a, b) => (b.v0 > a.v0 + ROW_OFFSET || (Math.abs(b.v0 - a.v0) < ROW_OFFSET && b.u1 > a.u1) ? b : a));
-      const line = back.lines.at(-1);
-      const options = [line.at(-1), line[0]].map((cell) => best(from(cell.ref).filter((route) => route.wiring === wiring), style));
-      const [right, left] = options;
-      let route = right && left ? (score(left).metres < score(right).metres - SAME_END ? left : right) : right || left;
-      route ||= best(all(), style);
-      return route && result(route);
-    },
-  };
-}
-
-/** The modules of one table that are live and free. */
-const freeOf = (table, ok) => table.modules.reduce((n, _, slot) => n + (ok(table.id, slot) ? 1 : 0), 0);
-
-/**
- * The tables as one virtual table (the «Ένωση τραπεζιών» tool): the live, free
- * modules of all of them, wired as one string from the + and − the user clicks.
- * @returns {null | {count:number, has:Function, plus:Function, minus:Function, string:Function}}
- */
-export function joinedTables({ tables, live = () => true, free = () => true, around }) {
-  return virtualTable(tables, (id, slot) => live(id, slot) && free(id, slot), around);
+    keep(chain, bridge);
+  }
+  return best.chain;
 }
 
 /**
- * The String tool once + is clicked. Its virtual table is the row the + is on
- * (tables up to a metre apart) when its free modules do not exceed `size`, else
- * the + table alone when it holds exactly `size`; − picks the wiring there. Any
- * other case, or a − that no whole wiring ends at, goes by the line rules of
- * stringFromTerminals.
- * @returns {{error:string} | {whole:boolean, minus:() => object[], string:(minus:object, style:string) => object}}
+ * One series string from all the live modules of the selected tables.
+ * `wiring` is 'daisy' (− comes back beside + with an even number of lines) or
+ * 'leapfrog' (every line starts and ends at the same end of its table).
  */
-export function stringPlan({ tables, plus, size, live = () => true, free = () => true, around }) {
-  const table = tables.find(({ id }) => id === plus.tableId);
-  if (!table?.modules[plus.slot]) return { error: 'missing' };
-  const ok = (id, slot) => live(id, slot) && free(id, slot);
-  if (!ok(plus.tableId, plus.slot)) return { error: 'taken' };
-  const row = rowOf(tables, table);
-  let whole = null;
-  if (row.tables.reduce((n, tb) => n + freeOf(tb, ok), 0) <= size) whole = virtualTable(row.tables, ok, around);
-  else if (freeOf(table, ok) === size) whole = virtualTable([table], ok, around);
-  if (whole && !whole.minus(plus).length) whole = null;
-  const find = finderFor(around || tables);
-  const byLines = (minus) => {
-    const r = stringFromTerminals({ tables, plus, minus, size, free: ok });
-    if (r.error) return r;
-    const bridges = r.modules.slice(1).map((ref, i) => find(r.modules[i], ref)).filter(Boolean);
-    const us = r.modules.map((ref) => { const tb = tables.find(({ id }) => id === ref.tableId); return dot(centre(tb.modules[ref.slot].corners), tableAxes(table.corners).d); });
-    const spread = Math.max(...us) - Math.min(...us);
-    return {
-      ...r, style: r.wiring === 'leapfrog' ? 'leapfrog' : 'daisy', extensions: bridges.length, bridges,
-      metres: bridges.reduce((sum, { metres }) => sum + metres, 0), farEnd: spread > EPS && Math.abs(us[0] - us.at(-1)) > spread / 2,
-    };
-  };
-  /** The − cells that give a string by the line rules: beside +, `size` along its line, in its column. */
-  const lineMinus = () => {
-    const lines = rowLines(row);
-    let p = null;
-    lines.forEach((line, l) => { const i = line.findIndex((ref) => same(ref, plus)); if (i >= 0) p = [l, i]; });
-    if (!p) return [];
-    const probes = [p[1] - 1, p[1] + 1, p[1] - size + 1, p[1] + size - 1].map((i) => lines[p[0]][i]);
-    lines.forEach((line, l) => { if (l !== p[0]) probes.push(line[p[1]]); });
-    const found = probes.filter((ref) => ref && ok(ref.tableId, ref.slot)).map((ref) => [ref, byLines(ref)]).filter(([, r]) => !r.error);
-    const full = found.filter(([, r]) => !r.short);
-    return [...new Map((full.length ? full : found).map(([ref]) => [refKey(ref), ref])).values()];
-  };
-  return {
-    whole: Boolean(whole),
-    minus: () => (whole ? whole.minus(plus) : lineMinus()),
-    string(minus, style = 'leapfrog') {
-      if (same(plus, minus)) return { error: 'same' };
-      const found = whole?.string(plus, minus, style);
-      if (found) return { ...found, short: found.modules.length < size };
-      const r = byLines(minus);
-      return r.error && whole ? { error: 'minus' } : r;
-    },
-  };
-}
-
-/** One string on the tables from + to − (tests and simple callers): the result, or { error: 'plus' | 'minus' | 'count' }. */
-export function stringOnTables({ tables, plus, minus, size, wiring = 'leapfrog', live = () => true, free = () => true, around }) {
-  const v = joinedTables({ tables, live, free, around });
-  if (!v || (size && v.count > size)) return { error: 'count' };
-  if (!v.minus(plus).length) return { error: 'plus' };
-  return v.string(plus, minus, wiring) || { error: 'minus' };
-}
-
-/** Where − may go on the tables once + is set. */
-export function minusOptions({ tables, plus, live = () => true, free = () => true, around }) {
-  return joinedTables({ tables, live, free, around })?.minus(plus) || [];
-}
-
-/* ── one string from whole tables (automatic joining) ─────────────────── */
-
-/**
- * One series string from all the live modules of the selected tables, as the
- * automatic joining makes it: + on the back line of the back table; 'daisy'
- * runs on through every line, 'leapfrog' comes back with − beside +.
- */
-export function stringFromTables({ tables, size, wiring = 'daisy', live = () => true, free = () => true, around }) {
+export function stringFromTables({ tables, size, wiring = 'daisy', live = () => true, free = () => true }) {
   const entries = tables.map((table) => ({
     table, slots: table.modules.flatMap((module, slot) => live(table.id, slot) ? [slot] : []),
   }));
@@ -531,18 +264,10 @@ export function stringFromTables({ tables, size, wiring = 'daisy', live = () => 
   if (entries.length < 2 || entries.some(({ slots }) => !slots.length)) return { error: 'tables' };
   if (count !== size || count < 2 || count > 200) return { error: 'count', count };
   if (entries.some(({ table, slots }) => slots.some((slot) => !free(table.id, slot)))) return { error: 'taken' };
-  return virtualTable(tables, live, around).standard(wiring);
-}
-
-/** Why `table` cannot join the `picked` ones: 'angle' (not parallel), 'far' (over `reach` metres from all of them), or null. */
-export function joinProblem(picked, table, reach = 25) {
-  if (!picked.length) return null;
-  if (!picked.every((other) => parallel(other, table))) return 'angle';
-  const axes = tableAxes(table.corners), own = boundsOf(table.corners, axes);
-  return picked.some((other) => {
-    const b = boundsOf(other.corners, axes);
-    return Math.hypot(Math.max(0, b.u0 - own.u1, own.u0 - b.u1), Math.max(0, b.v0 - own.v1, own.v0 - b.v1)) <= reach;
-  }) ? null : 'far';
+  // the axes come from one table whatever the order they were picked in
+  const axes = tableAxes([...tables].sort((a, b) => a.id.localeCompare(b.id))[0].corners);
+  const blocks = rowBlocks(entries, axes).map(({ lines }) => blockRoutes(lines, wiring));
+  return { modules: shortestChain(blocks).flatMap(({ cells }) => cells.map(({ ref }) => ref)) };
 }
 
 /* ── the cable between two tables of one string ───────────────────────── */
@@ -611,16 +336,8 @@ export function bridgeFinder(tables) {
     const width = ml.u1 - ml.u0;
     const paths = [];
     if (gap > -EPS) {
-      // the next module of the row, or the one after it as in leapfrog: ordinary module leads,
-      // also over a one-column table in between (continuous rows), when no gap on the way is wider than ROW_GAP
-      if (Math.abs(A.v0 - B.v0) < ROW_OFFSET) {
-        const between = boxes.filter((box) => box !== A && box !== B && Math.abs(box.v0 - A.v0) < ROW_OFFSET
-          && box.u0 > left.u1 - EPS && box.u1 < right.u0 + EPS).sort((a, b) => a.u0 - b.u0);
-        const chain = [left, ...between, right];
-        const gaps = chain.slice(1).map((box, i) => box.u0 - chain[i].u1);
-        const widest = Math.max(...gaps);
-        if (widest < ROW_GAP + EPS && mr.u0 - ml.u1 < widest + 1.4 * width) return null;
-      }
+      // the next module of the row, or the one after it as in leapfrog: ordinary module leads
+      if (gap < ROW_GAP + EPS && Math.abs(A.v0 - B.v0) < ROW_OFFSET && mr.u0 - ml.u1 < gap + 1.4 * width) return null;
       const middle = (left.u1 + right.u0) / 2;
       if (left.u1 - ml.u1 < 1.4 * width && mr.u0 - right.u0 < 1.4 * width) paths.push([p, [middle, p[1]], [middle, q[1]], q]);
     }

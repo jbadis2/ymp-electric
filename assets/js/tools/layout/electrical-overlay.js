@@ -311,40 +311,10 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     path(draft.point ? [...draft.points, draft.point] : draft.points);
     ctx.setLineDash([]);
     ctx.fillStyle = paint;
-    for (const point of draft.dots || (draft.point ? [...draft.points, draft.point] : draft.points)) {
+    for (const point of draft.point ? [...draft.points, draft.point] : draft.points) {
       ctx.beginPath();
       ctx.arc(...project(point), 3, 0, Math.PI * 2);
       ctx.fill();
-    }
-    // the extension cables of the string being drawn, as the saved string will show them
-    for (const line of draft.bridges || []) cable(line.map(project), DC, 2.3, JACKET);
-    // where the + or the − may go: small lime rings
-    if (draft.marks?.length) {
-      ctx.setLineDash([]);
-      for (const point of draft.marks) {
-        const [x, y] = project(point);
-        if (x < -10 || y < -10 || x > map.width + 10 || y > map.height + 10) continue;
-        ctx.beginPath();
-        ctx.arc(x, y, 5, 0, Math.PI * 2);
-        stroke('#171d19', 4);
-        ctx.stroke();
-        stroke(STRING, 2);
-        ctx.stroke();
-      }
-    }
-    if (draft.plus) {
-      const [x, y] = project(draft.plus);
-      ctx.fillStyle = PLUS;
-      ctx.beginPath();
-      ctx.arc(x, y, 7, 0, Math.PI * 2);
-      ctx.fill();
-      stroke('#ffffff', 1.2);
-      ctx.stroke();
-      ctx.font = '700 11px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText('+', x, y + 0.5);
     }
     if (draft.action === 'route' && draft.points.length >= 2) {
       stroke('#ffc768', 2);
