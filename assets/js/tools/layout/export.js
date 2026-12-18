@@ -15,6 +15,8 @@
  *   PV-DC-ROUTES, PV-AC-ROUTES  shared routes shown when the drawing opens: wide
  *                               continuous polylines, a trunk with its branches
  *   PV-INVERTERS, PV-AC-PANEL   equipment outlines with their labels
+ *   PV-SUBSTATION               substation outline, compartment walls, LV panel and label
+ *   PV-SUBSTATION-KEEPOUT       the ground kept free of panels around it (dashed)
  *   PV-EQUIPMENT-LEADERS       ties offset symbols to their installed positions
  *   PV-DC-TERMINALS             "+" / "−" at the terminal modules of each string
  *   PV-TITLE, PV-TITLE-GRID, PV-NORTH, PV-SCALE   info block, north arrow, scale bar
@@ -31,6 +33,7 @@ import { geographicRoads } from './roads.js?v=__BUILD__';
 import { joinSegments, nearestAci, simplifyPath, triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import { placeEquipment } from './dxf-annotation.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
+import { keepoutOf, substationRing } from './substation.js?v=__BUILD__';
 
 export const DXF_LAYERS = {
   BOUNDARY: 'PV-BOUNDARY', ROADS: 'PV-ROADS', ROADS_FILL: 'PV-ROADS-FILL', MODULES: 'PV-MODULES',
@@ -38,7 +41,7 @@ export const DXF_LAYERS = {
 };
 export const DXF_ELECTRICAL_LAYERS = {
   INVERTERS: 'PV-INVERTERS', OUTLET: 'PV-AC-PANEL', TRENCHES: 'PV-TRENCHES', AC: 'PV-AC',
-  LEADERS: 'PV-EQUIPMENT-LEADERS',
+  LEADERS: 'PV-EQUIPMENT-LEADERS', SUBSTATION: 'PV-SUBSTATION', SUBSTATION_KEEPOUT: 'PV-SUBSTATION-KEEPOUT',
   DC: 'PV-DC', DC_POS: 'PV-DC-POS', DC_NEG: 'PV-DC-NEG', DC_STRING: 'PV-DC-STRING', DC_BRIDGE: 'PV-DC-BRIDGE', TERMINALS: 'PV-DC-TERMINALS',
   DC_ROUTES: 'PV-DC-ROUTES', AC_ROUTES: 'PV-AC-ROUTES', STRINGS: 'PV-STRINGS',
 };
@@ -48,7 +51,7 @@ const perInverter = (base, inverter) => (Number.isInteger(inverter) && inverter 
 const ACI = {
   boundary: nearestAci('#c8f03c'), glass: 150, road: 253, roadFill: 252, trench: 252,
   dc: nearestAci('#f3d16f'), dcPos: 10, dcNeg: 172, dcString: 9, ac: nearestAci('#ceadf3'),
-  dcRoute: 2, acRoute: 200, equipment: 7, text: 7, grid: 8,
+  dcRoute: 2, acRoute: 200, equipment: 7, text: 7, grid: 8, keepout: nearestAci('#ff6b5e'),
 };
 const STYLE = 'PV', STYLE_BOLD = 'PV-BOLD';
 const DASHED = 'PV-DASHED', DASHDOT = 'PV-DASHDOT';
@@ -476,7 +479,8 @@ function infoOf(d) {
  *   electrical   { inverters, outlet, trenches, dc, ac, bundles, terminals, stringLabels } from electricalLayers()
  *   cableOverview   enable the shared route layers as the initial view
  *   info         { title, subtitle, rows: [[label, value]] } (or lines: summary text)
- *   labels       { outlet } (optional AC panel label)
+ *   labels       { outlet, substation(station) → text } (optional labels)
+ *   keepout      the clearance from keep-out zones, the least around a substation (m)
  */
 export function buildLayoutDXF(d) {
   const project = ([lon, lat]) => wgsToEgsa(lon, lat);
@@ -487,10 +491,14 @@ export function buildLayoutDXF(d) {
   const { inverters = [], outlet } = d.electrical || {};
   const equipment = inverters.filter(({ point }) => point).map(({ inverter, name, point }) => ({ inverter, name, point: project(point) }));
   const panel = outlet ? project(outlet) : null;
+  const stations = (d.electrical?.substations || []).map((station) => ({
+    ...station, ring: E(station.corners), walls: station.walls.map(E), lv: project(station.panel),
+    keep: E(substationRing(station, keepoutOf(station, d.keepout))),
+  }));
 
   // Plot scale from the plan's extent: u is drawing metres per paper millimetre.
   const plan = extentOf([...sites, ...roads.flat(), ...pv.modules.map((m) => m.corners),
-    equipment.map(({ point }) => point), panel ? [panel] : []]);
+    equipment.map(({ point }) => point), panel ? [panel] : [], ...stations.map(({ keep }) => keep)]);
   const need = Math.max((plan[2] - plan[0]) / 270, (plan[3] - plan[1]) / 250) * 1000;
   const ratio = RATIOS.find((r) => r >= need) || Math.ceil(need / 10000) * 10000;
   const u = ratio / 1000;
@@ -553,6 +561,23 @@ export function buildLayoutDXF(d) {
     dw.poly(layer(name, color), corners);
   }
 
+  // the substations: kiosk outline, its walls, the LV panel and the name with the rating
+  for (const { ring, walls, lv, keep, name, kva, id } of stations) {
+    const outline = layer(EL.SUBSTATION, ACI.equipment);
+    dw.poly(layer(EL.SUBSTATION_KEEPOUT, ACI.keepout, DASHED), keep, true, 128);
+    dw.poly(outline, ring);
+    for (const [a, b] of walls) dw.line(outline, a, b);
+    const s = 0.3;
+    dw.poly(outline, [[lv[0] - s, lv[1] - s], [lv[0] + s, lv[1] - s], [lv[0] + s, lv[1] + s], [lv[0] - s, lv[1] + s]]);
+    const text = d.labels?.substation?.({ id, name, kva }) || name || `SS-${id + 1}`;
+    const centre = [ring.reduce((sum, [x]) => sum + x, 0) / 4, ring.reduce((sum, [, y]) => sum + y, 0) / 4];
+    const side = Math.min(Math.hypot(ring[1][0] - ring[0][0], ring[1][1] - ring[0][1]), Math.hypot(ring[3][0] - ring[0][0], ring[3][1] - ring[0][1]));
+    const top = Math.max(...keep.map(dw.toLevel).map(([, y]) => y));
+    const [lx] = dw.toLevel(centre);
+    dw.level = true;
+    dw.text(outline, text, [lx, top + 0.6 * textH], Math.max(0.4, Math.min(textH, side)), { align: 1, bold: true });
+    dw.level = false;
+  }
   drawCables(false);
   if (d.electrical?.stringLabels?.length) stringLabels(dw, layer(EL.STRINGS, ACI.text), d.electrical.stringLabels, pv.modules, project);
   for (const item of annotated) {

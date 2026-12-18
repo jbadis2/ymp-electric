@@ -198,6 +198,13 @@ export function fillKeepouts(substations, zoneKeepout = 0) {
   });
 }
 
+/** The footprint grown by `grow` metres on every side (lon/lat corners). */
+export function substationRing(station, grow = 0) {
+  const { local } = substationGeometry(station);
+  const L = station.length / 2 + grow, W = station.width / 2 + grow;
+  return [local(-L, -W), local(L, -W), local(L, W), local(-L, W)];
+}
+
 /* ── loads ──────────────────────────────────────────────────────────── */
 
 /**
