@@ -21,7 +21,7 @@ const C = {
 
 export function createOverlay(app) {
   const {
-    $, F, fmtLen, state, map, electricalControls, ringRef, scr, liveTable, localDelta, snapPt, snapDraw,
+    $, F, fmtLen, state, map, electricalControls, ringRef, scr, liveTable, localDelta, snapPt,
     snapRoadPoint, insideAoi, underlay,
   } = app;
 
@@ -429,8 +429,7 @@ export function createOverlay(app) {
     // while stringing, every + and − stays on the plan
     const stringing = drawing && (electricalControls.autoWiring() || electricalControls.joining());
     const focus = forExport || drawing ? null : electricalControls.focus();
-    let elHover = drawing ? app.hoverPt : null;
-    if (elHover && electricalControls.snapRoute() && !elHover.e.altKey) elHover = snapDraw(elHover);
+    const elHover = drawing ? electricalControls.drawingPoint(app.hoverPt) : null;
     if (elHover) drawSnap(ctx, elHover);
     const draft = drawing ? electricalControls.preview(elHover, insideAoi) : null;
     if (draft?.modules) app.drawPanels(ctx, m, draft.modules);

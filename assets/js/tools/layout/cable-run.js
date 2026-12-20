@@ -5,6 +5,56 @@
  */
 
 const SAME = 0.08;   // metres: cables this close run on the same line
+const PRECISION = 1e-4; // local metres; absorbs the lon/lat round trip without moving a drawn bend
+
+/** Project a near-axis click onto the rows or their perpendicular, in local metres. */
+export function alignCablePoint(from, point, angle, tolerance) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const dx = point[0] - from[0], dy = point[1] - from[1];
+  const along = dx * c + dy * s, across = dy * c - dx * s;
+  if (Math.min(Math.abs(along), Math.abs(across)) > tolerance) return null;
+  return Math.abs(across) <= Math.abs(along)
+    ? [from[0] + along * c, from[1] + along * s]
+    : [from[0] - across * s, from[1] + across * c];
+}
+
+/** Remove duplicates and forward collinear vertices while keeping deliberate turns and both endpoints. */
+export function cleanCableLine(points) {
+  const clean = [];
+  for (const [i, point] of points.entries()) {
+    const last = clean.at(-1);
+    if (last && Math.hypot(point[0] - last[0], point[1] - last[1]) <= PRECISION) {
+      if (i === points.length - 1) {
+        if (clean.length > 1) clean[clean.length - 1] = point;
+        else if (point[0] !== last[0] || point[1] !== last[1]) clean.push(point);
+      }
+      continue;
+    }
+    while (clean.length >= 2) {
+      const a = clean.at(-2), b = clean.at(-1);
+      const dx = point[0] - a[0], dy = point[1] - a[1];
+      const bx = b[0] - a[0], by = b[1] - a[1];
+      const length = Math.hypot(dx, dy), progress = bx * dx + by * dy;
+      if (progress <= 0 || progress >= length * length || Math.abs(bx * dy - by * dx) > PRECISION * length) break;
+      clean.pop();
+    }
+    clean.push(point);
+  }
+  return clean;
+}
+
+/** Avoid reversing a perpendicular approach when a shared run is dragged past its next elbow. */
+export function limitRunShift(points, index, normal, shift) {
+  for (const [edge, adjacent] of [[index - 1, index - 2], [index, index + 1]]) {
+    if (!points[adjacent]) continue;
+    const dx = points[adjacent][0] - points[edge][0], dy = points[adjacent][1] - points[edge][1];
+    const along = dx * normal[0] + dy * normal[1];
+    const across = dx * normal[1] - dy * normal[0];
+    if (Math.abs(across) > PRECISION || along * shift <= 0) continue;
+    if (Math.abs(shift) > Math.abs(along)) shift = along;
+  }
+  return shift;
+}
 
 /** Where the segment a → b lies on the line of the run: [from, to] along it, or null when it is not on it. */
 function along(a, b, { origin, dir, normal }) {
@@ -59,5 +109,5 @@ export function shiftRun(points, index, normal, shift) {
   else next[index] = move(points[index]);
   if (index === 1) next.splice(1, 0, move(points[0]));
   else next[index - 1] = move(points[index - 1]);
-  return next;
+  return cleanCableLine(next);
 }

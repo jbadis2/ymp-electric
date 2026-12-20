@@ -315,9 +315,9 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
       ctx.arc(...project(point), 3, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (draft.action === 'route' && draft.points.length >= 2) {
+    if (draft.endpoints) {
       stroke('#ffc768', 2);
-      for (const point of [draft.points[0], draft.points.at(-1)]) {
+      for (const point of draft.endpoints) {
         ctx.beginPath();
         ctx.arc(...project(point), 7, 0, Math.PI * 2);
         ctx.stroke();

@@ -3,9 +3,8 @@
  * the points of a cable or a trench, the tables to join, the place of an inverter or the AC panel.
  */
 export function createManualElectricalMode(app) {
-  const { electricalControls: controls, moduleAt, tableAt, modulesAlong, snapDraw, insideAoi } = app;
+  const { electricalControls: controls, moduleAt, tableAt, modulesAlong, insideAoi } = app;
   let last = null;
-  const pointFor = (pt) => controls.snapRoute() && !pt.e.altKey ? snapDraw(pt) : pt;
 
   function drag(pt) {
     if (!last) return;
@@ -31,10 +30,10 @@ export function createManualElectricalMode(app) {
       const type = controls.type();
       if (type === 'string') controls.addModules([moduleAt(pt)], true);
       else if (type === 'join') controls.pickTable(tableAt(pt));
-      else if (type === 'route' && controls.atRouteEnd(pt)) controls.finish();
       else {
-        const point = pointFor(pt);
-        if (insideAoi(point.lon, point.lat)) controls.registerPoint([point.lon, point.lat]);
+        const point = controls.drawingPoint(pt);
+        if (point.routeEnd) controls.finish();
+        else if (insideAoi(point.lon, point.lat)) controls.registerPoint([point.lon, point.lat]);
       }
     },
     dblclick() {

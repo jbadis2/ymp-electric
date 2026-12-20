@@ -4,6 +4,7 @@ import { t } from '../assets/js/i18n.js?v=__BUILD__';
 import { cableReportWorkbook } from '../assets/js/tools/layout/cable-report.js';
 import { localFrame } from '../assets/js/tools/layout/geo.js';
 import { createManualElectricalControls } from '../assets/js/tools/layout/manual-electrical-controls.js';
+import { createManualElectricalMode } from '../assets/js/tools/layout/modes/manual-electrical.js';
 import { manualModuleKey, parseManualElectrical, solveManualElectrical } from '../assets/js/tools/layout/manual-electrical.js';
 import { createStore } from '../assets/js/tools/layout/state.js';
 import '../assets/js/tools/layout/strings.js';
@@ -106,6 +107,50 @@ const field = [
   { corners: box(16, 0, 8, 2), points: [[18, 1.8], [21, 1.8]], inverter: 1 },
   { corners: box(16, 10, 7, 2), points: [[18, 11.8], [21, 11.8]], inverter: 0 },
 ];
+
+test('hand-drawn cable uses the same straight run in preview, on click and after saving', (context) => {
+  const { app, controls, route, commits } = setup(context, field);
+  app.map.metresPerPixel = () => 0.05;
+  app.modes = {};
+  app.snapDraw = (pt) => pt;
+  createManualElectricalMode(app);
+  controls.drawRoutes(['positive:0']);
+  const anchor = local(app.electricalSolution.stringById.get(0).terminals.positive);
+  const cursor = pointer([anchor[0] + 1, anchor[1] + 0.14]);
+  const preview = controls.preview(controls.drawingPoint(cursor), app.insideAoi);
+  assert.equal(preview.points.length, 2, 'before the click no line is drawn away from the cursor');
+  assert.ok(Math.abs(local(preview.points[1])[1] - anchor[1]) < 1e-4);
+  app.modes.electrical.click(cursor);
+  app.modes.electrical.click(pointer([anchor[0] + 2, anchor[1] - 0.13]));
+  const bend = pointer([anchor[0] + 3, anchor[1] + 1.2], { altKey: true });
+  app.modes.electrical.click(bend);
+  controls.finish();
+  const saved = route(0);
+  assert.equal(saved.waypoints.length, 2, 'the extra collinear click is removed');
+  assert.ok(Math.abs(local(saved.waypoints[0])[1] - anchor[1]) < 1e-4);
+  assert.deepEqual(saved.waypoints[1], [bend.lon, bend.lat]);
+  assert.equal(commits(), 1);
+  app.undo();
+  assert.equal(route(0), undefined);
+});
+
+test('drawing alignment does not make the destination hit area disagree with the click', (context) => {
+  const { app, controls, route, commits } = setup(context, field);
+  app.map.metresPerPixel = () => 0.05;
+  app.modes = {};
+  app.snapDraw = (pt) => pt;
+  createManualElectricalMode(app);
+  controls.drawRoutes(['positive:0']);
+  controls.registerPoint(geo([11.5, 4]));
+  const cursor = pointer([11.71, 5.58]);
+  const preview = controls.preview(controls.drawingPoint(cursor), app.insideAoi);
+  assert.ok(local(preview.points.at(-1))[1] > 5.5, 'a click outside the destination still adds a waypoint');
+  app.modes.electrical.click(cursor);
+  assert.equal(commits(), 0);
+  app.modes.electrical.click(pointer([11.5, 5]));
+  assert.equal(commits(), 1);
+  assert.ok(route(0).waypoints.some((point) => local(point)[1] > 5.5));
+});
 
 test('moving an inverter reroutes its automatic DC only and the whole move survives Undo, Redo and project JSON', (context) => {
   const fixture = setup(context, field, {

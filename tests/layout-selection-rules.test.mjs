@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { afterBox, afterClick, countDeleted, hasSmallTables, isAdd, stringsForInverter, stringsOnTables, tapAdds } from '../assets/js/tools/layout/selection-rules.js';
-import { sharedRun, shiftRun } from '../assets/js/tools/layout/cable-run.js';
+import { alignCablePoint, cleanCableLine, limitRunShift, sharedRun, shiftRun } from '../assets/js/tools/layout/cable-run.js';
 import { designOfFill, tableSizeEntry, tableTotal } from '../assets/js/tools/layout/design-inputs.js';
 
 const sel = (kind, ...ids) => ({ kind, ids: new Set(ids) });
@@ -88,6 +88,25 @@ test('a moved run stays square and keeps its ends on the terminal and the invert
   const normal = [0, 1];
   assert.deepEqual(shiftRun([[0, 5], [0, 0], [10, 0], [10, 8]], 2, normal, 2), [[0, 5], [0, 2], [10, 2], [10, 8]]);
   assert.deepEqual(shiftRun([[0, 0], [10, 0]], 1, normal, 2), [[0, 0], [0, 2], [10, 2], [10, 0]]);
+});
+
+test('cable drawing aligns slight slips to the rotated rows and leaves deliberate diagonals free', () => {
+  const angle = Math.PI / 4;
+  assert.deepEqual(alignCablePoint([0, 0], [8, 0.1], 0, 0.2), [8, 0]);
+  const aligned = alignCablePoint([1, 2], [6.9, 8.05], angle, 0.2);
+  assert.ok(Math.abs((aligned[0] - 1) - (aligned[1] - 2)) < 1e-10);
+  assert.equal(alignCablePoint([0, 0], [8, 1], 0, 0.2), null);
+});
+
+test('dragging a cable to its next elbow leaves no zero leg or reversed approach', () => {
+  const route = [[0, 0], [10, 0], [10, 5], [15, 5]], normal = [0, 1];
+  const shift = limitRunShift(route, 1, normal, 12);
+  assert.equal(shift, 5);
+  assert.deepEqual(shiftRun(route, 1, normal, shift), [[0, 0], [0, 5], [15, 5]]);
+  assert.equal(limitRunShift(route, 1, normal, -12), -12);
+  assert.deepEqual(cleanCableLine([[0, 0], [0, 0], [5, 0], [9, 0], [9, 2], [11, 3]]),
+    [[0, 0], [9, 0], [9, 2], [11, 3]]);
+  assert.deepEqual(cleanCableLine([[0, 0], [5, 0], [4, 0]]), [[0, 0], [5, 0], [4, 0]], 'deliberate reversal remains');
 });
 
 test('one field holds one table size or several', () => {

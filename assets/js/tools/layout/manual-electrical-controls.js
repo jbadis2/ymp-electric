@@ -4,7 +4,7 @@ import { applyStringPattern, groupTables, stringFromTables, stringFromTerminals 
 import { routeStringCables } from './cable-router.js?v=__BUILD__';
 import { quadHitsBox } from './edit.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
-import { sharedRun, shiftRun } from './cable-run.js?v=__BUILD__';
+import { alignCablePoint, cleanCableLine, limitRunShift, sharedRun, shiftRun } from './cable-run.js?v=__BUILD__';
 import { hasSmallTables, stringsForInverter, stringsOnTables } from './selection-rules.js?v=__BUILD__';
 import { newSubstation, normalAngle, substationGeometry, substationLoads, withKva } from './substation.js?v=__BUILD__';
 import { parseNum } from '../../i18n.js?v=__BUILD__';
@@ -731,8 +731,9 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     if (!drag) return;
     if (!liveDrag()) return;
     if (drag.type === 'cable') {
-      const { a, normal } = drag.run, p = metric().toLocal(pt.lon, pt.lat);
-      drag.shift = (p[0] - a[0]) * normal[0] + (p[1] - a[1]) * normal[1];
+      const { a, normal, members, lines } = drag.run, p = metric().toLocal(pt.lon, pt.lat);
+      const shift = (p[0] - a[0]) * normal[0] + (p[1] - a[1]) * normal[1];
+      drag.shift = members.reduce((distance, { key, index }) => limitRunShift(lines.get(key).points, index, normal, distance), shift);
     } else {
       const point = map.screenToLonLat(pt.sx + drag.dx, pt.sy + drag.dy);
       drag.point = app.insideAoi(...point) ? point : null;
@@ -939,6 +940,37 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     return Math.hypot(x - pt.sx, y - pt.sy) < 12;
   }
 
+  /** One cursor position for preview and clicks. Alt allows free placement. */
+  function drawingPoint(pt) {
+    if (!pt || !['route', 'trench'].includes(action?.type)) return pt;
+    if (action.type === 'route' && app.insideAoi(pt.lon, pt.lat) && atRouteEnd(pt)) {
+      return { ...pt, routeEnd: true };
+    }
+    if (pt.e?.altKey) return pt;
+    if (action.type === 'route' && app.insideAoi(pt.lon, pt.lat)) {
+      const anchors = manualRouteAnchors(solution(), action.routes[0]);
+      if (anchors) {
+        const from = action.points.at(-1) || anchors.start;
+        const frame = metric(), tolerance = Math.min(0.30, map.metresPerPixel() * 7);
+        const aligned = alignCablePoint(frame.toLocal(...from), frame.toLocal(pt.lon, pt.lat), rowAngle() * Math.PI / 180, tolerance);
+        if (aligned) {
+          const [lon, lat] = frame.toLonLat(...aligned);
+          if (app.insideAoi(lon, lat)) {
+            const [sx, sy] = map.lonLatToScreen(lon, lat);
+            return { ...pt, lon, lat, sx, sy, snapped: true };
+          }
+        }
+      }
+    }
+    return app.snapDraw(pt);
+  }
+
+  function routeLine({ start, end }, waypoints) {
+    const points = [start, ...waypoints, end], frame = metric();
+    const local = new Map(points.map((point) => [frame.toLocal(...point), point]));
+    return cleanCableLine([...local.keys()]).map((point) => local.get(point));
+  }
+
   function canFinish() {
     if (action?.type === 'string') return action.modules.length > 0 && liveLayout();
     if (action?.type === 'trench') return action.points.length >= 2 && action.points.some((point) => !samePoint(point, action.points[0]));
@@ -977,7 +1009,9 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       selection = some('trench', new Set([data.trenches.length]));
       stop({ ...data, trenches: [...data.trenches, action.points] });
     } else {
-      const routes = action.routes.map((route) => ({ ...route, waypoints: action.points }));
+      const routes = action.routes.map((route) => ({
+        ...route, waypoints: routeLine(manualRouteAnchors(solution(), route), action.points).slice(1, -1),
+      }));
       const keys = new Set(routes.map(manualRouteKey));
       stop({ ...data, routes: [...data.routes.filter((saved) => !keys.has(manualRouteKey(saved))), ...routes] });
     }
@@ -1057,10 +1091,9 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     if (action.type === 'route') {
       const anchors = manualRouteAnchors(solution(), action.routes[0]);
       if (!anchors) return null;
-      const points = [anchors.start, ...action.points];
-      if (point && !samePoint(point, points.at(-1)) && !samePoint(point, anchors.end)) points.push(point);
-      points.push(anchors.end);
-      return { action: 'route', points };
+      const points = pt?.routeEnd ? routeLine(anchors, action.points) : [anchors.start, ...action.points];
+      if (point && !pt.routeEnd && !samePoint(point, points.at(-1))) points.push(point);
+      return { action: 'route', points, endpoints: [anchors.start, anchors.end] };
     }
     if (action.type === 'inverter') {
       const { take } = stringsForInverter(project().strings, idsOf('strings'));
@@ -1287,7 +1320,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   });
 
   return {
-    refresh, reset, drawing, focus, preview, hitInverter, addModules, registerPoint, finish, back, createTableString, joining, pickTable, leftTables,
+    refresh, reset, drawing, drawingPoint, focus, preview, hitInverter, addModules, registerPoint, finish, back, createTableString, joining, pickTable, leftTables,
     cancel: () => stop(),
     type: () => action?.type,
     snapRoute: () => action?.type === 'route' || action?.type === 'trench',
@@ -1295,7 +1328,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     autoWiring, open,
     selected, setSelection, stringsIn, invertersIn, equipmentAt, lineAt, deleteSelected,
     dragTarget, startDrag, dragTo, finishDrag, cancelDrag, dragPreview, cablePreview, dragging: () => Boolean(drag),
-    atRouteEnd, eraseTarget, eraseBoxTarget, erase, eraseIn, followTables, dropStringsOn,
+    eraseTarget, eraseBoxTarget, erase, eraseIn, followTables, dropStringsOn,
     connect, placeInverter, editString, swap, startMove, rename, drawRoutes, cableParts, cableStrings, routeStrings, routeInverter, placeOutlet, linesOf, stringsOf, dcKeys,
     placeSubstation, startMoveSubstation, updateSubstation, rotateSubstation, setInverterSubstation, setInverterKw, loads, hasOutlet,
     names: { string: stringName, inverter: inverterName, substation: substationName }, pickedStrings: picked, pickedInverter: inverter, pickedSubstation: substation,
