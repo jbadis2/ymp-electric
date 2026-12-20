@@ -41,10 +41,7 @@ const SHADERS = (lit) => [`
     #endif
     uniform float pixelsPerMetre;
     uniform float lineMode;
-    uniform float useImagery;
-    uniform vec2 imageryScale;
     uniform vec3 sun, eye;
-    uniform sampler2D imagery;
     uniform mediump float clearance;
     varying mediump vec3 rgb;
     varying mediump vec3 surface;
@@ -73,12 +70,12 @@ const SHADERS = (lit) => [`
       return dot(n, eye) < 0. ? -n : n;` : 'return vec3(0., 0., 1.);'}
     }
 
+    // Plain grass: broad, gentle patches and a faint fine grain up close.
     vec3 ground() {
-      if (useImagery > .5) return texture2D(imagery, world.xy * imageryScale + .5).rgb * 1.06;
       vec2 p = mod(world.xy + 1024., 2048.);
-      float patches = field(p * .13) - .5;
-      float grass = (field(p * 2.1) - .5) * smoothstep(4., 13., pixelsPerMetre);
-      return rgb + vec3(.12, .10, .061) * patches + vec3(.07, .065, .046) * grass;
+      float patches = field(p * .06) - .5;
+      float grass = (field(p * 1.7) - .5) * smoothstep(6., 16., pixelsPerMetre);
+      return rgb + vec3(.035, .055, .022) * patches + vec3(.022, .03, .015) * grass;
     }
 
     // Dark glass over a faint cell grid in an aluminium frame, reflecting the sky.
@@ -147,8 +144,6 @@ export function terrainRenderer(canvas) {
   const pixelsPerMetre = gl.getUniformLocation(program, 'pixelsPerMetre');
   const lineMode = gl.getUniformLocation(program, 'lineMode');
   const sun = gl.getUniformLocation(program, 'sun'), eye = gl.getUniformLocation(program, 'eye');
-  const useImagery = gl.getUniformLocation(program, 'useImagery');
-  const imageryScale = gl.getUniformLocation(program, 'imageryScale');
   const faces = gl.createBuffer(), edges = gl.createBuffer();
   let scene = null;
   let { width, height } = canvas.getBoundingClientRect();
@@ -162,36 +157,6 @@ export function terrainRenderer(canvas) {
   gl.enableVertexAttribArray(position);
   gl.enableVertexAttribArray(style);
   gl.enableVertexAttribArray(material);
-  // Unit 0 always holds a texture, so the ground sampler is never incomplete.
-  const texture = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([110, 133, 89, 255]));
-  gl.uniform1f(useImagery, 0);
-  /** Drape a square power-of-two image (row 0 north) over the ground bounds. */
-  function setImagery(image, [w, s, e, n]) {
-    if (gl.isContextLost()) return false;
-    try {
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.generateMipmap(gl.TEXTURE_2D);
-    } catch {
-      return false;
-    }
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    const anisotropic = gl.getExtension('EXT_texture_filter_anisotropic');
-    if (anisotropic) {
-      gl.texParameterf(gl.TEXTURE_2D, anisotropic.TEXTURE_MAX_ANISOTROPY_EXT,
-        Math.min(8, gl.getParameter(anisotropic.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
-    }
-    gl.uniform2f(imageryScale, 1 / (e - w), 1 / (n - s));
-    gl.uniform1f(useImagery, 1);
-    return true;
-  }
   function setScene({ triangles, lines, ...bounds }) {
     scene = { ...bounds, faceCount: triangles.length / TERRAIN_VERTEX_BYTES, edgeCount: lines.length / TERRAIN_VERTEX_BYTES };
     gl.bindBuffer(gl.ARRAY_BUFFER, faces);
@@ -237,8 +202,7 @@ export function terrainRenderer(canvas) {
   function destroy() {
     gl.deleteBuffer(faces);
     gl.deleteBuffer(edges);
-    gl.deleteTexture(texture);
     gl.deleteProgram(program);
   }
-  return { setScene, setImagery, resize, draw, destroy };
+  return { setScene, resize, draw, destroy };
 }

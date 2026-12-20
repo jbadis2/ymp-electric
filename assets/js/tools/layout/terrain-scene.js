@@ -25,7 +25,7 @@ export function terrainDesign(state, layout, electrical, frame) {
   };
 }
 
-const GRASS = [0.43, 0.52, 0.35];
+const GRASS = [0.36, 0.50, 0.27];
 const SOIL = [0.31, 0.29, 0.23];
 const BASE = [0.21, 0.23, 0.20];
 const ROAD = [0.30, 0.32, 0.33];

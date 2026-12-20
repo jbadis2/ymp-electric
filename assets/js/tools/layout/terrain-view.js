@@ -2,7 +2,6 @@ import { localFrame } from './geo.js?v=__BUILD__';
 import { createTerrain, fetchTerrain, MAX_MOUNT_HEIGHT } from './terrain.js?v=__BUILD__';
 import { terrainDesign, terrainScene } from './terrain-scene.js?v=__BUILD__';
 import { terrainRenderer } from './terrain-render.js?v=__BUILD__';
-import { fetchImagery } from './terrain-imagery.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
 const initialView = { azimuth: 0.54, pitch: 0.72, zoom: 1.39 };
@@ -12,10 +11,10 @@ export function createTerrainView(app) {
   const dialog = $('#ly-3d-dialog'), canvas = $('#ly-3d-canvas'), input = $('#ly-3d-height');
   const status = $('#ly-3d-status'), flat = $('#ly-3d-flat'), retry = $('#ly-3d-retry');
   const pending = $('#ly-3d-pending');
-  const compass = $('#ly-3d-compass'), imageryCredit = $('#ly-3d-imagery');
+  const compass = $('#ly-3d-compass');
   const camera = { ...initialView };
   let renderer = null, design = null, terrain = null, request = null, cache = null, pointer = null, paint = 0;
-  let frame = null, imageryRequest = null, imageryCache = null;
+  let frame = null;
   const draw = () => {
     if (!paint) paint = requestAnimationFrame(() => {
       paint = 0;
@@ -42,24 +41,6 @@ export function createTerrainView(app) {
     const ground = await fetchTerrain(siteFrame, bounds, signal);
     if (!signal.aborted) cache = { key, terrain: ground };
     return ground;
-  }
-  async function loadImagery() {
-    const controller = new AbortController();
-    imageryRequest = controller;
-    const key = JSON.stringify([frame.toLonLat(0, 0), design.bounds]);
-    try {
-      const image = imageryCache?.key === key ? imageryCache.image : await fetchImagery(frame, design.bounds, controller.signal);
-      imageryCache = { key, image };
-      if (imageryRequest !== controller || !renderer) return;
-      if (renderer.setImagery(image, design.bounds)) {
-        imageryCredit.hidden = false;
-        draw();
-      }
-    } catch {
-      // Without imagery the ground keeps its natural grass tint.
-    } finally {
-      if (imageryRequest === controller) imageryRequest = null;
-    }
   }
   function showRelief(ground) {
     const scene = updateScene(ground);
@@ -93,8 +74,7 @@ export function createTerrainView(app) {
   }
   function cleanup() {
     request?.abort();
-    imageryRequest?.abort();
-    request = imageryRequest = null;
+    request = null;
     observer.disconnect();
     renderer?.destroy();
     renderer = terrain = design = frame = pointer = null;
@@ -114,7 +94,7 @@ export function createTerrainView(app) {
     Object.assign(camera, initialView);
     input.value = state.mountHeight;
     input.max = MAX_MOUNT_HEIGHT;
-    input.disabled = retry.hidden = flat.hidden = imageryCredit.hidden = true;
+    input.disabled = retry.hidden = flat.hidden = true;
     pending.hidden = !app.stale || !app.layout;
     dialog.showModal();
     try {
@@ -127,7 +107,6 @@ export function createTerrainView(app) {
     input.disabled = false;
     observer.observe(canvas);
     load();
-    loadImagery();
   });
   $('#ly-3d-close').addEventListener('click', closeTerrain);
   dialog.addEventListener('close', () => { if (!dialog.open) cleanup(); });
