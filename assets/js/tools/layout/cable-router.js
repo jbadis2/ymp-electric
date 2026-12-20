@@ -18,7 +18,8 @@ const VERGE_OFFSET = 0.04; // an extra lane for a tight gap between tables and t
 const MARGIN = 0.6;        // metres beyond the row ends / outer rows
 const MIN_GAP = 0.3;       // narrowest gap between tables a cable passes through
 const STRUCTURE_GAP = 1.0; // metres: a gap the cable crosses on the structure, to the next table
-const AISLE_COST = 1.5;    // a run along an aisle costs more than one on the structure
+const AISLE_COST = 1;      // a run along an aisle costs as much as any other on the ground (dearer aisles made the routes zigzag)
+const TURN_COST = 2;       // metres a corner costs: routes run straight with right angles, as cables are laid
 const TRENCH_COST = 0.8;   // a run in a drawn trench costs less
 const TRENCH_BAND = 0.5;   // metres from a trench centreline that still lie in it
 
@@ -225,7 +226,8 @@ function shortestFrom(grid, us, vs, source, targets, bridges, weights) {
     const step = (to, edge, length, stride) => {
       if (!edge) return;
       const turn = incoming && incoming !== stride ? 1 : 0;
-      const next = [cost[0] + length, cost[1] + (edge === 1 ? length : 0), cost[2] + turn];
+      // the corner beside the inverter is free: there the cable only turns into it
+      const next = [cost[0] + length + (prev[id] === source ? 0 : turn * TURN_COST), cost[1] + (edge === 1 ? length : 0), cost[2] + turn];
       if (!costs[to] || compareCost(next, costs[to]) < 0) {
         costs[to] = next;
         prev[to] = id;
