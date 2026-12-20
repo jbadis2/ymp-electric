@@ -36,7 +36,7 @@ test('clearance uses the intersection of table and ground at the footprint edges
   const ground = createTerrain([0, 0, 2, 2], 2, 2, [0, 0, 0, 0, 4, 0, 0, 0, 0]);
   const corners = [[0.10, 0.6], [0.75, 0.6], [0.75, 1.40], [0.10, 1.40]];
   const surface = tableSurface(corners, 0, 0.4, ground);
-  near(surface(corners[0]), 3.4);
+  near(surface([0.75, 1]), 3.4);   // the clearance holds at the highest ground under the table
 });
 
 test('mount height is backward compatible and accepts zero', () => {

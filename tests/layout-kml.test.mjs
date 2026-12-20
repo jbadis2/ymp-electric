@@ -89,7 +89,8 @@ test('KML download keeps each live panel at the modeled clearance on uneven grou
   for (const [i, mesh] of meshes.entries()) {
     for (const [j, [, , height]] of mesh.slice(0, 4).entries()) {
       const p = table.modules[i * 2].corners[j];
-      near(height + groundHeight(p), base + p[1] * incline, 0.0006);
+      // the table follows the 18 % ground along its row up to the 15 % a fixed rack takes
+      near(height + groundHeight(p), base + p[1] * incline + 0.15 * (p[0] - 4.02), 0.0006);
     }
   }
   assert.deepEqual(toasts, []);

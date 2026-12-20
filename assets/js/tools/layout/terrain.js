@@ -71,12 +71,22 @@ export function clipGround(triangle, ring) {
   return polygon;
 }
 
-/** A rigid table at the requested tilt; find its clearance over the whole modeled footprint. */
+const CROSS_SLOPE = 0.15;   // the most a table follows the ground along its row (fixed racks take about 15 %)
+
+/**
+ * A rigid table at the requested tilt, laid along the ground of its row as
+ * fixed racks are built (cross slope up to CROSS_SLOPE), so neighbouring
+ * tables on a slope stay in line instead of stepping; find its clearance over
+ * the whole modeled footprint.
+ */
 export function tableSurface(corners, tilt, clearance, terrain) {
-  const [front, , , back] = corners;
+  const [front, right, far, back] = corners;
   const dx = back[0] - front[0], dy = back[1] - front[1];
   const slope = Math.tan(tilt * Math.PI / 180) / Math.hypot(dx, dy);
-  const rise = ([x, y]) => ((x - front[0]) * dx + (y - front[1]) * dy) * slope;
+  const ex = right[0] - front[0], ey = right[1] - front[1], span = Math.hypot(ex, ey) || 1;
+  const fall = (terrain.height(right) + terrain.height(far) - terrain.height(front) - terrain.height(back)) / 2 / span;
+  const along = Math.max(-CROSS_SLOPE, Math.min(CROSS_SLOPE, Number.isFinite(fall) ? fall : 0)) / span;
+  const rise = ([x, y]) => ((x - front[0]) * dx + (y - front[1]) * dy) * slope + ((x - front[0]) * ex + (y - front[1]) * ey) * along;
   let base = -Infinity;
   for (const triangle of terrain.trianglesUnder(corners)) {
     for (const point of clipGround(triangle, corners)) base = Math.max(base, point[2] - rise(point));

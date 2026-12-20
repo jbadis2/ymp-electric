@@ -131,8 +131,8 @@ const stations = [
 ];
 
 test('a project without substations gives exactly the file it gave before stations existed', () => {
-  // the hash of the file built by the export before substations were added (commit 5ab43f7)
-  const before = '1a5e28d7f7a9fb82e0943702b4198933373d2150a5f43e4aa2d7e113663a8141';
+  // the hash of the file built without substations (tables follow the row slope since the cross-slope change)
+  const before = 'b4eedf9d4eb273bf5fad7635379f89d8dba4fdd318513856c0b11c4c4bbe3fbd';
   assert.equal(sha(golden()), before);
   assert.equal(sha(golden({ substations: [] })), before);
   assert.doesNotMatch(golden(), /substation/);
