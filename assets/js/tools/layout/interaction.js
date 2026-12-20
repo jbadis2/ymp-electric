@@ -80,8 +80,10 @@ export function createInteraction(app) {
     app.electricalBox = null;
     app.mode = m;
     for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
-    $('#ly-btn-draw').classList.toggle('on', m === 'draw');
-    $('#ly-btn-zone').classList.toggle('on', m === 'zone');
+    for (const [id, on] of [['#ly-btn-draw', m === 'draw'], ['#ly-btn-zone', m === 'zone']]) {
+      $(id).classList.toggle('on', on);
+      $(id).setAttribute('aria-pressed', String(on));
+    }
     app.roadButton.classList.toggle('on', m === 'road');
     app.roadButton.setAttribute('aria-pressed', String(m === 'road'));
     app.roadPanel.hidden = m !== 'road';

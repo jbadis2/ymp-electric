@@ -871,6 +871,8 @@ html.intro-play .home-card { animation-play-state: paused; }
 }
 html[data-tool="home"] #btn-share { display: none; }
 html[data-tool="home"] #btn-print { display: none; }
+/* PV Layout prints from its project sheet (Export), so the header button would repeat it. */
+html[data-tool="layout"] #btn-print { display: none; }
 
 /* ==========================================================================
    SLD editor — tool-specific rules (ids/classes prefixed sld-)
@@ -1114,7 +1116,9 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-clearances { row-gap: 5px; }
 .ly-clearances > .field { display: grid; grid-row: span 3; grid-template-rows: subgrid; }
 .ly-lbl { display: block; margin-bottom: 6px; }
-.btn.ly-new { width: 100%; justify-content: center; margin-bottom: 14px; }
+.ly-project { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 14px; }
+.ly-project .btn { height: 36px; justify-content: center; font-size: 13px; padding: 0 10px; }
+.btn.ly-new { grid-column: 1 / -1; width: 100%; }
 
 .ly-search { display: flex; gap: 6px; }
 .ly-search input { font-family: var(--font-num); font-size: 13.5px; }
@@ -1303,7 +1307,6 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-export .btn { justify-content: flex-start; width: 100%; }
 .ly-export .btn:disabled { opacity: .48; cursor: default; }
 .ly-sld-status { margin: -2px 2px 4px; font-size: 11px; line-height: 1.4; color: var(--ink-2); }
-.ly-export-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 
 /* coordinates dialog */
 .ly-dlg { width: min(560px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--ink); box-shadow: 0 30px 80px -20px rgba(0, 0, 0, .5); }
