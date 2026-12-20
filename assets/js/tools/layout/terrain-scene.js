@@ -11,7 +11,7 @@ export function terrainDesign(state, layout, electrical, frame) {
     .map(({ inverter, point, color }) => ({ point: frame.toLocal(...point), color, inverter }));
   const tables = layout?.result.tables || [];
   const equipment = electrical?.outlet
-    ? [...inverters, { point: frame.toLocal(...electrical.outlet), color: '#e8b34d' }]
+    ? [...inverters, { point: frame.toLocal(...electrical.outlet), color: '#c8f03c' }]
     : inverters;
   const substations = (electrical?.substations || []).map(({ corners, height }) => ({ corners: local(corners), height }));
   const [w, s, e, n] = boundsOf([...sites, ...roads, equipment.map(({ point }) => point), ...tables.map(({ corners }) => corners),
@@ -20,6 +20,7 @@ export function terrainDesign(state, layout, electrical, frame) {
   return {
     sites, roads, equipment, tables, substations, bounds: [w - pad, s - pad, e + pad, n + pad],
     projectBounds: [w, s, e, n], tilt: layout?.params.tilt ?? 0,
+    latitude: frame.toLonLat(0, 0)[1], azimuth: layout?.params.azimuth ?? 0,
     removed: state.removed, assignments: layout?.manualAssignments,
   };
 }
@@ -28,13 +29,26 @@ const GRASS = [0.43, 0.52, 0.35];
 const SOIL = [0.31, 0.29, 0.23];
 const BASE = [0.21, 0.23, 0.20];
 const ROAD = [0.30, 0.32, 0.33];
-const EDGE = [0.94, 0.76, 0.45];
-const PANEL = [0.13, 0.25, 0.38];
-const SUPPORT = [0.46, 0.51, 0.53];
-const shade = (color, f) => color.map((i) => i * f);
+const EDGE = [0.78, 0.94, 0.24];
+const GRAVEL = [0.58, 0.57, 0.53];
+const PANEL = [0.07, 0.12, 0.20];
+const SUPPORT = [0.62, 0.66, 0.68];
 const UV = [[0, 0], [255, 0], [255, 255], [0, 255]];
 const rise = ([x, y, z], h) => [x, y, z + h];
 export const TERRAIN_VERTEX_BYTES = 20;
+
+/**
+ * Direction toward the sun in the local frame (x east, y north, z up): a
+ * mid-morning sun at the equinox, slightly east of the way the tables face
+ * (azimuth 0° south, +90° west), so the rows show light and shaded sides.
+ */
+export function sunDirection(latitude = 38, azimuth = 0) {
+  const toward = (azimuth - 35) * Math.PI / 180;
+  const lat = Math.abs(latitude) * Math.PI / 180;
+  const elevation = Math.asin(Math.max(Math.sin(0.35), Math.min(Math.sin(1.13), Math.cos(lat) * Math.cos(0.61))));
+  const flat = Math.cos(elevation);
+  return [-Math.sin(toward) * flat, -Math.cos(toward) * flat, Math.sin(elevation)];
+}
 
 function colorReader() {
   const canvas = document.createElement('canvas');
@@ -115,40 +129,34 @@ export function terrainScene(terrain, design) {
     face(top, rgb, topLifted);
     for (let i = 0; i < 4; i++) {
       const j = (i + 1) % 4;
-      const side = rgb.map((channel) => Math.round(channel * [0.78, 0.57, 0.64, 0.86][i]));
-      vertex(triangles, bottom[i], side, bottomLifted);
-      vertex(triangles, bottom[j], side, bottomLifted);
-      vertex(triangles, top[j], side, topLifted);
-      vertex(triangles, bottom[i], side, bottomLifted);
-      vertex(triangles, top[j], side, topLifted);
-      vertex(triangles, top[i], side, topLifted);
+      vertex(triangles, bottom[i], rgb, bottomLifted);
+      vertex(triangles, bottom[j], rgb, bottomLifted);
+      vertex(triangles, top[j], rgb, topLifted);
+      vertex(triangles, bottom[i], rgb, bottomLifted);
+      vertex(triangles, top[j], rgb, topLifted);
+      vertex(triangles, top[i], rgb, topLifted);
     }
   };
+  const grass = rgbBytes(GRASS);
   for (let j = 0; j < terrain.rows; j++) for (let i = 0; i < terrain.columns; i++) {
-    for (const triangle of terrain.cell(i, j)) {
-      const [a, b, c] = triangle;
-      const dx = (a[1] === b[1] ? b[2] - a[2] : b[2] - c[2]) / terrain.dx;
-      const dy = (a[1] === b[1] ? c[2] - b[2] : c[2] - a[2]) / terrain.dy;
-      const light = (1 + 0.55 * dx - 0.6 * dy) / Math.hypot(dx, dy, 1);
-      const tone = 0.69 + 0.34 * Math.max(0, light);
-      face(triangle, rgbBytes(shade(GRASS, tone)), false, 1);
-    }
+    for (const triangle of terrain.cell(i, j)) face(triangle, grass, false, 1);
   }
   const groundLow = low, groundHigh = high;
   const base = groundLow + z - Math.max(2, (groundHigh - groundLow) * 0.07);
-  const side = (a, b, light) => {
+  const soil = rgbBytes(SOIL), bedrock = rgbBytes(BASE);
+  const side = (a, b) => {
     const toe = ([px, py]) => [px, py, base];
     const lip = (point) => rise(point, -0.48);
-    face([a, b, lip(b), lip(a)], rgbBytes(shade(SOIL, light)));
-    face([lip(a), lip(b), toe(b), toe(a)], rgbBytes(shade(BASE, light)));
+    face([a, b, lip(b), lip(a)], soil);
+    face([lip(a), lip(b), toe(b), toe(a)], bedrock);
   };
   for (let i = 0; i < terrain.columns; i++) {
-    side(terrain.point(i, 0), terrain.point(i + 1, 0), 0.97);
-    side(terrain.point(i, terrain.rows), terrain.point(i + 1, terrain.rows), 0.78);
+    side(terrain.point(i, 0), terrain.point(i + 1, 0));
+    side(terrain.point(i, terrain.rows), terrain.point(i + 1, terrain.rows));
   }
   for (let j = 0; j < terrain.rows; j++) {
-    side(terrain.point(0, j), terrain.point(0, j + 1), 1.08);
-    side(terrain.point(terrain.columns, j), terrain.point(terrain.columns, j + 1), 0.87);
+    side(terrain.point(0, j), terrain.point(0, j + 1));
+    side(terrain.point(terrain.columns, j), terrain.point(terrain.columns, j + 1));
   }
   const overlay = Math.max(0.06, Math.max(e - w, n - s) * 0.00006);
   for (const road of design.roads) for (const triangle of terrain.trianglesUnder(road)) {
@@ -247,6 +255,10 @@ export function terrainScene(terrain, design) {
     const U = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], V = [(d[0] - a[0]) / width, (d[1] - a[1]) / width];
     const at = (u, v) => [a[0] + U[0] * u + V[0] * v, a[1] + U[1] * u + V[1] * v];
     const ground = Math.min(...[...corners, at(length / 2, width / 2)].map((p) => terrain.height(p)));
+    const apron = [at(-1.2, -1.6), at(length + 1.2, -1.6), at(length + 1.2, width + 1.0), at(-1.2, width + 1.0)];
+    for (const triangle of terrain.trianglesUnder(apron)) {
+      face(clipGround(triangle, apron).map(([px, py, h]) => [px, py, h + overlay]), rgbBytes(GRAVEL));
+    }
     const box = (u0, v0, u1, v1, z0, z1, rgb) => {
       const ring = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
       solid(ring.map((p) => [...p, ground + z0]), ring.map((p) => [...p, ground + z1]), rgbBytes(rgb));
@@ -292,6 +304,6 @@ export function terrainScene(terrain, design) {
   return {
     triangles: triangles.data(), lines: lines.data(),
     width: e - w, height: n - s, low, high, raisedHigh,
-    relief: groundHigh - groundLow,
+    relief: groundHigh - groundLow, sun: sunDirection(design.latitude, design.azimuth),
   };
 }

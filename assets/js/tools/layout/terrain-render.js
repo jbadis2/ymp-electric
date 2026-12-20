@@ -12,10 +12,9 @@ function shader(gl, type, source) {
   return compiled;
 }
 
-export function terrainRenderer(canvas) {
-  const gl = canvas.getContext('webgl', { alpha: true, antialias: true });
-  if (!gl || gl.isContextLost()) throw new Error('WebGL unavailable');
-  const vertex = shader(gl, gl.VERTEX_SHADER, `
+// Vertex and fragment shaders. With `lit`, each face takes its normal from
+// screen-space derivatives and is shaded by the sun, the sky and the haze.
+const SHADERS = (lit) => [`
     attribute vec3 position;
     attribute vec4 style;
     attribute vec3 material;
@@ -24,27 +23,37 @@ export function terrainRenderer(canvas) {
     uniform mediump float clearance;
     varying mediump vec3 rgb;
     varying mediump vec3 surface;
-    varying mediump vec2 metres;
+    varying mediump float haze;
+    varying vec3 world;
     void main() {
       vec3 p = position + vec3(0., 0., style.a * clearance - centreZ);
       gl_Position = vec4(dot(p, horizontal), dot(p, vertical), dot(p, depth), 1.);
       rgb = style.rgb;
       surface = vec3(material.xy / 255., material.z);
-      metres = position.xy;
+      haze = .30 * smoothstep(-.45, 1.15, gl_Position.z);
+      world = p;
     }
-  `);
-  const fragment = shader(gl, gl.FRAGMENT_SHADER, `
+  `, `${lit ? '#extension GL_OES_standard_derivatives : enable\n' : ''}
     #ifdef GL_FRAGMENT_PRECISION_HIGH
       precision highp float;
     #else
       precision mediump float;
     #endif
     uniform float pixelsPerMetre;
-    uniform float skyReflection;
+    uniform float lineMode;
+    uniform float useImagery;
+    uniform vec2 imageryScale;
+    uniform vec3 sun, eye;
+    uniform sampler2D imagery;
     uniform mediump float clearance;
     varying mediump vec3 rgb;
     varying mediump vec3 surface;
-    varying mediump vec2 metres;
+    varying mediump float haze;
+    varying vec3 world;
+    const vec3 SUNLIGHT = vec3(1., .96, .88);
+    const vec3 HAZE = vec3(.25, .33, .38);
+    const vec3 ZENITH = vec3(.20, .36, .58);
+    const vec3 HORIZON = vec3(.62, .69, .74);
 
     float grain(vec2 p) {
       vec2 q = fract(p * vec2(.1031, .0973));
@@ -59,21 +68,39 @@ export function terrainRenderer(canvas) {
                  mix(grain(i + vec2(0., 1.)), grain(i + vec2(1., 1.)), f.x), f.y);
     }
 
-    vec3 glass(vec2 uv) {
+    vec3 facing() {
+      ${lit ? `vec3 n = normalize(cross(dFdx(world), dFdy(world)));
+      return dot(n, eye) < 0. ? -n : n;` : 'return vec3(0., 0., 1.);'}
+    }
+
+    vec3 ground() {
+      if (useImagery > .5) return texture2D(imagery, world.xy * imageryScale + .5).rgb * 1.06;
+      vec2 p = mod(world.xy + 1024., 2048.);
+      float patches = field(p * .13) - .5;
+      float grass = (field(p * 2.1) - .5) * smoothstep(4., 13., pixelsPerMetre);
+      return rgb + vec3(.12, .10, .061) * patches + vec3(.07, .065, .046) * grass;
+    }
+
+    // Dark glass over a faint cell grid in an aluminium frame, reflecting the sky.
+    vec3 glass(vec2 uv, vec3 n, vec3 light) {
       vec2 edge = min(uv, 1. - uv);
-      float edgeDist = min(edge.x, edge.y);
-      float frame = 1. - smoothstep(.016, .025, edgeDist);
+      float frame = 1. - smoothstep(.016, .025, min(edge.x, edge.y));
       vec2 cells = surface.z > 2.5 ? vec2(12., 6.) : vec2(6., 12.);
       vec2 local = fract(uv * cells);
       vec2 gap = min(local, 1. - local);
-      float space = 1. - smoothstep(.015, .062, min(gap.x, gap.y));
       float seams = smoothstep(13., 31., pixelsPerMetre);
+      float space = (1. - smoothstep(.012, .05, min(gap.x, gap.y))) * seams;
       float variation = grain(floor(uv * cells));
-      float polish = .82 + (.18 + .17 * skyReflection) * uv.y;
-      vec3 coated = rgb * polish + vec3(.024, .053, .073) * skyReflection;
-      coated *= 1. + seams * (.095 * (variation - .5) - .40 * space);
-      vec3 aluminium = vec3(.47, .55, .59) * (.79 + .21 * uv.y);
-      return gl_FrontFacing ? mix(coated, aluminium, frame) : mix(rgb * .51, aluminium * .7, frame);
+      vec3 cell = rgb * (.88 + .16 * uv.y) * (1. + seams * .12 * (variation - .5));
+      cell = mix(cell, vec3(.42, .47, .52), space * .55);
+      float spec = pow(max(dot(n, normalize(sun + eye)), 0.), 42.);
+      if (!gl_FrontFacing) return mix(rgb * .5, vec3(.44, .47, .49), frame) * light;
+      vec3 r = reflect(-eye, n);
+      float fresnel = pow(1. - max(dot(n, eye), 0.), 4.);
+      vec3 sky = mix(HORIZON, ZENITH, clamp(r.z, 0., 1.));
+      vec3 coated = cell * light * .78 + sky * (.07 + .5 * fresnel) + SUNLIGHT * spec * .42;
+      vec3 aluminium = vec3(.66, .70, .72) * light * (.86 + .14 * uv.y) + SUNLIGHT * spec * .3;
+      return mix(coated, aluminium, frame);
     }
 
     void main() {
@@ -82,19 +109,26 @@ export function terrainRenderer(canvas) {
       if (surface.z > 3.5) {
         vec2 edge = min(surface.xy, 1. - surface.xy);
         opacity = smoothstep(0., .12, edge.x) * smoothstep(0., .16, edge.y)
-          * smoothstep(.06, .30, clearance) * .29 / (1. + clearance * .20);
+          * smoothstep(.06, .30, clearance) * .34 / (1. + clearance * .20);
         if (opacity < .005) discard;
-      } else if (surface.z > 1.5) {
-        shaded = glass(surface.xy);
-      } else if (surface.z > .5) {
-        vec2 p = mod(metres + 1024., 2048.);
-        float patches = field(p * .13) - .5;
-        float grass = (field(p * 2.1) - .5) * smoothstep(4., 13., pixelsPerMetre);
-        shaded = rgb + vec3(.12, .10, .061) * patches + vec3(.07, .065, .046) * grass;
+      } else if (lineMode < .5) {
+        vec3 n = facing();
+        float direct = max(dot(n, sun), 0.);
+        vec3 light = mix(vec3(.30, .29, .26), vec3(.43, .49, .57), .5 + .5 * n.z) + SUNLIGHT * direct * .82;
+        if (surface.z > 1.5) shaded = glass(surface.xy, n, light);
+        else shaded = (surface.z > .5 ? ground() : rgb) * light;
       }
-      gl_FragColor = vec4(shaded, opacity);
+      gl_FragColor = vec4(mix(shaded, HAZE, haze), opacity);
     }
-  `);
+  `];
+
+export function terrainRenderer(canvas) {
+  const gl = canvas.getContext('webgl', { alpha: true, antialias: true });
+  if (!gl || gl.isContextLost()) throw new Error('WebGL unavailable');
+  const lit = !!gl.getExtension('OES_standard_derivatives');
+  const [vertexSource, fragmentSource] = SHADERS(lit);
+  const vertex = shader(gl, gl.VERTEX_SHADER, vertexSource);
+  const fragment = shader(gl, gl.FRAGMENT_SHADER, fragmentSource);
   const program = gl.createProgram();
   gl.attachShader(program, vertex);
   gl.attachShader(program, fragment);
@@ -111,7 +145,10 @@ export function terrainRenderer(canvas) {
   const depth = gl.getUniformLocation(program, 'depth'), centreZ = gl.getUniformLocation(program, 'centreZ');
   const clearanceUniform = gl.getUniformLocation(program, 'clearance');
   const pixelsPerMetre = gl.getUniformLocation(program, 'pixelsPerMetre');
-  const skyReflection = gl.getUniformLocation(program, 'skyReflection');
+  const lineMode = gl.getUniformLocation(program, 'lineMode');
+  const sun = gl.getUniformLocation(program, 'sun'), eye = gl.getUniformLocation(program, 'eye');
+  const useImagery = gl.getUniformLocation(program, 'useImagery');
+  const imageryScale = gl.getUniformLocation(program, 'imageryScale');
   const faces = gl.createBuffer(), edges = gl.createBuffer();
   let scene = null;
   let { width, height } = canvas.getBoundingClientRect();
@@ -125,6 +162,36 @@ export function terrainRenderer(canvas) {
   gl.enableVertexAttribArray(position);
   gl.enableVertexAttribArray(style);
   gl.enableVertexAttribArray(material);
+  // Unit 0 always holds a texture, so the ground sampler is never incomplete.
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([110, 133, 89, 255]));
+  gl.uniform1f(useImagery, 0);
+  /** Drape a square power-of-two image (row 0 north) over the ground bounds. */
+  function setImagery(image, [w, s, e, n]) {
+    if (gl.isContextLost()) return false;
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    } catch {
+      return false;
+    }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const anisotropic = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (anisotropic) {
+      gl.texParameterf(gl.TEXTURE_2D, anisotropic.TEXTURE_MAX_ANISOTROPY_EXT,
+        Math.min(8, gl.getParameter(anisotropic.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    }
+    gl.uniform2f(imageryScale, 1 / (e - w), 1 / (n - s));
+    gl.uniform1f(useImagery, 1);
+    return true;
+  }
   function setScene({ triangles, lines, ...bounds }) {
     scene = { ...bounds, faceCount: triangles.length / TERRAIN_VERTEX_BYTES, edgeCount: lines.length / TERRAIN_VERTEX_BYTES };
     gl.bindBuffer(gl.ARRAY_BUFFER, faces);
@@ -151,7 +218,10 @@ export function terrainRenderer(canvas) {
     gl.uniform1f(centreZ, (scene.low + high) / 2);
     gl.uniform1f(clearanceUniform, clearance);
     gl.uniform1f(pixelsPerMetre, Math.min(width, height) * scale / 2);
-    gl.uniform1f(skyReflection, 0.45 * u + 0.55 * Math.max(0, c * v));
+    const [lx, ly, lz] = scene.sun || [0.46, -0.66, 0.6];
+    const light = Math.hypot(lx, ly, lz);
+    gl.uniform3f(sun, lx / light, ly / light, lz / light);
+    gl.uniform3f(eye, s * v, -c * v, u);
     const render = (buffer, mode, count) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       gl.vertexAttribPointer(position, 3, gl.FLOAT, false, TERRAIN_VERTEX_BYTES, 0);
@@ -159,13 +229,16 @@ export function terrainRenderer(canvas) {
       gl.vertexAttribPointer(material, 3, gl.UNSIGNED_BYTE, false, TERRAIN_VERTEX_BYTES, 16);
       gl.drawArrays(mode, 0, count);
     };
+    gl.uniform1f(lineMode, 0);
     render(faces, gl.TRIANGLES, scene.faceCount);
+    gl.uniform1f(lineMode, 1);
     render(edges, gl.LINES, scene.edgeCount);
   }
   function destroy() {
     gl.deleteBuffer(faces);
     gl.deleteBuffer(edges);
+    gl.deleteTexture(texture);
     gl.deleteProgram(program);
   }
-  return { setScene, resize, draw, destroy };
+  return { setScene, setImagery, resize, draw, destroy };
 }
