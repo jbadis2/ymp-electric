@@ -1614,3 +1614,83 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
   .be-surface { grid-row: 1; }
   .be-map, .be-sld { min-height: clamp(330px, 55vh, 550px); }
 }
+
+/* ==========================================================================
+   PV Layout — visual polish (look only: same structure and content)
+   ========================================================================== */
+.ly-app {
+  --ly-ring: 0 0 0 3px rgba(var(--pop-rgb), .22);
+  --ly-glass: color-mix(in srgb, var(--surface) 88%, transparent);
+  --ly-ease: 160ms cubic-bezier(.2, .7, .3, 1);
+}
+.ly-side, .ly-res {
+  background: linear-gradient(180deg, var(--surface) 40%, color-mix(in srgb, var(--surface) 94%, var(--bg)));
+  scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
+}
+.ly-side::-webkit-scrollbar, .ly-res::-webkit-scrollbar { width: 8px; }
+.ly-side::-webkit-scrollbar-thumb, .ly-res::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 8px; border: 2px solid var(--surface); }
+
+/* section titles: small caps with a lime tick */
+.ly-side .group > legend {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3);
+}
+.ly-side .group > legend::before { content: ''; width: 3px; height: 12px; border-radius: 2px; background: var(--pop); }
+.ly-side .group > legend::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line), transparent); }
+
+/* buttons */
+.ly-app .btn {
+  border-radius: 10px; background: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
+  transition: background var(--ly-ease), border-color var(--ly-ease), box-shadow var(--ly-ease), transform var(--ly-ease);
+}
+.ly-app .btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--pop) 55%, var(--line-strong)); box-shadow: 0 4px 14px -8px rgba(var(--pop-rgb), .55); }
+.ly-app .btn:focus-visible { outline: none; box-shadow: var(--ly-ring); border-color: var(--pop); }
+.ly-app .btn:disabled { opacity: .5; }
+.ly-app .btn.ly-fill { background: var(--pop); color: var(--on-pop); border-color: var(--pop); box-shadow: 0 6px 18px -10px rgba(var(--pop-rgb), .9); }
+.ly-app .btn.ly-fill:hover:not(:disabled) { background: color-mix(in srgb, var(--pop) 86%, #fff); border-color: var(--pop); }
+
+/* inputs */
+.ly-app :is(input[type="text"], input[type="number"], select) {
+  border-radius: 10px; background: color-mix(in srgb, var(--surface-2) 80%, var(--surface));
+  transition: border-color var(--ly-ease), box-shadow var(--ly-ease);
+}
+.ly-app :is(input[type="text"], input[type="number"], select):hover { border-color: var(--line-strong); }
+.ly-app :is(input[type="text"], input[type="number"], select):focus { outline: none; border-color: var(--pop); box-shadow: var(--ly-ring); }
+
+/* segmented switches */
+.ly-app .ly-seg { border-radius: 12px; }
+.ly-app .ly-seg button { border-radius: 9px; transition: background var(--ly-ease), color var(--ly-ease); }
+
+/* lists */
+.ly-app :is(.ly-zones li, .ly-ul) { border-radius: 10px; transition: border-color var(--ly-ease); }
+.ly-app .ly-zones li:hover { border-color: var(--line-strong); }
+
+/* electrical card */
+.ly-app .ly-electrical {
+  border-radius: 14px; background: color-mix(in srgb, var(--surface-2) 55%, var(--surface));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 10px 28px -22px rgba(0, 0, 0, .6);
+}
+.ly-app .ly-electrical > summary { letter-spacing: .01em; }
+.ly-app .ly-electrical-head { font-size: 10.5px; letter-spacing: .1em; }
+
+/* results */
+.ly-app .ly-kwp { text-shadow: 0 0 22px rgba(var(--pop-rgb), .18); }
+.ly-app .ly-kwp .unit { color: var(--pop); }
+
+/* map controls: frosted glass */
+.ly-tools, .ly-zoom, .ly-bar, .ly-undo-toast {
+  background: rgba(12, 14, 12, .72); border-color: rgba(255, 255, 255, .1); border-radius: 14px;
+  backdrop-filter: blur(14px) saturate(1.3); box-shadow: 0 1px 0 rgba(255, 255, 255, .06) inset, 0 12px 30px -12px rgba(0, 0, 0, .55);
+}
+.ly-tool { border-radius: 10px; transition: background var(--ly-ease), color var(--ly-ease), transform var(--ly-ease); }
+.ly-tool:hover { background: rgba(255, 255, 255, .12); }
+.ly-tool:active { transform: scale(.94); }
+.ly-tool[aria-pressed="true"] { box-shadow: 0 0 0 1px rgba(200, 240, 60, .5), 0 4px 14px -4px rgba(200, 240, 60, .6); }
+.ly-tool:focus-visible { outline: 2px solid var(--brand-lime); outline-offset: 1px; }
+.ly-bar-btn { border-radius: 9px; transition: background var(--ly-ease), border-color var(--ly-ease); }
+.ly-bar :is(select, input) { border-radius: 9px; }
+.ly-status { backdrop-filter: blur(8px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ly-app *, .ly-app *::before, .ly-app *::after { transition: none !important; }
+}
