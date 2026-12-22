@@ -29,6 +29,7 @@ export function createPitchTool({ root, toast, changed }) {
     deg: (v) => `${F.deg.format(v)}°`,
     pct: (v) => `${F.pct.format(v * 100)}%`,
     input: (v) => F.plain.format(v),
+    len: (v) => `${F.plain.format(v)} m`,
   };
   const buildFormatters = () => {
     F = { m: numberFormat(3, 3), deg: numberFormat(1, 2), pct: numberFormat(0, 0), plain: numberFormat(0, 4) };
@@ -83,6 +84,15 @@ export function createPitchTool({ root, toast, changed }) {
   };
   const out = (id) => $(`#pc-out-${id}`);
   const setText = (id, v) => { out(id).textContent = v; };
+  /** A figure with its unit apart (0,725 m), so the unit can be set smaller. */
+  const setFigure = (id, v) => {
+    const [num, unit] = v.split(/(?= m$)/);
+    if (!unit) { setText(id, v); return; }
+    const u = document.createElement('span');
+    u.className = 'pc-unit';
+    u.textContent = unit;
+    out(id).replaceChildren(num, u);
+  };
 
   let last = null;   // { mode, input, result } of the last valid calculation
 
@@ -156,23 +166,37 @@ export function createPitchTool({ root, toast, changed }) {
 
     out('pitch').textContent = F.m.format(r.pitch);
     setText('alpha', fmt.deg(r.alpha));
-    setText('gap', fmt.m(r.gap));
+    setFigure('gap', fmt.m(r.gap));
     $('#pc-row-gcr').hidden = r.gcr == null;
     if (r.gcr != null) setText('gcr', fmt.pct(r.gcr));
 
     let note = t('pc.design', { day: t(`pc.design.${r.designDay}`), alpha: fmt.deg(r.alpha) });
     if (mode === 'pitched') note += t('pc.design.roof', { angle: fmt.deg(r.alpha + input.gamma) });
     if (r.noShade) note += t('pc.design.noShade');
-    $('#pc-design-note').textContent = note;
+    $('#pc-design-note').textContent = note.replaceAll(' · ', '\u00a0· ');   // a line never starts with the dot
     $('#pc-note-basis').textContent = t(`pc.note.${r.designDay}`);
 
     drawDiagram();
   }
 
+  let sheet = false;   // true while the page is being printed
   function drawDiagram() {
     if (!last || root.hidden) return;
-    renderSection(els.diagram, last.mode, last.input, last.result, fmt);
+    renderSection(els.diagram, last.mode, last.input, last.result, fmt, { sheet });
   }
+
+  /* pointing at an input or a result picks out its quantity in the drawing */
+  const QUANTITY = {
+    latitude: 'alpha', gamma: 'gamma', moduleDim: 'L', stack: 'L', beta: 'beta',
+    pitch: 'd', gap: 'c', alpha: 'alpha', gcr: 'L d',
+  };
+  root.addEventListener('pointerover', (e) => {
+    const of = e.target.closest('[data-field], [data-q]');
+    const q = of && QUANTITY[of.dataset.q || of.dataset.field];
+    if (q) els.diagram.dataset.pick = q;
+    else delete els.diagram.dataset.pick;
+  });
+  root.addEventListener('pointerleave', () => { delete els.diagram.dataset.pick; });
 
   const commit = () => { save(); changed(); };
 
@@ -233,13 +257,15 @@ export function createPitchTool({ root, toast, changed }) {
     toast(t('toast.reset'));
   });
 
-  let lastW = 0;
+  let lastBox = '';
   new ResizeObserver(() => {
-    const w = els.diagram.clientWidth;
-    if (w && Math.abs(w - lastW) > 4) { lastW = w; drawDiagram(); }
+    const { clientWidth: w, clientHeight: h } = els.diagram;
+    if (sheet || !w || `${w}×${h}` === lastBox) return;
+    lastBox = `${w}×${h}`;
+    drawDiagram();
   }).observe(els.diagram);
-  window.addEventListener('beforeprint', drawDiagram);
-  window.addEventListener('afterprint', drawDiagram);
+  window.addEventListener('beforeprint', () => { sheet = true; drawDiagram(); });
+  window.addEventListener('afterprint', () => { sheet = false; drawDiagram(); });
 
   syncForm();
   render();
@@ -247,7 +273,7 @@ export function createPitchTool({ root, toast, changed }) {
   /* ── tool API for the shell ──────────────────────────────────────── */
   return {
     id: 'pitch',
-    onShow() { lastW = 0; drawDiagram(); },
+    onShow() { drawDiagram(); },
     onLangChange() {
       buildFormatters();
       reformatInputs();
