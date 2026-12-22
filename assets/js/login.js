@@ -13,6 +13,7 @@ import {
   isConfigured, keyEnabled, signInOn, checkAccessKey, KEY_USER, watchUser, needsVerification, setHint, setAuthLang,
   signIn, signUp, signInGoogle, resetPassword, sendVerification, signOutUser,
 } from './auth.js?v=__BUILD__';
+import { createFartPlayer } from './fart-sound.js?v=__BUILD__';
 
 const LANG_KEY = 'ymp:lang';
 const THEME_KEY = 'ymp:theme';
@@ -128,6 +129,8 @@ function goToApp(kind = true) {
 }
 
 /* ── sign in / create account ──────────────────────────────────────────── */
+const rejectedSound = createFartPlayer();      // only when the details are wrong
+
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   clearErrors();
@@ -147,14 +150,17 @@ form.addEventListener('submit', async (e) => {
   if (!ok) { form.querySelector('[aria-invalid="true"]')?.focus(); return; }
 
   busy(form, true);
+  if (view === 'signin') rejectedSound.arm();
   if (byKey) {
-    const match = await checkAccessKey(email, password).catch(() => false);
+    let checked = Boolean(window.crypto?.subtle);   // false: the check itself could not run
+    const match = await checkAccessKey(email, password).catch(() => { checked = false; return false; });
     if (match) {
       try { localStorage.setItem(KEY_USER, email); } catch { /* ignore */ }
       goToApp('key');
       return;
     }
     formError($('#auth-error'), 'auth.err.key');
+    if (checked) rejectedSound.play();
     busy(form, false);
     return;
   }
@@ -170,7 +176,9 @@ form.addEventListener('submit', async (e) => {
     }
     // watchUser() takes it from here (to the tools, or to the verify step)
   } catch (err) {
-    formError($('#auth-error'), errorKey(err?.code));
+    const key = errorKey(err?.code);
+    formError($('#auth-error'), key);
+    if (key === 'auth.err.credentials') rejectedSound.play();
   } finally {
     busy(form, false);
   }
