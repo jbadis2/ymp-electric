@@ -368,47 +368,6 @@ input[type="range"]::-moz-range-thumb {
 .diagram svg { display: block; width: 100%; height: auto; overflow: visible; }
 .empty { padding: 40px 0; text-align: center; color: var(--ink-3); font-size: 14px; }
 
-.d-ground { stroke: var(--ink); stroke-width: 1.6; }
-.d-hatch { stroke: var(--ink-3); stroke-width: 1; fill: none; }
-.d-ref { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 4 4; }
-.d-shade { fill: var(--shade); stroke: none; }
-.d-rail { stroke: var(--ink-2); stroke-width: 3; stroke-linecap: round; }
-.d-struct { stroke: var(--ink-2); stroke-width: 2; stroke-linecap: round; }
-.d-panel-back { stroke: var(--panel-edge); stroke-width: 9; stroke-linecap: round; }
-.d-panel { stroke: var(--panel); stroke-width: 6; stroke-linecap: round; }
-.d-ray { stroke: url(#rayGrad); stroke-width: 2; stroke-dasharray: 9 6; stroke-linecap: round; }
-.d-node { fill: var(--sun); stroke: var(--surface); stroke-width: 2; }
-.d-sun { fill: url(#sunDisk); }
-.d-disk-in { stop-color: var(--sun-yellow); }
-.d-disk-out { stop-color: var(--sun); }
-.d-ray-a { stop-color: var(--sun-yellow); }
-.d-ray-b { stop-color: var(--sun); }
-.d-sun-rays { stroke: var(--sun-yellow); stroke-width: 2.2; stroke-linecap: round; fill: none; }
-.d-sun-glow { fill: url(#sunGlow); }
-.d-glow-in { stop-color: var(--sun-yellow); stop-opacity: 0.45; }
-.d-glow-out { stop-color: var(--sun); stop-opacity: 0; }
-
-.d-ext { stroke: var(--ink-3); stroke-width: 0.8; }
-.d-dim { stroke: var(--ink-2); stroke-width: 1; }
-.d-tick { stroke: var(--ink-2); stroke-width: 1.4; }
-.d-dimtext {
-  font-family: var(--font-num); font-size: 12px; font-weight: 600; fill: var(--ink);
-  paint-order: stroke; stroke: var(--surface); stroke-width: 6px; stroke-linejoin: round;
-}
-.d-label-bg { fill: var(--surface); }
-.d-dim.accent, .d-tick.accent { stroke: var(--sun-strong); }
-.d-dimtext.accent { fill: var(--sun-strong); }
-.d-dim.strong, .d-tick.strong { stroke: var(--ink); stroke-width: 1.6; }
-.d-dimtext.strong { font-size: 13.5px; font-weight: 700; }
-.d-dimtext.muted { fill: var(--ink-2); font-weight: 500; }
-.d-arc { stroke: var(--ink-2); stroke-width: 1.3; fill: none; }
-.d-arc.sun { stroke: var(--sun-strong); }
-.d-greek {
-  font-family: var(--font-greek); font-style: italic; font-size: 17px; fill: var(--ink);
-  paint-order: stroke; stroke: var(--surface); stroke-width: 5px;
-}
-.d-greek.sun { fill: var(--sun-strong); }
-
 /* ── key/value list (shared component, used by other YMP tools) ──────── */
 .table { margin: 0; }
 .table > div {
@@ -2084,8 +2043,6 @@ html[data-tool="layout"] .toast {
     --pc-cap: color-mix(in srgb, var(--ink-2) 60%, var(--ink-3));
     --pc-soft: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
     --pc-sky: color-mix(in srgb, var(--bg) 60%, var(--surface));
-    --pc-body: color-mix(in srgb, var(--ink) 7%, var(--pc-sky));
-    --pc-light: color-mix(in srgb, var(--sun-yellow) 60%, var(--brand-lime));
   }
   html[data-tool="pitch"] { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 
@@ -2181,46 +2138,6 @@ html[data-tool="layout"] .toast {
   #tool-pitch .diagram svg { width: 100%; height: 100%; overflow: hidden; }
   #tool-pitch .diagram .empty { place-self: center; padding: 0 24px; color: var(--ink-2); }
 
-  #tool-pitch .d-grid { fill: none; stroke: color-mix(in srgb, var(--ink) 7%, transparent); }
-  #tool-pitch .d-beam-a { stop-color: var(--pc-light); stop-opacity: .19; }
-  #tool-pitch .d-beam-b { stop-color: var(--pc-light); stop-opacity: 0; }
-  #tool-pitch .d-shade { fill: color-mix(in srgb, var(--panel) 26%, transparent); }
-  #tool-pitch .d-body { fill: var(--pc-body); }
-  #tool-pitch .d-hatch { stroke: color-mix(in srgb, var(--ink) 30%, transparent); }
-  #tool-pitch .d-ground { stroke: var(--ink); stroke-width: 2.6; }
-  #tool-pitch .d-rail { stroke: var(--ink-2); stroke-width: 5; stroke-linecap: butt; }
-  #tool-pitch .d-struct { stroke: var(--ink-2); stroke-width: 2.6; }
-  #tool-pitch .d-module { fill: var(--panel); stroke: var(--panel-edge); stroke-width: 1; stroke-linejoin: round; }
-  #tool-pitch .d-glass { stroke: color-mix(in srgb, var(--panel) 25%, #fff); stroke-width: 1.6; }
-  #tool-pitch .d-joint { stroke: var(--pc-sky); stroke-width: 2.4; }
-
-  #tool-pitch .d-ray { stroke-width: 2; stroke-dasharray: none; }
-  #tool-pitch .d-node { fill: var(--pc-sky); stroke: var(--pop); stroke-width: 2; }
-  #tool-pitch .d-sun { fill: color-mix(in srgb, var(--sun-yellow) 60%, #ffe14a); }
-  #tool-pitch .d-sun-ring { fill: none; stroke: var(--sun-yellow); stroke-width: 1.2; opacity: .55; }
-  #tool-pitch .d-glow-in { stop-color: var(--sun-yellow); stop-opacity: .34; }
-  #tool-pitch .d-glow-out { stop-color: var(--sun-yellow); }
-
-  #tool-pitch .d-ext { stroke: color-mix(in srgb, var(--ink-3) 70%, transparent); stroke-width: 1; }
-  #tool-pitch .d-ref { stroke: var(--ink-3); stroke-dasharray: 5 4; }
-  #tool-pitch .d-dim { stroke: var(--ink-2); stroke-width: 1; }
-  #tool-pitch .d-tick { stroke: var(--ink); stroke-width: 1.8; }
-  #tool-pitch .d-dimtext { font-size: 13px; stroke: none; }
-  #tool-pitch :is([data-k="a"], [data-k="c"], [data-k="d"]) .d-dimtext { stroke: var(--pc-body); stroke-width: 5px; }
-  #tool-pitch .d-dimtext.strong { font-size: 16px; }
-  #tool-pitch .d-dim.strong { stroke: var(--ink); stroke-width: 1.4; }
-  #tool-pitch :is(.d-dim, .d-tick).accent { stroke: var(--pop); }
-  #tool-pitch .d-dim.accent { stroke-width: 1.6; }
-  #tool-pitch .d-dimtext.accent { fill: var(--pop); font-weight: 700; }
-  #tool-pitch .d-sector { fill: color-mix(in srgb, var(--ink) 9%, transparent); }
-  #tool-pitch .d-sector.sun { fill: rgba(var(--pop-rgb), .2); }
-  #tool-pitch .d-arc { stroke: var(--ink-2); stroke-width: 1.4; }
-  #tool-pitch .d-arc.sun { stroke: var(--pop); }
-  #tool-pitch .d-greek { font-size: 19px; stroke: none; }
-  #tool-pitch .d-greek.sun { fill: var(--pop); }
-  #tool-pitch .d-scale { fill: none; stroke: var(--ink-2); stroke-width: 1.6; }
-  #tool-pitch .d-scaletext { font: 600 11px var(--font-num); fill: var(--ink-2); }
-
   /* pointing at an input or a figure picks out its quantity */
   #tool-pitch .d-q { transition: opacity var(--pc-ease); }
   #tool-pitch .diagram[data-pick] .d-q { opacity: .25; }
@@ -2288,10 +2205,97 @@ html[data-tool="layout"] .toast {
     #tool-pitch .metrics { grid-template-columns: 1fr 1fr; gap: 12px 16px; padding-top: 14px; border-top: 1px solid var(--line); }
     #tool-pitch .diagram-card { height: clamp(330px, 66vw, 560px); }
   }
-  @media (max-width: 600px) {
-    #tool-pitch .d-greek { font-size: 16px; }
-  }
 }
+
+/* ── the section drawing: same on screen and on the printed sheet ─────── */
+#tool-pitch {
+  --sc-accent: var(--pop); --sc-on: var(--on-pop);
+  --sc-air: #5b8def;                                                      /* tint of the sky */
+  --sc-glass-1: #14294f; --sc-glass-2: #22488f; --sc-glass-3: #4c7fd4;    /* the modules of the main menu and the map */
+  --sc-sky: color-mix(in srgb, var(--sc-air) 20%, var(--bg));
+  --sc-light: #fff0a0;
+  --sc-roof: color-mix(in srgb, var(--ink) 25%, var(--surface));
+  --sc-body: color-mix(in srgb, var(--ink) 9%, var(--surface));
+  --sc-metal: color-mix(in srgb, var(--ink) 62%, var(--surface));
+}
+#tool-pitch .diagram svg { overflow: hidden; }
+#tool-pitch .d-sky-a { stop-color: var(--sc-sky); }
+#tool-pitch .d-sky-b { stop-color: color-mix(in srgb, var(--sc-air) 6%, var(--surface)); }
+#tool-pitch .d-air-a { stop-color: var(--sc-light); stop-opacity: .26; }
+#tool-pitch .d-air-b { stop-color: var(--sc-light); stop-opacity: .06; }
+#tool-pitch .d-air-c { stop-color: var(--sc-light); stop-opacity: 0; }
+#tool-pitch .d-beam-a { stop-color: var(--sc-light); stop-opacity: .1; }
+#tool-pitch .d-beam-b { stop-color: var(--sc-light); stop-opacity: 0; }
+#tool-pitch .d-sun-a { stop-color: #ffee9c; }
+#tool-pitch .d-sun-b { stop-color: #ffe14a; stop-opacity: .5; }
+#tool-pitch .d-sun-c { stop-color: #ffe14a; stop-opacity: 0; }
+
+#tool-pitch .d-top-a { stop-color: var(--sc-roof); }
+#tool-pitch .d-top-b { stop-color: color-mix(in srgb, var(--sc-roof) 72%, var(--sc-sky)); }
+#tool-pitch .d-joints { fill: none; stroke: color-mix(in srgb, var(--ink) 9%, transparent); }
+#tool-pitch .d-far { stroke: color-mix(in srgb, var(--ink) 26%, transparent); }
+#tool-pitch .d-under { fill: rgba(9, 18, 48, .24); }
+#tool-pitch .d-next-a { stop-color: rgb(9, 18, 48); stop-opacity: .24; }
+#tool-pitch .d-next-b { stop-color: rgb(9, 18, 48); stop-opacity: 0; }
+#tool-pitch .d-shadow { fill: rgba(9, 18, 48, .58); }
+#tool-pitch .d-body-a { stop-color: var(--sc-body); }
+#tool-pitch .d-body-b { stop-color: color-mix(in srgb, var(--ink) 3%, var(--surface)); }
+#tool-pitch .d-slab { fill: color-mix(in srgb, var(--ink) 24%, var(--surface)); }
+#tool-pitch .d-slabline { stroke: color-mix(in srgb, var(--ink) 34%, var(--surface)); stroke-width: 1; }
+#tool-pitch .d-ground { stroke: var(--ink); stroke-width: 2; }
+
+#tool-pitch .d-shade-a { stop-color: #3d63c8; stop-opacity: .2; }
+#tool-pitch .d-shade-b { stop-color: #3d63c8; stop-opacity: .5; }
+#tool-pitch .d-plane { fill: color-mix(in srgb, var(--sc-accent) 3%, transparent); }
+#tool-pitch .d-planeline { stroke: color-mix(in srgb, var(--sc-accent) 45%, transparent); stroke-width: 1; }
+
+#tool-pitch .d-leg { stroke: var(--sc-metal); stroke-width: 4; }
+#tool-pitch .d-rail { stroke: var(--sc-metal); stroke-width: 3; }
+#tool-pitch .d-brace { stroke: var(--sc-metal); stroke-width: 2; }
+#tool-pitch .d-foot { fill: color-mix(in srgb, var(--ink) 48%, var(--surface)); }
+#tool-pitch .d-purlin { fill: var(--sc-metal); }
+#tool-pitch .d-frame { fill: color-mix(in srgb, #cfd8e3 88%, var(--ink)); stroke: #0c1424; stroke-width: .8; }
+#tool-pitch .d-edge { stroke: #6fa2f7; stroke-width: 2.4; }
+#tool-pitch .d-glass-a { stop-color: var(--sc-glass-1); }
+#tool-pitch .d-glass-b { stop-color: var(--sc-glass-2); }
+#tool-pitch .d-glass-c { stop-color: var(--sc-glass-3); }
+#tool-pitch .d-cells { fill: none; stroke: rgba(255, 255, 255, .13); stroke-width: .8; }
+#tool-pitch .d-frames { fill: none; stroke: #c3cede; stroke-width: 1.6; }
+#tool-pitch .d-outline { fill: none; stroke: #c3cede; stroke-width: 1.4; stroke-linejoin: round; }
+#tool-pitch .d-shine-0 { stop-color: #fff; stop-opacity: 0; }
+#tool-pitch .d-shine-1 { stop-color: #fff; stop-opacity: .2; }
+
+#tool-pitch .d-ray-a { stop-color: var(--sun-yellow); }
+#tool-pitch .d-ray-b { stop-color: var(--sc-accent); }
+#tool-pitch .d-raycase { stroke: color-mix(in srgb, var(--surface) 75%, transparent); stroke-width: 5; }
+#tool-pitch .d-raycore { stroke-width: 2.2; }
+#tool-pitch .d-node { fill: var(--surface); stroke: var(--sc-accent); stroke-width: 2.2; }
+
+#tool-pitch .d-ext { stroke: color-mix(in srgb, var(--ink-3) 60%, transparent); stroke-width: 1; }
+#tool-pitch .d-ref { stroke: color-mix(in srgb, var(--ink) 55%, transparent); stroke-dasharray: 5 4; }
+#tool-pitch .d-dim { stroke: var(--ink-2); stroke-width: 1; }
+#tool-pitch .d-tick { stroke: var(--ink); stroke-width: 1.6; }
+#tool-pitch .d-dimtext { font: 600 13px var(--font-num); fill: var(--ink); }
+#tool-pitch .d-dimtext.strong { font-size: 16px; font-weight: 700; }
+#tool-pitch .d-dim.strong { stroke: var(--ink); stroke-width: 1.4; }
+#tool-pitch :is(.d-dim, .d-tick).accent { stroke: var(--sc-accent); }
+#tool-pitch .d-dim.accent { stroke-width: 1.6; }
+#tool-pitch .d-dimtext.accent { fill: var(--sc-accent); font-weight: 700; }
+#tool-pitch .d-sector { fill: color-mix(in srgb, var(--ink) 12%, transparent); }
+#tool-pitch .d-sector.sun { fill: var(--sc-accent); }
+#tool-pitch .d-arc { fill: none; stroke: var(--ink); stroke-width: 1.4; }
+#tool-pitch .d-arc.sun { stroke: var(--sc-accent); }
+#tool-pitch .d-greek { font: italic 500 19px var(--font-greek); fill: var(--ink); }
+#tool-pitch .d-greek.sun { fill: var(--sc-accent); }
+#tool-pitch .d-greek.sun.in { fill: var(--sc-on); font-weight: 700; }
+#tool-pitch .d-scale { fill: none; stroke: var(--ink-2); stroke-width: 1.6; }
+#tool-pitch .d-scaletext { font: 600 11px var(--font-num); fill: var(--ink-2); }
+@media print {
+  #tool-pitch { --sc-accent: var(--sun-strong); --sc-on: #fff; }
+  #tool-pitch :is(.d-sky, .d-air) { display: none; }
+  #tool-pitch .d-sun-a { stop-color: #f0c000; }
+}
+@media screen and (max-width: 600px) { #tool-pitch .d-greek { font-size: 16px; } }
 
 /* ==========================================================================
    PV Sizing — visual polish (look only: same structure and content)
