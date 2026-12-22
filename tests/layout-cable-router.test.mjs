@@ -146,10 +146,27 @@ function runsAcrossRoad(points, slope, halfWidth) {
   return crossings;
 }
 
+// clips the segment a → b to the table
 function crossesTable(a, b, { corners: [low, , high] }) {
-  return low.every((min, axis) => Math.max(a[axis], b[axis]) > min + 1e-6
-    && Math.min(a[axis], b[axis]) < high[axis] - 1e-6);
+  let enter = 0, leave = 1;
+  for (const axis of [0, 1]) {
+    const step = b[axis] - a[axis], min = low[axis] + 1e-6, max = high[axis] - 1e-6;
+    if (Math.abs(step) < 1e-9) {
+      if (a[axis] <= min || a[axis] >= max) return false;
+    } else {
+      const at = [(min - a[axis]) / step, (max - a[axis]) / step];
+      enter = Math.max(enter, Math.min(...at));
+      leave = Math.min(leave, Math.max(...at));
+    }
+  }
+  return leave > enter;
 }
+
+// every run is square to the rows, or straight along the slanted line x = slope·y
+const squareOrAlong = (points, slope) => points.slice(1).every((p, i) => {
+  const dx = p[0] - points[i][0], dy = p[1] - points[i][1];
+  return Math.abs(dx) < 1e-6 || Math.abs(dy) < 1e-6 || Math.abs(dx - slope * dy) < 1e-6;
+});
 
 test('staggered tables share one crossing per inverter, including across split sites and tight verges', () => {
   for (const slope of [0.3, -0.56]) {
@@ -163,7 +180,7 @@ test('staggered tables share one crossing per inverter, including across split s
       let total = 0, unconstrainedTotal = 0;
       for (const string of strings) for (const kind of ['positive', 'negative']) {
         const points = pathFor(runs, string, kind, inverters);
-        assert.ok(orthogonal(points));
+        assert.ok(squareOrAlong(points, slope));
         const crossings = runsAcrossRoad(points, slope, halfWidthAtRow);
         assert.equal(crossings.length, string.key.startsWith('west') ? 1 : 0, `${string.key} ${kind}`);
         crossings.forEach((y) => stations[string.inverter].add(y));
@@ -210,5 +227,55 @@ test('an inverter in the road is approached directly from each bank', () => {
     assert.equal(bank[1], 5);
     assert.ok(Math.abs(bank[0]) >= 1.5, 'the final approach begins outside the pavement');
     assert.ok(points.slice(0, -1).every(([x]) => Math.sign(x) === Math.sign(bank[0])));
+  }
+});
+
+// tables left of the slanted line x = 40 + slope·y, their right ends stepping back with it
+const slantedField = (slope) => {
+  const tables = [], strings = [];
+  for (let row = 0; row < 5; row++) {
+    const x = 40 + slope * row * 9 + Math.min(0, slope * 5) - 3 - 16;
+    tables.push(table(`t${row}`, x, row * 9, 16, 5));
+    strings.push({ key: `t${row}`, inverter: 0, positive: { tableId: `t${row}`, point: [x + 15, row * 9 + 1] }, negative: { tableId: `t${row}`, point: [x + 15, row * 9 + 4] } });
+  }
+  return { tables, strings, inverters: new Map([[0, [40 + slope * 47 - 2, 47]]]) };
+};
+const clearOfTables = (points, tables) => points.slice(2).every((p, i) => !tables.some((box) => crossesTable(points[i + 1], p, box)));
+
+test('beside a slanted trench the cables run straight in it, not in steps', () => {
+  for (const slope of [-0.8, 0.6]) {
+    const { tables, strings, inverters } = slantedField(slope);
+    const trench = [[40 + slope * -5, -5], [40 + slope * 50, 50]];
+    const runs = routeStringCables({ tables, strings, inverters, trenches: [trench] });
+    for (const string of strings) for (const kind of ['positive', 'negative']) {
+      const points = pathFor(runs, string, kind, inverters);
+      assert.ok(squareOrAlong(points, slope), `${slope} ${string.key} ${kind}`);
+      assert.ok(clearOfTables(points, tables), `${slope} ${string.key} ${kind} avoids the tables`);
+      assert.ok(points.length <= 7, `${string.key} ${kind}: ${points.length - 2} corners`);
+    }
+    const far = pathFor(runs, strings[0], 'positive', inverters);
+    const inTrench = far.slice(1).filter((p, i) => Math.abs(p[0] - far[i][0] - slope * (p[1] - far[i][1])) < 1e-6 && Math.abs(p[1] - far[i][1]) > 1);
+    assert.equal(inTrench.length, 1, 'one straight run');
+    assert.ok(length([[0, 0], [slope * 25, 25]]) < Math.abs(inTrench[0][1] - far[far.indexOf(inTrench[0]) - 1][1]) * Math.hypot(1, slope), 'most of the way');
+  }
+});
+
+test('without a trench the cables follow the slanted road or the site edge, clear of both', () => {
+  const slope = -0.8, { tables, strings, inverters } = slantedField(slope);
+  const side = ([x, y]) => (x - 40 - slope * y) / Math.hypot(1, slope);
+  const line = (by) => [-6, 53].map((y) => [40 + slope * y + by, y]);
+  const road = { roads: [{ points: line(4.5), width: 6 }] };
+  const [low, high] = line(0.5);
+  const edge = { sites: [[[-40, -6], low, high, [-40, 53]]] };
+  for (const limits of [road, edge]) {
+    const runs = routeStringCables({ tables, strings, inverters, ...limits });
+    for (const string of strings) for (const kind of ['positive', 'negative']) {
+      const points = pathFor(runs, string, kind, inverters);
+      assert.ok(squareOrAlong(points, slope));
+      assert.ok(clearOfTables(points, tables));
+      assert.ok(points.every((p) => side(p) < 0.52 / Math.hypot(1, slope) + 0.01), 'stays on its side');
+    }
+    const far = pathFor(runs, strings[0], 'positive', inverters);
+    assert.ok(far.slice(1).some((p, i) => Math.abs(p[0] - far[i][0]) > 5 && Math.abs(p[1] - far[i][1]) > 5), 'runs along the slant');
   }
 });
