@@ -1787,3 +1787,195 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
   #tool-pitch .notes h3 { margin-bottom: 12px; }
   #tool-pitch .notes li::marker { color: var(--pop); }
 }
+
+/* ==========================================================================
+   PV Sizing — visual polish (look only: same structure and content)
+   The steps are nodes on one line that is wired as they are completed, and each
+   string is a module tapped onto its inverter's bus.
+   Screen only, so the printed sheet stays exactly as it was.
+   ========================================================================== */
+@media screen {
+  #tool-sizing {
+    --sz-ring: 0 0 0 3px rgba(var(--pop-rgb), .22);
+    --sz-ring-bad: 0 0 0 3px color-mix(in srgb, var(--danger) 22%, transparent);
+    --sz-ease: 160ms cubic-bezier(.2, .7, .3, 1);
+    --sz-cap: color-mix(in srgb, var(--ink-2) 60%, var(--ink-3));
+    --sz-soft: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
+    --sz-field: color-mix(in srgb, var(--surface-2) 80%, var(--surface));
+    --sz-wire: color-mix(in srgb, var(--panel) 55%, var(--surface));
+  }
+  html[data-tool="sizing"] { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+
+  /* cards and numbered headings, as in the Pitch Calculator */
+  #tool-sizing .card {
+    box-shadow: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 1px 2px rgba(0, 0, 0, .04), 0 16px 36px -26px rgba(0, 0, 0, .42);
+  }
+  #tool-sizing .inputs { background: linear-gradient(180deg, var(--surface) 40%, color-mix(in srgb, var(--surface) 94%, var(--bg))); }
+  #tool-sizing .step {
+    border-radius: 8px; border: 1px solid color-mix(in srgb, var(--pop) 45%, var(--line));
+    background: color-mix(in srgb, var(--pop) 12%, var(--surface)); color: var(--pop);
+  }
+  #tool-sizing .eyebrow { font-size: 16px; letter-spacing: -.01em; color: var(--ink); }
+  #tool-sizing .badge { background: var(--sz-soft); }
+  #tool-sizing .link-btn {
+    height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 9px;
+    background: var(--sz-soft); font-size: 12px; text-decoration: none;
+    transition: border-color var(--sz-ease), color var(--sz-ease), box-shadow var(--sz-ease);
+  }
+  #tool-sizing .link-btn:hover { color: var(--ink); border-color: color-mix(in srgb, var(--pop) 55%, var(--line-strong)); box-shadow: 0 4px 14px -8px rgba(var(--pop-rgb), .55); }
+  #tool-sizing .link-btn:focus-visible { outline: none; border-color: var(--pop); box-shadow: var(--sz-ring); }
+
+  /* form steps: nodes on a line, dashed until the step is complete */
+  #tool-sizing .sz-steps { gap: 0; }
+  #tool-sizing .sz-step { position: relative; padding-bottom: 12px; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  #tool-sizing .sz-step:last-child { padding-bottom: 0; }
+  #tool-sizing .sz-step-head {
+    min-height: 52px; margin: 0 -8px; padding: 6px 8px; border-radius: 10px;
+    transition: background var(--sz-ease), box-shadow var(--sz-ease);
+  }
+  #tool-sizing .sz-step-head:hover { background: var(--sz-soft); }
+  #tool-sizing .sz-step-head:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--pop), var(--sz-ring); }
+  #tool-sizing .sz-step:not(:last-child) .sz-step-head::before,
+  #tool-sizing .sz-step:not(:last-child) .sz-step-head::after {
+    content: ''; position: absolute; left: 13px; top: 44px; bottom: -8px; width: 2px;
+  }
+  #tool-sizing .sz-step-head::before { background: repeating-linear-gradient(180deg, var(--line-strong) 0 4px, transparent 4px 8px); }
+  #tool-sizing .sz-step-head::after { border-radius: 2px; background: var(--pop); transform: scaleY(0); transform-origin: top; transition: transform 180ms cubic-bezier(.2, .7, .3, 1); }
+  #tool-sizing .sz-step.is-done .sz-step-head::before { visibility: hidden; }
+  #tool-sizing .sz-step.is-done .sz-step-head::after { transform: none; }
+  #tool-sizing .sz-step-icon { width: 28px; height: 28px; background: var(--sz-soft); }
+  #tool-sizing .sz-step[open]:not(.is-done, .has-error) .sz-step-icon { border-color: var(--pop); color: var(--pop); box-shadow: var(--sz-ring); }
+  #tool-sizing .sz-step.is-done .sz-step-icon { background: var(--pop); color: var(--on-pop); }
+  #tool-sizing .sz-step.has-error .sz-step-icon { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
+  #tool-sizing .sz-step-text { gap: 2px; }
+  #tool-sizing .sz-step-title { font-size: 11px; letter-spacing: .09em; text-transform: uppercase; color: var(--sz-cap); }
+  #tool-sizing .sz-step-status { font-size: 13px; color: var(--ink-2); }
+  #tool-sizing .sz-step.is-done .sz-step-status { font-size: 13px; font-weight: 500; letter-spacing: -.02em; color: var(--ink); }
+  #tool-sizing .sz-step.has-error .sz-step-status { color: var(--danger); }
+  #tool-sizing .sz-step-chevron { transition: transform var(--sz-ease), stroke var(--sz-ease); }
+  #tool-sizing .sz-step-head:hover .sz-step-chevron { stroke: var(--ink); }
+  #tool-sizing .sz-step-body { min-width: 0; padding: 8px 0 12px 40px; }
+  #tool-sizing .sz-step:last-child .sz-step-body { padding-bottom: 0; }
+
+  /* next: quiet until the step is complete, then the way forward */
+  #tool-sizing .btn {
+    height: 42px; margin-top: 4px; border-radius: 10px; background: var(--sz-soft);
+    transition: background var(--sz-ease), color var(--sz-ease), border-color var(--sz-ease), box-shadow var(--sz-ease), transform var(--sz-ease);
+  }
+  #tool-sizing .btn:hover { border-color: color-mix(in srgb, var(--pop) 55%, var(--line-strong)); box-shadow: 0 4px 14px -8px rgba(var(--pop-rgb), .55); }
+  #tool-sizing .is-done .btn { background: var(--pop); color: var(--on-pop); border-color: var(--pop); box-shadow: 0 6px 18px -10px rgba(var(--pop-rgb), .9); }
+  #tool-sizing .is-done .btn:hover { background: color-mix(in srgb, var(--pop) 86%, #fff); }
+  #tool-sizing .btn:focus-visible { outline: 2px solid var(--pop); outline-offset: 2px; }
+
+  /* fields */
+  #tool-sizing .sz-step input[type="text"] {
+    border-radius: 10px; background: var(--sz-field);
+    transition: border-color var(--sz-ease), box-shadow var(--sz-ease);
+  }
+  #tool-sizing .sz-step input[type="text"]:hover { border-color: color-mix(in srgb, var(--pop) 35%, var(--line-strong)); }
+  #tool-sizing .sz-step input[type="text"]:focus { outline: none; border-color: var(--pop); box-shadow: var(--sz-ring); }
+  #tool-sizing .sz-step .field.invalid input[type="text"] { border-color: var(--danger); }
+  #tool-sizing .sz-step .field.invalid input[type="text"]:focus { box-shadow: var(--sz-ring-bad); }
+  #tool-sizing .input-unit i { color: var(--sz-cap); }
+
+  /* results, as in the Pitch Calculator */
+  #tool-sizing .hero::before {
+    width: 640px; height: 460px; left: -240px; top: -250px;
+    background: radial-gradient(closest-side, var(--sun-soft), var(--glow-yellow) 45%, transparent);
+  }
+  #tool-sizing .results:not(.stale) .hero-value { text-shadow: 0 0 28px rgba(var(--pop-rgb), .16); }
+  #tool-sizing .hero-value .unit { text-shadow: none; }
+  #tool-sizing .hero-sub { border-radius: 10px; }
+  #tool-sizing form:has(.field.invalid) .hero-sub {
+    color: var(--danger); font-weight: 600;
+    background: color-mix(in srgb, var(--danger) 9%, var(--surface)); border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  }
+  #tool-sizing .metrics > div { border-radius: 10px; }
+  #tool-sizing .metrics > div:not(.accent) { background: var(--sz-soft); }
+
+  /* modules per string: one instrument, stepper and allowed range side by side */
+  #tool-sizing .sz-h6 { gap: 32px; margin-bottom: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--sz-soft); }
+  #tool-sizing .sz-h6 .field { gap: 8px; }
+  #tool-sizing .sz-h6 .lbl {
+    display: flex; align-items: center; gap: 8px; min-height: 24px; white-space: nowrap;
+    font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--sz-cap);
+  }
+  #tool-sizing .sz-h6 .lbl::before { content: ''; flex: none; width: 3px; height: 12px; border-radius: 2px; background: var(--pop); }
+  #tool-sizing .sz-stepper { height: 48px; border-radius: 10px; background: var(--surface); transition: border-color var(--sz-ease), box-shadow var(--sz-ease); }
+  #tool-sizing .sz-stepper input { width: 72px; font-size: 22px; outline: none; box-shadow: none; }
+  #tool-sizing .field:not(.sz-ok, .sz-bad, .invalid) .sz-stepper:hover { border-color: color-mix(in srgb, var(--pop) 35%, var(--line-strong)); }
+  #tool-sizing .field:not(.sz-ok, .sz-bad, .invalid) .sz-stepper:focus-within { border-color: var(--pop); }
+  #tool-sizing .field.invalid .sz-stepper { border-color: var(--danger); }
+  #tool-sizing .sz-stepper:focus-within { box-shadow: var(--sz-ring); }
+  #tool-sizing .field:is(.sz-bad, .invalid) .sz-stepper:focus-within { box-shadow: var(--sz-ring-bad); }
+  #tool-sizing .sz-stepper-btn { width: 44px; background: transparent; transition: background var(--sz-ease), color var(--sz-ease); }
+  #tool-sizing .sz-stepper-btn:hover { background: rgba(var(--pop-rgb), .14); }
+  #tool-sizing .sz-stepper-btn:active { background: rgba(var(--pop-rgb), .26); }
+  #tool-sizing .sz-stepper-btn:focus-visible { outline: 2px solid var(--pop); outline-offset: -4px; border-radius: 10px; }
+
+  #tool-sizing .sz-range { padding-top: 0; }
+  #tool-sizing .sz-range-head { align-items: center; min-height: 24px; }
+  #tool-sizing .sz-status:is(.sz-ok, .sz-bad) { padding: 2px 10px; border: 1px solid; border-radius: 999px; }
+  #tool-sizing .sz-status.sz-ok { color: color-mix(in srgb, var(--ok) 80%, var(--ink)); background: color-mix(in srgb, var(--ok) 10%, var(--surface)); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+  #tool-sizing .sz-status.sz-bad { background: color-mix(in srgb, var(--danger) 9%, var(--surface)); border-color: color-mix(in srgb, var(--danger) 50%, transparent); }
+  #tool-sizing .sz-range-bar { height: 8px; margin: 18px 0 14px; background: var(--surface); border-color: var(--line-strong); }
+  #tool-sizing .sz-range-fill { border-radius: 0; background: var(--pop); opacity: 1; }
+  #tool-sizing .sz-range-fill::before, #tool-sizing .sz-range-fill::after {
+    content: ''; position: absolute; top: -5px; bottom: -5px; width: 2px; border-radius: 2px; background: var(--pop);
+  }
+  #tool-sizing .sz-range-fill::before { left: 0; }
+  #tool-sizing .sz-range-fill::after { right: 0; }
+  #tool-sizing .sz-range-dot { width: 20px; height: 20px; margin: -10px 0 0 -10px; border-width: 4px; border-color: var(--pop); transition: left 180ms cubic-bezier(.2, .7, .3, 1), border-color var(--sz-ease); }
+  #tool-sizing .sz-range-dot.bad { border-color: var(--danger); }
+  #tool-sizing .sz-volts { font-size: 12px; color: var(--ink-2); }
+
+  /* one card per inverter type */
+  #tool-sizing .sz-groups { grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 16px; }
+  #tool-sizing .sz-group { padding: 16px 16px 16px 20px; border-radius: 14px; background: var(--sz-soft); }
+  #tool-sizing .sz-group::before { z-index: 1; top: 16px; bottom: 16px; background: var(--sz-wire); }
+  #tool-sizing .sz-group.is-warn { border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: color-mix(in srgb, var(--danger) 4%, var(--surface)); }
+  #tool-sizing .sz-group.is-warn::before { background: var(--danger); }
+  #tool-sizing .sz-group-head { align-items: center; min-height: 24px; }
+  #tool-sizing .sz-group-count { padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); color: var(--ink-2); }
+  #tool-sizing .sz-group-modules { margin: 4px 0 12px; }
+  #tool-sizing .sz-group-modules b { font-size: 28px; letter-spacing: -.03em; line-height: 1.2; margin-right: 4px; }
+
+  /* strings: a module with its count, tapped onto the bus on the left; modules left over stay unwired */
+  #tool-sizing .sz-chips { gap: 12px 6px; margin: 0 -16px 8px -20px; padding: 0 16px 10px 20px; overflow: hidden; }
+  #tool-sizing .sz-chip { position: relative; min-width: 36px; height: 44px; padding: 0 6px; border-radius: 6px; font-size: 13px; }
+  #tool-sizing .sz-chip:not(.more, .left) { padding-bottom: 24px; border-radius: 0; background: none; color: var(--ink); }
+  #tool-sizing .sz-chip:not(.more, .left)::before {
+    --sz-cell: color-mix(in srgb, var(--panel) 30%, var(--surface));
+    content: ''; position: absolute; inset: auto 0 0; height: 22px; border-radius: 3px;
+    border: 1px solid color-mix(in srgb, var(--panel) 85%, var(--surface));
+    background:
+      linear-gradient(var(--sz-cell), var(--sz-cell)) 0 50% / 100% 1px no-repeat,
+      repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), var(--sz-cell) calc(25% - 1px) 25%),
+      color-mix(in srgb, var(--panel) 58%, var(--surface));
+  }
+  #tool-sizing .sz-chip:not(.left)::after {
+    content: ''; position: absolute; right: calc(50% - 1px); top: 100%; width: 1200px; height: 8px;
+    border: solid var(--sz-wire); border-width: 0 2px 2px 0; border-bottom-right-radius: 3px; pointer-events: none;
+  }
+  #tool-sizing .sz-chip.more::after { margin-top: 1px; }
+  #tool-sizing :is(.sz-group-balance, .sz-group-warn, .sz-group-line) { font-size: 13px; text-wrap: pretty; }
+  #tool-sizing .sz-group-warn { margin-top: 8px; padding: 6px 10px; border-radius: 10px; background: color-mix(in srgb, var(--danger) 9%, var(--surface)); }
+
+  /* nothing calculated yet: the drawing waits, unwired */
+  #tool-sizing .sz-groups:empty::before {
+    --sz-ghost: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='116' fill='none' stroke='%23000' stroke-width='1.5'%3E%3Cdefs%3E%3Cg id='m'%3E%3Crect x='110' y='20' width='44' height='58' rx='5'/%3E%3Cpath d='M124.7 20v58M139.3 20v58M110 39.3h44M110 58.6h44' stroke-width='.8'/%3E%3C/g%3E%3C/defs%3E%3Cuse href='%23m'/%3E%3Cuse href='%23m' x='64'/%3E%3Cuse href='%23m' x='128'/%3E%3Cuse href='%23m' x='192'/%3E%3Cuse href='%23m' x='256'/%3E%3Crect x='10' y='34' width='48' height='66' rx='8'/%3E%3Cpath d='M22 67c4-9 8-9 12 0s8 9 12 0'/%3E%3Cpath d='M58 90h330M132 78v12M196 78v12M260 78v12M324 78v12M388 78v12' stroke-dasharray='4 4'/%3E%3C/svg%3E");
+    content: ''; display: block; height: 116px; background: var(--line-strong);
+    -webkit-mask: var(--sz-ghost) center / contain no-repeat; mask: var(--sz-ghost) center / contain no-repeat;
+  }
+
+  @media (max-width: 680px) {
+    #tool-sizing .btn { width: 100%; padding: 0 14px; justify-content: space-between; }
+    #tool-sizing .btn span { display: inline; }
+  }
+  @media (max-width: 540px) {
+    #tool-sizing .sz-h6 { gap: 16px; }
+    #tool-sizing .sz-volts { font-size: 11px; }
+    #tool-sizing .sz-stepper { align-self: stretch; }
+    #tool-sizing .sz-stepper input { flex: 1; width: auto; min-width: 0; }
+  }
+}
