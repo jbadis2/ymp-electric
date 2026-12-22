@@ -1617,15 +1617,19 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
   --ly-ring: 0 0 0 3px rgba(var(--pop-rgb), .22);
   --ly-ease: 160ms cubic-bezier(.2, .7, .3, 1);
   --ly-h: 36px;                                                      /* one height for every control */
-  --ly-r: 9px;
-  --ly-field: color-mix(in srgb, var(--bg) 55%, var(--surface));
-  --ly-button: color-mix(in srgb, var(--surface-2) 45%, var(--surface));
+  --ly-r: 10px;
+  --ly-card: 14px;
+  --ly-panel: color-mix(in srgb, var(--bg) 42%, var(--surface));
+  --ly-lift: inset 0 1px 0 color-mix(in srgb, var(--surface) 60%, transparent), 0 1px 2px rgba(0, 0, 0, .05);
+  --ly-field: color-mix(in srgb, var(--bg) 80%, var(--surface));
+  --ly-button: var(--surface);
   --ly-hover: color-mix(in srgb, var(--ink) 5%, var(--ly-button));
   --ly-tint: color-mix(in srgb, var(--pop) 11%, var(--surface));
   --ly-tint-line: color-mix(in srgb, var(--pop) 55%, var(--line-strong));
 }
 .ly-app { grid-template-columns: 320px minmax(0, 1fr) 312px; }
-.ly-side, .ly-res { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+/* the panels lie a step below the cards and the buttons on them */
+.ly-side, .ly-res { background: var(--ly-panel); scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 
 /* section titles: small caps with a tick and a hairline, the same in both panels */
 .ly-side .group > legend, .ly-hero .eyebrow, .ly-res .ly-res-head {
@@ -1633,17 +1637,28 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
   font-size: 11px; font-weight: 700; line-height: 1.3; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-2);
 }
 :is(.ly-side .group > legend, .ly-hero .eyebrow, .ly-res .ly-res-head)::before { content: ''; width: 3px; height: 12px; border-radius: 2px; background: var(--pop); }
-:is(.ly-side .group > legend, .ly-hero .eyebrow, .ly-res .ly-res-head)::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+:is(.ly-side .group > legend, .ly-hero .eyebrow, .ly-res .ly-res-head)::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-strong), transparent); }
 .ly-res .ly-res-head { margin: 6px 0 -2px; }
 .ly-res > * { flex: none; }
+/* the main action stays in reach while the panel scrolls */
+.ly-res .ly-fill-row { position: sticky; top: -16px; z-index: 2; margin: -16px -16px -4px; padding: 16px 16px 10px; background: var(--ly-panel); }
 .ly-side .ly-project { margin-bottom: 22px; }
-.ly-project .btn { width: 100%; }
+.ly-side .ly-project { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line-strong); border-radius: var(--ly-r); background: var(--ly-button); box-shadow: var(--ly-lift); }
+.ly-app .ly-project .btn {
+  grid-column: auto; flex-direction: column; gap: 5px; width: 100%; height: 54px; padding: 2px 4px 0; border: 0; border-left: 1px solid var(--line);
+  border-radius: 0; background: none; font-size: 12px; line-height: 1.2;
+}
+.ly-app .ly-project .btn:first-child { border-left: 0; border-radius: 9px 0 0 9px; }
+.ly-app .ly-project .btn:last-child { border-radius: 0 9px 9px 0; }
+.ly-app .ly-project .btn svg { width: 18px; height: 18px; stroke-width: 1.6; }
+.ly-app .ly-project .btn:hover { background: var(--ly-hover); border-color: var(--line); }
+.ly-app .ly-project .btn:hover svg { stroke: var(--pop); }
 .ly-side .group { margin-bottom: 22px; }
 .ly-side .group:last-child, .ly-side .group > :last-child, .ly-side .group > .row-2:last-child > .field { margin-bottom: 0; }
 .ly-side .lbl { font-size: 12.5px; font-weight: 550; }
 
 /* buttons: quiet by default, one filled action per panel */
-#tool-layout .btn { border-radius: var(--ly-r); }
+:is(.ly-app, .ly-dlg, .ly-print) .btn { border-radius: var(--ly-r); }
 .ly-app .btn {
   height: var(--ly-h); font-size: 13px; background: var(--ly-button);
   transition: background var(--ly-ease), border-color var(--ly-ease), color var(--ly-ease);
@@ -1655,7 +1670,7 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
 .ly-app .btn.ly-fill, .ly-app .btn.ly-fill:hover:not(:disabled) { background: var(--pop); color: var(--on-pop); border-color: var(--pop); }
 .ly-app .btn.ly-fill { flex: 1; height: 42px; padding: 0 12px; font-size: 14px; font-weight: 700; white-space: nowrap; }
 .ly-app .btn.ly-fill:hover:not(:disabled) { background: color-mix(in srgb, var(--pop) 88%, #fff); }
-.ly-app .btn.ly-fill:disabled { opacity: .4; background: var(--pop); color: var(--on-pop); }
+.ly-app .btn.ly-fill:disabled { opacity: 1; background: var(--ly-tint); border-color: var(--line-strong); color: var(--ink-2); }
 .ly-app #ly-unfill { width: 42px; height: 42px; }
 .ly-app :is(.ly-danger, #ly-unfill):hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
 .ly-app .btn.ly-aoi-ok { background: var(--brand-lime); border-color: var(--brand-lime); color: var(--brand-black); }
@@ -1666,6 +1681,9 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
 .ly-app .btn.ly-mini:hover:not(:disabled) { background: var(--ly-hover); border-color: var(--line-strong); color: var(--ink); }
 .ly-app .btn.ly-mini:is(.on, [aria-pressed="true"]) { background: var(--pop); border-color: var(--pop); color: var(--on-pop); }
 .ly-app .btn.ly-mini:is(.on, [aria-pressed="true"]) svg { stroke: currentColor; }
+/* the tool in use stays filled under the pointer */
+.ly-app :is(.ly-btns, .ly-electrical-fields) .btn:is(.on, [aria-pressed="true"]):hover:not(:disabled) { background: color-mix(in srgb, var(--brand-lime) 88%, #fff); border-color: var(--brand-lime); }
+.ly-app .btn.ly-mini:is(.on, [aria-pressed="true"]):hover:not(:disabled) { background: color-mix(in srgb, var(--pop) 88%, #fff); border-color: var(--pop); color: var(--on-pop); }
 
 /* boundary: draw and coordinates over file and delete, on one grid */
 .ly-side .ly-btns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--ly-h); }
@@ -1696,7 +1714,9 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
 .ly-app input[type="range"]::-moz-range-track { height: 3px; background: var(--line-strong); }
 .ly-app input[type="range"]::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -6.5px; border: 0; background: var(--pop); box-shadow: 0 0 0 3px var(--surface); }
 .ly-app input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; background: var(--pop); box-shadow: 0 0 0 3px var(--surface); }
-.ly-side .derived { padding: 7px 10px; border-radius: var(--ly-r); font-size: 11.5px; }
+/* a tick every 10 degrees, as on an inclinometer */
+.ly-side #ly-tilt-range { height: 30px; background: repeating-linear-gradient(90deg, var(--ink-3) 0 1px, transparent 1px calc((100% - 1px) / 6)) 8px 100% / calc(100% - 15px) 5px no-repeat; }
+.ly-side .derived { border: 1px solid var(--line); background: none; padding: 7px 10px; border-radius: var(--ly-r); font-size: 11.5px; }
 
 /* switches: the size of a control, the chosen one raised */
 .ly-app .ly-seg { gap: 2px; padding: 2px; border-radius: var(--ly-r); }
@@ -1705,13 +1725,29 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
 .ly-app .ly-seg button[data-align] { padding: 0 2px; white-space: nowrap; }
 .ly-app .ly-toggle { border-radius: var(--ly-r); font-weight: 600; background: var(--ly-button); transition: background var(--ly-ease), border-color var(--ly-ease); }
 .ly-app .ly-toggle[aria-pressed="true"] { background: var(--ly-tint); border-color: var(--ly-tint-line); color: var(--ink); }
-.ly-app .ly-configs button { height: 40px; border-radius: var(--ly-r); background: var(--ly-button); transition: background var(--ly-ease), border-color var(--ly-ease); }
-.ly-app .ly-configs svg { height: 24px; }
-.ly-app .ly-configs button[aria-pressed="true"] { background: var(--ly-tint); border-color: var(--pop); box-shadow: none; }
+/* table configurations: every table drawn at the same scale, standing on the same ground */
+.ly-app .ly-configs button {
+  align-items: flex-end; gap: 5px; height: 44px; padding: 0 4px 9px; border-radius: var(--ly-r); background: var(--ly-button); box-shadow: var(--ly-lift);
+  transition: background var(--ly-ease), border-color var(--ly-ease);
+}
+.ly-app .ly-configs button:nth-child(-n + 4) { height: 62px; }
+.ly-app .ly-configs svg { width: 14px; height: auto; max-width: none; overflow: visible; stroke-width: 1.2; }
+.ly-app .ly-configs b { line-height: 1; font-weight: 600; }
+.ly-app .ly-configs button:hover { background: var(--ly-hover); }
+.ly-app .ly-configs button[aria-pressed="true"] { background: var(--ly-tint); border-color: var(--pop); box-shadow: inset 0 -2px 0 var(--pop); }
 
 /* lists */
 .ly-app .ly-zones:empty { display: none; }
 .ly-app :is(.ly-zones li, .ly-ul) { border-radius: var(--ly-r); transition: border-color var(--ly-ease); }
+/* each item with its own colour on the map */
+.ly-side .ly-zone-name { justify-content: flex-start; align-items: center; }
+.ly-side .ly-zone-name::before { content: ''; flex: none; width: 10px; height: 10px; border: 1.5px solid #8fae1c; border-radius: 3px; background: rgba(200, 240, 60, .35); }
+.ly-side #ly-zones .ly-zone-name::before { border: 1.5px dashed var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.ly-side #ly-roads .ly-zone-name::before { height: 6px; border: solid var(--ink-3); border-width: 1.5px 0; border-radius: 0; background: none; }
+.ly-side .ly-zone-name b { margin-right: auto; }
+.ly-side #ly-roads .ly-zone-name { row-gap: 2px; }
+.ly-side #ly-roads .ly-zone-name span { flex-basis: 100%; font-size: 10.5px; letter-spacing: -.02em; }
+.ly-side .ly-zones li { background: var(--ly-button); }
 .ly-app .ly-zone-name span { color: var(--ink-2); }
 .ly-app .ly-zones li:hover { border-color: var(--line-strong); }
 .ly-app .ly-zones-head { margin: 12px 0 6px; min-height: 28px; }
@@ -1719,7 +1755,7 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
 .ly-app .ly-clearances { margin-top: 12px; }
 
 /* electrical card */
-.ly-app .ly-electrical { padding: 12px; border-radius: 12px; background: none; }
+.ly-app .ly-electrical { padding: 12px; border-radius: var(--ly-card); background: var(--surface); box-shadow: var(--ly-lift); }
 .ly-electrical summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; list-style: none; border-radius: 6px; }
 .ly-electrical summary::-webkit-details-marker { display: none; }
 .ly-electrical summary::after {
@@ -1752,20 +1788,31 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
 .ly-electrical-layers > legend { margin-bottom: 6px; padding: 0; color: var(--ink-2); font-weight: 600; }
 .ly-electrical-layers label { gap: 6px; }
 
-/* results: the power, then one ruled table */
+/* results: one card. The power over a field of modules, then a ruled table */
+.ly-res .ly-hero { isolation: isolate; padding: 0 14px 14px; }
+.ly-res .ly-hero .eyebrow { width: auto; margin: 0 -14px 24px; }
+.ly-hero::before, .ly-hero::after { content: ''; position: absolute; inset: 26px 0 0; z-index: -1; border-radius: var(--ly-card) var(--ly-card) 0 0; }
+.ly-hero::before { border: 1px solid var(--line); border-bottom: 0; background: var(--surface); }
+.ly-hero::after {
+  --cell: color-mix(in srgb, var(--pop) 34%, transparent);
+  background:
+    linear-gradient(var(--cell) 1px, transparent 1px) 0 -1px / 100% 22px,
+    linear-gradient(90deg, var(--cell) 1px, transparent 1px) -1px 0 / 11px 100%;
+  mask-image: linear-gradient(250deg, #000, transparent 58%);
+}
 .ly-hero .hero-label { font-size: 12.5px; font-weight: 550; }
-.ly-hero .ly-kwp { margin: 2px 0 0; font-size: 36px; }
-.ly-app .ly-kwp .unit { font-size: 15px; font-weight: 600; background: none; color: var(--ink-2); -webkit-text-fill-color: currentColor; }
-.ly-hero .ly-msg { margin-top: 8px; }
-.ly-res .metrics { gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--line); }
-.ly-res .metrics > div, .ly-res .metrics > .accent { padding: 9px 12px; gap: 2px; border: 0; border-radius: 0; background: var(--surface); }
+.ly-hero .ly-kwp { margin: 5px 0 0; font-size: 38px; line-height: 1; }
+.ly-app .ly-kwp .unit { margin-left: 8px; font-size: 15px; font-weight: 600; background: none; color: var(--ink-2); -webkit-text-fill-color: currentColor; }
+.ly-hero .ly-msg { margin-top: 12px; }
+.ly-res .metrics { gap: 1px; margin-top: -14px; overflow: hidden; border: 1px solid var(--line); border-radius: 0 0 var(--ly-card) var(--ly-card); background: var(--line); box-shadow: 0 1px 2px rgba(0, 0, 0, .05); }
+.ly-res .metrics > div, .ly-res .metrics > .accent { padding: 10px 14px; gap: 2px; border: 0; border-radius: 0; background: var(--surface); }
 .ly-res .metrics > .wide { flex-direction: row; flex-wrap: wrap; align-items: baseline; }
 .ly-res .metrics dt { font-weight: 500; }
-.ly-res .metrics dd { font-size: 15px; }
+.ly-res .metrics dd { font-size: 16px; }
 .ly-res .metrics :is(.wide, .accent) dd { font-size: 13px; }
 
 /* exports: one list, the project sheet first */
-.ly-res .ly-export { gap: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; }
+.ly-res .ly-export { gap: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--ly-card); background: var(--surface); box-shadow: 0 1px 2px rgba(0, 0, 0, .05); }
 .ly-res .ly-export .btn { height: 38px; padding: 0 12px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; font-weight: 550; }
 .ly-res .ly-export .btn:first-child { border-top: 0; }
 .ly-res .ly-export .btn:hover:not(:disabled) { background: var(--ly-hover); border-color: var(--line); }
@@ -1857,6 +1904,7 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
   .ly-app { grid-template-columns: 290px minmax(0, 1fr) 272px; }
   .ly-electrical > .ly-electrical-fields > .btn { padding: 0 6px; }
   .ly-side .ly-clearances .lbl { font-size: 12px; }
+  .ly-app .ly-seg button[data-align] { font-size: 11.5px; letter-spacing: -.01em; }
 }
 @media (max-width: 1000px) {
   .ly-tools { gap: 0; padding: 3px; }
@@ -1865,6 +1913,7 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
 }
 @media (max-width: 900px) {
   .ly-app { grid-template-columns: minmax(0, 1fr); }
+  .ly-res .ly-fill-row { position: static; }
 }
 /* on a phone the buttons of the tool keep their labels (only the top bar drops them) */
 @media (max-width: 680px) {
