@@ -44,30 +44,53 @@ function tableGrid(table) {
 }
 
 /**
- * PVcase "string frames / string area": the strings drawn on one table, copied
- * slot for slot onto every other table of the same size (optionally mirrored
- * along the row). A copy is left out where one of its modules is erased or wired.
- * @returns {{tableId:string, slot:number}[][]} the new strings, in table order
+ * PVcase "string frames / string area": the strings drawn on one table, slot for
+ * slot on every other table (optionally mirrored along the row). `copies` are the
+ * strings that fit; `why` is what kept the others out: another 'size', a 'removed'
+ * or a 'taken' (wired) module.
+ * @returns {Map<string, {copies:{tableId:string, slot:number}[][], why:string|null}>} by table id, in table order
  */
-export function applyStringPattern({ tables, source, strings, mirror = false, taken = () => false, skip = () => false, targets = null }) {
-  const from = tables.find(({ id }) => id === source);
-  if (!from || !strings.length) return [];
+export function patternFits({ tables, source, strings, mirror = false, taken = () => false, skip = () => false }) {
+  const from = tables.find(({ id }) => id === source), fits = new Map();
+  if (!from || !strings.length) return fits;
   const grid = tableGrid(from);
   const pattern = strings.map((modules) => modules.map(({ slot }) => grid.of[slot]));
-  if (pattern.some((cells) => cells.some((cell) => !cell))) return [];
-  const out = [];
+  if (pattern.some((cells) => cells.some((cell) => !cell))) return fits;
   for (const table of tables) {
-    if (table.id === source || (targets && !targets.has(table.id)) || table.modules.length !== from.modules.length) continue;
-    const g = tableGrid(table);
-    if (g.cols !== grid.cols || g.lines !== grid.lines) continue;
+    if (table.id === source) continue;
+    const fit = { copies: [], why: null };
+    fits.set(table.id, fit);
+    const g = table.modules.length === from.modules.length ? tableGrid(table) : null;
+    if (!g || g.cols !== grid.cols || g.lines !== grid.lines) { fit.why = 'size'; continue; }
     for (const cells of pattern) {
       const slots = cells.map(([line, col]) => g.at.get(`${line}:${mirror ? g.cols - 1 - col : col}`));
-      if (slots.some((slot) => slot == null || skip(table.id, slot) || taken(table.id, slot))) continue;
-      out.push(slots.map((slot) => ({ tableId: table.id, slot })));
+      const why = slots.some((slot) => slot == null) ? 'size' : slots.some((slot) => skip(table.id, slot)) ? 'removed'
+        : slots.some((slot) => taken(table.id, slot)) ? 'taken' : null;
+      if (why) fit.why = why;
+      else fit.copies.push(slots.map((slot) => ({ tableId: table.id, slot })));
     }
   }
-  return out;
+  return fits;
 }
+
+/**
+ * The copies for the tables `targets` (every table without it), and what is left out:
+ * how many tables get nothing, by reason, and how many get only some of the strings.
+ */
+export function planCopies(fits, targets = null) {
+  const plan = { copies: [], tables: 0, partial: 0, skipped: { taken: 0, size: 0, removed: 0 } };
+  for (const [id, { copies, why }] of fits) {
+    if (targets && !targets.has(id)) continue;
+    if (!copies.length) { plan.skipped[why]++; continue; }
+    plan.tables++;
+    if (why) plan.partial++;
+    plan.copies.push(...copies);
+  }
+  return plan;
+}
+
+/** The new strings only, in table order. */
+export const applyStringPattern = ({ targets = null, ...pattern }) => planCopies(patternFits(pattern), targets).copies;
 
 /* ── one string from its + and − module, with the set module count ─────── */
 
