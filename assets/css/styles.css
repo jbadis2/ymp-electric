@@ -1218,6 +1218,7 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-map:is([data-cursor="crosshair"], [data-mode="road"]) .ly-canvas { cursor: crosshair; }
 .ly-map[data-cursor="pointer"] .ly-canvas { cursor: pointer; }
 .ly-map[data-cursor="default"] .ly-canvas { cursor: default; }
+.ly-map[data-cursor="not-allowed"] .ly-canvas { cursor: not-allowed; }
 
 .ly-tools, .ly-zoom {
   position: absolute; z-index: 5; display: flex; gap: 2px; padding: 4px;
@@ -1494,6 +1495,7 @@ html[data-tool="layout"] .footer { display: none; }
   color: inherit; font: inherit; font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer;
 }
 .ly-bar-btn:hover { background: rgba(255, 255, 255, .16); }
+.ly-bar-btn[aria-pressed="true"] { border-color: var(--brand-lime); color: var(--brand-lime); }
 .ly-bar :is(button, select, input):focus-visible, .ly-undo-toast button:focus-visible { outline: 2px solid var(--brand-lime); outline-offset: 1px; }
 .ly-bar-chip, .ly-bar-main, .ly-undo-toast .ly-bar-btn { background: var(--brand-lime); border-color: var(--brand-lime); color: var(--brand-black); }
 :is(.ly-bar-chip, .ly-bar-main, .ly-undo-toast .ly-bar-btn):hover { background: color-mix(in srgb, var(--brand-lime) 82%, #fff); }

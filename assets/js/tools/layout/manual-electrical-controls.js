@@ -1,6 +1,6 @@
 import { t } from '../../i18n.js?v=__BUILD__';
 import { availableStringIds, manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
-import { applyStringPattern, groupTables, stringFromTables, stringFromTerminals } from './manual-stringing.js?v=__BUILD__';
+import { groupTables, patternFits, planCopies, stringFromTables, stringFromTerminals } from './manual-stringing.js?v=__BUILD__';
 import { routeStringCables } from './cable-router.js?v=__BUILD__';
 import { quadHitsBox } from './edit.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
@@ -107,13 +107,19 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
 
   const freeCount = () => (liveLayout() ? app.layout.mods.filter((mod) => !state.removed.has(mod.key) && !app.layout.manualAssignments?.has(mod.key)).length : 0);
 
-  /** The table of the selected strings, when they all lie on one. */
-  function patternTable() {
-    const ids = new Set(picked().flatMap(({ modules }) => modules.map(({ tableId }) => tableId)));
-    return ids.size === 1 ? [...ids][0] : null;
+  const onPlan = ({ modules }) => modules.every((ref) => app.layout.moduleByRef.has(manualModuleKey(ref)));
+  const tablesUnder = ({ modules }) => new Set(modules.map(({ tableId }) => tableId)).size;
+  /** The table of the selected strings, or the `error` why they cannot be copied table by table. */
+  function patternSource() {
+    const strings = picked(), joined = strings.find((string) => tablesUnder(string) > 1);
+    if (!strings.length) return { error: t('ly.manual.patternPick') };
+    if (joined) return { error: t('ly.copy.joined', { string: stringName(joined.id), n: tablesUnder(joined) }) };
+    const table = strings[0].modules[0].tableId;
+    if (strings.some(({ modules }) => modules[0].tableId !== table)) return { error: t('ly.copy.tables') };
+    return strings.every(onPlan) ? { table } : { error: t('ly.copy.missing') };
   }
   /** Every string that lies wholly on the table: the template to copy. */
-  const tableStrings = (tableId) => project().strings.filter(({ modules }) => modules.every((ref) => ref.tableId === tableId));
+  const tableStrings = (tableId) => project().strings.filter((string) => string.modules.every((ref) => ref.tableId === tableId) && onPlan(string));
 
   /** The + and − of a string of any project on the panels shown; null while a panel is missing. */
   function terminalsOf({ modules, reversed }) {
@@ -229,30 +235,128 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     return gone.size;
   }
 
-  function applyPattern() {
-    const source = patternTable();
-    if (!liveLayout()) return;
-    if (!source) { toast(t('ly.manual.patternPick')); return; }
-    const data = project();
+  /* ── copying the strings of a table: to the whole park, or to the tables picked on the map ── */
+  /** What these strings of the table `source` give on every other table that still has panels. */
+  function fitsOf(source, strings, mirror) {
     const owners = app.layout.manualAssignments;
-    const busy = (tableId, slot) => {
-      const mod = findModule(tableId, slot);
-      return !mod || owners?.has(mod.key);
-    };
-    const copies = applyStringPattern({
-      tables: app.layout.result.tables, source, strings: tableStrings(source).map(({ modules }) => modules),
-      mirror: el('mirror').checked, taken: busy,
-      skip: (tableId, slot) => { const mod = findModule(tableId, slot); return !mod || state.removed.has(mod.key); },
+    const gone = (tableId, slot) => { const mod = findModule(tableId, slot); return !mod || state.removed.has(mod.key); };
+    return patternFits({
+      tables: app.layout.result.tables.filter(({ id, modules }) => id === source || modules.some((_, slot) => !gone(id, slot))),
+      source, strings: strings.map(({ modules }) => modules), mirror,
+      taken: (tableId, slot) => Boolean(owners?.has(findModule(tableId, slot).key)), skip: gone,
     });
-    if (!copies.length) { toast(t('ly.manual.patternNone')); return; }
-    const ids = availableStringIds(new Set(data.strings.map(({ id }) => id)));
+  }
+  /** The project with the copies as new strings without inverter; their ids. */
+  function withCopies(copies) {
+    const data = project(), ids = availableStringIds(new Set(data.strings.map(({ id }) => id)));
     const added = copies.map((cells) => ({
       id: ids.next().value, inverter: null, reversed: false,
       modules: cells.map(({ tableId, slot }) => findModule(tableId, slot).ref),
     }));
+    return { next: { ...data, strings: [...data.strings, ...added] }, ids: new Set(added.map(({ id }) => id)) };
+  }
+  const countText = (kind, n) => app.countOf?.(kind, n) ?? String(n);
+  /** "12 strings on 12 tables · Not copied: 2 tables with a string, 1 table of another size" */
+  function reportCopies({ copies, tables, partial, skipped }) {
+    const left = Object.entries(skipped).filter(([, n]) => n).map(([why, n]) => t(`ly.copy.left.${why}`, { tables: countText('table', n) }));
+    (app.toastUndo || toast)([
+      t('ly.copy.done', { strings: countText('string', copies.length), tables: countText('table', tables) }),
+      partial && t('ly.copy.partial', { tables: countText('table', partial) }),
+      left.length && t('ly.copy.left', { what: left.join(', ') }),
+    ].filter(Boolean).join(' · '));
+  }
+
+  function applyPattern() {
+    if (!liveLayout()) return;
+    const { table, error } = patternSource();
+    if (error) { toast(error); return; }
+    const plan = planCopies(fitsOf(table, tableStrings(table), el('mirror').checked));
+    if (!plan.copies.length) { toast(t('ly.manual.patternNone')); return; }
     selection = null;   // nothing stays selected, or the next inverter would take it all
-    commit({ ...data, strings: [...data.strings, ...added] });
-    toast(t('ly.manual.patternDone', { n: added.length }));
+    commit(withCopies(plan.copies).next);
+    reportCopies(plan);
+  }
+
+  /** Copying to tables picked on the map; `only`: the selected strings without the
+   *  others of their table. `mirror` starts from the setting of the panel and holds for this copy alone. */
+  const copying = () => action?.type === 'copy';
+  const copyStrings = () => (action.only ? picked() : tableStrings(action.source));
+  function copyFits() {
+    const { layout } = app, key = [layout, layout.manualAssignments, state.removed, state.removed.size, action.mirror, action.only];
+    if (!action.fits || key.some((value, i) => value !== action.key[i])) {
+      action.key = key;
+      action.fits = fitsOf(action.source, copyStrings(), action.mirror);
+    }
+    return action.fits;
+  }
+  const canTake = (id) => Boolean(copyFits().get(id)?.copies.length);
+  /** The picked tables, with those in the box being drawn. */
+  const copyTargets = () => (action.box.length ? new Set([...action.tables, ...action.box]) : action.tables);
+
+  function startCopy() {
+    if (!liveLayout()) return;
+    const { table, error } = patternSource();
+    if (error) { toast(error); return; }
+    const next = { type: 'copy', source: table, only: false, mirror: Boolean(el('mirror').checked), tables: new Set(), steps: [], box: [], all: false };
+    const any = (only) => planCopies(fitsOf(table, only ? picked() : tableStrings(table), next.mirror)).tables > 0;
+    if (!any(false) && !any(true)) { toast(t('ly.manual.patternNone')); return; }
+    start(next);
+  }
+  /** One step of picking; `back` takes it off again. */
+  function setTargets(tables, all = false) {
+    action.steps.push([action.tables, action.all]);
+    action.tables = tables;
+    action.all = all;
+    refreshDraft();
+    map.redraw();
+  }
+  function pickTarget(id) {
+    if (!copying() || !liveLayout() || !id) return;
+    if (!canTake(id)) { toast(t(id === action.source ? 'ly.copy.no.source' : `ly.copy.no.${copyFits().get(id)?.why || 'size'}`)); return; }
+    const tables = new Set(action.tables);
+    if (!tables.delete(id)) tables.add(id);
+    setTargets(tables);
+  }
+  /** The tables a box touches: shown while it is drawn, picked when it is `done`. Boxes add up. */
+  function boxTargets(ids, done = false) {
+    if (!copying() || !liveLayout()) return;
+    const found = ids.filter((id) => id !== action.source);
+    action.box = done ? [] : found;
+    if (done && found.some((id) => !action.tables.has(id))) setTargets(new Set([...action.tables, ...found]));
+    else { refreshDraft(); map.redraw(); }
+  }
+  /** Every table that can take the strings, to leave some out before copying. */
+  function allTargets() {
+    if (copying() && liveLayout()) setTargets(new Set([...copyFits().keys()].filter(canTake)), true);
+  }
+  function setCopy(options) {
+    if (!copying()) return;
+    Object.assign(action, options);
+    refreshMap();
+  }
+  function finishCopy() {
+    const plan = planCopies(copyFits(), action.tables), { next, ids } = withCopies(plan.copies);
+    // the new strings are selected, as after drawing one; not the whole park, or the next inverter would take it all
+    selection = action.all ? null : some('strings', ids);
+    stop(next);
+    reportCopies(plan);
+  }
+  /** What the bar says of the copy: the strings, the tables and what they get. */
+  function copyInfo() {
+    const strings = copyStrings(), own = tableStrings(action.source).length, chosen = picked(), plan = planCopies(copyFits(), copyTargets());
+    const names = (list) => (list.length > 3 ? countText('string', list.length) : list.map(({ id }) => stringName(id)).join(' + '));
+    return {
+      from: names(strings), tables: plan.tables, strings: plan.copies.length, mirror: action.mirror, only: action.only,
+      part: own > chosen.length ? names(chosen) : null,
+    };
+  }
+  /** For the overlay: the source, what each table can take, and the copies about to be made. */
+  function copyPreview(pt) {
+    const fits = copyFits(), hover = pt && !action.box.length ? app.tableAt?.(pt) : null, targets = copyTargets();
+    const ghost = (fit) => (fit.ghost ||= fit.copies.map((cells) => cells.map(({ tableId, slot }) => findModule(tableId, slot))));
+    const tables = new Map([...fits].map(([id, fit]) => [id, !fit.copies.length ? { state: 'no' }
+      : targets.has(id) ? { state: 'picked', strings: ghost(fit) } : id === hover ? { state: 'hover', strings: ghost(fit) } : { state: 'can' }]));
+    return { source: action.source, modules: modulesOf(copyStrings()), tables };
   }
 
   /* ── the selection, as selection.js asks for it ── */
@@ -282,8 +386,10 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
 
   function refresh() {
     selection = pruned(selection);
+    // the panels or the strings being copied are gone
+    if (copying() && (!liveLayout() || patternSource().table !== action.source)) { reset(); end(); return; }
     const data = project(), active = drawing(), strings = picked(), target = inverter(), live = liveLayout();
-    const free = !active || autoWiring() || joining();   // the string tools follow one another directly
+    const free = !active || autoWiring() || joining() || copying();   // the string tools follow one another directly
     const tool = (name, type, on = action?.type === type) => {
       el(name).disabled = !live || (active && !on && !free);
       el(name).setAttribute('aria-pressed', String(on));
@@ -367,6 +473,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   function draftHint() {
     if (autoWiring()) return t(action.first ? 'ly.manual.hint.endsLast' : 'ly.manual.hint.ends');
     if (joining()) return joinHint();
+    if (copying()) return '';
     if (action.type === 'string') return `${t('ly.manual.hint.string')} ${t('ly.manual.selectedPanels', { n: action.modules.length })}`;
     if (action.type === 'inverter') return [t(hint('inverter')), inverterLabel()].filter(Boolean).join(' · ');
     if (action.type === 'route') return t(action.routes[0].kind === 'ac' ? 'ly.manual.hint.routeAc' : 'ly.manual.hint.route');
@@ -972,6 +1079,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   }
 
   function canFinish() {
+    if (copying()) return liveLayout() && [...action.tables].some(canTake);
     if (action?.type === 'string') return action.modules.length > 0 && liveLayout();
     if (action?.type === 'trench') return action.points.length >= 2 && action.points.some((point) => !samePoint(point, action.points[0]));
     if (action?.type === 'route') {
@@ -986,6 +1094,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       if (action?.type === 'route') toast(t('ly.manual.routeEmpty'));
       return;
     }
+    if (copying()) { finishCopy(); return; }
     const data = project();
     if (action.type === 'string') {
       const old = data.strings.find(({ id }) => id === action.id);
@@ -1023,6 +1132,9 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       action.first = null;
     } else if (joining()) {
       if (!action.tables.pop()) return false;
+    } else if (copying()) {
+      if (!action.steps.length) return false;
+      [action.tables, action.all] = action.steps.pop();
     } else if (action?.type === 'string') {
       const removed = action.modules.pop();
       if (removed) action.keys.delete(manualModuleKey(removed));
@@ -1083,6 +1195,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       return { action: 'string', points: modules.map(({ center }) => center), modules };
     }
     if (joining()) return joinPreview(pt);
+    if (copying()) return { action: 'copy', points: [], copy: copyPreview(pt) };
     if (action.type === 'string') {
       const modules = action.modules.map((ref) => app.layout?.moduleByRef?.get(manualModuleKey(ref)))
         .filter((module) => module && !state.removed.has(module.key));
@@ -1297,6 +1410,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     refreshMap();
   });
   el('pattern').addEventListener('click', () => { if (drawing()) stop(); applyPattern(); app.mapEl?.focus?.(); });
+  el('mirror').addEventListener('change', () => setCopy({ mirror: el('mirror').checked }));
   // the cable inputs: module lead, trench depth, reserve and the two cable types
   for (const key of CABLE_KEYS) {
     const field = el(`cable-${key}`);
@@ -1321,6 +1435,8 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
 
   return {
     refresh, reset, drawing, drawingPoint, focus, preview, hitInverter, addModules, registerPoint, finish, back, createTableString, joining, pickTable, leftTables,
+    copying, canCopy: () => liveLayout() && Boolean(patternSource().table), startCopy, pickTarget, boxTargets, allTargets, setCopy, canTake, copyInfo, canFinish,
+    isTarget: (id) => action.tables.has(id),
     cancel: () => stop(),
     type: () => action?.type,
     snapRoute: () => action?.type === 'route' || action?.type === 'trench',

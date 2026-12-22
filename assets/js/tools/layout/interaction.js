@@ -125,6 +125,7 @@ export function createInteraction(app) {
     if (undoKey(e)) { /* undo or redo */ }
     else if ((e.ctrlKey || e.metaKey) && (k === 'a' || k === 'A')) {
       if (!app.layout) return;
+      if (app.mode === 'electrical' && electricalControls.copying()) { e.preventDefault(); electricalControls.allTargets(); return; }
       if (app.mode !== 'select') setMode('select');
       app.cmd = null;
       app.select(app.allTables());

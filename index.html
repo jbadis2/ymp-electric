@@ -776,13 +776,23 @@
                   <span class="ly-bar-title" id="ly-el-draft-info" aria-live="polite"></span>
                   <button type="button" class="ly-bar-btn" id="ly-el-clear-draft" data-i18n="ly.manual.clearPanels" hidden>Καθαρισμός</button>
                   <button type="button" class="ly-bar-btn ly-bar-main" id="ly-el-finish" data-i18n="ly.el.finish">Ολοκλήρωση</button>
+                  <button type="button" class="ly-bar-btn" id="ly-el-copy-to" data-i18n="ly.bar.copyTo" data-i18n-title="ly.bar.copyTo.title" hidden>Αντιγραφή σε…</button>
                   <button type="button" class="ly-bar-btn" id="ly-el-cancel" data-i18n="ly.dlg.cancel">Άκυρο</button>
+                </div>
+                <div class="ly-bar-group" data-bar="copy" hidden>
+                  <span class="ly-bar-title" id="ly-copy-info" aria-live="polite"></span>
+                  <button type="button" class="ly-bar-btn" id="ly-copy-only" data-i18n-title="ly.copy.only.title" aria-pressed="false" hidden></button>
+                  <button type="button" class="ly-bar-btn" id="ly-copy-mirror" data-i18n="ly.copy.mirror" data-i18n-title="ly.manual.mirror.title" aria-pressed="false">Καθρέφτισμα</button>
+                  <button type="button" class="ly-bar-btn" id="ly-copy-all" data-i18n="ly.copy.all" data-i18n-title="ly.copy.all.title">Επιλογή όλων</button>
+                  <button type="button" class="ly-bar-btn ly-bar-main" id="ly-copy-go" data-i18n="ly.bar.copy" title="Enter">Αντιγραφή</button>
+                  <button type="button" class="ly-bar-btn" id="ly-copy-cancel" data-i18n="ly.dlg.cancel" title="Esc">Άκυρο</button>
                 </div>
                 <div class="ly-bar-group" data-bar="command" hidden>
                   <span class="ly-bar-title" id="ly-cmd-info" aria-live="polite"></span>
                   <button type="button" class="ly-bar-btn" id="ly-cmd-end" data-i18n="ly.bar.end">Τέλος</button>
                 </div>
                 <div class="ly-bar-group" data-bar="strings" hidden>
+                  <button type="button" class="ly-bar-btn" id="ly-bar-copy-to" data-i18n="ly.bar.copyTo" data-i18n-title="ly.bar.copyTo.title">Αντιγραφή σε…</button>
                   <span class="ly-bar-connect" id="ly-bar-connect"><span data-i18n="ly.bar.connect">Σύνδεση με</span>
                     <span class="ly-bar-chips" id="ly-bar-inverters"></span>
                     <select id="ly-bar-inverter-list" data-i18n-aria="ly.bar.connect" hidden></select>
@@ -875,7 +885,7 @@
             <div class="ly-electrical-fields">
               <label class="ly-el-wide ly-el-inline"><span data-i18n="ly.manual.size">Πάνελ ανά string</span><input id="ly-el-size" type="number" min="2" max="200" step="1" inputmode="numeric"></label>
               <button type="button" class="btn" id="ly-el-add-string" data-i18n="ly.manual.addString" aria-pressed="false">Νέο string</button>
-              <button type="button" class="btn" id="ly-el-pattern" data-i18n="ly.manual.pattern" data-i18n-title="ly.manual.pattern.title">Αντιγραφή σε όμοια τραπέζια</button>
+              <button type="button" class="btn" id="ly-el-pattern" data-i18n="ly.manual.pattern" data-i18n-title="ly.manual.pattern.title">Αντιγραφή σε όλο το πάρκο</button>
             </div>
             <div class="ly-electrical-fields" id="ly-el-join-tools" hidden>
               <button type="button" class="btn" id="ly-el-join" data-i18n="ly.manual.join" aria-pressed="false">Ένωση τραπεζιών</button>

@@ -52,6 +52,47 @@ export function createSelectionOverlay(app) {
     ctx.lineWidth = 2.4; ctx.strokeStyle = line; ctx.strokeRect(x - half, y - half, 2 * half, 2 * half);
     ctx.restore();
   }
+  /**
+   * Picking the tables that get a copy: the source in white, a lime edge on the tables that can
+   * take it, a veil on the others, and the new strings on the picked ones and under the pointer.
+   */
+  function drawCopyStep(ctx, m, { source, modules, tables }) {
+    const quad = (path, q) => { for (let i = 0; i <= 8; i += 2) { const p = m.mercToScreen(q[i % 8], q[i % 8 + 1]); if (i) path.lineTo(...p); else path.moveTo(...p); } };
+    const veil = new Path2D(), can = new Path2D(), from = new Path2D(), picked = [], hover = [];
+    for (const { id, q, box } of app.layout.tq) {
+      const table = tables.get(id);
+      const [x0, y1] = m.mercToScreen(box[0], box[1]), [x1, y0] = m.mercToScreen(box[2], box[3]);
+      if (x1 < 0 || y1 < 0 || x0 > m.width || y0 > m.height) continue;
+      if (id === source) quad(from, q);
+      else if (table?.state === 'no') quad(veil, q);
+      else if (table) {
+        quad(can, q);
+        if (table.strings) (table.state === 'hover' ? hover : picked).push(...table.strings);
+      }
+    }
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(10, 11, 10, 0.62)'; ctx.fill(veil);
+    ctx.lineWidth = 1.4; ctx.strokeStyle = LIME; ctx.stroke(can);
+    drawPanels(ctx, m, modules);
+    ctx.lineWidth = 7; ctx.strokeStyle = HALO; ctx.stroke(from);
+    ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.stroke(from);
+    ctx.lineJoin = ctx.lineCap = 'round';
+    for (const [strings, alpha] of [[hover, 0.55], [picked, 1]]) {
+      ctx.globalAlpha = alpha;
+      drawPanels(ctx, m, strings.flat());
+      const wires = new Path2D(), size = m.metresPerPixel() <= 0.2 ? 4.5 : 2.2;
+      for (const string of strings) string.forEach(({ center }, i) => { const p = m.lonLatToScreen(...center); if (i) wires.lineTo(...p); else wires.moveTo(...p); });
+      ctx.lineWidth = 3.4; ctx.strokeStyle = HALO; ctx.stroke(wires);
+      ctx.lineWidth = 1.6; ctx.strokeStyle = LIME; ctx.stroke(wires);
+      // + red and − black, as on the strings
+      for (const string of strings) for (const [mod, color] of [[string[0], '#c8102e'], [string.at(-1), '#16181b']]) {
+        ctx.beginPath(); ctx.arc(...m.lonLatToScreen(...mod.center), size, 0, Math.PI * 2);
+        ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
   const inverterPoint = (id) => project().inverters.find((item) => item.id === id)?.point;
 
   /** The objects of a deletion target or of the selection; strings as panels. */
@@ -82,5 +123,5 @@ export function createSelectionOverlay(app) {
     else if (next?.panels) drawPanels(ctx, m, next.panels, next.restore ? LOOK.lime : LOOK.red);
   }
 
-  return { drawPanels, drawSelection, drawEraseTarget };
+  return { drawPanels, drawCopyStep, drawSelection, drawEraseTarget };
 }

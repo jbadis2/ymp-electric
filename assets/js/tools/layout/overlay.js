@@ -427,12 +427,13 @@ export function createOverlay(app) {
     }
     const drawing = !forExport && app.mode === 'electrical' && electricalControls.drawing();
     // while stringing, every + and − stays on the plan
-    const stringing = drawing && (electricalControls.autoWiring() || electricalControls.joining());
+    const stringing = drawing && (electricalControls.autoWiring() || electricalControls.joining() || electricalControls.copying());
     const focus = forExport || drawing ? null : electricalControls.focus();
     const elHover = drawing ? electricalControls.drawingPoint(app.hoverPt) : null;
     if (elHover) drawSnap(ctx, elHover);
     const draft = drawing ? electricalControls.preview(elHover, insideAoi) : null;
     if (draft?.modules) app.drawPanels(ctx, m, draft.modules);
+    if (draft?.copy) app.drawCopyStep(ctx, m, draft.copy);
     const previewProject = !forExport && electricalControls.dragPreview();
     const data = previewProject
       ? manualElectricalLayers(app.electricalSolutionFor(previewProject), previewProject.visible)

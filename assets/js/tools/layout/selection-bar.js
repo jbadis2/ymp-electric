@@ -155,15 +155,29 @@ export function createSelectionBar(app) {
       typeof vertex.ring === 'string' ? t('ly.site.n', { n: Number(vertex.ring.slice(1)) + 1 }) : t('ly.zone.n', { n: vertex.ring + 1 })],
   };
 
+  /** Copying: what goes, how many tables and strings it makes, and its options. */
+  function syncCopy() {
+    const { from, tables, strings, part: chosen, only, mirror } = controls.copyInfo();
+    const info = `${from} → ${tables ? `${count('table', tables)} · ${count('string', strings)}` : t('ly.copy.pick')}`;
+    if ($('#ly-copy-info').textContent !== info) $('#ly-copy-info').textContent = info;
+    show('#ly-copy-only', Boolean(chosen));
+    if (chosen) $('#ly-copy-only').textContent = t('ly.copy.only', { what: chosen });
+    $('#ly-copy-only').setAttribute('aria-pressed', String(only));
+    $('#ly-copy-mirror').setAttribute('aria-pressed', String(mirror));
+    $('#ly-copy-go').disabled = !controls.canFinish();
+  }
+
   function syncBar() {
     const drafting = app.mode === 'electrical' && controls.drawing(), command = Boolean(app.cmd);
     const now = drafting || command || app.mode === 'erase' ? null : app.selected();
-    const mode = drafting ? 'draft' : command ? 'command' : now?.kind;
+    const mode = drafting ? (controls.copying() ? 'copy' : 'draft') : command ? 'command' : now?.kind;
     bar.hidden = !mode;
     bar.dataset.kind = mode || '';
     if (!mode) return;
     for (const section of sections) section.hidden = section.dataset.bar !== mode;
     remove.hidden = !now;
+    if (mode === 'copy') syncCopy();
+    show('#ly-el-copy-to', drafting && controls.autoWiring() && controls.canCopy());   // the string just made
     bar.classList.toggle('ly-bar-warn', mode === 'substation' && controls.loads().some(({ id, over }) => over && now.ids.has(id)));
     const text = now ? kinds[mode](mode === 'outlet' || mode === 'trench' || mode === 'zone' || mode === 'site' ? [...now.ids] : now.ids, now).filter(Boolean).join(' · ') : '';
     if (title.textContent !== text) title.textContent = text;
@@ -187,6 +201,14 @@ export function createSelectionBar(app) {
   on('#ly-bar-add-inverter', controls.placeInverter);
   on('#ly-el-detach', () => controls.connect(null));
   on('#ly-el-edit-string', controls.editString);
+  on('#ly-bar-copy-to', controls.startCopy);
+  on('#ly-el-copy-to', controls.startCopy);
+  const pressed = (id) => $(id).getAttribute('aria-pressed') === 'true';
+  on('#ly-copy-only', () => controls.setCopy({ only: !pressed('#ly-copy-only') }));
+  on('#ly-copy-mirror', () => controls.setCopy({ mirror: !pressed('#ly-copy-mirror') }));
+  on('#ly-copy-all', controls.allTargets);
+  on('#ly-copy-go', controls.finish);
+  on('#ly-copy-cancel', controls.cancel);
   on('#ly-el-swap', controls.swap);
   on('#ly-bar-cable', () => app.select({ kind: 'cable', ids: new Set(controls.dcKeys(first('strings'))) }));
   on('#ly-bar-inverter-strings', () => app.select({ kind: 'strings', ids: controls.stringsOf(first('inverter')) }));
