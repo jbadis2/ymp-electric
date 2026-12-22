@@ -1467,13 +1467,6 @@ html[data-tool="layout"] .footer { display: none; }
 }
 .ly-list-lbl { display: block; margin: 14px 0 6px; }
 #ly-sites li.sel { border-color: var(--accent); }
-/* Beta gate over the PV Layout tool */
-.ly-beta { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(6px); }
-.ly-beta[hidden] { display: none; }
-.ly-beta-card { display: grid; gap: 10px; width: min(320px, 90vw); padding: 22px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
-.ly-beta-tag { justify-self: start; padding: 2px 8px; border-radius: 6px; background: var(--sun); color: #0a0b0a; font-size: 11px; font-weight: 800; letter-spacing: .08em; }
-.ly-beta-card label { display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-3); }
-.ly-beta-card input { height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--ink); font: inherit; }
 
 /* Selection bar on the map, the "Undo" message over it, and the toolbars around them */
 .ly-tools { flex-wrap: wrap; max-width: calc(100% - 82px); }

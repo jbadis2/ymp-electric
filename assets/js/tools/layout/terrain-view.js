@@ -86,7 +86,6 @@ export function createTerrainView(app) {
     cleanup();
   }
   $('#ly-3d-open').addEventListener('click', () => {
-    if (!app.betaOpen()) return;
     if (!state.sites.length) { app.toast(t('ly.3d.noSite')); return; }
     cleanup();
     frame = app.layout?.frame || localFrame(...(state.origin || state.sites[0][0]));

@@ -23,7 +23,7 @@
  *   project.js      search, coordinates dialog, file open / import, clear, new project
  *   exports.js      DXF, KML, JSON, PNG, cable CSV downloads
  *   print.js        project sheet preview and print
- *   share.js        hashParams / applyHash;  beta.js  beta gate
+ *   share.js        hashParams / applyHash
  *   underlay.js     the DXF topographic underlay (own module; created here and shared as app.underlay)
  */
 import { createMap } from './map.js?v=__BUILD__';
@@ -48,7 +48,6 @@ import { createSidebar } from './sidebar.js?v=__BUILD__';
 import { createProject } from './project.js?v=__BUILD__';
 import { createExports } from './exports.js?v=__BUILD__';
 import { createPrint } from './print.js?v=__BUILD__';
-import { createBetaGate } from './beta.js?v=__BUILD__';
 import { createShare } from './share.js?v=__BUILD__';
 import { createUndoToast } from './undo-toast.js?v=__BUILD__';
 import { createSelection } from './selection.js?v=__BUILD__';
@@ -185,7 +184,6 @@ export function createLayoutTool({ root, toast, changed }) {
   Object.assign(app, createProject(app));
   Object.assign(app, createExports(app));
   Object.assign(app, createPrint(app));
-  Object.assign(app, createBetaGate(app));
   Object.assign(app, createShare(app));
   Object.assign(app, createTerrainView(app));
 
@@ -196,9 +194,8 @@ export function createLayoutTool({ root, toast, changed }) {
 
   return {
     id: 'layout',
-    onShow() { app.betaGate(); map.redraw(); app.updateScale(); },
+    onShow() { map.redraw(); app.updateScale(); },
     onHide() {
-      app.betaReset();
       app.closePreview();
       app.closeTerrain();
     },
@@ -216,6 +213,6 @@ export function createLayoutTool({ root, toast, changed }) {
     },
     hashParams: app.hashParams,
     applyHash: app.applyHash,
-    print() { if (app.betaOpen() && app.openPreview()) app.printSheet(); },
+    print() { if (app.openPreview()) app.printSheet(); },
   };
 }

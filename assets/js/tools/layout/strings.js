@@ -530,10 +530,6 @@ registerStrings({
     'ly.stremma': 'στρ.',
 
     'ly.grp.export': 'Εξαγωγή',
-    'ly.beta.title': 'Δοκιμαστική έκδοση',
-    'ly.beta.code': 'Κωδικός πρόσβασης',
-    'ly.beta.go': 'Είσοδος',
-    'ly.beta.bad': 'Λάθος κωδικός.',
     'ly.print': 'Φύλλο έργου (PDF)',
     'ly.print.title': 'Προεπισκόπηση, εκτύπωση ή αποθήκευση σε PDF',
     'ly.p.name': 'Έργο',
@@ -1228,10 +1224,6 @@ registerStrings({
     'ly.stremma': 'str.',
 
     'ly.grp.export': 'Export',
-    'ly.beta.title': 'Beta version',
-    'ly.beta.code': 'Access code',
-    'ly.beta.go': 'Enter',
-    'ly.beta.bad': 'Wrong code.',
     'ly.print': 'Project sheet (PDF)',
     'ly.print.title': 'Preview, print or save as PDF',
     'ly.p.name': 'Project',

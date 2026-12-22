@@ -151,7 +151,7 @@ export function createInteraction(app) {
   document.addEventListener('keydown', (e) => {
     const at = e.target;
     if (e.defaultPrevented || root.hidden || at === mapEl || !(at === document.body || root.contains(at))) return;
-    if (document.querySelector('dialog[open]') || !$('#ly-print').hidden || !$('#ly-beta').hidden) return;
+    if (document.querySelector('dialog[open]') || !$('#ly-print').hidden) return;
     if (at === document.body) mapKey(e);
     else if (at !== typed && undoKey(e)) e.preventDefault();
     else if (at.matches('button') && ['Escape', 'Delete', 'Backspace'].includes(e.key)) mapKey(e);
