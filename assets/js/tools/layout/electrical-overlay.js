@@ -3,7 +3,7 @@ import { acCableShape, laneShape, trenchCableLanes } from './cable-graphics.js?v
 import { offsetLine } from './cable-quantities.js?v=__BUILD__';
 
 const TRENCH = '#bfb08c';
-const DC = '#ffc768';
+const DC = '#f7e48b';
 const AC = '#ceadf3';
 const LINK = '#e4e8e6';
 const JACKET = '#1b1f1c';
@@ -316,7 +316,7 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
       ctx.fill();
     }
     if (draft.endpoints) {
-      stroke('#ffc768', 2);
+      stroke('#f7e48b', 2);
       for (const point of draft.endpoints) {
         ctx.beginPath();
         ctx.arc(...project(point), 7, 0, Math.PI * 2);

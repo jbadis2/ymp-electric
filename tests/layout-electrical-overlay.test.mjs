@@ -41,7 +41,7 @@ function render(options = {}) {
 
 test('the overview shows shared routes and inverter labels, with details for the selected string only', () => {
   const overview = render();
-  assert.ok(overview.strokes.includes('#ffc768'));
+  assert.ok(overview.strokes.includes('#f7e48b'));
   assert.equal(overview.strokes.filter((color) => color === '#ceadf3').length, 1);
   assert.ok(!overview.strokes.includes('#c8102e'));
   assert.ok(!overview.strokes.includes('#16181b'));
@@ -54,7 +54,7 @@ test('the overview shows shared routes and inverter labels, with details for the
   assert.ok(!selected.labels.includes('−'));
 
   const exported = render({ detail: true });
-  assert.ok(!exported.strokes.includes('#ffc768'));
+  assert.ok(!exported.strokes.includes('#f7e48b'));
   assert.ok(exported.strokes.includes('#c8102e'));
   assert.ok(exported.strokes.includes('#16181b'));
   assert.ok(exported.labels.includes('+') && exported.labels.includes('−'));
