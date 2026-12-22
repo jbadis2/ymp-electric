@@ -1508,7 +1508,6 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-bar #ly-ss-name { order: -1; width: 110px; font-weight: 650; }
 .ly-bar-field { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: rgba(237, 240, 233, .8); }
 .ly-bar .ly-bar-field input { width: 64px; }
-.ly-bar #ly-ss-kva { width: 76px; }
 .ly-bar.ly-bar-warn { border-color: var(--danger); }
 .ly-el-stations { display: grid; gap: 2px; }
 .ly-electrical-fields .ly-el-station { font-size: 12px; }
@@ -1853,7 +1852,7 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
    same dark plate. Not blurred: the canvas below redraws all the time.
    ========================================================================== */
 #tool-layout {
-  --ly-plate: rgba(15, 18, 15, .94);
+  --ly-plate: rgba(15, 18, 15, .97);
   --ly-plate-line: rgba(255, 255, 255, .14);
   --ly-plate-fill: rgba(255, 255, 255, .075);
   --ly-plate-hover: rgba(255, 255, 255, .15);
@@ -1900,17 +1899,18 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
 }
 .ly-attr { padding: 3px 8px; font-size: 10px; color: #fff; background: rgba(15, 18, 15, .72); }
 .ly-status { align-items: center; padding: 0 14px; line-height: 30px; font-size: 11.5px; }
-.ly-status .ly-status-right { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+#ly-status-msg:empty { display: none; }
+.ly-status .ly-status-right { margin-left: auto; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
 /* selection bar: what is selected | its actions | delete. The actions wrap inside their own column. */
 .ly-dock { bottom: 46px; }
 .ly-bar, .ly-undo-toast { flex-wrap: nowrap; justify-content: flex-start; gap: 6px; padding: 5px; font-size: 12.5px; }
 .ly-bar-title, .ly-undo-toast > span {
-  flex: 0 1 auto; max-width: 270px; padding: 0 8px; font-size: 12.5px; font-weight: 650; line-height: 1.25;
-  font-variant-numeric: tabular-nums; text-wrap: balance;
+  flex: none; padding: 0 8px; font-size: 12.5px; font-weight: 650; line-height: 1.25; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.ly-undo-toast > span { max-width: none; }
+.ly-undo-toast > span { flex: 0 1 auto; white-space: normal; }
 .ly-bar-group { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; padding-left: 7px; border-left: 1px solid var(--ly-plate-line); }
+.ly-bar .ly-bar-name { flex: none; }
 .ly-bar .ly-bar-name, .ly-bar > .ly-bar-title[hidden] ~ .ly-bar-group { padding-left: 0; border-left: 0; }
 .ly-bar .ly-bar-group:not(:has(> :not([hidden]))) { display: none; }
 .ly-bar .ly-bar-name:not([hidden]) + .ly-bar-title { padding-left: 4px; font-weight: 500; color: #c4cac0; }
@@ -1965,10 +1965,14 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
   .ly-tools { display: grid; grid-template-columns: repeat(4, 36px); }
   .ly-tool-sep { display: none; }
   .ly-tool-pair { display: contents; }
+  .ly-bar :is(#ly-el-inverter-name, #ly-ss-name) { width: 96px; }
 }
-@container ly-map (max-width: 700px) {
+@container ly-map (max-width: 800px) {
   .ly-bar { flex-wrap: wrap; }
-  .ly-bar > .ly-bar-title { flex: 1 1 0; max-width: none; }
+  .ly-bar .ly-bar-btn, .ly-app .ly-bar :is(select, input) { padding-left: 9px; }
+  .ly-bar .ly-bar-btn { padding-right: 9px; }
+  .ly-bar > .ly-bar-title { flex: 1 1 0; white-space: normal; }
+  .ly-bar-group > .ly-bar-title { flex: 0 1 auto; white-space: normal; }
   .ly-bar .ly-bar-del { order: 1; margin-left: auto; }
   .ly-bar .ly-bar-del::before { content: none; }
   .ly-bar-group:not(.ly-bar-name) { order: 2; flex-basis: 100%; padding-left: 0; border-left: 0; }
@@ -2023,7 +2027,8 @@ html[data-tool="layout"] .toast {
 #ly-3d-reset { position: relative; margin-left: 9px; }
 #ly-3d-reset::before { content: ''; position: absolute; inset: 7px auto 7px -6px; width: 1px; background: var(--ly-plate-line); }
 #tool-layout .ly-3d-footer { padding: 10px 18px; border-top: 1px solid var(--line); }
-.ly-3d-footer .ly-3d-feedback:has(> #ly-3d-status:not(:empty)) { padding-right: 14px; border-right: 1px solid var(--line-strong); color: var(--ink); }
+.ly-3d-footer .ly-3d-feedback { color: var(--ink); }
+@media (min-width: 700px) { .ly-3d-feedback:has(> #ly-3d-status:not(:empty)) { padding-right: 14px; border-right: 1px solid var(--line-strong); } }
 .ly-3d-footer a { color: var(--ink-2); text-underline-offset: 3px; }
 
 /* PDF preview: its fields in two even rows, the actions beside them, the sheet on a drawing board */
