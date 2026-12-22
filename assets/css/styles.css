@@ -2298,8 +2298,9 @@ html[data-tool="layout"] .toast {
 @media screen and (max-width: 600px) { #tool-pitch .d-greek { font-size: 16px; } }
 
 /* ==========================================================================
-   PV Sizing — visual polish (look only: same structure and content)
-   The steps are nodes on one line that is wired as they are completed, and each
+   PV Sizing — workspace, wired steps and string drawing
+   Same frame as PV Layout and Pitch Calculator: inputs on the left, results on
+   top of the work area, the string layout from edge to edge. The steps are nodes on one line that is wired as they are completed, and each
    string is a module tapped onto its inverter's bus.
    Screen only, so the printed sheet stays exactly as it was.
    ========================================================================== */
@@ -2311,27 +2312,25 @@ html[data-tool="layout"] .toast {
     --sz-cap: color-mix(in srgb, var(--ink-2) 60%, var(--ink-3));
     --sz-soft: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
     --sz-field: color-mix(in srgb, var(--surface-2) 80%, var(--surface));
+    --sz-canvas: color-mix(in srgb, var(--bg) 60%, var(--surface));
     --sz-wire: color-mix(in srgb, var(--panel) 55%, var(--surface));
   }
   html[data-tool="sizing"] { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 
-  /* cards and numbered headings, as in the Pitch Calculator */
-  #tool-sizing .card {
-    box-shadow: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 1px 2px rgba(0, 0, 0, .04), 0 16px 36px -26px rgba(0, 0, 0, .42);
-  }
-  #tool-sizing .inputs { background: linear-gradient(180deg, var(--surface) 40%, color-mix(in srgb, var(--surface) 94%, var(--bg))); }
+  /* numbered headings, as in the Pitch Calculator */
   #tool-sizing .step {
-    border-radius: 8px; border: 1px solid color-mix(in srgb, var(--pop) 45%, var(--line));
+    border-radius: 7px; border: 1px solid color-mix(in srgb, var(--pop) 45%, var(--line));
     background: color-mix(in srgb, var(--pop) 12%, var(--surface)); color: var(--pop);
   }
-  #tool-sizing .eyebrow { font-size: 16px; letter-spacing: -.01em; color: var(--ink); }
+  #tool-sizing .eyebrow { margin: 0; font-size: 16px; letter-spacing: -.01em; color: var(--ink); }
   #tool-sizing .badge { background: var(--sz-soft); }
   #tool-sizing .link-btn {
     height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 9px;
     background: var(--sz-soft); font-size: 12px; text-decoration: none;
-    transition: border-color var(--sz-ease), color var(--sz-ease), box-shadow var(--sz-ease);
+    transition: border-color var(--sz-ease), color var(--sz-ease);
   }
-  #tool-sizing .link-btn:hover { color: var(--ink); border-color: color-mix(in srgb, var(--pop) 55%, var(--line-strong)); box-shadow: 0 4px 14px -8px rgba(var(--pop-rgb), .55); }
+  #tool-sizing .link-btn:hover { color: var(--ink); border-color: color-mix(in srgb, var(--pop) 55%, var(--line-strong)); }
+  #tool-sizing .link-btn:active { background: var(--surface-2); }
   #tool-sizing .link-btn:focus-visible { outline: none; border-color: var(--pop); box-shadow: var(--sz-ring); }
 
   /* form steps: nodes on a line, dashed until the step is complete */
@@ -2339,7 +2338,7 @@ html[data-tool="layout"] .toast {
   #tool-sizing .sz-step { position: relative; padding-bottom: 12px; border: 0; border-radius: 0; background: none; box-shadow: none; }
   #tool-sizing .sz-step:last-child { padding-bottom: 0; }
   #tool-sizing .sz-step-head {
-    min-height: 52px; margin: 0 -8px; padding: 6px 8px; border-radius: 10px;
+    gap: 8px; min-height: 52px; margin: 0 -8px; padding: 6px 8px; border-radius: 10px;
     transition: background var(--sz-ease), box-shadow var(--sz-ease);
   }
   #tool-sizing .sz-step-head:hover { background: var(--sz-soft); }
@@ -2363,12 +2362,12 @@ html[data-tool="layout"] .toast {
   #tool-sizing .sz-step.has-error .sz-step-status { color: var(--danger); }
   #tool-sizing .sz-step-chevron { transition: transform var(--sz-ease), stroke var(--sz-ease); }
   #tool-sizing .sz-step-head:hover .sz-step-chevron { stroke: var(--ink); }
-  #tool-sizing .sz-step-body { min-width: 0; padding: 8px 0 12px 40px; }
+  #tool-sizing .sz-step-body { min-width: 0; padding: 8px 0 12px 36px; }
   #tool-sizing .sz-step:last-child .sz-step-body { padding-bottom: 0; }
 
   /* next: quiet until the step is complete, then the way forward */
   #tool-sizing .btn {
-    height: 42px; margin-top: 4px; border-radius: 10px; background: var(--sz-soft);
+    height: 38px; margin-top: 4px; border-radius: 10px; background: var(--sz-soft);
     transition: background var(--sz-ease), color var(--sz-ease), border-color var(--sz-ease), box-shadow var(--sz-ease), transform var(--sz-ease);
   }
   #tool-sizing .btn:hover { border-color: color-mix(in srgb, var(--pop) 55%, var(--line-strong)); box-shadow: 0 4px 14px -8px rgba(var(--pop-rgb), .55); }
@@ -2378,7 +2377,7 @@ html[data-tool="layout"] .toast {
 
   /* fields */
   #tool-sizing .sz-step input[type="text"] {
-    border-radius: 10px; background: var(--sz-field);
+    height: 38px; border-radius: 10px; background: var(--sz-field);
     transition: border-color var(--sz-ease), box-shadow var(--sz-ease);
   }
   #tool-sizing .sz-step input[type="text"]:hover { border-color: color-mix(in srgb, var(--pop) 35%, var(--line-strong)); }
@@ -2386,21 +2385,29 @@ html[data-tool="layout"] .toast {
   #tool-sizing .sz-step .field.invalid input[type="text"] { border-color: var(--danger); }
   #tool-sizing .sz-step .field.invalid input[type="text"]:focus { box-shadow: var(--sz-ring-bad); }
   #tool-sizing .input-unit i { color: var(--sz-cap); }
+  #tool-sizing .row-2 { align-items: start; }
+  #tool-sizing .row-2 .lbl { text-wrap: balance; }
+  #tool-sizing .sz-coef .input-unit input { padding: 0 46px 0 10px; }
+  #tool-sizing .sz-coef .input-unit i { right: 10px; font-size: 12px; }
 
-  /* results, as in the Pitch Calculator */
-  #tool-sizing .hero::before {
-    width: 640px; height: 460px; left: -240px; top: -250px;
-    background: radial-gradient(closest-side, var(--sun-soft), var(--glow-yellow) 45%, transparent);
+  /* results: one large figure, three smaller ones on the same baseline */
+  #tool-sizing .hero::before, #tool-sizing .hero::after { content: none; }
+  #tool-sizing .hero-label, #tool-sizing .metrics dt { font-size: 13px; line-height: 20px; font-weight: 600; color: var(--ink-2); }
+  #tool-sizing .hero-value { margin: 0; font-size: 60px; line-height: 64px; white-space: nowrap; }
+  #tool-sizing .hero-value .unit {
+    margin-left: 10px; font-size: 24px; font-weight: 500;
+    color: var(--sz-cap); background: none; -webkit-text-fill-color: currentColor;
   }
-  #tool-sizing .results:not(.stale) .hero-value { text-shadow: 0 0 28px rgba(var(--pop-rgb), .16); }
-  #tool-sizing .hero-value .unit { text-shadow: none; }
-  #tool-sizing .hero-sub { border-radius: 10px; }
+  #tool-sizing .hero-sub { padding: 0; border: 0; border-radius: 0; background: none; text-wrap: balance; }
   #tool-sizing form:has(.field.invalid) .hero-sub {
-    color: var(--danger); font-weight: 600;
-    background: color-mix(in srgb, var(--danger) 9%, var(--surface)); border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+    padding: 2px 10px; border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent); border-radius: 10px;
+    color: var(--danger); font-weight: 600; background: color-mix(in srgb, var(--danger) 9%, var(--surface));
   }
-  #tool-sizing .metrics > div { border-radius: 10px; }
-  #tool-sizing .metrics > div:not(.accent) { background: var(--sz-soft); }
+  #tool-sizing .metrics > div { padding: 0; border: 0; border-radius: 0; background: none; justify-content: flex-start; gap: 0; }
+  #tool-sizing .metrics .wide { grid-column: auto; }
+  #tool-sizing .metrics dd { font-size: 26px; line-height: 40px; letter-spacing: -.02em; white-space: nowrap; }
+  #tool-sizing .metrics .accent dd { font-size: 34px; }
+  #tool-sizing .results:not(.stale) .metrics .accent dd { color: var(--pop); }
 
   /* modules per string: one instrument, stepper and allowed range side by side */
   #tool-sizing .sz-h6 { gap: 32px; margin-bottom: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--sz-soft); }
@@ -2422,12 +2429,15 @@ html[data-tool="layout"] .toast {
   #tool-sizing .sz-stepper-btn:active { background: rgba(var(--pop-rgb), .26); }
   #tool-sizing .sz-stepper-btn:focus-visible { outline: 2px solid var(--pop); outline-offset: -4px; border-radius: 10px; }
 
+  #tool-sizing .sz-h6:has(> .sz-range[hidden])::after {   /* the gauge waits for the limits */
+    content: ''; height: 8px; margin-top: 42px; border: 1px dashed var(--line-strong); border-radius: 999px;
+  }
   #tool-sizing .sz-range { padding-top: 0; }
   #tool-sizing .sz-range-head { align-items: center; min-height: 24px; }
   #tool-sizing .sz-status:is(.sz-ok, .sz-bad) { padding: 2px 10px; border: 1px solid; border-radius: 999px; }
   #tool-sizing .sz-status.sz-ok { color: color-mix(in srgb, var(--ok) 80%, var(--ink)); background: color-mix(in srgb, var(--ok) 10%, var(--surface)); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
   #tool-sizing .sz-status.sz-bad { background: color-mix(in srgb, var(--danger) 9%, var(--surface)); border-color: color-mix(in srgb, var(--danger) 50%, transparent); }
-  #tool-sizing .sz-range-bar { height: 8px; margin: 18px 0 14px; background: var(--surface); border-color: var(--line-strong); }
+  #tool-sizing .sz-range-bar { height: 8px; margin: 18px 0 12px; background: var(--surface); border-color: var(--line-strong); }
   #tool-sizing .sz-range-fill { border-radius: 0; background: var(--pop); opacity: 1; }
   #tool-sizing .sz-range-fill::before, #tool-sizing .sz-range-fill::after {
     content: ''; position: absolute; top: -5px; bottom: -5px; width: 2px; border-radius: 2px; background: var(--pop);
@@ -2440,9 +2450,9 @@ html[data-tool="layout"] .toast {
 
   /* one card per inverter type */
   #tool-sizing .sz-groups { grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 16px; }
-  #tool-sizing .sz-group { padding: 16px 16px 16px 20px; border-radius: 14px; background: var(--sz-soft); }
+  #tool-sizing .sz-group { --sz-card: var(--sz-soft); padding: 16px 16px 16px 20px; border-radius: 14px; background: var(--sz-card); }
   #tool-sizing .sz-group::before { z-index: 1; top: 16px; bottom: 16px; background: var(--sz-wire); }
-  #tool-sizing .sz-group.is-warn { border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: color-mix(in srgb, var(--danger) 4%, var(--surface)); }
+  #tool-sizing .sz-group.is-warn { --sz-card: color-mix(in srgb, var(--danger) 4%, var(--surface)); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
   #tool-sizing .sz-group.is-warn::before { background: var(--danger); }
   #tool-sizing .sz-group-head { align-items: center; min-height: 24px; }
   #tool-sizing .sz-group-count { padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); color: var(--ink-2); }
@@ -2453,14 +2463,13 @@ html[data-tool="layout"] .toast {
   #tool-sizing .sz-chips { gap: 12px 6px; margin: 0 -16px 8px -20px; padding: 0 16px 10px 20px; overflow: hidden; }
   #tool-sizing .sz-chip { position: relative; min-width: 36px; height: 44px; padding: 0 6px; border-radius: 6px; font-size: 13px; }
   #tool-sizing .sz-chip:not(.more, .left) { padding-bottom: 24px; border-radius: 0; background: none; color: var(--ink); }
-  #tool-sizing .sz-chip:not(.more, .left)::before {
-    --sz-cell: color-mix(in srgb, var(--panel) 30%, var(--surface));
+  #tool-sizing .sz-chip:not(.more, .left)::before {   /* the glass of the modules in Pitch Calculator and on the map */
     content: ''; position: absolute; inset: auto 0 0; height: 22px; border-radius: 3px;
-    border: 1px solid color-mix(in srgb, var(--panel) 85%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--panel) 70%, #8fa9d6);
     background:
-      linear-gradient(var(--sz-cell), var(--sz-cell)) 0 50% / 100% 1px no-repeat,
-      repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), var(--sz-cell) calc(25% - 1px) 25%),
-      color-mix(in srgb, var(--panel) 58%, var(--surface));
+      linear-gradient(rgba(255, 255, 255, .24), rgba(255, 255, 255, .24)) 0 50% / 100% 1px no-repeat,
+      repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), rgba(255, 255, 255, .24) calc(25% - 1px) 25%),
+      linear-gradient(160deg, #4c7fd4, #22488f 48%, #14294f);
   }
   #tool-sizing .sz-chip:not(.left)::after {
     content: ''; position: absolute; right: calc(50% - 1px); top: 100%; width: 1200px; height: 8px;
@@ -2472,17 +2481,98 @@ html[data-tool="layout"] .toast {
 
   /* nothing calculated yet: the drawing waits, unwired */
   #tool-sizing .sz-groups:empty::before {
-    --sz-ghost: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='116' fill='none' stroke='%23000' stroke-width='1.5'%3E%3Cdefs%3E%3Cg id='m'%3E%3Crect x='110' y='20' width='44' height='58' rx='5'/%3E%3Cpath d='M124.7 20v58M139.3 20v58M110 39.3h44M110 58.6h44' stroke-width='.8'/%3E%3C/g%3E%3C/defs%3E%3Cuse href='%23m'/%3E%3Cuse href='%23m' x='64'/%3E%3Cuse href='%23m' x='128'/%3E%3Cuse href='%23m' x='192'/%3E%3Cuse href='%23m' x='256'/%3E%3Crect x='10' y='34' width='48' height='66' rx='8'/%3E%3Cpath d='M22 67c4-9 8-9 12 0s8 9 12 0'/%3E%3Cpath d='M58 90h330M132 78v12M196 78v12M260 78v12M324 78v12M388 78v12' stroke-dasharray='4 4'/%3E%3C/svg%3E");
-    content: ''; display: block; height: 116px; background: var(--line-strong);
+    --sz-ghost: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 812 240' fill='none' stroke='%23000' stroke-width='1.6'%3E%3Cdefs%3E%3Cg id='m'%3E%3Crect width='72' height='46' rx='5'/%3E%3Cpath d='M18 0v46M36 0v46M54 0v46M0 23h72' stroke-width='.8'/%3E%3C/g%3E%3C/defs%3E%3Cuse href='%23m' x='150' y='8'/%3E%3Cuse href='%23m' x='234' y='8'/%3E%3Cuse href='%23m' x='318' y='8'/%3E%3Cuse href='%23m' x='402' y='8'/%3E%3Cuse href='%23m' x='486' y='8'/%3E%3Cuse href='%23m' x='570' y='8'/%3E%3Cuse href='%23m' x='654' y='8'/%3E%3Cuse href='%23m' x='738' y='8'/%3E%3Cuse href='%23m' x='150' y='90'/%3E%3Cuse href='%23m' x='234' y='90'/%3E%3Cuse href='%23m' x='318' y='90'/%3E%3Cuse href='%23m' x='402' y='90'/%3E%3Cuse href='%23m' x='486' y='90'/%3E%3Cuse href='%23m' x='570' y='90'/%3E%3Cuse href='%23m' x='654' y='90'/%3E%3Cuse href='%23m' x='738' y='90'/%3E%3Cuse href='%23m' x='150' y='172'/%3E%3Cuse href='%23m' x='234' y='172'/%3E%3Cuse href='%23m' x='318' y='172'/%3E%3Cuse href='%23m' x='402' y='172'/%3E%3Cuse href='%23m' x='486' y='172'/%3E%3Cuse href='%23m' x='570' y='172'/%3E%3Cuse href='%23m' x='654' y='172'/%3E%3Cuse href='%23m' x='738' y='172'/%3E%3Crect x='4' y='72' width='72' height='96' rx='10'/%3E%3Cpath d='M20 120c6-14 12-14 18 0s12 14 18 0'/%3E%3Cpath d='M76 120h44M120 68v164M186 54v14M270 54v14M354 54v14M438 54v14M522 54v14M606 54v14M690 54v14M774 54v14M120 68h654M186 136v14M270 136v14M354 136v14M438 136v14M522 136v14M606 136v14M690 136v14M774 136v14M120 150h654M186 218v14M270 218v14M354 218v14M438 218v14M522 218v14M606 218v14M690 218v14M774 218v14M120 232h654' stroke-dasharray='5 5'/%3E%3C/svg%3E");
+    content: ''; display: block; width: 100%; max-width: 960px; height: 180px; margin: auto; background: var(--line-strong);
     -webkit-mask: var(--sz-ghost) center / contain no-repeat; mask: var(--sz-ghost) center / contain no-repeat;
   }
 
+  /* ── wide: the workspace, with the frame of the Pitch Calculator ── */
+  @media (min-width: 1100px) {
+    html[data-tool="sizing"] body { min-height: 100vh; display: flex; flex-direction: column; }
+    html[data-tool="sizing"] .topbar { max-width: none; width: 100%; padding: 12px 20px; }
+    html[data-tool="sizing"] .layout { flex: 1; display: grid; width: 100%; max-width: none; padding: 0; }
+    html[data-tool="sizing"] .footer { display: none; }
+    #tool-sizing, #sz-form { display: grid; }
+    #tool-sizing { border-top: 1px solid var(--line); background: var(--surface); }
+    #tool-sizing .grid { grid-template-columns: 320px minmax(0, 1fr); gap: 0; align-items: stretch; }
+    #tool-sizing .card { border: 0; border-radius: 0; box-shadow: none; background: none; }
+    #tool-sizing .inputs { padding: 16px; }
+    #tool-sizing .results { display: flex; flex-direction: column; gap: 0; border-left: 1px solid var(--line); }
+
+    #tool-sizing .hero {
+      grid-template-columns: minmax(270px, 1.15fr) minmax(0, 2fr); gap: 8px 0; align-items: start;
+      padding: 14px 24px 12px; overflow: visible;
+    }
+    #tool-sizing .hero-main { display: contents; }
+    #tool-sizing .eyebrow { grid-area: 1 / 1; }
+    #tool-sizing .hero-sub { grid-area: 1 / 2; align-self: center; justify-self: end; text-align: right; }
+    #tool-sizing form:has(.field.invalid) .hero-sub { margin-block: -1px; }
+    #tool-sizing .hero-label { grid-area: 2 / 1; align-self: end; }
+    #tool-sizing .hero-value { grid-area: 3 / 1; margin-top: -8px; min-height: 77px; }   /* same strip with and without the unit */
+    #tool-sizing .metrics { grid-area: 2 / 2 / span 2; grid-template: subgrid / 1fr 1fr 1.25fr; gap: 8px 0; }
+    #tool-sizing .metrics > div {   /* labels share a row, figures share a row */
+      display: grid; grid-row: 1 / -1; grid-template-rows: subgrid; row-gap: 8px;
+      padding: 0 8px 0 clamp(14px, 1.6vw, 24px); border-left: 1px solid var(--line);
+    }
+    #tool-sizing .metrics dt { align-self: end; }
+    #tool-sizing .metrics dd { position: relative; top: 12px; margin-top: -8px; line-height: 64px; }   /* same baseline as the large figure */
+    #tool-sizing .metrics .accent dd { top: 9px; }
+
+    /* the work area: a drawing sheet, a step below its cards */
+    #tool-sizing .sz-design {
+      flex: 1; display: flex; flex-direction: column; min-height: 480px; padding: 16px 24px 24px; border-top: 1px solid var(--line);
+      background: linear-gradient(var(--bg-grid) 1px, transparent 1px) 0 -1px / 28px 28px, linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px) -1px 0 / 28px 28px, var(--sz-canvas);
+    }
+    #tool-sizing .sz-design > .card-head { min-height: 26px; margin-bottom: 12px; }
+    #tool-sizing .sz-design .badge { background: var(--surface); }
+    #tool-sizing .sz-h6 { padding: 16px 20px; background: var(--surface); }
+    #tool-sizing .sz-stepper { background: var(--sz-field); }
+    #tool-sizing .sz-group { --sz-card: var(--surface); padding: 16px 20px 18px; }
+    #tool-sizing .sz-group.is-warn { --sz-card: color-mix(in srgb, var(--danger) 4%, var(--surface)); }
+    #tool-sizing .sz-groups:empty { flex: 1; display: grid; }
+    #tool-sizing .sz-groups:empty::before { height: min(100%, 284px); }
+
+    /* the inverter is drawn too: its strings meet on one busbar */
+    #tool-sizing .sz-group::before { content: none; }
+    #tool-sizing .sz-chips { position: relative; align-content: center; gap: 14px 8px; min-height: 92px; margin: 0 -20px 12px; padding: 0 20px 10px 116px; }
+    #tool-sizing .sz-chip { min-width: 48px; height: 54px; font-size: 14px; }
+    #tool-sizing .sz-chip:not(.more, .left) { padding-bottom: 32px; }
+    #tool-sizing .sz-chip:not(.more, .left)::before { height: 30px; }
+    #tool-sizing .sz-chips::before {
+      content: ''; position: absolute; z-index: 1; inset: 0 auto 0 0; width: 96px; border-right: 3px solid var(--sz-wire);
+      background: linear-gradient(var(--sz-wire), var(--sz-wire)) 68px 50% / 28px 2px no-repeat, var(--sz-card);
+    }
+    #tool-sizing .sz-chips::after {
+      --sz-inverter: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='64' fill='none' stroke='%23000' stroke-width='2'%3E%3Crect x='1' y='1' width='46' height='62' rx='8'/%3E%3Cpath d='M12 32c4-10 8-10 12 0s8 10 12 0'/%3E%3C/svg%3E");
+      content: ''; position: absolute; z-index: 1; left: 20px; top: calc(50% - 32px); width: 48px; height: 64px; background: var(--panel);
+      -webkit-mask: var(--sz-inverter) center no-repeat; mask: var(--sz-inverter) center no-repeat;
+    }
+    #tool-sizing .is-warn .sz-chips::after { background: var(--danger); }
+  }
+
+  @media (min-width: 1800px) {
+    #tool-sizing .sz-groups:empty::before { max-width: 1180px; height: min(100%, 349px); }
+    #tool-sizing .sz-chip { min-width: 54px; height: 60px; font-size: 15px; }
+    #tool-sizing .sz-chip:not(.more, .left) { padding-bottom: 36px; }
+    #tool-sizing .sz-chip:not(.more, .left)::before { height: 34px; }
+  }
+
+  /* ── narrow: the same parts as cards, one under the other ── */
+  @media (max-width: 1099.98px) {
+    #tool-sizing .grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    #tool-sizing .results { gap: 16px; }
+    #tool-sizing .hero { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    #tool-sizing .hero-label { margin-top: 12px; }
+    #tool-sizing .hero-sub { margin-top: 4px; text-wrap: pretty; }
+    #tool-sizing .metrics { grid-template-columns: 1fr 1fr 1.2fr; gap: 12px 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+  }
   @media (max-width: 680px) {
     #tool-sizing .btn { width: 100%; padding: 0 14px; justify-content: space-between; }
     #tool-sizing .btn span { display: inline; }
   }
   @media (max-width: 540px) {
     #tool-sizing .sz-h6 { gap: 16px; }
+    #tool-sizing .sz-h6:has(> .sz-range[hidden])::after { content: none; }
     #tool-sizing .sz-volts { font-size: 11px; }
     #tool-sizing .sz-stepper { align-self: stretch; }
     #tool-sizing .sz-stepper input { flex: 1; width: auto; min-width: 0; }
