@@ -6,7 +6,8 @@ import { drawSubstationFocus } from './substation-overlay.js?v=__BUILD__';
 
 const LIME = '#c8f03c', RED = '#ff4d4d', HALO = 'rgba(10, 11, 10, 0.78)';
 const LOOK = {
-  lime: { line: LIME, fill: 'rgba(200, 240, 60, 0.28)', glow: 'rgba(200, 240, 60, 0.45)' },
+  // white fill: a lime one turns orange on the panels of a red inverter
+  lime: { line: LIME, fill: 'rgba(255, 255, 255, 0.26)', glow: 'rgba(200, 240, 60, 0.45)' },
   red: { line: RED, fill: 'rgba(255, 60, 60, 0.42)', glow: 'rgba(255, 77, 77, 0.75)' },
 };
 
