@@ -1,5 +1,5 @@
 /**
- * PV Layout — Eraser: a click removes what lies on top under it — an inverter, the AC panel, a
+ * PV Layout — Eraser: a click removes what lies on top under it — an inverter, the AC panel, a battery, a
  * cable, a trench, a string — and, where nothing electrical is left, the panel itself. A box does
  * the same for everything in it: first the electrical objects, then (a second box) the panels.
  * What a click or the box would take is lit red before (selection-overlay.js).
@@ -13,6 +13,20 @@ export function createEraseMode(app) {
   let last = null;   // { at, sx, sy } of the last electrical object erased
 
   const justErased = (pt) => last && performance.now() - last.at < PAUSE && Math.hypot(pt.sx - last.sx, pt.sy - last.sy) < 12;
+
+  /** What a click takes before the panel: electrical equipment, a battery or PCS, then cables and strings. */
+  function targetAt(pt, module) {
+    const id = controls().equipmentAt(pt) ? null : app.storageControls.hit(pt);
+    return id != null ? { storage: new Set([id]) } : controls().eraseTarget(pt, module);
+  }
+  function targetIn({ x0, y0, x1, y1 }) {
+    const storage = app.storageControls.inBox({ x0, y0, x1, y1 }), target = controls().eraseBoxTarget(x0, y0, x1, y1);
+    return storage.size ? { ...target, storage } : target;
+  }
+  /** All of it as one undo step. */
+  function takeTarget({ storage, ...target }) {
+    controls().erase(target, storage ? app.storageControls.drop(storage) : null);
+  }
 
   /** The panels in the box that it would remove, or bring back. */
   function panelsIn(box) {
@@ -32,11 +46,11 @@ export function createEraseMode(app) {
   function eraseHover() {
     const box = app.eraseBox, pt = app.hoverPt;
     if (box && box.moved) {
-      const target = box.restore ? null : controls().eraseBoxTarget(box.x0, box.y0, box.x1, box.y1);
+      const target = box.restore ? null : targetIn(box);
       return target ? { target } : { panels: panelsIn(box), restore: box.restore };
     }
     if (!pt || !insideAoi(pt.lon, pt.lat)) return null;
-    const restore = Boolean(pt.e?.shiftKey), target = restore ? null : controls().eraseTarget(pt, moduleAt(pt));
+    const restore = Boolean(pt.e?.shiftKey), target = restore ? null : targetAt(pt, moduleAt(pt));
     if (target) return { target };
     return justErased(pt) ? null : { panels: panelAt(pt, restore), restore };
   }
@@ -60,15 +74,18 @@ export function createEraseMode(app) {
     up(pt, moved) {
       const box = app.eraseBox;
       app.eraseBox = null;
-      if (box && moved && (box.restore || !controls().eraseIn(box.x0, box.y0, box.x1, box.y1))) take(panelsIn(box), box.restore);
+      if (box && moved) {
+        const target = box.restore ? null : targetIn(box);
+        if (target) takeTarget(target); else take(panelsIn(box), box.restore);
+      }
       map.redraw();
     },
     cancel() { app.eraseBox = null; },
     click(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return;
-      const restore = pt.e.shiftKey, target = restore ? null : controls().eraseTarget(pt, moduleAt(pt));
+      const restore = pt.e.shiftKey, target = restore ? null : targetAt(pt, moduleAt(pt));
       if (target) {
-        controls().erase(target);
+        takeTarget(target);
         last = { at: performance.now(), sx: pt.sx, sy: pt.sy };
       } else if (!justErased(pt)) take(panelAt(pt, restore), restore);
     },
@@ -77,7 +94,7 @@ export function createEraseMode(app) {
       return true;
     },
     context() { /* nothing to undo in this mode */ },
-    cursor: (pt) => (moduleAt(pt) || controls().eraseTarget(pt, null) ? 'pointer' : 'crosshair'),
+    cursor: (pt) => (moduleAt(pt) || targetAt(pt, null) ? 'pointer' : 'crosshair'),
     live: true,
   };
   app.modes.erase = erase;

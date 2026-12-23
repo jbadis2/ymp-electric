@@ -17,6 +17,8 @@ export function createSelection(app) {
     if (electrical) return electrical;
     if (app.selection.size && app.layout) return { kind: 'tables', ids: app.selection };
     if (app.selectedVertex) return { kind: 'corner', ids: only(0), vertex: app.selectedVertex };
+    const item = app.storageControls?.picked();
+    if (item) return { kind: 'storage', ids: only(item.id) };
     if (state.zones[app.selectedZone]) return { kind: 'zone', ids: only(app.selectedZone) };
     if (state.sites[app.selectedSite]) return { kind: 'site', ids: only(app.selectedSite) };
     return null;
@@ -29,6 +31,7 @@ export function createSelection(app) {
     const lists = zone !== app.selectedZone || site !== app.selectedSite;
     app.selectedZone = zone;
     app.selectedSite = site;
+    app.selectedStorage = kind === 'storage' ? id : null;
     app.selectedVertex = kind === 'corner' ? next.vertex : null;
     app.selection = kind === 'tables' ? new Set(next.ids) : new Set();
     controls().setSelection(ELECTRICAL.has(kind) ? next : null);
@@ -53,6 +56,8 @@ export function createSelection(app) {
   function objectAt(pt, handles = false) {
     const equipment = controls().equipmentAt(pt);
     if (equipment) return equipment;
+    const item = app.storageControls.hit(pt);
+    if (item != null) return { kind: 'storage', ids: only(item) };
     const handle = handles && hitHandle(pt);
     if (handle?.kind === 'vertex') return { kind: 'corner', ids: only(0), vertex: { ring: handle.ring, index: handle.index } };
     const module = moduleAt(pt), owner = module && app.layout.manualAssignments?.get(module.key);
@@ -85,6 +90,7 @@ export function createSelection(app) {
     const [id] = now.ids;
     if (now.kind === 'tables') app.deleteTables();
     else if (now.kind === 'corner') app.deleteVertex(now.vertex);
+    else if (now.kind === 'storage') app.storageControls.deleteSelected();
     else if (now.kind === 'zone') app.deleteZone(id);
     else if (now.kind === 'site') app.deleteSite(id);
     else controls().deleteSelected();

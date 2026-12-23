@@ -9,7 +9,8 @@ import { t } from '../../../i18n.js?v=__BUILD__';
 export function createPanMode(app) {
   const { state, map, pushHistory, ringRef, scr, hitHandle, moduleAt, tableAt, insideAoi } = app;
   const controls = () => app.electricalControls;
-  let press = null;   // what took the press: 'object' | 'corner' | 'tables' | 'box'
+  const storage = () => app.storageControls;
+  let press = null;   // what took the press: 'object' | 'storage' | 'corner' | 'tables' | 'box'
 
   function deleteVertex(v) {
     const ring = v && ringRef(v.ring);
@@ -42,6 +43,7 @@ export function createPanMode(app) {
       if (!insideAoi(pt.lon, pt.lat)) return false;
       const add = isAdd(pt.e);
       if (!add && controls().startDrag(pt)) { press = 'object'; return true; }
+      if (!add && storage()?.startDrag(pt)) { press = 'storage'; return true; }
       const h = hitHandle(pt);
       if (h && !pt.e.shiftKey) {
         // Ctrl (⌘) + drag on a corner: a new corner comes out of it
@@ -61,6 +63,7 @@ export function createPanMode(app) {
     },
     drag(pt) {
       if (press === 'object') { controls().dragTo(pt); return; }
+      if (press === 'storage') { storage()?.dragTo(pt); return; }
       if (press === 'tables') { app.modes.select.drag(pt); return; }
       if (press === 'box') { app.electricalBox.x1 = pt.sx; app.electricalBox.y1 = pt.sy; map.redraw(); return; }
       if (!app.dragging) return;
@@ -86,6 +89,7 @@ export function createPanMode(app) {
       const held = press;
       press = null;
       if (held === 'object') controls().finishDrag(pt, moved);
+      else if (held === 'storage') storage()?.finishDrag(pt, moved);
       else if (held === 'tables') { if (moved) app.modes.select.up(pt, true); else app.tableDrag = null; }
       else if (held === 'box') {
         const box = app.electricalBox;
@@ -99,6 +103,7 @@ export function createPanMode(app) {
     cancel() {
       press = null;
       controls().cancelDrag();
+      storage()?.cancelDrag();
       app.tableDrag = null;
       app.electricalBox = null;
       if (app.dragging?.pushed) app.siteChanged();
@@ -119,13 +124,13 @@ export function createPanMode(app) {
       if (h?.kind === 'vertex') deleteVertex(h);
     },
     cursor(pt) {
-      if (controls().dragTarget(pt) || hitHandle(pt) || onSelectedTable(pt)) return 'move';
+      if (controls().dragTarget(pt) || storage()?.hit(pt) != null || hitHandle(pt) || onSelectedTable(pt)) return 'move';
       if (lineToDrag(pt) && controls().dragTarget(pt, true)) return 'move';
       return moduleAt(pt) ? 'pointer' : app.layout ? 'default' : '';
     },
     key(e) {
-      if (e.key === 'Escape' && (controls().dragging() || app.electricalBox || app.tableDrag || app.dragging)) { app.modes.pan.cancel(); map.redraw(); return true; }
-      return app.selectionKey(e);
+      if (e.key === 'Escape' && (controls().dragging() || storage()?.dragging() || app.electricalBox || app.tableDrag || app.dragging)) { app.modes.pan.cancel(); map.redraw(); return true; }
+      return storage()?.key(e) || app.selectionKey(e);
     },
   };
 
@@ -133,7 +138,7 @@ export function createPanMode(app) {
     click(pt) { if (insideAoi(pt.lon, pt.lat)) app.pickAt(pt); },
     dblclick: (pt) => isAdd(pt.e) && (app.modes.hand.click(pt), true),
     cursor: () => '',
-    key: (e) => app.selectionKey(e),
+    key: (e) => storage()?.key(e) || app.selectionKey(e),
   };
 
   return { deleteVertex };

@@ -1,7 +1,7 @@
 /**
  * PV Layout — the rules of selection on the map, without DOM or drawing.
  * A selection is { kind, ids: Set } or null: one kind of object at a time.
- * Kinds: strings, cable (route keys), inverter, outlet, substation, trench, tables, zone, site, corner.
+ * Kinds: strings, cable (route keys), inverter, outlet, substation, trench, storage, tables, zone, site, corner.
  */
 
 const MANY = new Set(['strings', 'cable', 'tables']);   // kinds that hold several objects
@@ -67,7 +67,7 @@ export function stringsOnTables(strings, tableIds) {
 }
 
 /** [[kind, count]] of what a deletion takes, largest things first; the empty kinds left out. */
-export function countDeleted({ inverters = 0, strings = 0, cables = 0, trenches = 0, outlets = 0, tables = 0, panels = 0, zones = 0, sites = 0, substations = 0 }) {
-  return Object.entries({ site: sites, zone: zones, substation: substations, inverter: inverters, outlet: outlets, string: strings, cable: cables, trench: trenches, table: tables, panel: panels })
+export function countDeleted({ inverters = 0, strings = 0, cables = 0, trenches = 0, outlets = 0, tables = 0, panels = 0, zones = 0, sites = 0, substations = 0, containers = 0, cabinets = 0, pcs = 0 }) {
+  return Object.entries({ site: sites, zone: zones, substation: substations, container: containers, cabinet: cabinets, pcs, inverter: inverters, outlet: outlets, string: strings, cable: cables, trench: trenches, table: tables, panel: panels })
     .filter(([, n]) => n > 0);
 }

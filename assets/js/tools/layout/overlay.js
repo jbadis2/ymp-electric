@@ -10,6 +10,7 @@ import { manualElectricalLayers } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { drawSubstationLabels, drawSubstations } from './substation-overlay.js?v=__BUILD__';
 import { keepoutOf } from './substation.js?v=__BUILD__';
+import { drawStorage, drawStorageLabels } from './storage-overlay.js?v=__BUILD__';
 
 // Map overlay colours: the map is always a dark photo, so these do not follow the theme.
 const C = {
@@ -462,7 +463,9 @@ export function createOverlay(app) {
     const data = previewProject
       ? manualElectricalLayers(app.electricalSolutionFor(previewProject), previewProject.visible)
       : app.electricalDrawing;
-    // the substations under the cables and the equipment
+    // the batteries and the substations under the cables and the equipment
+    const storage = app.storageControls.view(forExport);
+    drawStorage(ctx, m, storage);
     const over = new Set(electricalControls.loads().filter((load) => load.over).map(({ id }) => id));
     const stationLabel = {
       name: (station) => {
@@ -481,6 +484,7 @@ export function createOverlay(app) {
       drawElectricalOverlay(ctx, m, { data, focus, detail: forExport, draft, trenches, terminals: stringing });
     }
     drawSubstationLabels(ctx, m, data.substations || [], stationLabel);
+    drawStorageLabels(ctx, m, storage);
     if (!forExport) {
       // the cables being dragged, at their new place
       ctx.setLineDash([]);

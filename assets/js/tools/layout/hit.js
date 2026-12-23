@@ -203,6 +203,7 @@ export function createHitTest(app) {
     ...(state.manualElectrical.acPoint ? [state.manualElectrical.acPoint] : []),
     ...state.manualElectrical.substations.map(({ point }) => point),
     ...state.manualElectrical.trenches.flat(),
+    ...state.storage.map(({ point }) => point),
   ];
 
   /* ── work area (AOI) ─────────────────────────────────────────────── */

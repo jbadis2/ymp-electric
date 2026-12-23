@@ -18,6 +18,7 @@
  *   selection.js    what is selected, for every tool; rules in selection-rules.js
  *   selection-bar.js      the bar on the map with the actions of the selection
  *   selection-overlay.js  how the selection and the eraser's target look on the map
+ *   storage-controls.js   batteries, cabinets and PCS: placing, editing, their section and bar fields; storage-overlay.js draws them
  *   undo-toast.js   "240 strings deleted · Undo"
  *   sidebar.js      sites / zones / roads lists, inputs (syncControls)
  *   project.js      search, coordinates dialog, file open / import, clear, new project
@@ -29,6 +30,7 @@
 import { createMap } from './map.js?v=__BUILD__';
 import { parseManualElectrical, solveManualElectrical, manualElectricalLayers } from './manual-electrical.js?v=__BUILD__';
 import { createManualElectricalControls } from './manual-electrical-controls.js?v=__BUILD__';
+import { createStorageControls } from './storage-controls.js?v=__BUILD__';
 import { createUnderlay } from './underlay.js?v=__BUILD__';
 import { numberFormat, t, parseNum } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS, createStore } from './state.js?v=__BUILD__';
@@ -100,6 +102,7 @@ export function createLayoutTool({ root, toast, changed }) {
   app.selectedZone = -1;
   app.selectedVertex = null;  // { ring: 's<i>' (site) | zone index, index }
   app.selectedSite = -1;
+  app.selectedStorage = null;  // id of the selected battery, cabinet or PCS
   app.stale = false;         // inputs changed since the last fill
   app.layout = null;         // { result, mods: [{ key, m: Float64Array(8) }], tabs: [Float64Array(8)], frame }
   app.layoutBase = null;     // the fill before the manual edits: { tables (with ids), geom, frame, params, fits }
@@ -162,6 +165,7 @@ export function createLayoutTool({ root, toast, changed }) {
     end: () => { app.setMode('pan'); mapEl.focus(); },
   });
   app.electricalControls = electricalControls;
+  app.storageControls = createStorageControls(app);
 
   /* ── modules: each adds its functions to app; app.x() calls are resolved when they run ── */
   Object.assign(app, createUndoToast(app));
