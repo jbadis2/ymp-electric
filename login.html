@@ -20,8 +20,15 @@
   <script src="assets/js/firebase-config.js?v=__BUILD__"></script>
   <script src="assets/js/access-key.js?v=__BUILD__"></script>
   <script type="module" src="assets/js/login.js?v=__BUILD__"></script>
+  <script type="module" src="assets/js/login-film.js?v=__BUILD__"></script>
 </head>
 <body class="auth-page">
+  <!-- behind everything: the camera travels through the park (login-film.js) -->
+  <div class="auth-film" aria-hidden="true">
+    <div class="auth-scene is-dusk"><video muted loop playsinline autoplay preload="none" disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true"></video></div>
+    <div class="auth-scene is-day"><video muted loop playsinline autoplay preload="none" disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true"></video></div>
+  </div>
+
   <header class="auth-top">
     <div class="lang-switch" role="group" data-i18n-aria="lang.aria">
       <button type="button" data-lang="el" lang="el">EL</button>

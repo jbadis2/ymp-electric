@@ -1,26 +1,68 @@
 /* ==========================================================================
    YMP Electric — login page (login.html). Builds on styles.css.
    Opens dark (login-theme.js) unless the visitor picked a theme; EL/EN and
-   the theme switch at the top. Big centred logo above a large centred card.
+   the theme switch at the top. Centred logo above a compact solid card, over
+   a slow flight through a solar park (login-film.js; a still until it plays).
    ========================================================================== */
 
-.auth-page { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+.auth-page {
+  position: relative; display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh;
+  background: #17211f;
+}
+:root[data-theme="light"] .auth-page { --ink-3: #62695f; background: #c9d8e4; }
+
+/* ── the park behind the page ─────────────────────────────────────────────
+   Day lies on top of dusk and only day fades, so a theme switch never dips.
+   Each scene: still picture, then the film, then a shade in its own colours
+   that keeps the footer readable (the logo has its own, below). The still of the other theme
+   is fetched only once login-film.js asks for it (.is-ready). */
+.auth-film { position: fixed; inset: 0; height: 100vh; height: 100lvh; z-index: -1; overflow: hidden; pointer-events: none; }
+.auth-scene { position: absolute; inset: 0; background: center / cover no-repeat; }
+.auth-scene.is-dusk { background-color: #17211f; }
+.auth-scene.is-day { background-color: #c9d8e4; opacity: 0; transition: opacity .7s ease; }
+:root[data-theme="light"] .auth-scene.is-day { opacity: 1; }
+:root[data-theme="dark"] .auth-scene.is-dusk, .auth-scene.is-dusk.is-ready { background-image: url("../img/login/park-dusk.webp"); }
+:root[data-theme="light"] .auth-scene.is-day, .auth-scene.is-day.is-ready { background-image: url("../img/login/park-day.webp"); }
+.auth-scene video {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  opacity: 0; transition: opacity 1.2s ease;
+}
+.auth-scene.is-playing video { opacity: 1; }
+.auth-scene::after { content: ''; position: absolute; inset: 0; }
+.auth-scene.is-dusk::after {
+  background:
+    linear-gradient(to top, rgba(8, 14, 13, .82), rgba(8, 14, 13, .5) 60px, transparent 190px),
+    linear-gradient(to bottom, rgba(16, 27, 36, .46), rgba(16, 27, 36, .34) 26%, transparent 58%);
+}
+.auth-scene.is-day::after {
+  background:
+    linear-gradient(to top, rgba(14, 34, 30, .78), rgba(14, 34, 30, .5) 60px, transparent 190px),
+    linear-gradient(to bottom, rgba(226, 237, 245, .4), rgba(226, 237, 245, .25) 24%, transparent 50%);
+}
 
 /* ── top: language + theme ────────────────────────────────────────────── */
-.auth-top { display: flex; justify-content: flex-end; gap: 8px; padding: 22px 28px 0; }
+.auth-top { position: absolute; top: 0; right: 0; display: flex; justify-content: flex-end; gap: 8px; padding: 20px 24px 0; }
+.auth-top .lang-switch, .auth-top .btn { border-color: var(--line); }
 
 /* ── centred column: logo + card ──────────────────────────────────────── */
 .auth-main {
   flex: 1; display: flex; align-items: center; justify-content: center;
-  width: 100%; padding: 24px 20px 40px;
+  width: 100%; padding: 20px 20px 8px; overflow-x: clip;
 }
-.auth-wrap { width: 100%; max-width: 520px; display: flex; flex-direction: column; align-items: center; }
+.auth-wrap { width: 100%; max-width: 420px; display: flex; flex-direction: column; align-items: center; }
 
-.auth-brand { display: flex; align-items: center; justify-content: center; gap: 20px; margin-bottom: 36px; }
-.auth-brand-mark { width: 92px; height: 92px; flex: none; }
-.auth-wordmark { font-size: 60px; line-height: 1; letter-spacing: -0.03em; }
+.auth-brand { display: flex; align-items: center; justify-content: center; gap: 13px; margin-bottom: 22px; }
+/* a soft shade in the sky's colours, so the logo reads over sun and panels alike */
+.auth-brand { position: relative; --halo: 16, 27, 36; }
+:root[data-theme="light"] .auth-brand { --halo: 226, 237, 245; }
+.auth-brand::before {
+  content: ''; position: absolute; z-index: -1; inset: -230px -420px -190px; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(var(--halo), .42), rgba(var(--halo), .37) 22%, rgba(var(--halo), .24) 46%, rgba(var(--halo), .09) 74%, transparent);
+}
+.auth-brand-mark { width: 56px; height: 56px; flex: none; }
+.auth-wordmark { font-size: 38px; font-weight: 400; line-height: 1; letter-spacing: -0.03em; color: var(--ink); }
 
-.auth-footer { width: 100%; text-align: center; }
+.auth-footer { width: 100%; padding: 8px 20px 14px; text-align: center; color: #eef2ea; }
 
 /* While Firebase checks for an earlier sign-in the card stays hidden (no flash
    for a visitor who is already signed in). If the check never answers, the
@@ -30,32 +72,32 @@ html.auth-checking .auth { visibility: hidden; animation: auth-reveal 0s 2.5s fo
 
 /* ── card ─────────────────────────────────────────────────────────────── */
 .auth {
-  width: 100%; padding: 40px 44px 36px;
-  border-radius: 22px;
-  box-shadow: 0 1px 0 rgba(18, 22, 18, .03), 0 24px 60px -28px rgba(18, 22, 18, .35);
+  width: 100%; padding: 26px 30px 26px;
+  border-radius: 18px;
+  box-shadow: 0 2px 6px rgba(8, 14, 13, .12), 0 28px 64px -24px rgba(8, 14, 13, .55);
 }
-.auth-title { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; margin: 0 0 26px; text-align: center; }
+.auth-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.3; margin: 0 0 18px; text-align: center; }
 
 /* ── sign in / new account switch ─────────────────────────────────────── */
 .auth-tabs {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 5px; margin-bottom: 28px;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 20px;
   background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px;
 }
 .auth-tabs button {
-  height: 44px; border: 0; border-radius: 999px; background: transparent; cursor: pointer;
-  font-size: 15px; font-weight: 600; color: var(--ink-3);
+  height: 36px; border: 0; border-radius: 999px; background: transparent; cursor: pointer;
+  font-size: 14px; font-weight: 600; color: var(--ink-3);
   transition: background-color .15s, color .15s, box-shadow .15s;
 }
 .auth-tabs button:hover { color: var(--ink); }
 .auth-tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
 
 /* ── fields ───────────────────────────────────────────────────────────── */
-.auth .field { margin-bottom: 18px; gap: 7px; }
-.auth .field label { font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.auth .field { margin-bottom: 14px; gap: 5px; }
+.auth .field label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .field-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .auth input[type="email"], .auth input[type="password"], .auth input[type="text"] {
-  width: 100%; height: 54px; padding: 0 16px;
-  border: 1px solid var(--line-strong); border-radius: 12px;
+  width: 100%; height: 46px; padding: 0 14px;
+  border: 1px solid var(--line-strong); border-radius: 10px;
   background: var(--bg); outline: none; font-size: 16px;
   transition: border-color .15s, box-shadow .15s, background-color .15s;
 }
@@ -63,32 +105,32 @@ html.auth-checking .auth { visibility: hidden; animation: auth-reveal 0s 2.5s fo
 .auth .field.invalid input { border-color: var(--danger); }
 .field-msg { font-size: 13px; color: var(--danger); }
 .field-msg:empty { display: none; }
-.auth-forgot { font-size: 14px; padding: 0; }
+.auth-forgot { font-size: 13px; padding: 0; }
 
 .auth-pass { position: relative; display: block; }
-.auth-pass input { padding-right: 52px; }
+.auth-pass input { padding-right: 48px; }
 .auth-eye {
-  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
-  display: grid; place-items: center; width: 42px; height: 42px;
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  display: grid; place-items: center; width: 38px; height: 38px;
   border: 0; border-radius: 10px; background: transparent; color: var(--ink-3); cursor: pointer;
 }
 .auth-eye:hover { color: var(--ink); }
-.auth-eye svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.auth-eye svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .auth-eye .i-eye-off { display: none; }
 .auth-eye[aria-pressed="true"] .i-eye { display: none; }
 .auth-eye[aria-pressed="true"] .i-eye-off { display: block; }
 
 /* ── messages + main button ───────────────────────────────────────────── */
 .auth-error, .auth-done {
-  margin: 4px 0 16px; padding: 12px 14px; border-radius: 12px; font-size: 15px;
+  margin: 2px 0 12px; padding: 10px 12px; border-radius: 10px; font-size: 14px;
 }
 .auth-error { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .auth-done { color: var(--ink); background: var(--sun-soft); }
 
 .auth-submit {
-  display: flex; align-items: center; justify-content: center; width: 100%; height: 56px; margin-top: 8px;
-  border: 0; border-radius: 12px; cursor: pointer;
-  background: var(--pop); color: var(--on-pop); font-size: 16px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center; width: 100%; height: 48px; margin-top: 6px;
+  border: 0; border-radius: 10px; cursor: pointer;
+  background: var(--pop); color: var(--on-pop); font-size: 15px; font-weight: 700;
   transition: filter .15s, transform .1s;
 }
 .auth-submit:hover { filter: brightness(1.06); }
@@ -103,41 +145,44 @@ html.auth-checking .auth { visibility: hidden; animation: auth-reveal 0s 2.5s fo
 
 /* ── other ways in (Google, Facebook) ─────────────────────────────────── */
 .auth-or {
-  display: flex; align-items: center; gap: 14px; margin: 26px 0 18px;
-  color: var(--ink-3); font-size: 14px;
+  display: flex; align-items: center; gap: 12px; margin: 18px 0 14px;
+  color: var(--ink-3); font-size: 13px;
 }
 .auth-or::before, .auth-or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
-.auth-social { display: flex; justify-content: center; gap: 16px; }
+.auth-social { display: flex; justify-content: center; gap: 12px; }
 .auth-social-btn {
-  display: grid; place-items: center; width: 76px; height: 56px;
-  border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); cursor: pointer;
+  display: grid; place-items: center; width: 64px; height: 44px;
+  border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); cursor: pointer;
   transition: border-color .15s, background-color .15s, transform .1s;
 }
 .auth-social-btn:hover { border-color: var(--ink-3); background: var(--surface-2); }
 .auth-social-btn:active { transform: translateY(1px); }
-.auth-social-btn svg { width: 26px; height: 26px; }
+.auth-social-btn svg { width: 22px; height: 22px; }
 
-.auth-back { display: block; margin: 18px auto 0; font-size: 14px; }
+.auth-back { display: block; margin: 14px auto 0; font-size: 13px; }
 
 /* ── confirm your e-mail ──────────────────────────────────────────────── */
-.auth-verify { text-align: center; font-size: 16px; }
+.auth-verify { text-align: center; font-size: 15px; }
 .auth-verify p { margin-bottom: 12px; overflow-wrap: anywhere; }
 .auth-mail {
-  width: 64px; height: 64px; margin: 0 auto 16px; display: block;
+  width: 52px; height: 52px; margin: 0 auto 12px; display: block;
   fill: none; stroke: var(--sun); stroke-width: 2; stroke-linejoin: round;
 }
 .auth-muted { color: var(--ink-3); font-size: 14px; }
 .auth-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 20px; margin-top: 18px; }
 
 /* ── phones ───────────────────────────────────────────────────────────── */
+@media (max-width: 760px) {
+  .auth-top { position: static; padding: 14px 16px 0; }
+}
 @media (max-width: 560px) {
-  .auth-top { padding: 14px 16px 0; }
-  .auth-main { padding: 16px 14px 28px; }
-  .auth-brand { gap: 12px; margin-bottom: 26px; }
-  .auth-brand-mark { width: 62px; height: 62px; }
-  .auth-wordmark { font-size: 42px; }
-  .auth { padding: 28px 20px 26px; border-radius: 18px; }
-  .auth-title { font-size: 22px; margin-bottom: 22px; }
-  .auth-tabs { margin-bottom: 22px; }
-  .auth-tabs button { font-size: 14px; }
+  .auth-main { padding: 14px 14px 8px; }
+  .auth-brand { gap: 11px; margin-bottom: 18px; }
+  .auth-brand-mark { width: 48px; height: 48px; }
+  .auth-wordmark { font-size: 33px; }
+  .auth { padding: 22px 20px 22px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-scene.is-day, .auth-scene video { transition: none; }
 }
