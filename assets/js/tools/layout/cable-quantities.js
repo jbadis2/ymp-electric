@@ -81,7 +81,7 @@ export function tableFrames(tables = [], { tilt = 0, mountHeight = 0.8 } = {}) {
   });
 }
 
-function spatialIndex(frames, cell = 25) {
+export function spatialIndex(frames, cell = 25) {
   const cells = new Map();
   const key = (i, j) => `${i}:${j}`;
   for (const f of frames) {
@@ -106,7 +106,7 @@ function spatialIndex(frames, cell = 25) {
   };
 }
 
-const insideFrame = (p, f) => {
+export const insideFrame = (p, f) => {
   const u = dot(p, f.d), v = dot(p, f.n);
   return u > f.u0 + 1e-6 && u < f.u1 - 1e-6 && v > f.v0 + 1e-6 && v < f.v1 - 1e-6;
 };
@@ -323,7 +323,10 @@ const pad = (n) => String(n).padStart(2, '0');
 /** Cable tags: INV1-S03+, INV1-S03−, INV1-S03-X1, INV1-S03-J1, INV1-AC. */
 export const cableTag = (inverter, string, suffix) => `${inverter == null ? '' : `INV${inverter + 1}-`}${string == null ? '' : `S${pad(string + 1)}`}${suffix}`;
 
-/** On the plan: + and − of a string 0.10 m apart, strings 0.25 m apart, + on the left toward the inverter (metres, left positive). */
+/**
+ * On the plan: + and − of a string 0.10 m apart, strings 0.25 m apart, + on the left toward the inverter
+ * (metres, left positive); `spread`: the widest lane of its inverter.
+ */
 export function conductorLanes(strings) {
   const byInverter = new Map();
   for (const { id, inverter } of strings) {
@@ -337,28 +340,10 @@ export function conductorLanes(strings) {
     const count = Math.min(ids.length, LANES);
     ids.forEach((id, rank) => {
       const centre = ((rank % count) - (count - 1) / 2) * LANE_STRING;
-      lanes.set(id, { positive: centre + LANE_PAIR / 2, negative: centre - LANE_PAIR / 2 });
+      lanes.set(id, { positive: centre + LANE_PAIR / 2, negative: centre - LANE_PAIR / 2, spread: ((count - 1) * LANE_STRING + LANE_PAIR) / 2 });
     });
   }
   return lanes;
-}
-
-/** A polyline offset sideways by d (left of the direction of travel positive in a y-up frame), mitred at the corners. */
-export function offsetLine(points, d) {
-  if (!d || points.length < 2) return points;
-  const normals = [];
-  for (let i = 1; i < points.length; i++) {
-    const dx = points[i][0] - points[i - 1][0], dy = points[i][1] - points[i - 1][1], len = Math.hypot(dx, dy) || 1;
-    normals.push([-dy / len, dx / len]);
-  }
-  return points.map(([x, y], i) => {
-    const a = normals[Math.max(0, i - 1)], b = normals[Math.min(normals.length - 1, i)];
-    let nx = a[0] + b[0], ny = a[1] + b[1];
-    const len = Math.hypot(nx, ny);
-    if (len < 1e-6) [nx, ny] = b; else { nx /= len; ny /= len; }
-    const scale = 1 / Math.max(0.35, nx * b[0] + ny * b[1]);
-    return [x + nx * d * scale, y + ny * d * scale];
-  });
 }
 
 /** The longest straight piece of a polyline: where its tag goes. */

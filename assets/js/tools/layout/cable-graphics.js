@@ -36,14 +36,17 @@ export function offsetCable(points, offsets, transition) {
   return shape;
 }
 
+const PARALLEL = 1e-4;   // sine of the angle below which two lines never meet: their corner would lie far away
+
 /**
  * A cable on its own lane: each segment shifted by its offset (left of the
  * direction of travel), corners mitred so that parallel lanes turn as
  * concentric right angles and never cross, a short jog of `turn` where the
  * lane changes on a straight run. Both ends are shifted too; the last segment
  * keeps at least `turn / 3` so that a lane never folds back at its end.
+ * `info.dropped` tells whether a leg shorter than the lanes beside it was left out.
  */
-export function laneShape(points, offsets, turn) {
+export function laneShape(points, offsets, turn, info = {}) {
   const segments = [];
   for (let i = 0; i + 1 < points.length; i++) {
     const a = points[i], b = points[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], size = Math.hypot(dx, dy);
@@ -57,8 +60,8 @@ export function laneShape(points, offsets, turn) {
   const lines = [];
   segments.forEach((segment, i) => {
     const previous = segments[i - 1];
-    if (previous && previous.u[0] * segment.u[0] + previous.u[1] * segment.u[1] > 1 - 1e-9
-      && Math.abs(previous.u[0] * segment.u[1] - previous.u[1] * segment.u[0]) < 1e-9) {
+    if (previous && previous.u[0] * segment.u[0] + previous.u[1] * segment.u[1] > 0
+      && Math.abs(previous.u[0] * segment.u[1] - previous.u[1] * segment.u[0]) < PARALLEL) {
       if (Math.abs(previous.o - segment.o) < 1e-9) return;
       const half = Math.min(turn / 2, previous.size / 2, segment.size / 2);
       const p = at(previous, previous.size - half), q = at(segment, half);
@@ -69,7 +72,7 @@ export function laneShape(points, offsets, turn) {
   });
   const meet = (l1, l2) => {
     const cross = l1.u[0] * l2.u[1] - l1.u[1] * l2.u[0];
-    if (Math.abs(cross) < 1e-9) return null;
+    if (Math.abs(cross) < PARALLEL) return null;
     const t = ((l2.p[0] - l1.p[0]) * l2.u[1] - (l2.p[1] - l1.p[1]) * l2.u[0]) / cross;
     return [l1.p[0] + l1.u[0] * t, l1.p[1] + l1.u[1] * t];
   };
@@ -85,6 +88,7 @@ export function laneShape(points, offsets, turn) {
       const from = corners[i - 1], to = corners[i];
       if (from && to && along(lines[i], to) < along(lines[i], from) - 1e-9 && meet(lines[i - 1], lines[i + 1])) {
         lines.splice(i, 1);
+        info.dropped = true;
         changed = true;
         break;
       }
