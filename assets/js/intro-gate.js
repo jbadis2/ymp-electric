@@ -11,7 +11,8 @@
   try {
     var forced = /[?&]intro\b/.test(location.search);
     if (!forced && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    if (!forced && sessionStorage.getItem('ymp:intro')) return;
+    var updated = /[?&]u=/.test(location.search);   // shell.js just moved to a newer build, cutting the intro
+    if (!forced && !updated && sessionStorage.getItem('ymp:intro')) return;
     sessionStorage.setItem('ymp:intro', '1');
     document.documentElement.classList.add('intro-play');
   } catch (e) { /* storage blocked → no intro */ }
