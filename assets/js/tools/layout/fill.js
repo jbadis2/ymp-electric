@@ -15,7 +15,7 @@
  * most modules. Pure functions, no DOM.
  */
 
-import { prepareRoad, roadFootprints } from './roads.js?v=__BUILD__';
+import { roadExclusions } from './road-junctions.js?v=__BUILD__';
 
 const D2R = Math.PI / 180;
 const EPS = 1e-7;
@@ -656,11 +656,12 @@ function placeCustomRun({ a, b, sizes }, g, p, allowed, fits) {
  * @param {object} p             inputs (see DEFAULTS); p.pitch must be final
  * @param {{points:number[][],width:number,offset:number}[]} roads  centerlines in local metres, one offset per side
  * @param {number[][][]} roadBoundaries  all site boundaries for consistent road end cuts
+ * @param {boolean} junctions    keep panels off the rounded corners where roads meet too
  * @returns {{ tables, frame, geom, rows }}
  *   tables: [{ row, cols, corners: [[x,y]×4], modules: [{ key, corners }] }]
  *   (cols: module slots across that table; custom sizes may leave some empty)
  */
-export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]) {
+export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary], junctions = true) {
   const g = tableGeom(p);
   const A = p.azimuth * D2R;
   const r = [Math.cos(A), -Math.sin(A)];          // along the row
@@ -676,16 +677,10 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
 
   const outer = boundary.map(toUV);
   const zs = (zones || []).filter((z) => z && z.length >= 3).map((z) => z.map(toUV));
-  const roadParts = [];
-  for (const road of roads) {
-    const geometry = prepareRoad(road.points, road.width, roadBoundaries);
-    for (const part of roadFootprints(geometry, road.width / 2 + road.offset)) {
-      const ring = part.map(toUV), us = ring.map((point) => point[0]), vs = ring.map((point) => point[1]);
-      roadParts.push({
-        ring, minU: Math.min(...us), maxU: Math.max(...us), minV: Math.min(...vs), maxV: Math.max(...vs),
-      });
-    }
-  }
+  const roadParts = roadExclusions(roads, roadBoundaries, junctions).map((part) => {
+    const ring = part.map(toUV), us = ring.map((point) => point[0]), vs = ring.map((point) => point[1]);
+    return { ring, minU: Math.min(...us), maxU: Math.max(...us), minV: Math.min(...vs), maxV: Math.max(...vs) };
+  });
   const vMin = Math.min(...outer.map((q) => q[1])) + p.setback;
   const vMax = Math.max(...outer.map((q) => q[1])) - p.setback;
   if (vMax - vMin < g.a) return empty;

@@ -55,6 +55,7 @@ export function createShare(app) {
     if (state.filled) p.set('f', '1');
     if (state.zones.length) p.set('zones', state.zones.map(ringStr).join('|'));
     if (state.roads.length) p.set('roads', state.roads.map(roadStr).join('|'));
+    if (state.filled && state.fill?.junctions) p.set('rj', '1');       // filled around the road junctions
     if (state.manualElectrical.substations.length) p.set('ss', state.manualElectrical.substations.map(stationStr).join('|'));
     return p;
   }
@@ -92,6 +93,7 @@ export function createShare(app) {
     const roads = p.has('roads') ? p.get('roads').split('|').map(parseSharedRoad) : [];
     state.roads = roads.filter(Boolean);
     state.filled = p.get('f') === '1' && state.roads.length === roads.length;
+    app.linkJunctions = p.get('rj') === '1';
     if (p.has('zones')) state.zones = (p.get('zones') || '').split('|').map(parseRing).filter(Boolean);
     if (p.has('ss')) state.manualElectrical = parseManualElectrical({ v: 1, substations: parseStations(p.get('ss')) });
     app.afterLoad();

@@ -173,3 +173,29 @@ test('B3: undo brings the removed panels back as they were, and a refill too', (
   assert.equal(app.stale, false);
   assert.deepEqual(state.edits, edits);
 });
+
+test('a fill saved before roads had rounded junctions keeps its tables, and marks those now on a road', async (context) => {
+  const { app, state, reopen } = fixture(context);
+  state.inputs.cols = '3';
+  state.roads.push({ points: [frame.toLonLat(0, 3), frame.toLonLat(40, 3)], width: 6, offset: 0 });
+  app.recompute(true);
+  assert.equal(state.fill.junctions, true);
+  const fresh = app.layout.mods.map(({ key }) => key);
+  await reopen(JSON.stringify(app.snapshot()));
+  assert.deepEqual(app.layout.mods.map(({ key }) => key), fresh);
+  assert.equal(app.layout.conflicts.size, 0);
+
+  const old = app.snapshot();
+  delete old.fill.junctions;
+  await reopen(JSON.stringify(old));
+  assert.equal(app.stale, false, 'the strings stay in use');
+  assert.ok(app.layout.mods.length > fresh.length);
+  assert.ok(app.layout.conflicts.size > 0);
+  assert.equal(state.fill.junctions, undefined);
+  const kept = app.layout.mods.map(({ key }) => key);
+  await reopen(JSON.stringify(app.snapshot()));
+  assert.deepEqual(app.layout.mods.map(({ key }) => key), kept);
+  app.recompute(true);
+  assert.deepEqual(app.layout.mods.map(({ key }) => key), fresh, 'a new fill clears the junction');
+  assert.equal(app.layout.conflicts.size, 0);
+});

@@ -1,12 +1,12 @@
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
-import { geographicRoads } from './roads.js?v=__BUILD__';
+import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { boundsOf, clipGround, lerpPoint, tableSurface } from './terrain.js?v=__BUILD__';
 import { COMPARTMENTS } from './substation.js?v=__BUILD__';
 
 export function terrainDesign(state, layout, electrical, frame) {
   const local = (ring) => ring.map((point) => frame.toLocal(...point));
   const sites = state.sites.map(local);
-  const roads = geographicRoads(state.roads, state.sites, state.origin).flatMap(({ body }) => body.map(local));
+  const roads = geographicRoads(state.roads, state.sites, state.origin).roads.flatMap(({ body }) => body.map(local));
   const inverters = (electrical?.inverters || []).filter(({ point }) => point)
     .map(({ inverter, point, color }) => ({ point: frame.toLocal(...point), color, inverter }));
   const tables = layout?.result.tables || [];

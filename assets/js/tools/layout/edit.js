@@ -16,7 +16,7 @@
  * exactly. Pure functions, no DOM.
  */
 import { boxFits } from './fill.js?v=__BUILD__';
-import { prepareRoad, roadFootprints } from './roads.js?v=__BUILD__';
+import { roadExclusions } from './road-junctions.js?v=__BUILD__';
 
 const D2R = Math.PI / 180;
 
@@ -218,20 +218,16 @@ export function quadsOverlap(a, b, tol = 0.01) {
  * keep-out zones (with their clearance) and the roads — the same exact test
  * fill() uses. Everything in local metres. @returns (corners) => boolean
  */
-export function fitChecker(sites, zones, p, roads = []) {
+export function fitChecker(sites, zones, p, roads = [], junctions = true) {
   const A = p.azimuth * D2R;
   const r = [Math.cos(A), -Math.sin(A)], b = [Math.sin(A), Math.cos(A)];
   const toUV = ([x, y]) => [x * r[0] + y * r[1], x * b[0] + y * b[1]];
   const outers = sites.filter((s) => s && s.length >= 3).map((s) => s.map(toUV));
   const zs = (zones || []).filter((z) => z && z.length >= 3).map((z) => z.map(toUV));
-  const roadParts = [];
-  for (const road of roads) {
-    const geometry = prepareRoad(road.points, road.width, sites);
-    for (const part of roadFootprints(geometry, road.width / 2 + road.offset)) {
-      const ring = part.map(toUV), us = ring.map((q) => q[0]), vs = ring.map((q) => q[1]);
-      roadParts.push({ ring, minU: Math.min(...us), maxU: Math.max(...us), minV: Math.min(...vs), maxV: Math.max(...vs) });
-    }
-  }
+  const roadParts = roadExclusions(roads, sites, junctions).map((part) => {
+    const ring = part.map(toUV), us = ring.map((q) => q[0]), vs = ring.map((q) => q[1]);
+    return { ring, minU: Math.min(...us), maxU: Math.max(...us), minV: Math.min(...vs), maxV: Math.max(...vs) };
+  });
   return (corners) => {
     const box = bbox(corners.map(toUV));
     // a hair inside, so a table resting exactly on its setback line passes

@@ -31,7 +31,7 @@
  * extensions, jumpers), AC and trenches; cables named by their schedule tag.
  */
 import { localFrame, wgsToEgsa } from './geo.js?v=__BUILD__';
-import { geographicRoads } from './roads.js?v=__BUILD__';
+import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { joinSegments, nearestAci, simplifyPath, triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import { placeEquipment } from './dxf-annotation.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
@@ -521,7 +521,12 @@ export function buildLayoutDXF(d) {
   const project = ([lon, lat]) => wgsToEgsa(lon, lat);
   const E = (ring) => ring.map(project);
   const sites = (d.sites || []).map(E);
-  const roads = geographicRoads(d.roads, d.sites, d.origin).map(({ body }) => body.map(E)).filter((b) => b.length);
+  const network = geographicRoads(d.roads, d.sites, d.origin);
+  const roads = network.roads.map(({ body }) => body.map(E)).filter((b) => b.length);
+  const roadOutlines = network.surfaces.flatMap(({ body, outlined }) => {
+    const rings = body.map(E);
+    return outlined ? rings.map((points) => ({ points, closed: true })) : unionOutline(rings);
+  });
   const pv = moduleSets(d, E);
   const { inverters = [], outlet } = d.electrical || {};
   const equipment = inverters.filter(({ point }) => point).map(({ inverter, name, point }) => ({ inverter, name, point: project(point) }));
@@ -573,10 +578,7 @@ export function buildLayoutDXF(d) {
     const fill = layer(L.ROADS_FILL, ACI.roadFill);
     for (const ring of rings) for (const tri of triangulate(ring)) dw.solid(fill, tri);
   }
-  for (const rings of roads) {
-    const edge = layer(L.ROADS, ACI.road);
-    for (const { points, closed } of unionOutline(rings)) dw.poly(edge, points, closed);
-  }
+  for (const { points, closed } of roadOutlines) dw.poly(layer(L.ROADS, ACI.road), points, closed);
   for (const ring of sites) dw.poly(layer(L.BOUNDARY, ACI.boundary, DASHDOT), ring, true, 128);
   const drawCables = (under) => {
     for (const { layer: name, color, ltype, under: below, off, shared, paths } of cables) {
@@ -850,7 +852,7 @@ export function buildLayoutKML(d) {
   }
   parts.push('<Style id="site"><LineStyle><color>ff3cf0c8</color><width>2.5</width></LineStyle><PolyStyle><fill>0</fill></PolyStyle></Style>');
   parts.push('<Style id="zone"><LineStyle><color>ff4f5aff</color><width>2</width></LineStyle><PolyStyle><color>404f5aff</color></PolyStyle></Style>');
-  const roads = geographicRoads(d.roads, d.sites, d.origin);
+  const { roads } = geographicRoads(d.roads, d.sites, d.origin);
   if (roads.length) {
     parts.push('<Style id="road"><PolyStyle><color>ff8b8277</color><outline>0</outline></PolyStyle></Style>');
     parts.push('<Style id="roadMargin"><PolyStyle><color>ffc2e9e1</color><outline>0</outline></PolyStyle></Style>');

@@ -238,16 +238,30 @@ export function unionOutline(rings, eps = 1e-9) {
   if (!list.length) return [];
   const [ox, oy] = list[0][0];
   const local = list.map((r) => r.map(([x, y]) => [x - ox, y - oy]));
-  const inUnion = (pt) => local.some((r) => insideRing(pt, r));
+  const pad = 1e-4;
+  const boxes = local.map((r) => {
+    const xs = r.map((p) => p[0]), ys = r.map((p) => p[1]);
+    return [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad];
+  });
+  const all = local.map((_, i) => i);
   const pieces = [];
   local.forEach((ring, ri) => {
     ring.forEach((p, i) => {
       const q = ring[(i + 1) % ring.length];
       const ts = [0, 1];
-      local.forEach((other, oi) => other.forEach((a, j) => {
-        if (oi === ri && (j === i || j === (i + 1) % ring.length || (j + 1) % other.length === i)) return;
-        ts.push(...cutsOn(p, q, a, other[(j + 1) % other.length], eps));
-      }));
+      const x0 = Math.min(p[0], q[0]), x1 = Math.max(p[0], q[0]), y0 = Math.min(p[1], q[1]), y1 = Math.max(p[1], q[1]);
+      const near = all.filter((k) => x1 >= boxes[k][0] && x0 <= boxes[k][2] && y1 >= boxes[k][1] && y0 <= boxes[k][3]);
+      const inUnion = (pt) => near.some((k) => insideRing(pt, local[k]));
+      for (const oi of near) {
+        const other = local[oi];
+        for (let j = 0; j < other.length; j++) {
+          if (oi === ri && (j === i || j === (i + 1) % ring.length || (j + 1) % other.length === i)) continue;
+          const a = other[j], b = other[(j + 1) % other.length];
+          if (Math.max(a[0], b[0]) < x0 - pad || Math.min(a[0], b[0]) > x1 + pad
+            || Math.max(a[1], b[1]) < y0 - pad || Math.min(a[1], b[1]) > y1 + pad) continue;
+          ts.push(...cutsOn(p, q, a, b, eps));
+        }
+      }
       ts.sort((x, y) => x - y);
       const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
       const n = [-(q[1] - p[1]) / len, (q[0] - p[0]) / len], d = 1e-5;
@@ -272,6 +286,13 @@ export function unionOutline(rings, eps = 1e-9) {
     from.get(k).push(piece);
   }
   const used = new Set(), out = [];
+  // Almost collinear edges leave a sliver too thin to test: carry on at the nearest piece, up to 2 cm on.
+  const nearestStart = (at, first) => {
+    let best = null, reach = 0.02;
+    const gap = (p) => Math.hypot(p[0] - at[0], p[1] - at[1]);
+    for (const pc of pieces) if (!used.has(pc) && gap(pc[0]) < reach) { best = pc; reach = gap(pc[0]); }
+    return gap(first) < reach ? first : best;
+  };
   for (const start of [...from.values()].flat()) {
     if (used.has(start)) continue;
     used.add(start);
@@ -280,8 +301,9 @@ export function unionOutline(rings, eps = 1e-9) {
     for (;;) {
       const k = key(pts.at(-1));
       if (k === key(pts[0])) { pts.pop(); closed = true; break; }
-      const next = (from.get(k) || []).find((pc) => !used.has(pc));
+      const next = (from.get(k) || []).find((pc) => !used.has(pc)) || nearestStart(pts.at(-1), pts[0]);
       if (!next) break;
+      if (next === pts[0]) { pts.pop(); closed = true; break; }
       used.add(next);
       pts.push(next[1]);
     }

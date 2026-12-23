@@ -1,16 +1,14 @@
-import { localFrame } from './geo.js?v=__BUILD__';
-
 const EPS = 1e-8;
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
-const add = (a, b, d) => [a[0] + b[0] * d, a[1] + b[1] * d];
-const normal = ([x, y]) => [-y, x];
-const unit = ([x, y]) => {
+export const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+export const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+export const add = (a, b, d) => [a[0] + b[0] * d, a[1] + b[1] * d];
+export const normal = ([x, y]) => [-y, x];
+export const unit = ([x, y]) => {
   const len = Math.hypot(x, y);
   return len > EPS ? [x / len, y / len] : null;
 };
 // Shared links round the coordinates to seven decimals.
-const EDGE_TOLERANCE = 0.025;
+export const EDGE_TOLERANCE = 0.025;
 const ringSide = (ring) => Math.sign(ring.reduce((area, a, i) => area + dot(normal(a), ring[(i + 1) % ring.length]), 0));
 
 /** Validate a saved road centerline in WGS84 and remove consecutive duplicate points. */
@@ -47,8 +45,14 @@ export function nearestRoadEdge(point, rings, tolerance) {
   return best;
 }
 
+/** Point of the quadratic bend from start to end around the corner p. */
+export function bendPoint(start, p, end, t) {
+  const s = 1 - t;
+  return [0, 1].map((k) => s * s * start[k] + 2 * s * t * p[k] + t * t * end[k]);
+}
+
 /** Tangent quadratic bends in local metres, preserving the picked endpoints. */
-function smoothCentreline(points, width) {
+export function smoothCentreline(points, width) {
   const line = [];
   for (const point of points) if (!line.length || unit(sub(point, line.at(-1)))) line.push(point);
   if (line.length < 3 || !(width > 0)) return line;
@@ -59,11 +63,7 @@ function smoothCentreline(points, width) {
     if (Math.abs(dot(a, b)) >= 0.999) { result.push(p); continue; }
     const trim = Math.min(width, Math.hypot(...before) * 0.42, Math.hypot(...after) * 0.42);
     const start = add(p, a, trim), end = add(p, b, trim);
-    for (let j = 0; j <= 10; j++) {
-      const t = j / 10, s = 1 - t;
-      result.push([s * s * start[0] + 2 * s * t * p[0] + t * t * end[0],
-        s * s * start[1] + 2 * s * t * p[1] + t * t * end[1]]);
-    }
+    for (let j = 0; j <= 10; j++) result.push(bendPoint(start, p, end, j / 10));
   }
   result.push(line.at(-1));
   return result;
@@ -105,6 +105,11 @@ export function prepareRoad(points, width, boundaries = []) {
     };
   };
   const start = cap(axis[0], axis[1]), finish = cap(axis.at(-1), axis.at(-2));
+  return { axis, ...axisSegments(axis), start, finish };
+}
+
+/** The straight pieces of an axis, with their stations. */
+export function axisSegments(axis) {
   const segments = [];
   let length = 0;
   for (let i = 1; i < axis.length; i++) {
@@ -115,7 +120,7 @@ export function prepareRoad(points, width, boundaries = []) {
     length += Math.hypot(...sub(b, a));
     segments.push({ a, b, dir, from, to: length });
   }
-  return { axis, segments, start, finish, length };
+  return { segments, length };
 }
 
 function clipAtCap(ring, { end, inward, edge }) {
@@ -130,14 +135,17 @@ function clipAtCap(ring, { end, inward, edge }) {
 }
 
 /** Closed-fill components (CCW, without a repeated final vertex) in local metres. */
-export function roadFootprints(geometry, radius) {
+export const roadFootprints = (geometry, radius) => footprintParts(geometry, radius).map(({ ring }) => ring);
+
+/** The same components with the stations of the axis each one covers. */
+export function footprintParts(geometry, radius) {
   const { segments, start, finish, length } = geometry;
   if (!segments.length || !Number.isFinite(radius) || !(radius > 0)) return [];
   const rings = [];
   const clip = (ring, from, to) => {
     if (from <= radius) ring = clipAtCap(ring, start);
     if (length - to <= radius) ring = clipAtCap(ring, finish);
-    if (ring.length >= 3) rings.push(ring);
+    if (ring.length >= 3) rings.push({ ring, from, to });
   };
   for (let i = 0; i < segments.length; i++) {
     const { a, b, dir, from, to } = segments[i];
@@ -159,22 +167,4 @@ export function roadFootprints(geometry, radius) {
     clip(turn < 0 ? joint.reverse() : joint, to, to);
   }
   return rings;
-}
-
-/** Georeferenced road shapes for the map and document exports. */
-export function geographicRoads(roads = [], sites = [], origin) {
-  if (!roads.length) return [];
-  const frame = localFrame(...(origin || sites[0]?.[0] || roads[0].points[0]));
-  const toLocal = ([lon, lat]) => frame.toLocal(lon, lat);
-  const toLonLat = ([x, y]) => frame.toLonLat(x, y);
-  const boundaries = sites.map((ring) => ring.map(toLocal));
-  return roads.map(({ points, width, offset }) => {
-    const shape = prepareRoad(points.map(toLocal), width, boundaries);
-    const at = (radius) => roadFootprints(shape, radius).map((ring) => ring.map(toLonLat));
-    return {
-      axis: shape.axis.map(toLonLat), width,
-      body: at(width / 2), margin: offset > 0 ? at(width / 2 + offset) : [],
-      pavement: at(width * 0.46),
-    };
-  });
 }

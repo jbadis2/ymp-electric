@@ -4,7 +4,7 @@
  * draws the PNG export too.
  */
 import { lonLatToMerc, localFrame } from './geo.js?v=__BUILD__';
-import { geographicRoads } from './roads.js?v=__BUILD__';
+import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { drawElectricalOverlay } from './electrical-overlay.js?v=__BUILD__';
 import { manualElectricalLayers } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
@@ -53,18 +53,13 @@ export function createOverlay(app) {
     ctx.closePath();
   };
 
-  function drawRoad(ctx, m, { axis, body, margin, pavement, width }) {
-    if (axis.length < 2) return;
+  /** Roads that meet, as one surface. */
+  function drawRoads(ctx, m, { body, pavement, width, lines }) {
     const path = (rings) => {
       ctx.beginPath();
       for (const ring of rings) pathRing(ctx, ring);
     };
     ctx.save();
-    if (margin.length) {
-      path(margin);
-      ctx.fillStyle = C.roadBand;
-      ctx.fill();
-    }
     const metresPerPixel = m.metresPerPixel();
     const pixels = width / metresPerPixel;
     path(body);
@@ -78,7 +73,7 @@ export function createOverlay(app) {
         ctx.fill();
       }
       ctx.beginPath();
-      axis.forEach(([lon, lat], i) => {
+      for (const { points } of lines) points.forEach(([lon, lat], i) => {
         const [x, y] = m.lonLatToScreen(lon, lat);
         if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
       });
@@ -89,6 +84,23 @@ export function createOverlay(app) {
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  /** The surfaces to draw: the saved roads, with the road being drawn or edited joined to them. */
+  let draftKey = '', draftSurfaces = [];
+  function roadSurfaces(draft) {
+    if (!draft) return app.roadShapes.surfaces;
+    const roads = [...state.roads];
+    roads[app.roadEdit < 0 ? roads.length : app.roadEdit] = draft;
+    const key = JSON.stringify([roads, state.sites, state.origin]);
+    if (key !== draftKey) {
+      const network = geographicRoads(roads, state.sites, state.origin);
+      draftSurfaces = network.surfaces;
+      // no valid width yet: the centre line alone
+      if (!(draft.width > 0)) draftSurfaces.push({ body: [], pavement: [], margin: [], width: 0, lines: [{ points: draft.points }] });
+      draftKey = key;
+    }
+    return draftSurfaces;
   }
 
   const ramp = (x, a, b) => Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -365,18 +377,30 @@ export function createOverlay(app) {
       ctx.fillStyle = C.siteFill; ctx.fill();
       ctx.lineWidth = sel ? 3 : 2.2; ctx.strokeStyle = sel ? C.sel : C.site; ctx.stroke();
     });
-    app.roadShapes.forEach((road, i) => { if (forExport || i !== app.roadEdit) drawRoad(ctx, m, road); });
     const roadHover = !forExport && app.mode === 'road' && app.roadEdit < 0 && app.hoverPt ? snapPt(app.hoverPt) : null;
     const roadSnap = roadHover && (!roadHover.snapped || roadHover.edge) ? snapRoadPoint(app.hoverPt) : null;
-    if (roadHover?.snapped && !roadSnap) drawSnap(ctx, roadHover);
     const roadTarget = roadSnap || (roadHover?.snapped ? [roadHover.lon, roadHover.lat] : null);
-    if (!forExport && app.mode === 'road' && app.drawing?.length) {
+    const drafting = !forExport && app.mode === 'road' && app.drawing?.length > 0;
+    let draftRoad = null;
+    if (drafting) {
       const target = roadTarget || (app.roadEdit < 0 && app.hoverPt && insideAoi(app.hoverPt.lon, app.hoverPt.lat)
         ? [app.hoverPt.lon, app.hoverPt.lat] : null);
       const points = target ? [...app.drawing, target] : app.drawing;
       const { width, offset } = app.roadDimensions();
       const size = width > 0 && offset >= 0 && Number.isFinite(width + 2 * offset) ? { width, offset } : { width: 0, offset: 0 };
-      if (points.length > 1) drawRoad(ctx, m, geographicRoads([{ points, ...size }], state.sites, state.origin)[0]);
+      if (points.length > 1) draftRoad = { points, ...size };
+    }
+    const surfaces = roadSurfaces(draftRoad);
+    for (const { margin } of surfaces) {
+      if (!margin.length) continue;
+      ctx.beginPath();
+      for (const ring of margin) pathRing(ctx, ring);
+      ctx.fillStyle = C.roadBand;
+      ctx.fill();
+    }
+    for (const surface of surfaces) drawRoads(ctx, m, surface);
+    if (roadHover?.snapped && !roadSnap) drawSnap(ctx, roadHover);
+    if (drafting) {
       ctx.fillStyle = C.roadEdge;
       for (const [lon, lat] of app.drawing) {
         const [x, y] = m.lonLatToScreen(lon, lat);

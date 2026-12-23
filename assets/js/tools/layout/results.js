@@ -8,7 +8,7 @@ import {
   carryRemoved, summary, tableBreakdown, edgeLengths,
 } from './fill.js?v=__BUILD__';
 import { assignIds, fitChecker, applyEdits, hasEdits, findConflicts, emptyEdits } from './edit.js?v=__BUILD__';
-import { geographicRoads } from './roads.js?v=__BUILD__';
+import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { designOfFill } from './design-inputs.js?v=__BUILD__';
 import { manualElectricalLayers, manualModuleKey, solveManualElectrical } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
@@ -116,7 +116,7 @@ export function createResults(app) {
 
   let lastParams = null, lastSummary = null, lastError = '', siteLocal = null;
   let lastTables = null;     // tables of the last fill, kept when a road change clears the layout
-  app.roadShapes = []; app.roadSnapSites = [];
+  app.roadShapes = geographicRoads(); app.roadSnapSites = []; app.roadSnapRoads = [];
   /**
    * Inputs → derived values and checks. The modules are placed only by fill()
    * (the "Fill" button); after any change an existing layout stays on the map,
@@ -160,22 +160,28 @@ export function createResults(app) {
       siteLocal.area = siteLocal.sites.reduce((sum, r) => sum + area(r), 0);
     } else { app.layout = null; state.filled = false; }
     app.roadShapes = geographicRoads(state.roads, state.sites, state.origin);
-    app.roadSnapSites = state.sites.map((ring) => ring.map(([lon, lat]) => lonLatToMerc(lon, lat)));
+    const mercator = (ring) => ring.map(([lon, lat]) => lonLatToMerc(lon, lat));
+    app.roadSnapSites = state.sites.map(mercator);
+    // the axes (there and back, as rings), then the edges of the asphalt
+    app.roadSnapRoads = [app.roadShapes.roads.map(({ axis }) => mercator([...axis, ...axis.slice(1, -1).reverse()])),
+      app.roadShapes.surfaces.flatMap(({ body }) => body.map(mercator))];
 
     const saved = restoring ? state.fill : null;
     if (doFill && siteLocal && saved) {
-      placeTables(saved, localSites(saved));
+      placeTables(saved, localSites(saved), saved.junctions === true);
       app.stale = !!app.layout && (saved.stale || paramsChanged(p, saved.params)
         || JSON.stringify(fillGeometry(saved)) !== JSON.stringify(fillGeometry(state)));
     } else if (doFill && lastParams && siteLocal && !lastError) {
       // the substations as keep-out zones, as they stand at this fill
       const keep = fillKeepouts(state.manualElectrical.substations, p.keepout);
-      placeTables({ ...fillGeometry(state), params: p, ...(keep.length && { keep }) }, siteLocal);
+      const junctions = !restoring || app.linkJunctions === true;
+      placeTables({ ...fillGeometry(state), params: p, ...(keep.length && { keep }) }, siteLocal, junctions);
     } else if (app.layout) {
       // out of date only while something differs from the fill: putting a value back is enough
       app.stale = paramsChanged(p, app.layout.params) || !state.fill
         || JSON.stringify(fillGeometry(state.fill)) !== JSON.stringify(fillGeometry(state));
     }
+    if (restoring) app.linkJunctions = false;
     if (restoring && !app.layout) state.filled = false;
     if (!state.filled) state.fill = null;
     if (doFill && lastError && app.layout) app.stale = true;
@@ -192,7 +198,11 @@ export function createResults(app) {
     changed();
   }
 
-  function placeTables(source, { f, sites }) {
+  /**
+   * `junctions`: panels also keep off the rounded corners where roads meet. A fill saved before
+   * those existed keeps its tables, so its strings stay; the tables now on a road show as conflicts.
+   */
+  function placeTables(source, { f, sites }, junctions = true) {
     const bad = sites.findIndex((r) => selfIntersects(r));
     if (bad >= 0) { lastError = t('ly.err.self', { n: bad + 1 }); return; }
     for (let i = 0; i < sites.length; i++) for (let j = i + 1; j < sites.length; j++) {
@@ -206,7 +216,7 @@ export function createResults(app) {
     const candidates = [];
     let geom = null;
     sites.forEach((site, si) => {
-      const r = fill(site, zones, p, roads, sites);
+      const r = fill(site, zones, p, roads, sites, junctions);
       geom = r.geom;
       for (const tb of r.tables) candidates.push({ ...tb, row: `${si}:${tb.row}` });
     });
@@ -214,11 +224,17 @@ export function createResults(app) {
     if (!candidates.length && !lastError) lastError = t('ly.err.none');
     // On refill, keep removals on unchanged tables. On reopen, the saved layout owns the removals.
     const previous = app.layout ? app.layout.result.tables : state.filled ? null : lastTables;
-    app.layoutBase = { tables: candidates, geom, frame: f, params: p, fits: fitChecker(sites, zones, p, roads) };
+    const fits = fitChecker(sites, zones, p, roads);
+    const onRoad = new Set();
+    if (!junctions && roads.length) {
+      const before = fitChecker(sites, zones, p, roads, false);
+      for (const { id, corners } of candidates) if (!fits(corners) && before(corners)) onRoad.add(id);
+    }
+    app.layoutBase = { tables: candidates, geom, frame: f, params: p, fits, onRoad };
     app.layout = buildLayout(app.layoutBase);
     state.removed = carryRemoved(state.removed, app.layout.result.tables, previous);
     lastTables = app.layout.result.tables;
-    state.fill = structuredClone(source);
+    state.fill = { ...structuredClone(source), ...(roads.length && junctions && { junctions: true }) };
     state.filled = true;
     app.stale = false;
   }
@@ -270,6 +286,7 @@ export function createResults(app) {
       }
     }
     const conflicts = findConflicts(tables, editedIds, lb.fits);
+    for (const { id } of tables) if (lb.onRoad.has(id) && !editedIds.has(id)) conflicts.add(id);
     return {
       result: { tables, geom: lb.geom }, mods, tabs, tq, frame: f, params: lb.params, moduleByRef, conflicts, blocked,
     };

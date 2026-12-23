@@ -3,7 +3,7 @@
  * standard scale, a north arrow, a scale bar, geometry sources and project data.
  */
 import { lonLatToMerc, mercToLonLat } from './geo.js?v=__BUILD__';
-import { geographicRoads } from './roads.js?v=__BUILD__';
+import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { acCableShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
 import { offsetLine } from './cable-quantities.js?v=__BUILD__';
 import { COMPARTMENTS, substationRing } from './substation.js?v=__BUILD__';
@@ -266,11 +266,11 @@ export function renderSheet(d) {
   }
   if (under.length) o.push(`<path data-layer="underlay" d="${under.join('')}" fill="none" stroke="#a7aea7" stroke-width="0.12" stroke-linejoin="round"/>`);
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="rgba(200,240,60,0.10)" stroke="none"/>`);
-  const roads = geographicRoads(d.roads, d.sites, d.origin);
-  for (const { margin } of roads) {
+  const { roads, surfaces } = geographicRoads(d.roads, d.sites, d.origin);
+  for (const { margin } of surfaces) {
     if (margin.length) o.push(`<path d="${margin.map(ringPath).join('')}" fill="${ROAD_MARGIN}"/>`);
   }
-  roads.forEach(({ axis, width, body, pavement }, i) => {
+  surfaces.forEach(({ width, body, pavement, lines }, i) => {
     if (!body.length) return;
     const path = body.map(ringPath).join(''), mm = width * 1000 / ratio;
     o.push(`<path d="${path}" fill="${mm >= 1.6 ? ROAD_EDGE : ROAD}"/>`);
@@ -278,7 +278,7 @@ export function renderSheet(d) {
     const id = `lyRoadPrint${i}`;
     o.push(`<path d="${pavement.map(ringPath).join('')}" fill="${ROAD}"/>`,
       `<defs><clipPath id="${id}"><path d="${path}"/></clipPath></defs>`,
-      `<path d="${linePath(axis)}" clip-path="url(#${id})" fill="none" stroke="${ROAD_DASH}" stroke-width="${r2(Math.min(0.35, Math.max(0.16, mm * 0.045)))}" stroke-dasharray="${r2(Math.max(0.75, 2500 / ratio))} ${r2(Math.max(0.55, 1800 / ratio))}" stroke-linejoin="round"/>`);
+      `<path d="${lines.map(({ points }) => linePath(points)).join('')}" clip-path="url(#${id})" fill="none" stroke="${ROAD_DASH}" stroke-width="${r2(Math.min(0.35, Math.max(0.16, mm * 0.045)))}" stroke-dasharray="${r2(Math.max(0.75, 2500 / ratio))} ${r2(Math.max(0.55, 1800 / ratio))}" stroke-linejoin="round"/>`);
   });
   // modules as on the map: glass, aluminium frame, cell columns and the half-cut line
   const lerp = (p, q, k) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];

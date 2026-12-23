@@ -189,7 +189,9 @@ export function createHitTest(app) {
   function snapRoadPoint(pt) {
     const [x, y] = map.screenToMerc(pt.sx, pt.sy);
     const [nearX] = map.screenToMerc(pt.sx + 12, pt.sy);
-    const hit = nearestRoadEdge([x, y], app.roadSnapSites, nearX - x);
+    // a site edge first, then the middle of another road, then its edge
+    const hit = nearestRoadEdge([x, y], app.roadSnapSites, nearX - x)
+      || (app.roadEdit < 0 && app.roadSnapRoads.map((rings) => nearestRoadEdge([x, y], rings, nearX - x)).find(Boolean));
     if (!hit) return null;
     const point = mercToLonLat(...hit.point);
     return insideAoi(...point) ? point : null;
