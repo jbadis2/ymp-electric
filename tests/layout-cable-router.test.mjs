@@ -279,3 +279,31 @@ test('without a trench the cables follow the slanted road or the site edge, clea
     assert.ok(far.slice(1).some((p, i) => Math.abs(p[0] - far[i][0]) > 5 && Math.abs(p[1] - far[i][1]) > 5), 'runs along the slant');
   }
 });
+
+test('a cable keeps off the rounded corner where two roads meet', async () => {
+  const { cableRoadShapes } = await import('../assets/js/tools/layout/cable-road-crossings.js');
+  const inRing = (ring, [x, y]) => ring.every((a, i) => {
+    const b = ring[(i + 1) % ring.length];
+    return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) > 1e-6;
+  }) || ring.every((a, i) => {
+    const b = ring[(i + 1) % ring.length];
+    return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < -1e-6;
+  });
+  const roads = [{ points: [[-40, 0], [40, 0]], width: 6 }, { points: [[0, 0], [0, -40]], width: 6 }];
+  const shapes = cableRoadShapes(roads, null);
+  assert.equal(shapes.length, 2);
+  const paved = (p) => shapes.some(({ footprints }) => footprints.some((ring) => inRing(ring, p)));
+  assert.ok(paved([-3.7, -3.4]), 'the corner is pavement');
+  assert.ok(!paved([-20, -20]));
+  const tables = [table('t', -30, -30, 16, 5)];
+  const string = { key: 's', inverter: 0, positive: { tableId: 't', point: [-15, -29] }, negative: { tableId: 't', point: [-15, -26] } };
+  const inverters = new Map([[0, [-5, -5]]]);
+  const runs = routeStringCables({ tables, strings: [string], inverters, roads });
+  for (const kind of ['positive', 'negative']) {
+    const points = pathFor(runs, string, kind, inverters);
+    for (let i = 1; i < points.length; i++) for (let k = 0.02; k < 1; k += 0.04) {
+      const at = [0, 1].map((axis) => points[i - 1][axis] + (points[i][axis] - points[i - 1][axis]) * k);
+      if (!paved(inverters.get(0))) assert.ok(!paved(at), `${kind} at ${at.map((v) => v.toFixed(1))}`);
+    }
+  }
+});

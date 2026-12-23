@@ -1,4 +1,5 @@
 import { prepareRoad, roadFootprints } from './roads.js?v=__BUILD__';
+import { roadNetwork } from './road-junctions.js?v=__BUILD__';
 
 const EPS = 1e-7;
 const MAX_CROSSING_CHOICES = 3;
@@ -52,10 +53,12 @@ function transverse(segments, along, station, { low, high }) {
 }
 
 export function cableRoadShapes(roads, rings) {
-  return roads.flatMap(({ points, width }) => {
-    if (!(width > 0) || points.length < 2) return [];
+  const drawn = roads.filter(({ points, width }) => width > 0 && points.length >= 2);
+  // where roads meet, the rounded corners of the junction are pavement too
+  const network = drawn.length > 1 ? roadNetwork(drawn.map(({ points, width }) => ({ points, width, offset: 0 })), rings || []) : null;
+  return drawn.flatMap(({ points, width }, i) => {
     const road = prepareRoad(points, width, rings || []);
-    const footprints = roadFootprints(road, width / 2);
+    const footprints = network ? network.roads[i].body : roadFootprints(road, width / 2);
     return footprints.length ? [{ segments: road.segments, footprints, radius: width / 2 }] : [];
   });
 }
