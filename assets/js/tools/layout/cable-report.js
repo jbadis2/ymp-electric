@@ -9,6 +9,7 @@
 import { t } from '../../i18n.js?v=__BUILD__';
 import { buildXlsx, cellRef, colName, footerText, sheetRef } from './xlsx.js?v=__BUILD__';
 import { substationSheet } from './substation-report.js?v=__BUILD__';
+import { storageSheet } from './storage-report.js?v=__BUILD__';
 import { cableSchedule } from './cable-quantities.js?v=__BUILD__';
 
 // YMP palette: lime brand (--brand-lime) with the ink greys of styles.css.
@@ -382,7 +383,7 @@ function summarySheet(solution, schedule, names, project, refs, footer) {
 
 /**
  * solution: the electrical solution, with its cable schedule (solveManualElectrical).
- * project: { name, modules, wp, kwp, date, substations } — any of them may be missing.
+ * project: { name, modules, wp, kwp, date, substations, storage } — any of them may be missing.
  */
 export function cableReportWorkbook(solution, project = {}) {
   const schedule = solution.schedule || cableSchedule({ solution });
@@ -408,10 +409,10 @@ export function cableReportWorkbook(solution, project = {}) {
     if (row.status === 'ac-missing') entry.missing++;
     cable.set(row.station, entry);
   }
-  const stations = substationSheet(project.substations, footer, cable);
+  const stations = substationSheet(project.substations, footer, cable), storage = storageSheet(project.storage, footer);
   return {
     title, creator: 'YMP Electric', date,
-    sheets: [summary, dc.sheet, cables.sheet, inverters.sheet, ...(stations ? [stations] : []), trenches.sheet, assumptionSheet(schedule, footer)],
+    sheets: [summary, dc.sheet, cables.sheet, inverters.sheet, ...(stations ? [stations] : []), ...(storage ? [storage] : []), trenches.sheet, assumptionSheet(schedule, footer)],
   };
 }
 

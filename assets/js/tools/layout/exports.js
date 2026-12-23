@@ -11,6 +11,7 @@ import { XLSX_MIME } from './xlsx.js?v=__BUILD__';
 import { summary, tableBreakdown, tableGeom } from './fill.js?v=__BUILD__';
 import { createTerrain, heightFromProject, tableSurface } from './terrain.js?v=__BUILD__';
 import { terrainDesign } from './terrain-scene.js?v=__BUILD__';
+import { storageLines, storageObjects } from './storage-report.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
@@ -36,7 +37,7 @@ export function createExports(app) {
     const xlsx = cableReportXlsx(app.electricalSolution, {
       name: state.project?.name?.trim(), modules: live?.modules, kwp: live?.kwp,
       wp: app.layout?.params.wp,
-      substations: app.substationRows(),
+      substations: app.substationRows(), storage: storageObjects(state.storage),
     });
     download(`pv-cables-${stamp()}.xlsx`, xlsx, XLSX_MIME);
   });
@@ -77,6 +78,7 @@ export function createExports(app) {
       add('ly.p.pitchgap', `${app.fmtLen(p.pitch)} / ${app.fmtLen(Math.max(0, p.pitch - g.a))}`);
       add('ly.m.gcr', `${F.pct.format((g.D / p.pitch) * 100)}%`);
     }
+    for (const { type, value } of storageLines(state.storage, { int: (v) => F.int.format(v), plain: (v) => F.plain.format(v) })) add(`ly.st.${type}`, value);
     add('ly.p.designer', pr.designer);
     add('ly.p.dwg', pr.dwg);
     add('ly.p.rev', pr.rev);
@@ -93,7 +95,7 @@ export function createExports(app) {
         inverter: (id) => app.electricalControls.names.inverter(app.electricalSolution.inverterById.get(id) || { id }),
         station: (id) => app.electricalControls.names.substation(app.electricalSolution.substationById?.get(id) || { id }),
       },
-      keepout: app.layout?.params.keepout,
+      keepout: app.layout?.params.keepout, storage: storageObjects(state.storage),
     });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
   });
@@ -141,6 +143,7 @@ export function createExports(app) {
     const substations = (state.manualElectrical?.substations || []).map((station) => ({
       ...station, name: app.electricalControls?.names.substation(station) ?? station.name,
     }));
+    const storage = storageObjects(state.storage);
     pvsystButton.disabled = true;
     try {
       let terrain, flat = false;
@@ -150,7 +153,7 @@ export function createExports(app) {
         terrain = createTerrain(bounds, 1, 1, [0, 0, 0, 0]);
         flat = true;
       }
-      const file = buildPvsyst({ layout, removed, terrain, clearance, project, substations, flat });
+      const file = buildPvsyst({ layout, removed, terrain, clearance, project, substations, storage, flat });
       download(`pv-layout-${stamp()}.pvc2`, file, 'application/xml');
       if (flat) toast(t('ly.x.pvsystFlat'));
     } finally {
@@ -164,7 +167,7 @@ export function createExports(app) {
       site: (n) => t('ly.site.n', { n }), zone: (n) => t('ly.zone.n', { n }),
       road: (n) => t('ly.x.roadName', { n }), roadMargin: (n) => t('ly.x.roadMarginName', { n }),
       folders: {
-        sites: t('ly.x.kml.sites'), modules: t('ly.x.modules'), substations: t('ly.x.kml.substations'), inverters: t('ly.x.kml.inverters'),
+        sites: t('ly.x.kml.sites'), modules: t('ly.x.modules'), substations: t('ly.x.kml.substations'), storage: t('ly.st.section'), inverters: t('ly.x.kml.inverters'),
         dc: t('ly.x.kml.dc'), ac: t('ly.x.kml.ac'), trenches: t('ly.el.trenches'),
         dcPos: t('ly.el.xlsx.item.dcPos'), dcNeg: t('ly.el.xlsx.item.dcNeg'), extensions: t('ly.el.xlsx.item.extension'), jumpers: t('ly.el.xlsx.item.jumper'),
       },
@@ -180,6 +183,7 @@ export function createExports(app) {
       string: (id) => (names ? names.string(id) : `STR ${id + 1}`),
       outlet: t('ly.el.outlet'), trench: (n) => t('ly.el.trench.n', { n }),
       keepout: (name, m) => t('ly.x.kml.keepout', { name, m }),
+      storageType: (type) => t(`ly.st.${type}`),
       kind: (kind) => t(`ly.el.xlsx.kind.${kind}`), kva: (value) => F.int.format(value),
     };
   }
@@ -192,7 +196,7 @@ export function createExports(app) {
       ...structuredClone({ sites, zones, roads, origin }),
       title: t('ly.x.title'), lines: [...app.summaryLines()], modules: [],
       names: { ...kmlNames(), modules: t('ly.x.modules') },
-      electrical: app.electricalSolution, keepout: app.layout?.params.keepout,
+      electrical: app.electricalSolution, keepout: app.layout?.params.keepout, storage: storageObjects(state.storage),
     };
     const removed = new Set(state.removed);
     if (layout?.result.tables.some(({ modules }) => modules.some(({ key }) => !removed.has(key)))) {
