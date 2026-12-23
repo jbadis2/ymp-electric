@@ -675,15 +675,15 @@ export function buildLayoutDXF(d) {
 
 /* ── KML (Google Earth) ─────────────────────────────────────────────── */
 
-const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+const esc = (s) => String(s).replace(/[^\u0009\u000a\u000d\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 /** Text for a balloon: Google Earth reads <description> as HTML, so escape twice. */
 const html = (s) => esc(esc(s));
 const coords = (pts) => pts.map(([lon, lat, height]) =>
   `${lon.toFixed(8)},${lat.toFixed(8)},${height == null ? '0' : height.toFixed(3)}`).join(' ');
 const ring = (pts) => coords([...pts, pts[0]]);
 const poly = (pts, elevated = false) => `<Polygon>${elevated ? '<altitudeMode>relativeToGround</altitudeMode>' : ''}<outerBoundaryIs><LinearRing><coordinates>${ring(pts)}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
-/** A box of `height` metres standing on the ground. */
-const extruded = (pts, height) => `<Polygon><extrude>1</extrude><altitudeMode>relativeToGround</altitudeMode><outerBoundaryIs><LinearRing><coordinates>${ring(pts.map(([lon, lat]) => [lon, lat, height]))}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
+/** A box standing on the ground; `roof`: its height above the ground at a point. */
+const extruded = (pts, roof) => `<Polygon><extrude>1</extrude><altitudeMode>relativeToGround</altitudeMode><outerBoundaryIs><LinearRing><coordinates>${ring(pts.map(([lon, lat]) => [lon, lat, roof([lon, lat])]))}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
 const line = (pts) => `<LineString><tessellate>1</tessellate><coordinates>${coords(pts)}</coordinates></LineString>`;
 const point = ([lon, lat], height) => (height
   ? `<Point><altitudeMode>relativeToGround</altitudeMode><coordinates>${coords([[lon, lat, height]])}</coordinates></Point>`
@@ -756,14 +756,15 @@ function electricalFolders(solution, d) {
     const corners = station.corners || substationGeometry(station).corners;
     const height = Number.isFinite(station.height) && station.height > 0 ? station.height : 0;
     const name = stationName(station.id);
-    const box = height ? extruded(corners, height) : poly(corners);
+    const roof = d.roof?.(corners, height) ?? (() => height);
+    const box = height ? extruded(corners, roof) : poly(corners);
     const fed = (station.inverters || []).map(inverterName).join(', ');
     out.substations.push(placemark({
       name: `${name} · ${kva(station.kva)} kVA`, style: 'ss',
       rows: [[F.kva, kva(station.kva)], [F.size, [station.length, station.width, station.height].filter(Number.isFinite).map((v) => v.toFixed(2)).join(' × ')],
         [F.clearance, metres(keepoutOf(station, d.keepout))], [F.inverters, fed]],
       data: { name, kva: station.kva, length_m: station.length, width_m: station.width, height_m: station.height },
-      geometry: `<MultiGeometry>${point(centroid(corners), height)}${box}</MultiGeometry>`,
+      geometry: `<MultiGeometry>${point(centroid(corners), height && roof(centroid(corners)))}${box}</MultiGeometry>`,
     }));
     const reach = keepoutOf(station, d.keepout);
     if (reach > 0 && station.point) {
@@ -858,12 +859,12 @@ function electricalFolders(solution, d) {
 }
 
 /** The batteries, cabinets and PCS (storageObjects) as boxes of their real height, each named on its roof. */
-function storageMarks(storage, N) {
-  return storage.map(({ name, type, corners, length, width, height }) => placemark({
+function storageMarks(storage, N, roofOf) {
+  return storage.map(({ name, type, corners, length, width, height, roof = roofOf?.(corners, height) ?? (() => height) }) => placemark({
     name, style: `st-${type}`,
     rows: [[N.fields.kind, N.storageType(type)], [N.fields.size, [length, width, height].map((v) => v.toFixed(2)).join(' × ')]],
     data: { name, type, length_m: length, width_m: width, height_m: height },
-    geometry: `<MultiGeometry>${point(centroid(corners), height)}${extruded(corners, height)}</MultiGeometry>`,
+    geometry: `<MultiGeometry>${point(centroid(corners), roof(centroid(corners)))}${extruded(corners, roof)}</MultiGeometry>`,
   }));
 }
 
@@ -926,7 +927,7 @@ export function buildLayoutKML(d) {
   parts.push(...[
     folder(N.folders.sites, siteItems), folder(N.folders.modules, moduleItems),
     folder(N.folders.substations, el.substations),
-    folder(N.folders.storage, storageMarks(storage, { ...N, fields: { ...KML_NAMES.fields, ...(N.fields || {}) } })), folder(N.folders.inverters, el.inverters),
+    folder(N.folders.storage, storageMarks(storage, { ...N, fields: { ...KML_NAMES.fields, ...(N.fields || {}) } }, d.roof)), folder(N.folders.inverters, el.inverters),
     folder(N.folders.dc, el.dc), folder(N.folders.ac, el.ac), folder(N.folders.trenches, el.trenches),
   ].filter(Boolean));
   parts.push('</Document></kml>');

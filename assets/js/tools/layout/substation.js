@@ -68,11 +68,15 @@ export function newSubstation(id, point, { rotation = 0, kva = DEFAULT_KVA } = {
   return parseSubstation({ id, point, kva, ...sizeForKva(kva), rotation, clearance: DEFAULT_CLEARANCE });
 }
 
-/** The station with a new rating; a size still at the old rating's default follows the new one. */
+/** The station with a new rating; a footprint, or a height, still at the old rating's default follows the new one. */
 export function withKva(station, kva) {
   const old = sizeForKva(station.kva), next = sizeForKva(kva);
-  const standard = ['length', 'width', 'height'].every((key) => Math.abs(station[key] - old[key]) < 1e-6);
-  return parseSubstation({ ...station, kva, ...(standard && next) });
+  const usual = (...keys) => keys.every((key) => Math.abs(station[key] - old[key]) < 1e-6);
+  return parseSubstation({
+    ...station, kva,
+    ...(usual('length', 'width') && { length: next.length, width: next.width }),
+    ...(usual('height') && { height: next.height }),
+  });
 }
 
 /**

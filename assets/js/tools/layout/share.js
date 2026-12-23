@@ -40,13 +40,15 @@ export function createShare(app) {
     const [lon, lat, length, width, rotation, kva, clearance, height] = item.split(',').map(Number);
     return { id, point: [lon, lat], length, width, rotation, kva, clearance, height };
   });
-  // a battery, cabinet or PCS: "type,lon,lat,length,width,height,rotation"
-  const storageStr = ({ type, point, length, width, height, rotation }) =>
-    [type, point[0].toFixed(10), point[1].toFixed(10), length, width, height, rotation].join(',');
+  // a battery, cabinet or PCS: "type,lon,lat,length,width,height,rotation[,name]"
+  const storageStr = ({ type, point, length, width, height, rotation, name }) =>
+    [type, point[0].toFixed(10), point[1].toFixed(10), length, width, height, rotation,
+      ...(name ? [name.replace(/[%,|]/g, encodeURIComponent)] : [])].join(',');
+  const decoded = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
   const parseSharedStorage = (s) => parseStorage(String(s || '').split('|').map((item, id) => {
     const [type, ...values] = item.split(',');
-    const [lon, lat, length, width, height, rotation] = values.map((v) => (v.trim() ? Number(v) : NaN));
-    return { id, type, point: [lon, lat], length, width, height, rotation };
+    const [lon, lat, length, width, height, rotation] = values.slice(0, 6).map((v) => (v.trim() ? Number(v) : NaN));
+    return { id, type, point: [lon, lat], length, width, height, rotation, ...(values[6] && { name: decoded(values[6]) }) };
   }));
   function hashParams() {
     const p = new URLSearchParams();
@@ -80,8 +82,9 @@ export function createShare(app) {
     // then the saved work is kept as it is. Only a link with other sites replaces it.
     if (!sites.length || sameSites(sites, state.sites)) {
       if (!state.sites.length && !state.aoi && v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
-      if (!sites.length && !state.sites.length && !state.zones.length && !state.roads.length && p.has('roads')) {
-        state.roads = p.get('roads').split('|').map(parseSharedRoad).filter(Boolean);
+      if (!sites.length && !state.sites.length && !state.zones.length && !state.roads.length && !state.storage.length) {
+        if (p.has('roads')) state.roads = p.get('roads').split('|').map(parseSharedRoad).filter(Boolean);
+        if (p.has('st')) state.storage = parseSharedStorage(p.get('st'));
       }
       app.afterLoad();
       return;

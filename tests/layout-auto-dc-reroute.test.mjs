@@ -248,6 +248,8 @@ test('replacing a legacy route is explicit and automatic routes with unavailable
   app.state.removed.clear();
   app.afterEdit();
   assert.deepEqual(app.electricalSolution.dc[0].drawing.map(({ kind }) => kind), ['links']);
+  app.electricalControls.followTables([]);          // a battery or station left: the string is whole again
+  assert.equal(route(0).pending, undefined);
   move([12, 10], [11.5, 5]);
   assert.equal(route(0).pending, undefined);
   assert.equal(app.electricalSolution.dc[0].drawing.length, 3);

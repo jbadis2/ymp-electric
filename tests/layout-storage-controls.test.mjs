@@ -8,9 +8,9 @@ import { createSelection } from '../assets/js/tools/layout/selection.js';
 import { createEraseMode } from '../assets/js/tools/layout/modes/erase.js';
 import { createStorageControls, storageValue } from '../assets/js/tools/layout/storage-controls.js';
 import { drawStorage, drawStorageLabels } from '../assets/js/tools/layout/storage-overlay.js';
-import { newStorageItem, STORAGE_SIZES } from '../assets/js/tools/layout/storage.js';
+import { newStorageItem, nextStorageId, STORAGE_SIZES } from '../assets/js/tools/layout/storage.js';
 import { countDeleted } from '../assets/js/tools/layout/selection-rules.js';
-import { newSubstation, parseSubstation } from '../assets/js/tools/layout/substation.js';
+import { newSubstation, parseSubstation, withKva } from '../assets/js/tools/layout/substation.js';
 import { parseManualElectrical } from '../assets/js/tools/layout/manual-electrical.js';
 import { terrainDesign } from '../assets/js/tools/layout/terrain-scene.js';
 import { localFrame } from '../assets/js/tools/layout/geo.js';
@@ -50,7 +50,7 @@ function setup(context) {
       lonLatToScreen: (...p) => { const [x, y] = frame.toLocal(...p); return [x * SCALE, -y * SCALE]; }, screenToLonLat: (x, y) => geo(x / SCALE, -y / SCALE),
     },
     electricalControls: {
-      refresh() {}, setSelection() {}, selected: () => null, equipmentAt: () => null, lineAt: () => null, stationAngle: () => 0,
+      refresh() {}, setSelection() {}, selected: () => null, equipmentAt: () => null, lineAt: () => null, stationAngle: () => 0, followBlocked() {},
       eraseTarget: () => null, eraseBoxTarget: () => null, erase: (target, also) => erased.push([target, also]),
     },
     underlay: { discard() {}, sync() {} }, mapEl: $('#map'), cursorEl: $('#cursor'), aoiMercator: () => null, allPoints: () => app.state.sites.flat(),
@@ -256,7 +256,7 @@ test('a saved project and a link carry the items; the section opens only for a p
   app.applyHash(new URLSearchParams(link));
   assert.equal(state.storage.length, 2);
   state.storage.forEach((item, i) => {
-    const { name, point, ...rest } = items[i], { point: there, ...shared } = item;
+    const { point, ...rest } = items[i], { point: there, ...shared } = item;
     assert.deepEqual(shared, rest);
     near(there[0], point[0], 1e-9); near(there[1], point[1], 1e-9);
   });
@@ -265,6 +265,37 @@ test('a saved project and a link carry the items; the section opens only for a p
   Object.assign(state, app.projectDefaults());
   app.applyHash(broken);
   assert.deepEqual(state.storage.map(({ type, height }) => [type, height]), [['pcs', STORAGE_SIZES.pcs.height]]);
+});
+
+test('a link keeps the names, also with its own separators in them, and opens without a plot', (context) => {
+  const { app, state } = setup(context), names = ['Κύριο, 50% | Α', 'α;β~γ', '%zz'];
+  state.sites = [];
+  state.storage = names.map((name, i) => newStorageItem(i, 'pcs', geo(i * 10, 0), { name }));
+  const link = app.hashParams().toString();
+  Object.assign(state, app.projectDefaults());
+  app.applyHash(new URLSearchParams(link));
+  assert.deepEqual(state.storage.map(({ name }) => name), names);
+  app.applyHash(new URLSearchParams('st=container,23.9,38.4,6,2,3,0'));
+  assert.equal(state.storage.length, 3, 'saved work stays');
+});
+
+test('no free place for a copy is said; the ids never run out; cables hear of the tables that give way', (context) => {
+  const { app, state, press, click, toasts } = setup(context), heard = [];
+  app.electricalControls.followBlocked = (before) => heard.push([before.size, app.layout.blocked.size]);
+  press('container'); click(0, 0);
+  assert.equal(heard.length, 1);
+  assert.ok(heard[0][0] === 0 && heard[0][1] > 0);
+  app.insideAoi = () => false;
+  toasts.length = 0;
+  press('copy');
+  assert.equal(state.storage.length, 1);
+  assert.equal(toasts.length, 1);
+  assert.equal(nextStorageId([{ id: 0 }, { id: 999999999 }]), 1);
+});
+
+test('the footprint of a substation follows the kVA also with a height of its own', () => {
+  const station = withKva({ ...newSubstation(0, origin, { kva: 1600 }), height: 3.2 }, 3150), usual = newSubstation(0, origin, { kva: 3150 });
+  assert.deepEqual([station.length, station.width, station.height], [usual.length, usual.width, 3.2]);
 });
 
 test('drawn to scale; the name only where it fits', () => {

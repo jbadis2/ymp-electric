@@ -45,7 +45,7 @@ export function createPanMode(app) {
       if (!insideAoi(pt.lon, pt.lat)) return false;
       const add = isAdd(pt.e);
       if (!add && controls().startDrag(pt)) { press = 'object'; return true; }
-      if (!add && storage()?.startDrag(pt)) { press = 'storage'; return true; }
+      if (!add && !app.hitOwnHandle(pt) && storage()?.startDrag(pt)) { press = 'storage'; return true; }
       const h = hitHandle(pt);
       if (h && !pt.e.shiftKey) {
         // Ctrl (⌘) + drag on a corner: a new corner comes out of it

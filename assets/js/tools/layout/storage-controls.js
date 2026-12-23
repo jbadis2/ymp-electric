@@ -60,6 +60,7 @@ export function createStorageControls(app) {
     app.pushHistory();
     state.storage = items;
     app.rebuildLayout();
+    app.electricalControls.followBlocked(before);
     app.afterEdit();
     app.syncEditUi();
     const gone = [...(app.layout?.blocked || [])].filter((id) => !before.has(id)).length, item = on != null && byId(on);
@@ -134,6 +135,7 @@ export function createStorageControls(app) {
         if (!taken(point)) { add(item.type, point, sizeOf(item), item.rotation); return; }
       }
     }
+    app.toast(t('ly.st.noRoom'));
   }
   const rotate = (by) => { const item = picked(); if (item) update(item.id, { rotation: item.rotation + by }); };
   /** Arrow keys: 0.1 m (Shift 1 m) along the rows or across them, as the tables. */

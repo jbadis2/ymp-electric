@@ -96,6 +96,7 @@ export function createRoadMode(app) {
   /** The road itself changes when the point is dropped; until then the map shows the draft. */
   function dragRoadPoint(pt) {
     const drag = app.dragging, index = roadOf(drag.ring);
+    if (!state.roads[index]?.points[drag.index]) { app.dragging = null; map.redraw(); return; }      // undone before it moved
     if (!drag.points) {
       drag.road = state.roads[index];
       drag.selected = app.selected();

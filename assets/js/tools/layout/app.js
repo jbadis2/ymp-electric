@@ -154,7 +154,9 @@ export function createLayoutTool({ root, toast, changed }) {
       state.manualElectrical = parsed;
       if (JSON.stringify(parsed.substations) !== stations) {
         // the tables under the substations come and go with them
+        const before = new Set(app.layout?.blocked);
         app.rebuildLayout();
+        app.electricalControls.followBlocked(before);
         app.afterEdit();
         return;
       }

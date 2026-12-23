@@ -58,7 +58,7 @@ export function createSelection(app) {
   function objectAt(pt, handles = false) {
     const equipment = controls().equipmentAt(pt);
     if (equipment) return equipment;
-    const item = app.storageControls.hit(pt);
+    const item = handles && app.hitOwnHandle(pt)?.kind === 'vertex' ? null : app.storageControls.hit(pt);
     if (item != null) return { kind: 'storage', ids: only(item) };
     const handle = handles && hitHandle(pt);
     if (handle?.kind === 'vertex') return { kind: 'corner', ids: only(0), vertex: { ring: handle.ring, index: handle.index } };

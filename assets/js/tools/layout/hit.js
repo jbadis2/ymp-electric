@@ -65,6 +65,13 @@ export function createHitTest(app) {
     }
     return null;
   }
+  /** The handle under the pointer, when it belongs to what is selected: it is on top of a battery there. */
+  function hitOwnHandle(pt) {
+    const handle = hitHandle(pt);
+    if (!handle || isRoad(handle.ring) || app.selectedVertex?.ring === handle.ring) return handle;
+    const now = app.selected(), site = typeof handle.ring === 'string';
+    return now?.kind === (site ? 'site' : 'zone') && now.ids.has(site ? Number(handle.ring.slice(1)) : handle.ring) ? handle : null;
+  }
   const inQuad = (mx, my, q) => {
     let c = false;
     for (let i = 0, j = 3; i < 4; j = i++) {
@@ -250,7 +257,7 @@ export function createHitTest(app) {
     ? [...lonLatToMerc(state.aoi[0], state.aoi[1]), ...lonLatToMerc(state.aoi[2], state.aoi[3])] : null;
 
   return {
-    ringRef, scr, pickedRoad, roadHandles, roadAt, hitHandle, moduleAt, removedAt, modulesAlong, liveTable, tableAt, tablesInBox, localDelta, zoneAt, siteAt, snapPt,
+    ringRef, scr, pickedRoad, roadHandles, roadAt, hitHandle, hitOwnHandle, moduleAt, removedAt, modulesAlong, liveTable, tableAt, tablesInBox, localDelta, zoneAt, siteAt, snapPt,
     snapDraw, snapRoadPoint, allPoints, insideAoi, aoiMercator,
   };
 }

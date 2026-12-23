@@ -245,6 +245,17 @@ test('panels above a road keep the click', (context) => {
   assert.equal(app.selected().kind, 'tables');
 });
 
+test('a point of the selected road is taken before the battery on it', (context) => {
+  const { app, state, click, drag, points, road } = fixture(context);
+  state.roads = [road([[-40, 0], [0, 0], [40, 0]])];
+  state.storage = [{ id: 0, type: 'container', name: '', point: at(0, 0), rotation: 0, length: 6.06, width: 2.44, height: 2.9 }];
+  app.recompute();
+  click(-20, 0);
+  click(0, 0);
+  assert.equal(app.selected().kind, 'corner');
+  drag([0, 0], [0, -20]);
+  assert.deepEqual([points()[1], state.storage[0].point], [[0, -20], at(0, 0)]);
+});
 test('a battery beside or on a road is picked before it; undo of either leaves the other', (context) => {
   const { app, state, click, road, points } = fixture(context);
   state.roads = [road([[-50, 0], [50, 0]], 6)];

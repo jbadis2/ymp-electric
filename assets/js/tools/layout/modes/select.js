@@ -15,12 +15,14 @@ export function createSelectMode(app) {
   /** One edit command: an undo step, the new edits, the removed modules following the tables. */
   function commitEdit(next, { sources, after } = {}) {
     pushHistory();
-    const tables = app.layout.placed;
+    const tables = app.layout.placed, out = new Set(app.layout.blocked);
     state.edits = next;
     app.rebuildLayout();
     state.removed = followRemoved(state.removed, tables, app.layout.placed, sources);
     after?.();                       // the strings and cables of these tables, in the same undo step
     app.afterEdit();
+    const gone = [...(app.layout.blocked || [])].filter((id) => !out.has(id)).length;
+    if (gone) app.toast(t('ly.sel.blocked', { tables: app.countOf('table', gone) }));
   }
   const selectedTables = () => (app.layout ? app.layout.result.tables.filter((tb) => app.selection.has(tb.id)) : []);
   function moveSelection(d) {

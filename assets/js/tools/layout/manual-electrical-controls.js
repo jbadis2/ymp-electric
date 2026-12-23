@@ -230,7 +230,18 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     for (const { inverter: id, drawing } of app.electricalSolutionFor(project()).dc) {
       if (id != null && drawing.some(({ automatic, issue }) => automatic && issue === 'crosses-table')) owners.add(id);
     }
+    // cables that lost their string's tables for a while are drawn again once it is whole
+    const strings = new Map(project().strings.map((string) => [string.id, string]));
+    for (const { kind, string, automatic, pending } of project().routes) {
+      const item = kind !== 'ac' && automatic && pending && strings.get(string);
+      if (item && item.inverter != null && !owners.has(item.inverter) && terminalsOf(item)) owners.add(item.inverter);
+    }
     if (owners.size) commit(withCables(project(), owners), false);
+  }
+  /** After a battery or substation came, moved or left: the same, if tables gave way or came back (`before`: the ones out until now). */
+  function followBlocked(before) {
+    const now = app.layout?.blocked || new Set();
+    if (now.size !== before.size || [...now].some((id) => !before.has(id))) followTables([]);
   }
   /** After tables were deleted: the strings wholly on them go too, in the same undo step. Their count. */
   function dropStringsOn(tableIds) {
@@ -449,7 +460,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       const field = el(`cable-${key}`);
       if (field && field !== document.activeElement) field.value = String(data.cable?.[key] ?? CABLE_DEFAULTS[key]);
     }
-    el('csv').disabled = !solution().dc.some(({ metres }) => metres > 0) && !solution().ac.some(({ metres }) => metres > 0) && !data.substations?.length;
+    el('csv').disabled = !solution().dc.some(({ metres }) => metres > 0) && !solution().ac.some(({ metres }) => metres > 0) && !data.substations?.length && !state.storage?.length;
     refreshStations();
 
     refreshDraft();
@@ -1456,7 +1467,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     autoWiring, open,
     selected, setSelection, stringsIn, invertersIn, equipmentAt, lineAt, deleteSelected,
     dragTarget, startDrag, dragTo, finishDrag, cancelDrag, dragPreview, cablePreview, dragging: () => Boolean(drag),
-    eraseTarget, eraseBoxTarget, erase, eraseIn, followTables, dropStringsOn,
+    eraseTarget, eraseBoxTarget, erase, eraseIn, followTables, followBlocked, dropStringsOn,
     connect, placeInverter, editString, swap, startMove, rename, drawRoutes, cableParts, cableStrings, routeStrings, routeInverter, placeOutlet, linesOf, stringsOf, dcKeys,
     placeSubstation, startMoveSubstation, updateSubstation, rotateSubstation, stationAngle, setInverterSubstation, setInverterKw, loads, hasOutlet,
     names: { string: stringName, inverter: inverterName, substation: substationName }, pickedStrings: picked, pickedInverter: inverter, pickedSubstation: substation,

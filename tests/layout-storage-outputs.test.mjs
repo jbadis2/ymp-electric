@@ -188,6 +188,16 @@ test('KML: a folder of boxes extruded from the ground to their height, with name
   assert.doesNotMatch(buildLayoutKML(data), /st-container|Storage/);
 });
 
+test('KML: on a slope the roof stays level; control characters in a name are left out', () => {
+  const slope = ([lon]) => (lon - origin[0]) * 1000, item = newStorageItem(0, 'container', origin, { name: 'A\u0001\u000bB' });
+  const roof = (corners, height) => { const low = Math.min(...corners.map(slope)); return (p) => low + height - slope(p); };
+  const kml = buildLayoutKML({ title: 'T', lines: [], sites, zones: [], roads: [], origin, modules: [], storage: storageObjects([item]), roof });
+  const ring = kml.match(/<Placemark><name>AB<\/name>.*?<LinearRing><coordinates>([^<]+)/s)[1].split(' ').map((c) => c.split(',').map(Number));
+  const tops = ring.map((p) => p[2] + slope(p));
+  assert.ok(Math.max(...tops) - Math.min(...tops) < 0.002);
+  assert.ok(new Set(ring.map((p) => p[2])).size > 1);
+});
+
 /* ── DXF ── */
 function parseDxf(dxf) {
   const lines = dxf.split('\r\n');

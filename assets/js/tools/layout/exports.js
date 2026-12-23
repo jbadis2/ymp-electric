@@ -9,7 +9,7 @@ import { buildPvsyst } from './pvsyst.js?v=__BUILD__';
 import { cableReportXlsx } from './cable-report.js?v=__BUILD__';
 import { XLSX_MIME } from './xlsx.js?v=__BUILD__';
 import { summary, tableBreakdown, tableGeom } from './fill.js?v=__BUILD__';
-import { createTerrain, heightFromProject, tableSurface } from './terrain.js?v=__BUILD__';
+import { createTerrain, groundUnder, heightFromProject, tableSurface } from './terrain.js?v=__BUILD__';
 import { terrainDesign } from './terrain-scene.js?v=__BUILD__';
 import { storageLines, storageObjects } from './storage-report.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
@@ -32,7 +32,7 @@ export function createExports(app) {
   const liveModules = () => (app.layout ? app.layout.result.tables.flatMap((tb) => tb.modules.filter((md) => !state.removed.has(md.key))) : []);
   const toLL = (c) => c.map(([x, y]) => app.layout.frame.toLonLat(x, y));
   $('#ly-el-csv')?.addEventListener('click', () => {
-    if (!app.electricalSolution?.dc.length && !app.electricalSolution?.ac.length && !app.electricalSolution?.substations?.length) return;
+    if (!app.electricalSolution?.dc.length && !app.electricalSolution?.ac.length && !app.electricalSolution?.substations?.length && !state.storage.length) return;
     const live = app.layout ? summary(app.layout.result, app.layout.params, state.removed) : null;
     const xlsx = cableReportXlsx(app.electricalSolution, {
       name: state.project?.name?.trim(), modules: live?.modules, kwp: live?.kwp,
@@ -216,6 +216,11 @@ export function createExports(app) {
           data.lines.push(note);
           toast(note);
         }
+        // a level roof over the lowest ground under the box, as in the 3D view and PVsyst
+        data.roof = (corners, height) => {
+          const ground = groundUnder(corners.map((p) => frame.toLocal(...p)), terrain);
+          return (p) => Math.max(0, ground + height - terrain.height(frame.toLocal(...p)));
+        };
         for (const table of tables) {
           const modules = table.modules.filter(({ key }) => !removed.has(key));
           if (!modules.length) continue;

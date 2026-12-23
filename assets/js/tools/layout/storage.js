@@ -43,7 +43,15 @@ export function parseStorage(raw) {
     .filter((item) => item && !ids.has(item.id) && ids.add(item.id));
 }
 
-export const nextStorageId = (items) => items.reduce((top, { id }) => Math.max(top, id + 1), 0);
+/** The next id; the first free one when a file already holds the last. */
+export function nextStorageId(items) {
+  const next = items.reduce((top, { id }) => Math.max(top, id + 1), 0);
+  if (next < 1e9) return next;
+  const ids = new Set(items.map(({ id }) => id));
+  let free = 0;
+  while (ids.has(free)) free++;
+  return free;
+}
 
 /** A new item with the usual size of its type, or with the given one. */
 export const newStorageItem = (id, type, point, size = {}) => parseStorageItem({ ...STORAGE_SIZES[type], ...size, id, type, point });
