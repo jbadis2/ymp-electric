@@ -199,3 +199,20 @@ test('a fill saved before roads had rounded junctions keeps its tables, and mark
   assert.deepEqual(app.layout.mods.map(({ key }) => key), fresh, 'a new fill clears the junction');
   assert.equal(app.layout.conflicts.size, 0);
 });
+
+test('undo and redo across a fill put every panel back in its exact place', (context) => {
+  const { app, state } = fixture(context);
+  const places = () => app.layout.result.tables.flatMap(({ modules }) => modules.flatMap(({ corners }) => corners.map((c) => app.layout.frame.toLonLat(...c))));
+  app.recompute(true);
+  const first = places();
+  app.pushHistory();
+  state.inputs.setback = '4';
+  app.recompute(true);
+  const second = places();
+  assert.notDeepEqual(second, first);
+  app.undo();
+  assert.deepEqual(places(), first);
+  assert.equal(state.fill.grid, true);
+  app.redo();
+  assert.deepEqual(places(), second);
+});

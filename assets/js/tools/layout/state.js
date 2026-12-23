@@ -153,8 +153,8 @@ export function createStore(app) {
 
   /* ── undo / redo (geometry, the fill with its inputs, removed modules) ── */
   const undoStack = [], redoStack = [];
-  const fillState = ({ origin, sites, zones, roads, params, keep, junctions }) => ({
-    origin, sites, zones, roads, params, ...(keep && { keep }), ...(junctions && { junctions }),
+  const fillState = ({ origin, sites, zones, roads, params, keep, junctions, grid }) => ({
+    origin, sites, zones, roads, params, ...(keep && { keep }), ...(junctions && { junctions }), ...(grid && { grid }),
   });
   const geomState = (design = designOf(state)) => JSON.stringify({
     b: state.sites, z: state.zones, roads: state.roads, o: state.origin,

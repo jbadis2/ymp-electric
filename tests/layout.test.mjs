@@ -285,3 +285,10 @@ test('land area: outside Greece it is the area on the ground', () => {
   const ring = [[0, 0], [100, 0], [100, 100], [0, 100]].map((p) => f.toLonLat(...p));
   near(landArea(ring), 10000, 0.01, 'Paris');
 });
+
+test('ΕΓΣΑ87 in, ΕΓΣΑ87 out: the two conversions are exact inverses across Greece', () => {
+  for (let E = 120000; E <= 1000000; E += 110000) for (let N = 3860000; N <= 4620000; N += 95000) {
+    const [e, n] = wgsToEgsa(...egsaToWgs(E, N));
+    assert.ok(Math.hypot(e - E, n - N) < 1e-5, `${E} ${N}: ${Math.hypot(e - E, n - N)} m`);
+  }
+});

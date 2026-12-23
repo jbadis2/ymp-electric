@@ -109,6 +109,7 @@ function toECEF(ell, lon, lat, h = 0) {
   const N = ell.a / Math.sqrt(1 - e2 * sl * sl);
   return [(N + h) * cl * Math.cos(lon * D2R), (N + h) * cl * Math.sin(lon * D2R), (N * (1 - e2) + h) * sl];
 }
+/** Geocentric → [lon, lat, height]. */
 function fromECEF(ell, X, Y, Z) {
   const e2 = ell.f * (2 - ell.f);
   const p = Math.hypot(X, Y);
@@ -120,20 +121,28 @@ function fromECEF(ell, X, Y, Z) {
     const h = p / Math.cos(lat) - N;
     lat = Math.atan2(Z, p * (1 - (e2 * N) / (N + h)));
   }
-  return [lon * R2D, lat * R2D];
+  const sl = Math.sin(lat);
+  return [lon * R2D, lat * R2D, p * Math.cos(lat) + Z * sl - ell.a * Math.sqrt(1 - e2 * sl * sl)];
 }
 
 /** ΕΓΣΑ87 (E, N) metres → WGS84 [lon, lat]. */
 export function egsaToWgs(E, N) {
   const [lon, lat] = tmInverse(GRS80, EGSA87, E, N);
   const [X, Y, Z] = toECEF(GRS80, lon, lat);
-  return fromECEF(WGS84, X + EGSA_SHIFT[0], Y + EGSA_SHIFT[1], Z + EGSA_SHIFT[2]);
+  return fromECEF(WGS84, X + EGSA_SHIFT[0], Y + EGSA_SHIFT[1], Z + EGSA_SHIFT[2]).slice(0, 2);
 }
 
-/** WGS84 [lon, lat] → ΕΓΣΑ87 [E, N] metres. */
+/**
+ * WGS84 [lon, lat] → ΕΓΣΑ87 [E, N] metres: the exact inverse of egsaToWgs. The point is taken
+ * at height 0 of GGRS87, which stands some tens of metres off the WGS84 ellipsoid.
+ */
 export function wgsToEgsa(lon, lat) {
-  const [X, Y, Z] = toECEF(WGS84, lon, lat);
-  const [glon, glat] = fromECEF(GRS80, X - EGSA_SHIFT[0], Y - EGSA_SHIFT[1], Z - EGSA_SHIFT[2]);
+  let glon, glat, off, h = 0;
+  for (let i = 0; i < 3; i++) {
+    const [X, Y, Z] = toECEF(WGS84, lon, lat, h);
+    [glon, glat, off] = fromECEF(GRS80, X - EGSA_SHIFT[0], Y - EGSA_SHIFT[1], Z - EGSA_SHIFT[2]);
+    h -= off;
+  }
   return tmForward(GRS80, EGSA87, glon, glat);
 }
 
