@@ -27,7 +27,7 @@ function ring(r) {
 }
 
 function parseSavedFill(value) {
-  const { origin, sites, zones, roads, params, stale, keep = [], junctions } = value || {};
+  const { origin, sites, zones, roads, params, stale, keep = [], junctions, grid } = value || {};
   const centre = point(origin);
   if (!centre || !Array.isArray(sites) || !sites.length || !Array.isArray(zones) || !Array.isArray(roads) || !params) return null;
   const boundaries = sites.map(ring), exclusions = zones.map(ring), access = roads.map(parseRoad);
@@ -44,6 +44,7 @@ function parseSavedFill(value) {
     origin: centre, sites: boundaries, zones: exclusions, roads: access, params: p, stale: stale === true,
     ...(stations.length && { keep: stations }),   // the substations kept clear at that fill
     ...(junctions === true && { junctions }),     // and the corners where roads meet
+    ...(grid === true && { grid }),               // filled on the ΕΓΣΑ87 grid
   };
 }
 

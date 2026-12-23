@@ -157,6 +157,22 @@ export function localFrame(lon0, lat0) {
 }
 
 /**
+ * The plane a layout is filled in. In Greece it is the ΕΓΣΑ87 grid itself, moved to a
+ * whole metre near the origin: rows run along the axes of the topographic drawing and a
+ * panel has its exact size in CAD. Grid north is within about 2° of true north.
+ * Elsewhere it is the local plane.
+ */
+export function planFrame(lon0, lat0) {
+  if (!isGreeceLonLat(lon0, lat0)) return localFrame(lon0, lat0);
+  const [E0, N0] = wgsToEgsa(lon0, lat0).map(Math.round);
+  return {
+    lon0, lat0,
+    toLocal: (lon, lat) => { const [E, N] = wgsToEgsa(lon, lat); return [E - E0, N - N0]; },
+    toLonLat: (x, y) => egsaToWgs(E0 + x, N0 + y),
+  };
+}
+
+/**
  * Land area of a lon/lat ring, m². In Greece it is measured on the ΕΓΣΑ87 grid, as
  * topographic drawings and the cadastre state it (the grid is up to 0.08% smaller
  * than the ground near 24° E); elsewhere on the local plane.

@@ -210,7 +210,7 @@ test('manual DXF emits explicit devices, overview routes and every panel group',
   }
   assert.ok(dxf.includes('1\r\nYard inverter\r\n'));
   assert.ok(!dxf.includes('8\r\nPV-DC-NEG-INV-4\r\n'));
-  const expected = wgsToEgsa(...waypoint).map((value) => String(Math.round(value * 10000) / 10000));
+  const expected = wgsToEgsa(...waypoint).map((value) => String(Math.round(value * 1e7) / 1e7));
   assert.ok(dxf.includes(`10\r\n${expected[0]}\r\n20\r\n${expected[1]}\r\n`));
 });
 

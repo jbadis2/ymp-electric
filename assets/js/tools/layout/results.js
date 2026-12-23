@@ -2,7 +2,7 @@
  * PV Layout — computation and results: inputs, fill, table edits, manual electrical
  * design, and the summary lines / sheet data used by exports and print.
  */
-import { landArea, localFrame, lonLatToMerc, mercToLonLat, wgsToEgsa } from './geo.js?v=__BUILD__';
+import { landArea, localFrame, lonLatToMerc, planFrame, mercToLonLat, wgsToEgsa } from './geo.js?v=__BUILD__';
 import {
   DEFAULTS, LIMITS, autoPitch, parseTableSizes, validate, tableGeom, selfIntersects, sitesOverlap, fill,
   carryRemoved, summary, tableBreakdown, edgeLengths,
@@ -90,8 +90,9 @@ export function createResults(app) {
   const paramsChanged = (p, previous) => Object.keys(p).some((key) => key === 'tableSizes'
     ? !sameSizes(p[key], previous[key]) : !Object.is(p[key], previous[key]));
   const formatSizes = (sizes) => [...sizes].reverse().map((size) => F.int.format(size)).join(' / ');
-  function localSites({ origin, sites }) {
-    const f = localFrame(...origin);
+  /** `grid`: filled on the ΕΓΣΑ87 grid. A fill saved before that keeps its own plane, so its tables and strings stay. */
+  function localSites({ origin, sites, grid }) {
+    const f = (grid ? planFrame : localFrame)(...origin);
     return { f, sites: sites.map((ring) => ring.map(([lon, lat]) => f.toLocal(lon, lat))) };
   }
 
@@ -156,7 +157,7 @@ export function createResults(app) {
 
     siteLocal = null;
     if (state.sites.length) {
-      siteLocal = localSites(state);
+      siteLocal = localSites({ ...fillGeometry(state), grid: true });
       siteLocal.area = state.sites.reduce((sum, r) => sum + landArea(r), 0);
     } else { app.layout = null; state.filled = false; }
     app.roadShapes = geographicRoads(state.roads, state.sites, state.origin);
@@ -175,7 +176,7 @@ export function createResults(app) {
       // the substations as keep-out zones, as they stand at this fill
       const keep = fillKeepouts(state.manualElectrical.substations, p.keepout);
       const junctions = !restoring || app.linkJunctions === true;
-      placeTables({ ...fillGeometry(state), params: p, ...(keep.length && { keep }) }, siteLocal, junctions);
+      placeTables({ ...fillGeometry(state), grid: true, params: p, ...(keep.length && { keep }) }, siteLocal, junctions);
     } else if (app.layout) {
       // out of date only while something differs from the fill: putting a value back is enough
       app.stale = paramsChanged(p, app.layout.params) || !state.fill

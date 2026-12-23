@@ -23,8 +23,7 @@
  * Straight runs are single segments (no repeated or collinear vertices).
  * Text, symbols and linetypes are sized for a plot scale chosen from the
  * plant's extent (A3). Opens zoomed on the plan ($TILEMODE 1, VPORT *ACTIVE),
- * with the view and the cursor turned by the angle between grid and true north:
- * the rows are level on screen, as on the map, and the coordinates stay ΕΓΣΑ87.
+ * square to the ΕΓΣΑ87 grid the layout is filled on (see levelAngle).
  * Greek text as \U+XXXX escapes.
  * KML: WGS84, for Google Earth. Folders: sites (zones, roads), modules (3D),
  * substations (boxes of their height, keep-out), inverters, DC (+, −,
@@ -63,7 +62,7 @@ const DASHED = 'PV-DASHED', DASHDOT = 'PV-DASHDOT';
 const RATIOS = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 5000, 7500, 10000, 15000, 20000, 25000, 50000];
 
 const num = (v) => {
-  const r = Math.round(v * 10000) / 10000;
+  const r = Math.round(v * 1e7) / 1e7;
   return Object.is(r, -0) ? '0.0' : (Number.isInteger(r) ? r.toFixed(1) : String(r));
 };
 const isIntCode = (c) => (c >= 60 && c <= 99) || (c >= 170 && c <= 179);
@@ -417,16 +416,15 @@ function cableClipper(shapes, angle) {
 }
 
 /**
- * Direction of screen-horizontal: true east in the grid, so the plan opens as
- * it stands on the map. Rows along it set it exactly (the two differ by
- * thousandths of a degree across a site).
+ * Direction of screen-horizontal: the grid's own axis, so the plan opens square to the
+ * drawing it is placed in. Only a layout filled before the ΕΓΣΑ87 grid, with its rows
+ * along true east, opens turned to its rows.
  */
 function levelAngle([lon, lat], project, rowAngle) {
+  if (rowAngle == null) return 0;
   const [x0, y0] = project([lon, lat]), [x1, y1] = project([lon + 1e-4, lat]);
-  const east = Math.atan2(y1 - y0, x1 - x0);
-  if (rowAngle == null) return east;
-  const off = rowAngle - east, turn = Math.round(off / (Math.PI / 2)) * (Math.PI / 2);
-  return Math.abs(off - turn) < 1e-3 ? rowAngle - turn : east;
+  const off = rowAngle - Math.atan2(y1 - y0, x1 - x0), turn = Math.round(off / (Math.PI / 2)) * (Math.PI / 2);
+  return Math.abs(off - turn) < 1e-3 && Math.abs(rowAngle - turn) > 1e-6 ? rowAngle - turn : 0;
 }
 
 /** "STR n" on the module nearest to the middle of the string, small enough to fit in it. */

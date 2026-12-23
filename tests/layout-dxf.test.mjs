@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { egsaToWgs, localFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
+import { egsaToWgs, localFrame, planFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
 import { buildLayoutDXF, DXF_ELECTRICAL_LAYERS, DXF_LAYERS } from '../assets/js/tools/layout/export.js';
-import { joinColumns, joinSegments, nearestAci, panelCells } from '../assets/js/tools/layout/dxf-geometry.js';
+import { joinSegments, nearestAci } from '../assets/js/tools/layout/dxf-geometry.js';
+import { DEFAULTS, fill, tableGeom } from '../assets/js/tools/layout/fill.js';
 import { offsetLine } from '../assets/js/tools/layout/cable-quantities.js';
 import { routeStringCables } from '../assets/js/tools/layout/cable-router.js';
 import { manualElectricalLayers, manualModuleKey, parseManualElectrical, solveManualElectrical } from '../assets/js/tools/layout/manual-electrical.js';
@@ -144,7 +145,7 @@ test('DXF opens in model space with the active viewport on the plan', () => {
   assert.ok(n > 1000);
 });
 
-test('DXF opens with level rows: the view, the cursor and the text turn with true north, the coordinates stay in the grid', () => {
+test('a layout filled before the grid opens with level rows: the view, the cursor and the text turn with true north, the coordinates stay in the grid', () => {
   const p = project();
   const dxf = parse(buildLayoutDXF(p));
   const [a, b] = p.modules[0].map((point) => wgsToEgsa(...point));
@@ -159,35 +160,21 @@ test('DXF opens with level rows: the view, the cursor and the text turn with tru
   assert.ok(Math.abs((Math.atan2(e[1] - c[1], e[0] - c[0]) * 180) / Math.PI - row) < 1e-3, 'info block along the rows');
 });
 
-test('panels of a table become equal rectangles with shared edges, the table keeps its size', () => {
-  const w = 1.134, h = 2.093, gap = 0.02, cols = 27;
-  const turn = ([x, y]) => [x * Math.cos(0.4) - y * Math.sin(0.4), x * Math.sin(0.4) + y * Math.cos(0.4)];
-  const modules = [];
-  for (const line of [0, 1]) for (let k = 0; k < cols; k++) modules.push({ corners: rect(k * (w + gap), line * (h + gap), w, h).map(turn) });
-  const [W, H] = [cols * w + (cols - 1) * gap, 2 * h + gap];
-  const cells = panelCells({ corners: rect(0, 0, W, H).map(turn), modules });
-  assert.equal(cells.length, modules.length);
-  cells.forEach((cell, i) => {
-    assert.ok(Math.abs(len(cell[0], cell[1]) - W / cols) < 1e-9 && Math.abs(len(cell[1], cell[2]) - H / 2) < 1e-9, `size ${i}`);
-    const right = (cell[1][0] - cell[0][0]) * (cell[2][0] - cell[1][0]) + (cell[1][1] - cell[0][1]) * (cell[2][1] - cell[1][1]);
-    assert.ok(Math.abs(right) < 1e-9, 'right angle');
-    if (i % cols < cols - 1) assert.deepEqual([cell[1], cell[2]], [cells[i + 1][0], cells[i + 1][3]], 'shared side');
-    if (i < cols) assert.deepEqual([cell[3], cell[2]], [cells[i + cols][0], cells[i + cols][1]], 'shared middle line');
-  });
-  assert.ok(len(cells[0][0], turn([0, 0])) < 1e-9 && len(cells.at(-1)[2], turn([W, H])) < 1e-9, 'true table size');
-  // a panel off the grid is left as it is
-  const odd = { corners: rect(0.4, 0, w, h) };
-  assert.deepEqual(panelCells({ corners: rect(0, 0, 3, h), modules: [odd] }), [odd.corners]);
-});
-
-test('the single-column tables of a continuous row divide evenly as one', () => {
-  const column = (x, y) => ({ cols: 1, corners: rect(x, y, 1.1, 2), modules: [{ corners: rect(x, y, 1.1, 2) }] });
-  const other = { cols: 2, corners: rect(0, 9, 2.22, 2), modules: [] };
-  const rows = joinColumns([column(1.12, 0), other, column(0, 0), column(2.24, 0), column(5, 0)]);
-  assert.deepEqual(rows.map(({ modules }) => modules.length), [0, 3, 1]);
-  const [a, b, c] = panelCells(rows[1]);
-  assert.ok(len(a[1], b[0]) < 1e-9 && len(b[1], c[0]) < 1e-9, 'no gaps');
-  assert.ok(Math.abs(len(b[0], b[1]) - 3.34 / 3) < 1e-9);
+test('panels filled on the grid are square to the drawing and have their exact size', () => {
+  const grid = planFrame(...origin), p = { ...DEFAULTS, setback: 1, pitch: 8 }, { a, W } = tableGeom({ ...p, stack: 1, cols: 1 });
+  const site = rect(-40, -30, 80, 60);
+  const { tables } = fill(site, [], p);
+  const ll = (pts) => pts.map((q) => grid.toLonLat(...q));
+  const dxf = parse(buildLayoutDXF({ sites: [ll(site)], roads: [], origin, modules: tables.flatMap((t) => t.modules.map((m) => ll(m.corners))) }));
+  const vport = dxf.tables.find((r) => r.type === 'VPORT' && r.g[2][0] === '*ACTIVE');
+  assert.equal(Number(vport.g[50][0]), 0);
+  assert.equal(Number(vport.g[51][0]), 0);
+  const panels = polylines(dxf).filter(({ layer }) => layer === DXF_LAYERS.MODULES);
+  assert.ok(panels.length > 100);
+  for (const { points: [q0, q1, q2, q3] } of panels) {
+    assert.ok(Math.abs(len(q0, q1) - W) < 1e-6 && Math.abs(len(q1, q2) - a) < 1e-6, `size ${len(q0, q1)} × ${len(q1, q2)}`);
+    assert.ok(Math.abs(q0[1] - q1[1]) < 1e-6 && Math.abs(q1[0] - q2[0]) < 1e-6 && Math.abs(q0[0] - q3[0]) < 1e-6, 'along the axes');
+  }
 });
 
 test('cable segments join into a straight trunk with its branches', () => {
