@@ -13,6 +13,8 @@ import { designOfFill } from './design-inputs.js?v=__BUILD__';
 import { manualElectricalLayers, manualModuleKey, solveManualElectrical } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { blockedTables, fillKeepouts, keepoutOf } from './substation.js?v=__BUILD__';
+import { tablesOnStorage } from './storage.js?v=__BUILD__';
+import { storageLines, storageObjects } from './storage-report.js?v=__BUILD__';
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS } from './state.js?v=__BUILD__';
 import { heightFromProject } from './terrain.js?v=__BUILD__';
@@ -120,6 +122,12 @@ export function createResults(app) {
 
   let lastParams = null, lastSummary = null, lastError = '', siteLocal = null;
   let lastTables = null;     // tables of the last fill, kept when a road change clears the layout
+  const mercator = (ring) => ring.map(([lon, lat]) => lonLatToMerc(lon, lat));
+  // the axes (there and back, as rings), then the edges of the asphalt
+  const roadSnaps = ({ roads, surfaces }) => [roads.map(({ axis }) => mercator([...axis, ...axis.slice(1, -1).reverse()])),
+    surfaces.flatMap(({ body }) => body.map(mercator))];
+  /** What a point of a road can snap to: the other roads. */
+  const roadSnapsWithout = (index) => roadSnaps(geographicRoads(state.roads.filter((_, i) => i !== index), state.sites, state.origin));
   app.roadShapes = geographicRoads(); app.roadSnapSites = []; app.roadSnapRoads = [];
   /**
    * Inputs → derived values and checks. The modules are placed only by fill()
@@ -164,11 +172,8 @@ export function createResults(app) {
       siteLocal.area = state.sites.reduce((sum, r) => sum + landArea(r), 0);
     } else { app.layout = null; state.filled = false; }
     app.roadShapes = geographicRoads(state.roads, state.sites, state.origin);
-    const mercator = (ring) => ring.map(([lon, lat]) => lonLatToMerc(lon, lat));
     app.roadSnapSites = state.sites.map(mercator);
-    // the axes (there and back, as rings), then the edges of the asphalt
-    app.roadSnapRoads = [app.roadShapes.roads.map(({ axis }) => mercator([...axis, ...axis.slice(1, -1).reverse()])),
-      app.roadShapes.surfaces.flatMap(({ body }) => body.map(mercator))];
+    app.roadSnapRoads = roadSnaps(app.roadShapes);
 
     const saved = restoring ? state.fill : null;
     if (doFill && siteLocal && saved) {
@@ -292,6 +297,8 @@ export function createResults(app) {
     const edited = applyEdits(lb.tables, state.edits);
     // no panels on a substation or within its keep-out: those tables are left out, as a zone would leave them
     const blocked = blockedTables(edited.tables, state.manualElectrical.substations, f, lb.params.keepout);
+    // nor on a battery or PCS: they keep only their own footprint
+    for (const id of tablesOnStorage(edited.tables, state.storage, f)) blocked.add(id);
     const tables = blocked.size ? edited.tables.filter(({ id }) => !blocked.has(id)) : edited.tables;
     const editedIds = edited.edited;
     const mods = [], tabs = [], tq = [];
@@ -405,7 +412,7 @@ export function createResults(app) {
     return (solution.substations || []).map((station) => {
       const load = loads.get(station.id);
       return {
-        id: station.id, name: controls.names.substation(station), kva: station.kva, length: station.length, width: station.width,
+        id: station.id, name: controls.names.substation(station), kva: station.kva, length: station.length, width: station.width, height: station.height,
         inverters: (load?.inverters || []).map((id) => controls.names.inverter(solution.inverterById.get(id) || { id })),
         ac: load?.ac ?? 0, dc: load?.dc ?? 0, estimated: Boolean(load?.estimated && load.inverters.length), over: Boolean(load?.over),
       };
@@ -464,7 +471,7 @@ export function createResults(app) {
         label: `${byId.get(station.id)?.name ?? station.name ?? ''} · ${F.int.format(station.kva)} kVA`,
       })),
     };
-    const fmt = { m1: (v) => F.m1.format(v), int: (v) => F.int.format(v), label: t };
+    const fmt = { m1: (v) => F.m1.format(v), int: (v) => F.int.format(v), plain: (v) => F.plain.format(v), label: t };
     const stations = sheetStationRows(stationRows, fmt);
     const reserve = solution.schedule?.settings.reserve ?? 0;
     const sources = [[t('ly.p.siteSource'), pr.siteSource?.trim() || t('ly.p.sourceMissing')]];
@@ -478,6 +485,7 @@ export function createResults(app) {
       size: state.sheet.size, orient: state.sheet.orient,
       fmtRatio: (v) => F.int.format(v),
       sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin, pv, pvGroups, electrical,
+      storage: storageObjects(state.storage),
       underlay: underlay.sheetPaths(),
       tx: {
         sub: t('ly.p.drawing'), dataHead: t('ly.p.data'), legendHead: t('ly.p.legend'),
@@ -485,6 +493,7 @@ export function createResults(app) {
         road: t('ly.p.road'), roadMargin: t('ly.p.roadMargin'),
         inverter: t('ly.p.inverter'), trench: t('ly.el.trenches'), dc: t('ly.p.dc'), ac: t('ly.el.xlsx.item.ac'), outlet: t('ly.el.outlet'),
         dcPos: t('ly.el.xlsx.item.dcPos'), dcNeg: t('ly.el.xlsx.item.dcNeg'), extension: t('ly.p.extension'), acMissing: t('ly.p.acMissing'),
+        storage: storageLines(state.storage, fmt),
         substation: t('ly.p.substation'), keepout: t('ly.p.keepout'),
         compartments: [t('ly.p.ss.mv'), t('ly.p.ss.tr'), t('ly.p.ss.lv')],
         cablesHead: t('ly.p.cables', { r: F.plain.format(reserve) }), cables: sheetCableRows(solution.schedule, fmt),
@@ -504,7 +513,7 @@ export function createResults(app) {
   }
 
   return {
-    refreshElectrical, electricalSolutionFor, roadsChanged, cancelCalc, schedule, siteChanged, afterEdit, recompute,
+    refreshElectrical, electricalSolutionFor, roadsChanged, roadSnapsWithout, cancelCalc, schedule, siteChanged, afterEdit, recompute,
     restoreLayout, rebuildLayout, summaryLines, layoutStatus, sheetData, substationRows,
   };
 }

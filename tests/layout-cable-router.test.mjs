@@ -240,7 +240,8 @@ const slantedField = (slope) => {
   }
   return { tables, strings, inverters: new Map([[0, [40 + slope * 47 - 2, 47]]]) };
 };
-const clearOfTables = (points, tables) => points.slice(2).every((p, i) => !tables.some((box) => crossesTable(points[i + 1], p, box)));
+// past the run on its own table: along the row, or across to the line of its other conductor and then along
+const clearOfTables = (points, tables) => points.slice(Math.abs(points[1][0] - points[0][0]) < 1e-6 && Math.abs(points[1][1] - points[0][1]) < 3.1 ? 3 : 2).every((p) => !tables.some((box) => crossesTable(points[points.indexOf(p) - 1], p, box)));
 
 test('beside a slanted trench the cables run straight in it, not in steps', () => {
   for (const slope of [-0.8, 0.6]) {

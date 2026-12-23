@@ -9,6 +9,7 @@ import { emptyEdits, parseEdits } from './edit.js?v=__BUILD__';
 import { parseRoad } from './roads.js?v=__BUILD__';
 import { manualElectricalFromProject, parseManualElectrical } from './manual-electrical.js?v=__BUILD__';
 import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD__';
+import { parseStorage } from './storage.js?v=__BUILD__';
 import { designOf } from './design-inputs.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:layout:v1';
@@ -71,6 +72,7 @@ export function createStore(app) {
     fill: null,              // geometry and parameters used by the last fill
     mountHeight: DEFAULT_MOUNT_HEIGHT,
     manualElectrical: parseManualElectrical(),
+    storage: [],             // batteries, cabinets and PCS (storage.js)
     legacyElectrical: null,
     removed: new Set(),
     edits: emptyEdits(),     // manual table edits on top of the fill (edit.js)
@@ -102,6 +104,7 @@ export function createStore(app) {
     state.manualElectrical = electrical.manual;
     state.legacyElectrical = electrical.archive;
     if (electrical.legacyModuleWp != null) state.inputs.wp = F.plain.format(electrical.legacyModuleWp);
+    state.storage = parseStorage(s.storage);
     state.mountHeight = heightFromProject(s.mountHeight);
     const roads = Array.isArray(s.roads) ? s.roads.map(parseRoad) : [];
     state.roads = roads.filter(Boolean);
@@ -125,7 +128,7 @@ export function createStore(app) {
     autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
     ...(state.filled && state.fill && { fill: { ...state.fill, stale: app.stale } }),
     manualElectrical: state.manualElectrical, ...(state.legacyElectrical && { legacyElectrical: state.legacyElectrical }),
-    mountHeight: state.mountHeight,
+    ...(state.storage.length && { storage: state.storage }), mountHeight: state.mountHeight,
     project: state.project, sheet: state.sheet, aoi: state.aoi, underlay: state.underlay,
   });
   try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }
@@ -158,7 +161,7 @@ export function createStore(app) {
   });
   const geomState = (design = designOf(state)) => JSON.stringify({
     b: state.sites, z: state.zones, roads: state.roads, o: state.origin,
-    r: [...state.removed], e: state.edits, el: state.manualElectrical,
+    r: [...state.removed], e: state.edits, el: state.manualElectrical, st: state.storage,
     f: state.filled && state.fill ? fillState(state.fill) : null, i: design,
   });
   /** One undo step: the state now, or one taken earlier with geomState(). */
@@ -177,7 +180,8 @@ export function createStore(app) {
     state.sites = g.b; state.zones = g.z; state.roads = g.roads; state.origin = g.o; state.removed = new Set(g.r);
     state.edits = parseEdits(g.e);
     state.manualElectrical = parseManualElectrical(g.el);
-    app.selectedVertex = null; app.selectedZone = -1; app.selectedSite = -1; app.drawing = null;
+    state.storage = parseStorage(g.st);
+    app.selectedVertex = null; app.selectedZone = -1; app.selectedSite = app.selectedRoad = -1; app.drawing = null;
     app.cmd = null; app.tableDrag = null; app.selBox = null;
     if (app.mode === 'road' || app.mode === 'electrical') app.setMode('pan');
     if (JSON.stringify(before.f) !== JSON.stringify(g.f)) {
@@ -188,9 +192,10 @@ export function createStore(app) {
       app.renderZones();
       app.restoreLayout();
     } else {
-      // the tables under the substations come and go with them
+      // the tables under the substations and the batteries come and go with them
       if (JSON.stringify(before.e) !== JSON.stringify(g.e)
-        || JSON.stringify(before.el?.substations) !== JSON.stringify(state.manualElectrical.substations)) app.rebuildLayout();
+        || JSON.stringify(before.el?.substations) !== JSON.stringify(state.manualElectrical.substations)
+        || JSON.stringify(before.st) !== JSON.stringify(g.st)) app.rebuildLayout();
       if (JSON.stringify(before.b) === JSON.stringify(g.b) && JSON.stringify(before.z) === JSON.stringify(g.z)
         && JSON.stringify(before.roads) === JSON.stringify(g.roads)) app.afterEdit();
       else app.siteChanged();

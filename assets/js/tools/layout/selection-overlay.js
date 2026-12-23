@@ -3,6 +3,7 @@
  * drawElectricalOverlay() dims the rest of the design around it.
  */
 import { drawSubstationFocus } from './substation-overlay.js?v=__BUILD__';
+import { drawStorageFocus } from './storage-overlay.js?v=__BUILD__';
 
 const LIME = '#c8f03c', RED = '#ff4d4d', HALO = 'rgba(10, 11, 10, 0.78)';
 const LOOK = {
@@ -97,7 +98,8 @@ export function createSelectionOverlay(app) {
   const inverterPoint = (id) => project().inverters.find((item) => item.id === id)?.point;
 
   /** The objects of a deletion target or of the selection; strings as panels. */
-  function drawObjects(ctx, m, { strings, routes, inverters = [], trenches = [], outlet, substations }, look) {
+  function drawObjects(ctx, m, { strings, routes, inverters = [], trenches = [], outlet, substations, storage }, look) {
+    if (storage?.size) drawStorageFocus(ctx, m, state.storage.filter(({ id }) => storage.has(id)), look);
     if (substations?.size) {
       const stations = (app.electricalSolution.substations || []).filter(({ id }) => substations.has(id));
       drawSubstationFocus(ctx, m, stations, inverterPoint, look);

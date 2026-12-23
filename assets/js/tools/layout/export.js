@@ -17,6 +17,7 @@
  *   PV-INVERTERS, PV-AC-PANEL   equipment outlines with their labels
  *   PV-SUBSTATION               substation outline, compartment walls, LV panel and label
  *   PV-SUBSTATION-KEEPOUT       the ground kept free of panels around it (dashed)
+ *   PV-STORAGE                  battery containers, cabinets and PCS: outline and name
  *   PV-EQUIPMENT-LEADERS       ties offset symbols to their installed positions
  *   PV-DC-TERMINALS             "+" / "−" at the terminal modules of each string
  *   PV-TITLE, PV-TITLE-GRID, PV-NORTH, PV-SCALE   info block, north arrow, scale bar
@@ -26,7 +27,7 @@
  * square to the ΕΓΣΑ87 grid the layout is filled on (see levelAngle).
  * Greek text as \U+XXXX escapes.
  * KML: WGS84, for Google Earth. Folders: sites (zones, roads), modules (3D),
- * substations (boxes of their height, keep-out), inverters, DC (+, −,
+ * substations (boxes of their height, keep-out), battery storage (boxes), inverters, DC (+, −,
  * extensions, jumpers), AC and trenches; cables named by their schedule tag.
  */
 import { localFrame, wgsToEgsa } from './geo.js?v=__BUILD__';
@@ -35,7 +36,7 @@ import { joinSegments, nearestAci, simplifyPath, triangulate, unionOutline } fro
 import { placeEquipment } from './dxf-annotation.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 import { keepoutOf, substationGeometry, substationRing } from './substation.js?v=__BUILD__';
-import { offsetLine } from './cable-quantities.js?v=__BUILD__';
+import { conductorShape } from './cable-clearance.js?v=__BUILD__';
 
 export const DXF_LAYERS = {
   BOUNDARY: 'PV-BOUNDARY', ROADS: 'PV-ROADS', ROADS_FILL: 'PV-ROADS-FILL', MODULES: 'PV-MODULES',
@@ -43,7 +44,7 @@ export const DXF_LAYERS = {
 };
 export const DXF_ELECTRICAL_LAYERS = {
   INVERTERS: 'PV-INVERTERS', OUTLET: 'PV-AC-PANEL', TRENCHES: 'PV-TRENCHES', AC: 'PV-AC',
-  LEADERS: 'PV-EQUIPMENT-LEADERS', SUBSTATION: 'PV-SUBSTATION', SUBSTATION_KEEPOUT: 'PV-SUBSTATION-KEEPOUT',
+  LEADERS: 'PV-EQUIPMENT-LEADERS', SUBSTATION: 'PV-SUBSTATION', SUBSTATION_KEEPOUT: 'PV-SUBSTATION-KEEPOUT', STORAGE: 'PV-STORAGE',
   DC: 'PV-DC', DC_POS: 'PV-DC-POS', DC_NEG: 'PV-DC-NEG', DC_STRING: 'PV-DC-STRING', DC_BRIDGE: 'PV-DC-BRIDGE', TERMINALS: 'PV-DC-TERMINALS',
   DC_ROUTES: 'PV-DC-ROUTES', AC_ROUTES: 'PV-AC-ROUTES', STRINGS: 'PV-STRINGS',
   DC_TAGS: 'PV-DC-TAGS', AC_TAGS: 'PV-AC-TAGS', DC_JUMPER: 'PV-DC-JUMPER', DC_RISERS: 'PV-DC-RISERS',
@@ -54,7 +55,7 @@ const perInverter = (base, inverter) => (Number.isInteger(inverter) && inverter 
 const ACI = {
   boundary: nearestAci('#c8f03c'), glass: 150, road: 253, roadFill: 252, trench: 252,
   dc: nearestAci('#f3d16f'), dcPos: 10, dcNeg: 172, dcString: 9, ac: nearestAci('#ceadf3'),
-  dcRoute: 2, acRoute: 200, equipment: 7, text: 7, grid: 8, keepout: nearestAci('#ff6b5e'),
+  dcRoute: 2, acRoute: 200, equipment: 7, text: 7, grid: 8, keepout: nearestAci('#ff6b5e'), storage: 132,
 };
 const STYLE = 'PV', STYLE_BOLD = 'PV-BOLD';
 const DASHED = 'PV-DASHED', DASHDOT = 'PV-DASHDOT';
@@ -130,13 +131,17 @@ class Drawing {
     this.w.g(0, 'SOLID').g(8, layer).pt(a[0], a[1], 10).pt(b[0], b[1], 11).pt(d[0], d[1], 12).pt(c[0], c[1], 13);
     for (const p of [a, b, c, d]) this.grow(...p);
   }
-  /** align 0 left, 1 centre, 2 right; middle: vertically centred on y, else on the baseline. */
-  text(layer, s, point, h, { align = 0, middle = false, bold = false, color = null } = {}) {
+  /**
+   * align 0 left, 1 centre, 2 right; middle: vertically centred on y, else on the baseline.
+   * turn: its own direction (radians), for a label inside an outline already drawn.
+   */
+  text(layer, s, point, h, { align = 0, middle = false, bold = false, color = null, turn = null } = {}) {
     const [x, y] = this.at(point);
     this.w.g(0, 'TEXT').g(8, layer);
     if (color != null) this.w.g(62, color);
-    this.w.pt(x, y).g(40, h).g(1, encodeText(s)).g(50, (this.angle * 180) / Math.PI).g(7, bold ? STYLE_BOLD : STYLE);
+    this.w.pt(x, y).g(40, h).g(1, encodeText(s)).g(50, ((turn ?? this.angle) * 180) / Math.PI).g(7, bold ? STYLE_BOLD : STYLE);
     if (align || middle) this.w.g(72, align).pt(x, y, 11).g(73, middle ? 2 : 0);
+    if (turn != null) { this.grow(x, y); return; }
     const [lx, ly] = this.toLevel([x, y]);
     const width = textWidth(s, h, bold), left = lx - (width * align) / 2, base = middle ? ly - h / 2 : ly;
     for (const [a, b] of [[0, -0.3], [width, -0.3], [width, 1.1], [0, 1.1]]) this.grow(...this.toDrawing([left + a, base + h * b]));
@@ -285,10 +290,10 @@ function cableSets(electrical, E, overview) {
     if (ok(points)) add(EL.AC_ROUTES, ACI.acRoute, 'CONTINUOUS', E(points), { shared: true });
   }
   const byInverter = (a, b) => (a.inverter ?? -1) - (b.inverter ?? -1);
-  for (const { inverter, kind, points, lane } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
+  for (const { inverter, kind, points, ...route } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
     const [base, color] = DC_KINDS[kind] || [EL.DC, ACI.dc];
     // + and − of a string side by side (0.10 m), strings 0.25 m apart, as on the map
-    const drawn = lane ? offsetLine(E(points), lane) : E(points);
+    const drawn = route.lane ? conductorShape(E(points), route) : E(points);
     add(perInverter(base, inverter), color, 'CONTINUOUS', drawn, { under: base === EL.DC_STRING, off: kind === 'bridge' ? dcRoutes.length > 0 : routed });
   }
   for (const { inverter, points } of acRoutes.sort(byInverter)) {
@@ -442,6 +447,19 @@ function stringLabels(dw, name, labels, modules, project) {
   }
 }
 
+/** A battery, cabinet or PCS: its outline, and its name inside along the longer side, small enough to fit. */
+function storageOutline(dw, name, corners, text, textH) {
+  dw.poly(name, corners);
+  const [a, b, c] = corners, along = [b[0] - a[0], b[1] - a[1]], across = [c[0] - b[0], c[1] - b[1]];
+  const [long, short] = Math.hypot(...along) >= Math.hypot(...across) ? [along, across] : [across, along];
+  // read from below or from the right, whichever way the item is turned
+  let turn = Math.atan2(long[1], long[0]) - dw.angle;
+  while (turn > (100 * Math.PI) / 180) turn -= Math.PI;
+  while (turn <= (-80 * Math.PI) / 180) turn += Math.PI;
+  const h = Math.min(textH, 0.5 * Math.hypot(...short), (0.9 * Math.hypot(...long)) / textWidth(text, 1, true));
+  dw.text(name, text, [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2], h, { align: 1, middle: true, bold: true, turn: dw.angle + turn });
+}
+
 /** Info block beside the plan: title, subtitle and label | value rows. */
 function infoBlock(dw, info, [x, top], u) {
   const L = DXF_LAYERS, pad = 3 * u, row = 6.5 * u, th = 2.5 * u, tt = 4.5 * u, ts = 2.5 * u;
@@ -514,6 +532,7 @@ function infoOf(d) {
  *   info         { title, subtitle, rows: [[label, value]] } (or lines: summary text)
  *   labels       { outlet, substation(station) → text } (optional labels)
  *   keepout      the clearance from keep-out zones, the least around a substation (m)
+ *   storage      batteries, cabinets and PCS from storageObjects(): [{ name, corners }]
  */
 export function buildLayoutDXF(d) {
   const project = ([lon, lat]) => wgsToEgsa(lon, lat);
@@ -534,9 +553,11 @@ export function buildLayoutDXF(d) {
     keep: E(substationRing(station, keepoutOf(station, d.keepout))),
   }));
 
+  const storage = (d.storage || []).map(({ name, corners }) => ({ name, ring: E(corners) }));
+
   // Plot scale from the plan's extent: u is drawing metres per paper millimetre.
   const plan = extentOf([...sites, ...roads.flat(), ...pv.modules.map((m) => m.corners),
-    equipment.map(({ point }) => point), panel ? [panel] : [], ...stations.map(({ keep }) => keep)]);
+    equipment.map(({ point }) => point), panel ? [panel] : [], ...stations.map(({ keep }) => keep), ...storage.map((item) => item.ring)]);
   const need = Math.max((plan[2] - plan[0]) / 270, (plan[3] - plan[1]) / 250) * 1000;
   const ratio = RATIOS.find((r) => r >= need) || Math.ceil(need / 10000) * 10000;
   const u = ratio / 1000;
@@ -613,6 +634,7 @@ export function buildLayoutDXF(d) {
     dw.text(outline, text, [lx, top + 0.6 * textH], Math.max(0.4, Math.min(textH, side)), { align: 1, bold: true });
     dw.level = false;
   }
+  for (const { ring, name } of storage) storageOutline(dw, layer(EL.STORAGE, ACI.storage), ring, name, textH);
   drawCables(false);
   cableMarks(dw, layer, d, project, u);
   if (d.electrical?.stringLabels?.length) stringLabels(dw, layer(EL.STRINGS, ACI.text), d.electrical.stringLabels, pv.modules, project);
@@ -660,6 +682,8 @@ const coords = (pts) => pts.map(([lon, lat, height]) =>
   `${lon.toFixed(8)},${lat.toFixed(8)},${height == null ? '0' : height.toFixed(3)}`).join(' ');
 const ring = (pts) => coords([...pts, pts[0]]);
 const poly = (pts, elevated = false) => `<Polygon>${elevated ? '<altitudeMode>relativeToGround</altitudeMode>' : ''}<outerBoundaryIs><LinearRing><coordinates>${ring(pts)}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
+/** A box of `height` metres standing on the ground. */
+const extruded = (pts, height) => `<Polygon><extrude>1</extrude><altitudeMode>relativeToGround</altitudeMode><outerBoundaryIs><LinearRing><coordinates>${ring(pts.map(([lon, lat]) => [lon, lat, height]))}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
 const line = (pts) => `<LineString><tessellate>1</tessellate><coordinates>${coords(pts)}</coordinates></LineString>`;
 const point = ([lon, lat], height) => (height
   ? `<Point><altitudeMode>relativeToGround</altitudeMode><coordinates>${coords([[lon, lat, height]])}</coordinates></Point>`
@@ -675,6 +699,7 @@ const ICON = 'http://maps.google.com/mapfiles/kml/shapes/placemark_square.png';
 const KML_COLORS = {
   lime: '#c8f03c', dcPos: '#e0283e', dcNeg: '#3d63c9', link: '#e4e8e6', ac: '#ceadf3', trench: '#bfb08c',
   concrete: '#ced1c9', roof: '#171d19', keepout: '#ff4d4d',
+  container: '#579991', cabinet: '#d9e0de', pcs: '#6b78b3',
 };
 
 const okLine = (points) => Array.isArray(points) && points.length >= 2;
@@ -693,7 +718,7 @@ const folder = (name, items) => (items.length ? `<Folder><name>${esc(name)}</nam
 /** Default names (English, no i18n) for files built outside the app. */
 const KML_NAMES = {
   folders: {
-    sites: 'Sites', modules: 'Modules', substations: 'Substations', inverters: 'Inverters', dc: 'DC', ac: 'AC',
+    sites: 'Sites', modules: 'Modules', substations: 'Substations', storage: 'Storage', inverters: 'Inverters', dc: 'DC', ac: 'AC',
     trenches: 'Trenches', dcPos: 'DC +', dcNeg: 'DC −', extensions: 'Extensions', jumpers: 'Jumpers',
   },
   fields: {
@@ -704,6 +729,7 @@ const KML_NAMES = {
   site: (n) => `Site ${n}`, zone: (n) => `Zone ${n}`, road: (n) => `Road ${n}`, roadMargin: (n) => `Road ${n} clearance`, modules: 'Modules',
   outlet: 'AC panel', trench: (n) => `Trench ${n}`, keepout: (name, m) => `${name} keep-out ${m} m`,
   kind: (kind) => ({ 'dc+': 'DC+', 'dc-': 'DC−', extension: 'Extension', jumper: 'Jumper', ac: 'AC' }[kind] || kind),
+  storageType: (type) => ({ container: 'Battery', cabinet: 'Cabinet', pcs: 'PCS' }[type] || type),
 };
 
 /**
@@ -730,9 +756,7 @@ function electricalFolders(solution, d) {
     const corners = station.corners || substationGeometry(station).corners;
     const height = Number.isFinite(station.height) && station.height > 0 ? station.height : 0;
     const name = stationName(station.id);
-    const box = height
-      ? `<Polygon><extrude>1</extrude><altitudeMode>relativeToGround</altitudeMode><outerBoundaryIs><LinearRing><coordinates>${ring(corners.map(([lon, lat]) => [lon, lat, height]))}</coordinates></LinearRing></outerBoundaryIs></Polygon>`
-      : poly(corners);
+    const box = height ? extruded(corners, height) : poly(corners);
     const fed = (station.inverters || []).map(inverterName).join(', ');
     out.substations.push(placemark({
       name: `${name} · ${kva(station.kva)} kVA`, style: 'ss',
@@ -769,11 +793,11 @@ function electricalFolders(solution, d) {
 
   // cables: the schedule's routes; + and − on their lanes as on the map and in the DXF
   const lanes = new Map();
-  for (const run of solution.dc || []) for (const { kind, lane } of run.drawing || []) if (lane) lanes.set(`${run.string}|${kind}`, lane);
-  const laned = (points, lane) => {
-    if (!lane) return points;
+  for (const run of solution.dc || []) for (const route of run.drawing || []) if (route.lane) lanes.set(`${run.string}|${route.kind}`, route);
+  const laned = (points, route) => {
+    if (!route) return points;
     const frame = localFrame(...points[0]);
-    return offsetLine(points.map((p) => frame.toLocal(...p)), lane).map(([x, y]) => frame.toLonLat(x, y));
+    return conductorShape(points.map((p) => frame.toLocal(...p)), route).map(([x, y]) => frame.toLonLat(x, y));
   };
   const ends = (cable) => {
     const str = cable.string == null ? '' : stringName(cable.string);
@@ -833,10 +857,21 @@ function electricalFolders(solution, d) {
   return out;
 }
 
+/** The batteries, cabinets and PCS (storageObjects) as boxes of their real height, each named on its roof. */
+function storageMarks(storage, N) {
+  return storage.map(({ name, type, corners, length, width, height }) => placemark({
+    name, style: `st-${type}`,
+    rows: [[N.fields.kind, N.storageType(type)], [N.fields.size, [length, width, height].map((v) => v.toFixed(2)).join(' × ')]],
+    data: { name, type, length_m: length, width_m: width, height_m: height },
+    geometry: `<MultiGeometry>${point(centroid(corners), height)}${extruded(corners, height)}</MultiGeometry>`,
+  }));
+}
+
 /**
  * KML document (Google Earth). Module corners can include metres above ground.
  * `d.electrical` is the solved manual design (with its cable schedule); `d.keepout`
- * the zone keep-out that widens each station's free ground.
+ * the zone keep-out that widens each station's free ground; `d.storage` the batteries,
+ * cabinets and PCS (storageObjects).
  */
 export function buildLayoutKML(d) {
   const N = { ...KML_NAMES, ...(d.names || {}), folders: { ...KML_NAMES.folders, ...(d.names?.folders || {}) } };
@@ -871,6 +906,11 @@ export function buildLayoutKML(d) {
     parts.push(lineStyle('trench', C.trench, 5, 0.85));
   }
 
+  const storage = d.storage || [];
+  for (const type of new Set(storage.map((item) => item.type))) {
+    parts.push(`<Style id="st-${type}"><IconStyle><scale>0</scale></IconStyle><LabelStyle><color>${kmlColor(KML_COLORS.lime)}</color><scale>0.8</scale></LabelStyle><LineStyle><color>${kmlColor(KML_COLORS.roof)}</color><width>1.5</width></LineStyle><PolyStyle><color>${kmlColor(KML_COLORS[type], 0.95)}</color></PolyStyle></Style>`);
+  }
+
   const siteItems = [];
   (d.sites || []).forEach((b, i) => siteItems.push(`<Placemark><name>${esc(N.site(i + 1))}</name><styleUrl>#site</styleUrl>${poly(b)}</Placemark>`));
   (d.zones || []).forEach((z, i) => siteItems.push(`<Placemark><name>${esc(N.zone(i + 1))}</name><styleUrl>#zone</styleUrl>${poly(z)}</Placemark>`));
@@ -885,7 +925,8 @@ export function buildLayoutKML(d) {
     : [];
   parts.push(...[
     folder(N.folders.sites, siteItems), folder(N.folders.modules, moduleItems),
-    folder(N.folders.substations, el.substations), folder(N.folders.inverters, el.inverters),
+    folder(N.folders.substations, el.substations),
+    folder(N.folders.storage, storageMarks(storage, { ...N, fields: { ...KML_NAMES.fields, ...(N.fields || {}) } })), folder(N.folders.inverters, el.inverters),
     folder(N.folders.dc, el.dc), folder(N.folders.ac, el.ac), folder(N.folders.trenches, el.trenches),
   ].filter(Boolean));
   parts.push('</Document></kml>');

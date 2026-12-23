@@ -53,9 +53,10 @@ test('E5: the router leaves a west-end terminal along its line to the table end 
   const inverter = [20, 6];
   const strings = [{ key: 's', inverter: 0, positive: { tableId: 'T1', point: [0.567, L0] }, negative: { tableId: 'T1', point: [0.567, L1] } }];
   const run = routeStringCables({ tables, strings, inverters: new Map([[0, inverter]]), ...GEOMETRY, trench: 0.7 }).get('s');
+  // + and − leave together on one line of modules: the one that joins goes across its own table first
   for (const [kind, start] of [['positive', [0.567, L0]], ['negative', [0.567, L1]]]) {
-    const first = run[kind][0];
-    assert.ok(first[0] > W && Math.abs(first[1] - start[1]) < 1e-6, `${kind} leaves by the east end along its line: ${first}`);
+    const first = run[kind].find(([x]) => x > W);
+    assert.ok(first[0] > W && Math.abs(first[1] - run.positive.find(([x]) => x > W)[1]) < 1e-6, `${kind} leaves by the east end along its line: ${first}`);
     const len = homeRunLength([start, ...run[kind], inverter], all, S).total;
     const e4 = homeRunLength([start, [0.567, 4.45], [17, 4.45], [17, 6], inverter], all, S).total;
     assert.ok(len < e4, `${kind}: ${len.toFixed(2)} < ${e4.toFixed(2)}`);

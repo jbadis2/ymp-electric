@@ -4,6 +4,7 @@
  */
 import { t } from '../../i18n.js?v=__BUILD__';
 import { landArea, localFrame } from './geo.js?v=__BUILD__';
+import { isRoad } from './road-edit.js?v=__BUILD__';
 
 const CHIPS = 6;    // more inverters than this go in a list
 
@@ -13,9 +14,10 @@ export function createSelectionBar(app) {
   const part = $('#ly-bar-part'), nameField = $('#ly-el-inverter-name');
   const ownerField = $('#ly-el-inverter-ss'), kwField = $('#ly-el-inverter-kw');
   const ss = {
-    name: $('#ly-ss-name'), kva: $('#ly-ss-kva'), length: $('#ly-ss-length'), width: $('#ly-ss-width'),
+    name: $('#ly-ss-name'), kva: $('#ly-ss-kva'), length: $('#ly-ss-length'), width: $('#ly-ss-width'), height: $('#ly-ss-height'),
     clearance: $('#ly-ss-clearance'), rotation: $('#ly-ss-rotation'),
   };
+  const road = { width: $('#ly-bar-road-width'), offset: $('#ly-bar-road-offset') };
   const sections = [...bar.querySelectorAll('[data-bar]')];
   const remove = $('#ly-bar-delete');
   const project = () => state.manualElectrical;
@@ -109,6 +111,7 @@ export function createSelectionBar(app) {
       value(ss.kva, item.kva);
       value(ss.length, item.length);
       value(ss.width, item.width);
+      value(ss.height, item.height);
       value(ss.clearance, item.clearance);
       value(ss.rotation, Math.round(item.rotation * 10) / 10);
       const kw = load && `${load.estimated ? '≈ ' : ''}${F.int.format(Math.round(load.ac))} kW`;
@@ -147,9 +150,15 @@ export function createSelectionBar(app) {
       return [count('table', ids.size), count('panel', tables.reduce((n, { modules }) => n + modules.filter(({ key }) => !state.removed.has(key)).length, 0)),
         app.layout.conflicts.size ? t('ly.sel.conflicts', { n: F.int.format(app.layout.conflicts.size) }) : null];
     },
+    storage: () => app.storageControls.syncBar(),
+    road([i]) {
+      const { points, ...size } = state.roads[i], f = localFrame(...points[0]), line = points.map((p) => f.toLocal(...p));
+      for (const key of ['width', 'offset']) if (document.activeElement !== road[key]) road[key].value = Math.round(size[key] * 1e4) / 1e4;
+      return [t('ly.road.n', { n: i + 1 }), fmtLen(line.slice(1).reduce((sum, [x, y], k) => sum + Math.hypot(x - line[k][0], y - line[k][1]), 0))];
+    },
     zone: ([i]) => [t('ly.zone.n', { n: i + 1 }), ringText(state.zones[i])],
     site: ([i]) => [t('ly.site.n', { n: i + 1 }), ringText(state.sites[i])],
-    corner: (_, { vertex }) => [t('ly.bar.corner', { n: vertex.index + 1 }),
+    corner: (_, { vertex }) => isRoad(vertex.ring) ? [t('ly.road.point', { n: vertex.index + 1 }), t('ly.road.n', { n: Number(vertex.ring.slice(1)) + 1 })] : [t('ly.bar.corner', { n: vertex.index + 1 }),
       typeof vertex.ring === 'string' ? t('ly.site.n', { n: Number(vertex.ring.slice(1)) + 1 }) : t('ly.zone.n', { n: vertex.ring + 1 })],
   };
 
@@ -167,8 +176,9 @@ export function createSelectionBar(app) {
 
   function syncBar() {
     const drafting = app.mode === 'electrical' && controls.drawing(), command = Boolean(app.cmd);
-    const now = drafting || command || app.mode === 'erase' ? null : app.selected();
-    const mode = drafting ? (controls.copying() ? 'copy' : 'draft') : command ? 'command' : now?.kind;
+    const placing = drafting || command ? null : app.storageControls.draft();
+    const now = drafting || command || placing || app.mode === 'erase' ? null : app.selected();
+    const mode = placing ? 'storage-draft' : drafting ? (controls.copying() ? 'copy' : 'draft') : command ? 'command' : now?.kind;
     bar.hidden = !mode;
     bar.dataset.kind = mode || '';
     if (!mode) return;
@@ -180,9 +190,14 @@ export function createSelectionBar(app) {
     const text = now ? kinds[mode](mode === 'outlet' || mode === 'trench' || mode === 'zone' || mode === 'site' ? [...now.ids] : now.ids, now).filter(Boolean).join(' · ') : '';
     if (title.textContent !== text) title.textContent = text;
     title.hidden = !text;
+    if (placing) {
+      $('#ly-st-draft-info').textContent = placing;
+      show('#ly-st-draft-end', !app.storageControls.moving());
+      show('#ly-st-draft-cancel', app.storageControls.moving());
+    }
     if (command) $('#ly-cmd-info').textContent = app.cmdPrompt();
     if (now) {
-      const what = mode === 'inverter' ? nameField.value : mode === 'substation' ? ss.name.value : text;
+      const what = mode === 'inverter' ? nameField.value : mode === 'substation' ? ss.name.value : mode === 'storage' ? $('#ly-st-name').value : text;
       remove.title = `${t('ly.del')} (Delete)`;
       remove.setAttribute('aria-label', `${t('ly.del')} ${what}`);
     }
@@ -229,16 +244,35 @@ export function createSelectionBar(app) {
   });
   nameField.addEventListener('change', () => controls.rename(nameField.value));
   ownerField.addEventListener('change', () => { controls.setInverterSubstation(ownerField.value === '' ? null : Number(ownerField.value)); mapEl.focus(); });
-  const number = (field) => { const v = Number(String(field.value).replace(',', '.')); return Number.isFinite(v) ? v : null; };
+  const number = (field) => { const v = String(field.value).trim() ? Number(String(field.value).replace(',', '.')) : NaN; return Number.isFinite(v) ? v : null; };
   kwField.addEventListener('change', () => controls.setInverterKw(kwField.value === '' ? null : number(kwField)));
   ss.name.addEventListener('change', () => {
     const item = controls.pickedSubstation();
     if (item) controls.updateSubstation({ name: ss.name.value.trim() === controls.names.substation({ id: item.id }) ? '' : ss.name.value.trim() });
   });
-  for (const key of ['kva', 'length', 'width', 'clearance', 'rotation']) {
-    ss[key].addEventListener('change', () => { const v = number(ss[key]); if (v != null) controls.updateSubstation({ [key]: v }); else syncBar(); });
+  for (const key of ['kva', 'length', 'width', 'height', 'clearance', 'rotation']) {
+    ss[key].addEventListener('change', () => {
+      const v = number(ss[key]);
+      if (v != null) controls.updateSubstation({ [key]: v });
+      const item = controls.pickedSubstation();
+      if (item) ss[key].value = key === 'rotation' ? Math.round(item.rotation * 10) / 10 : item[key];   // as it was taken, in range
+    });
   }
   for (const field of Object.values(ss)) field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { field.blur(); mapEl.focus(); } });
+  for (const [key, field] of Object.entries(road)) {
+    field.addEventListener('change', () => {
+      const i = first('road'), v = number(field);
+      if (i != null && v != null) app.updateRoad(i, { [key]: v });
+      field.blur();
+      syncBar();
+    });
+    field.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== 'Escape') return;
+      if (e.key === 'Escape') field.value = state.roads[first('road')]?.[key] ?? '';
+      field.blur();
+      mapEl.focus();
+    });
+  }
   on('#ly-ss-rotate', () => controls.rotateSubstation(90));
   on('#ly-ss-move', controls.startMoveSubstation);
   nameField.addEventListener('keydown', (e) => {

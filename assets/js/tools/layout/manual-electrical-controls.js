@@ -222,11 +222,15 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   }
   /** The automatic cables of an inverter's strings, drawn anew; the ones drawn by hand stay. */
   const routeInverter = (id) => commit(withCables(project(), new Set([id]), stringsOf(id)));
-  /** After tables moved: the automatic cables of their inverters follow, in the same undo step. */
+  /** After tables moved or came: the automatic cables of their inverters follow, and those now under a table, in the same undo step. */
   function followTables(tableIds) {
     const moved = new Set(tableIds), owners = new Set(project().strings
       .filter(({ inverter: id, modules }) => id != null && modules.some(({ tableId }) => moved.has(tableId))).map(({ inverter: id }) => id));
-    if (owners.size && liveLayout()) commit(withCables(project(), owners), false);
+    if (!liveLayout()) return;
+    for (const { inverter: id, drawing } of app.electricalSolutionFor(project()).dc) {
+      if (id != null && drawing.some(({ automatic, issue }) => automatic && issue === 'crosses-table')) owners.add(id);
+    }
+    if (owners.size) commit(withCables(project(), owners), false);
   }
   /** After tables were deleted: the strings wholly on them go too, in the same undo step. Their count. */
   function dropStringsOn(tableIds) {
@@ -917,19 +921,19 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     };
   }
   const cableCount = (keys) => new Set([...keys].map((key) => { const { kind, string, inverter: id } = routeOf(key); return kind === 'ac' ? key : string ?? id; })).size;
-  /** Delete the target as one undo step, and say what went. */
-  function erase(target) {
+  /** Delete the target as one undo step, and say what went; `also`: counts of what went before, in the same step. */
+  function erase(target, also = null) {
     const { inverters = new Set(), strings = new Set(), routes = new Set(), trenches = new Set(), outlet = false, substations = new Set() } = target;
     selection = null;
     const before = project();
-    commit(without(before, target));
+    commit(without(before, target), !also);
     const goneAc = before.routes.filter((route) => route.kind === 'ac' && !routes.has(manualRouteKey(route)) && !inverters.has(route.inverter)
       && !project().routes.some((other) => manualRouteKey(other) === manualRouteKey(route))).map(manualRouteKey);
     for (const key of goneAc) routes.add(key);
     const cables = new Set([...routes].filter((key) => { const { string } = routeOf(key); return string == null || !strings.has(string); }));
     app.toastDeleted?.({
       inverters: inverters.size, strings: strings.size, trenches: trenches.size, outlets: Number(outlet), cables: cableCount(cables),
-      substations: substations.size,
+      substations: substations.size, ...also,
     });
   }
 
@@ -1454,7 +1458,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     dragTarget, startDrag, dragTo, finishDrag, cancelDrag, dragPreview, cablePreview, dragging: () => Boolean(drag),
     eraseTarget, eraseBoxTarget, erase, eraseIn, followTables, dropStringsOn,
     connect, placeInverter, editString, swap, startMove, rename, drawRoutes, cableParts, cableStrings, routeStrings, routeInverter, placeOutlet, linesOf, stringsOf, dcKeys,
-    placeSubstation, startMoveSubstation, updateSubstation, rotateSubstation, setInverterSubstation, setInverterKw, loads, hasOutlet,
+    placeSubstation, startMoveSubstation, updateSubstation, rotateSubstation, stationAngle, setInverterSubstation, setInverterKw, loads, hasOutlet,
     names: { string: stringName, inverter: inverterName, substation: substationName }, pickedStrings: picked, pickedInverter: inverter, pickedSubstation: substation,
   };
 }

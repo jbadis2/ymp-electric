@@ -669,6 +669,9 @@
                 <div class="ly-bar-group ly-bar-name" data-bar="substation" hidden>
                   <input id="ly-ss-name" type="text" maxlength="60" autocomplete="off" data-i18n-aria="ly.ss.name" data-i18n-title="ly.ss.name">
                 </div>
+                <div class="ly-bar-group ly-bar-name" data-bar="storage" hidden>
+                  <input id="ly-st-name" type="text" maxlength="60" autocomplete="off" data-i18n-aria="ly.st.name" data-i18n-title="ly.st.name">
+                </div>
                 <b class="ly-bar-title" id="ly-bar-title" aria-live="polite"></b>
                 <div class="ly-bar-group" data-bar="draft" hidden>
                   <span class="ly-bar-title" id="ly-el-draft-info" aria-live="polite"></span>
@@ -712,11 +715,24 @@
                 <div class="ly-bar-group" data-bar="substation" hidden>
                   <label class="ly-bar-field" data-i18n-title="ly.ss.kva.title"><input id="ly-ss-kva" type="number" min="10" max="20000" step="any" inputmode="decimal" list="ly-ss-kva-list" data-i18n-aria="ly.ss.kva.title"><span>kVA</span></label>
                   <datalist id="ly-ss-kva-list"><option value="250"></option><option value="400"></option><option value="630"></option><option value="800"></option><option value="1000"></option><option value="1250"></option><option value="1600"></option><option value="2000"></option><option value="2500"></option><option value="3150"></option></datalist>
-                  <label class="ly-bar-field" data-i18n-title="ly.ss.size"><input id="ly-ss-length" type="number" min="1.5" max="40" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.length"><span>×</span><input id="ly-ss-width" type="number" min="1.2" max="15" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.width"><span>m</span></label>
+                  <label class="ly-bar-field" data-i18n-title="ly.ss.size"><input id="ly-ss-length" type="number" min="1.5" max="40" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.length"><span>×</span><input id="ly-ss-width" type="number" min="1.2" max="15" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.width"><span>×</span><input id="ly-ss-height" type="number" min="1.5" max="6" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.height"><span>m</span></label>
                   <label class="ly-bar-field" data-i18n-title="ly.ss.clearance"><span data-i18n="ly.ss.clearance.short">Απόσταση</span><input id="ly-ss-clearance" type="number" min="0" max="30" step="0.1" inputmode="decimal" data-i18n-aria="ly.ss.clearance"><span>m</span></label>
                   <label class="ly-bar-field" data-i18n-title="ly.ss.rotation"><input id="ly-ss-rotation" type="number" min="-180" max="180" step="1" inputmode="decimal" data-i18n-aria="ly.ss.rotation"><span>°</span></label>
                   <button type="button" class="ly-bar-btn" id="ly-ss-rotate" data-i18n-title="ly.ss.rotate.title">↻ 90°</button>
                   <button type="button" class="ly-bar-btn" id="ly-ss-move" data-i18n="ly.el.move" data-i18n-title="ly.ss.hint.move">Μετακίνηση</button>
+                </div>
+                <div class="ly-bar-group" data-bar="storage" hidden>
+                  <label class="ly-bar-field" data-i18n-title="ly.ss.size"><input id="ly-st-length" type="number" min="0.3" max="40" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.length"><span>×</span><input id="ly-st-width" type="number" min="0.3" max="15" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.width"><span>×</span><input id="ly-st-height" type="number" min="0.3" max="12" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.height"><span>m</span></label>
+                  <label class="ly-bar-field" data-i18n-title="ly.ss.rotation"><input id="ly-st-rotation" type="number" min="-180" max="180" step="1" inputmode="decimal" data-i18n-aria="ly.ss.rotation"><span>°</span></label>
+                  <button type="button" class="ly-bar-btn" id="ly-st-rotate" data-i18n-title="ly.ss.rotate.title">↻ 90°</button>
+                  <button type="button" class="ly-bar-btn" id="ly-st-move" data-i18n="ly.el.move">Μετακίνηση</button>
+                  <button type="button" class="ly-bar-btn" id="ly-st-copy" data-i18n="ly.st.copy" data-i18n-title="ly.st.copy.title">Αντίγραφο</button>
+                  <button type="button" class="ly-bar-btn ly-bar-main" id="ly-st-end" data-i18n="ly.bar.end" title="Esc" hidden>Τέλος</button>
+                </div>
+                <div class="ly-bar-group" data-bar="storage-draft" hidden>
+                  <span class="ly-bar-title" id="ly-st-draft-info" aria-live="polite"></span>
+                  <button type="button" class="ly-bar-btn" id="ly-st-draft-end" data-i18n="ly.bar.end" title="Esc">Τέλος</button>
+                  <button type="button" class="ly-bar-btn" id="ly-st-draft-cancel" data-i18n="ly.dlg.cancel" title="Esc" hidden>Άκυρο</button>
                 </div>
                 <div class="ly-bar-group" data-bar="cable" hidden>
                   <select id="ly-bar-part" data-i18n-aria="ly.bar.part">
@@ -735,6 +751,10 @@
                   <button type="button" class="ly-bar-btn" id="ly-sel-move" data-i18n="ly.bar.move" data-i18n-title="ly.bar.move.title">Μετακίνηση</button>
                   <button type="button" class="ly-bar-btn" id="ly-sel-copy" data-i18n="ly.bar.copy" data-i18n-title="ly.bar.copy.title">Αντιγραφή</button>
                   <button type="button" class="ly-bar-btn" id="ly-sel-string" data-i18n="ly.bar.join" data-i18n-title="ly.bar.join.title">Ένωση σε string</button>
+                </div>
+                <div class="ly-bar-group" data-bar="road" hidden>
+                  <label class="ly-bar-field" data-i18n-title="ly.road.width"><span data-i18n="ly.road.width.short">Πλάτος</span><input id="ly-bar-road-width" type="number" min="0.1" step="any" inputmode="decimal" data-i18n-aria="ly.road.width"><span>m</span></label>
+                  <label class="ly-bar-field" data-i18n-title="ly.road.offset"><span data-i18n="ly.ss.clearance.short">Απόσταση</span><input id="ly-bar-road-offset" type="number" min="0" step="any" inputmode="decimal" data-i18n-aria="ly.road.offset"><span>m</span></label>
                 </div>
                 <button type="button" class="ly-bar-btn ly-bar-del" id="ly-bar-delete" data-i18n="ly.del">Διαγραφή</button>
               </div>
@@ -830,6 +850,14 @@
                 <label><input type="checkbox" data-electrical-layer="ac"> AC</label>
               </fieldset>
             </details>
+          </details>
+          <details class="ly-electrical" id="ly-storage">
+            <summary data-i18n="ly.st.section">Αποθήκευση</summary>
+            <div class="ly-electrical-fields">
+              <button type="button" class="btn" id="ly-st-container" data-i18n="ly.st.container" aria-pressed="false">Μπαταρία</button>
+              <button type="button" class="btn" id="ly-st-cabinet" data-i18n="ly.st.cabinet" aria-pressed="false">Καμπίνα</button>
+              <button type="button" class="btn" id="ly-st-pcs" data-i18n="ly.st.pcs" aria-pressed="false">PCS</button>
+            </div>
           </details>
           <div class="ly-hero">
             <p class="eyebrow" data-i18n="ly.results">Αποτελέσματα</p>

@@ -8,6 +8,7 @@ import { parseNum } from '../../i18n.js?v=__BUILD__';
 import { URL_KEYS, CONFIGS, ALIGNMENTS, TABLE_SIZES_TEXT_MAX } from './state.js?v=__BUILD__';
 import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD__';
 import { parseManualElectrical } from './manual-electrical.js?v=__BUILD__';
+import { parseStorage } from './storage.js?v=__BUILD__';
 
 export function createShare(app) {
   const { F, projectDefaults, state, siteCentre } = app;
@@ -39,6 +40,14 @@ export function createShare(app) {
     const [lon, lat, length, width, rotation, kva, clearance, height] = item.split(',').map(Number);
     return { id, point: [lon, lat], length, width, rotation, kva, clearance, height };
   });
+  // a battery, cabinet or PCS: "type,lon,lat,length,width,height,rotation"
+  const storageStr = ({ type, point, length, width, height, rotation }) =>
+    [type, point[0].toFixed(10), point[1].toFixed(10), length, width, height, rotation].join(',');
+  const parseSharedStorage = (s) => parseStorage(String(s || '').split('|').map((item, id) => {
+    const [type, ...values] = item.split(',');
+    const [lon, lat, length, width, height, rotation] = values.map((v) => (v.trim() ? Number(v) : NaN));
+    return { id, type, point: [lon, lat], length, width, height, rotation };
+  }));
   function hashParams() {
     const p = new URLSearchParams();
     p.set('v', `${state.view.lat.toFixed(6)},${state.view.lon.toFixed(6)},${state.view.z.toFixed(2)}`);
@@ -61,6 +70,7 @@ export function createShare(app) {
     if (state.filled && state.fill?.junctions) p.set('rj', '1');       // filled around the road junctions
     if (state.filled && state.fill?.grid) p.set('g', '1');            // and on the ΕΓΣΑ87 grid
     if (state.manualElectrical.substations.length) p.set('ss', state.manualElectrical.substations.map(stationStr).join('|'));
+    if (state.storage.length) p.set('st', state.storage.map(storageStr).join('|'));
     return p;
   }
   function applyHash(p) {
@@ -101,6 +111,7 @@ export function createShare(app) {
     app.linkGrid = p.get('g') === '1';
     if (p.has('zones')) state.zones = (p.get('zones') || '').split('|').map(parseRing).filter(Boolean);
     if (p.has('ss')) state.manualElectrical = parseManualElectrical({ v: 1, substations: parseStations(p.get('ss')) });
+    if (p.has('st')) state.storage = parseSharedStorage(p.get('st'));
     app.afterLoad();
   }
 

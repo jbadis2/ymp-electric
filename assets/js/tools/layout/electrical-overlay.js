@@ -1,6 +1,6 @@
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { acCableShape, laneShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
-import { offsetLine } from './cable-quantities.js?v=__BUILD__';
+import { conductorShape } from './cable-clearance.js?v=__BUILD__';
 
 const TRENCH = '#bfb08c';
 const DC = '#f7e48b';
@@ -179,9 +179,9 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     // metres (0.10 m apart, strings 0.25 m apart, + on the left toward the inverter),
     // at least 1.5 px apart when zoomed out. Screen y runs down: left is a negative offset.
     if (data.manual && conductors.length) {
-      const scale = Math.max(1 / mpp, 1.5 / 0.10);
+      const wide = Math.max(1, (1.5 / 0.10) * mpp);
       conductors.forEach((entry) => {
-        if (entry[1].lane) entry[0] = offsetLine(entry[0], -entry[1].lane * scale);
+        if (entry[1].lane) entry[0] = conductorShape(entry[0], entry[1], 1 / mpp, { wide, down: true });
       });
     }
     const width = Math.min(2.2, Math.max(1, 0.05 / mpp)) * (active ? 1.3 : 1);

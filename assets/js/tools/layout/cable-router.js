@@ -79,7 +79,9 @@ function structureChain(own, v, side, boxes) {
  * long edge only where the inverter or a drawn trench lies right in front of it.
  * The cost of an exit is the run on the structure (3D) plus the drop into the trench.
  */
-function exits({ uv: [u, v], tableId }, own, U, V, { valid, onU, onV, roadBlocksExit }, context) {
+function exits({ uv: [u, v], tableId, ground }, own, U, V, { valid, onU, onV, roadBlocksExit }, context) {
+  // a cable that starts in the ground (AC at its trench)
+  if (ground) { const id = nearestIndex(V, v) * U.length + nearestIndex(U, u); return valid[id] ? [{ id, lead: 0, stride: 0 }] : []; }
   if (!own) return [];
   const { boxes, facing, lift } = context;
   const i = nearestIndex(U, u), j = nearestIndex(V, v);
@@ -168,6 +170,12 @@ function buildGrid({ boxes, rings, us, vs, forced }) {
   const beside = (v, lo, hi) => Math.abs(v - lo) <= EDGE_OFFSET + EPS || Math.abs(v - hi) <= EDGE_OFFSET + EPS;
   const nearV = vs.map((v) => boxes.filter((b) => beside(v, b.v0, b.v1)));
   const nearU = us.map((u) => boxes.filter((b) => beside(u, b.u0, b.u1)));
+  // where a line across the rows would squeeze through a gap no cable passes: [v0, v1]
+  const tight = us.map((u) => {
+    const left = boxes.filter((b) => u - b.u1 > -EPS && u - b.u1 < MIN_GAP), right = boxes.filter((b) => b.u0 - u > -EPS && b.u0 - u < MIN_GAP);
+    return left.flatMap((a) => right.filter((b) => b.u0 - a.u1 < MIN_GAP - EPS && Math.min(a.v1, b.v1) > Math.max(a.v0, b.v0) + EPS)
+      .map((b) => [Math.max(a.v0, b.v0), Math.min(a.v1, b.v1)]));
+  });
   const valid = new Uint8Array(nu * nv);
   for (let j = 0; j < nv; j++) {
     for (let i = 0; i < nu; i++) {
@@ -197,7 +205,8 @@ function buildGrid({ boxes, rings, us, vs, forced }) {
     for (let i = 0; i < nu; i++) {
       const a = j * nu + i, b = a + nu;
       if (!valid[a] || !valid[b]) continue;
-      const free = !onU[i].some((box) => crosses(vs[j], vs[j + 1], a, b, box.v0, box.v1));
+      const free = !onU[i].some((box) => crosses(vs[j], vs[j + 1], a, b, box.v0, box.v1))
+        && !tight[i].some(([v0, v1]) => vs[j] < v1 - EPS && vs[j + 1] > v0 + EPS);
       const mid = (vs[j] + vs[j + 1]) / 2;
       if (free && inSite([us[i], mid])) vOK[a] = nearU[i].some((b) => mid >= b.v0 && mid <= b.v1) ? 2 : 1;
     }
@@ -464,6 +473,23 @@ function straighten(points) {
   return out;
 }
 
+/**
+ * + and − that leave the same way along the row, each on its own line of modules (a string
+ * wired in a U), run together on one of the two lines: no loop between them.
+ */
+function pairOnStructure(runs, tableA, tableB) {
+  const { positive: a, negative: b } = runs;
+  if (!a || !b || !tableA || tableA !== tableB || a.length < 3 || b.length < 3) return;
+  const [au, av] = a[0], [bu, bv] = b[0], flat = (line) => Math.abs(line[1][1] - line[0][1]) < 1e-6;
+  if (Math.abs(av - bv) < 1e-6 || !flat(a) || !flat(b) || (a[1][0] - au) * (b[1][0] - bu) <= 0) return;
+  const length = (line) => line.slice(1).reduce((sum, [u, v], i) => sum + Math.hypot(u - line[i][0], v - line[i][1]), 0);
+  // the shorter of the two ways for both; the one that joins must do so before the other turns off
+  const joins = ([u, v], [, w], line) => ((line[1][0] - u) * (line[1][0] - line[0][0]) > 0 ? straighten([[u, v], [u, w], ...line.slice(1)]) : null);
+  const options = [{ positive: a, negative: joins(b[0], a[0], a) }, { positive: joins(a[0], b[0], b), negative: b }]
+    .filter((way) => way.positive && way.negative).sort((x, y) => length(x.positive) + length(x.negative) - length(y.positive) - length(y.negative));
+  if (options.length && length(options[0].positive) + length(options[0].negative) <= length(a) + length(b) + 2 * Math.abs(av - bv) + 0.5) Object.assign(runs, options[0]);
+}
+
 /** Squared distance from p to the segment a → b. */
 function segmentDistance(p, a, b) {
   const dx = b[0] - a[0], dy = b[1] - a[1], len = dx * dx + dy * dy;
@@ -642,9 +668,10 @@ export function routeStringCables({ tables, sites = null, roads = [], strings, i
           for (let id = ports[k]; id >= 0; id = prev[id]) {
             nodes.push(pointOf(grid, id));
           }
-          const line = straighten([string[kind].uv, ...nodes, inverter]);
-          runs[kind] = line.slice(1, -1).map(fromUV);
+          runs[kind] = straighten([string[kind].uv, ...nodes, inverter]);
         }
+        pairOnStructure(runs, boxById.get(string.positive.tableId), boxById.get(string.negative.tableId));
+        for (const kind of string.sides) runs[kind] = runs[kind].slice(1, -1).map(fromUV);
         result.set(string.key, runs);
       }
       return requests.filter(({ key }) => !paths.has(key));

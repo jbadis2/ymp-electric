@@ -71,6 +71,9 @@ export function clipGround(triangle, ring) {
   return polygon;
 }
 
+/** The lowest ground under a footprint (its corners and centre): where a box on it stands. */
+export const groundUnder = (corners, terrain) => Math.min(...[...corners, lerpPoint(corners[0], corners[2], 0.5)].map((p) => terrain.height(p)));
+
 const CROSS_SLOPE = 0.15;   // the most a table follows the ground along its row (fixed racks take about 15 %)
 
 /**

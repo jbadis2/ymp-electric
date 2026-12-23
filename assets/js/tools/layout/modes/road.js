@@ -1,8 +1,10 @@
 /**
  * PV Layout — Road mode: draw a new road (points snap to corners and edges, or to the edge of a
- * site), or edit the width / offset of an existing one in the road panel.
+ * site), edit the width / offset of an existing one in the road panel, or drag the points of the
+ * selected one (the drag itself comes from the Select tool).
  */
 import { parseRoad } from '../roads.js?v=__BUILD__';
+import { grabPoint, onNeighbour } from '../road-edit.js?v=__BUILD__';
 import { parseNum, t } from '../../../i18n.js?v=__BUILD__';
 
 const DEFAULT_ROAD = { width: 4, offset: 0 };
@@ -51,11 +53,81 @@ export function createRoadMode(app) {
     if (!road) return;
     const previous = state.roads[app.roadEdit];
     if (previous?.width === road.width && previous.offset === road.offset) { cancelRoad(); return; }
+    if (previous) {
+      const index = app.roadEdit;
+      cancelRoad();
+      updateRoad(index, road);
+      return;
+    }
     pushHistory();
-    if (app.roadEdit < 0) state.roads.push(road);
-    else state.roads[app.roadEdit] = road;
+    state.roads.push(road);
     cancelRoad();
     app.roadsChanged();
+  }
+  /** Change a placed road, as one undo step. The panels stay, out of date, as when a plot changes. */
+  function updateRoad(index, change) {
+    const previous = state.roads[index], road = previous && parseRoad({ ...previous, ...change });
+    if (!road || JSON.stringify(road) === JSON.stringify(parseRoad(previous))) return false;
+    pushHistory();
+    state.roads[index] = road;
+    app.siteChanged();
+    app.syncEditUi();
+    return true;
+  }
+
+  /* ── the points of a placed road ─────────────────────────────────── */
+  const roadOf = (ring) => Number(ring.slice(1));
+  const pickPoint = (ring, index) => app.select({ kind: 'corner', ids: new Set([0]), vertex: { ring, index } });
+  /** Where a road point goes for this pointer position, after snapping. */
+  function roadPoint(pt) {
+    const s = snapPt(pt);
+    return (!s.snapped || s.edge) && snapRoadPoint(pt) || [s.lon, s.lat];
+  }
+  /** Ctrl + drag: does it head to the next point? From an end, away from the road makes it longer. */
+  function headsToNext(line, { index, sx, sy }, pt) {
+    const [cx, cy] = app.scr(...line[index]);
+    const cos = (p) => {
+      const [x, y] = app.scr(...p), ax = x - cx, ay = y - cy, dx = pt.sx - sx, dy = pt.sy - sy;
+      return (ax * dx + ay * dy) / (Math.hypot(ax, ay) * Math.hypot(dx, dy) || 1);
+    };
+    const prev = line[index - 1], next = line[index + 1];
+    return !next ? cos(prev) <= 0 : !prev ? cos(next) > 0 : cos(next) >= cos(prev);
+  }
+  /** The road itself changes when the point is dropped; until then the map shows the draft. */
+  function dragRoadPoint(pt) {
+    const drag = app.dragging, index = roadOf(drag.ring);
+    if (!drag.points) {
+      drag.road = state.roads[index];
+      drag.selected = app.selected();
+      drag.snapRoads = app.roadSnapsWithout(index);
+      const { points } = drag.road;
+      Object.assign(drag, grabPoint(points, drag, drag.kind === 'dup' && headsToNext(points, drag, pt)));
+      pickPoint(drag.ring, drag.at);
+    } else if (state.roads[index] !== drag.road) { app.dragging = null; map.redraw(); return; }      // undone meanwhile
+    drag.pt = pt;
+    const point = roadPoint(pt);
+    if (insideAoi(...point) && !onNeighbour(drag.points, drag.at, point)) drag.points[drag.at] = point;
+    map.redraw();
+  }
+  function dropRoadPoint() {
+    const { ring, road, points, at } = app.dragging;
+    app.dragging = null;
+    const index = roadOf(ring);
+    map.redraw();
+    if (!points || state.roads[index] !== road) return;      // only a click, or undone meanwhile
+    if (!updateRoad(index, { points })) app.select({ kind: 'road', ids: new Set([index]) });
+    else pickPoint(ring, at);
+  }
+  function cancelRoadPoint() {
+    const { points, selected } = app.dragging;
+    app.dragging = null;
+    if (points) app.select(selected);
+  }
+  function deleteRoadPoint({ ring, index }) {
+    const road = roadOf(ring);
+    if (!updateRoad(road, { points: state.roads[road].points.filter((_, i) => i !== index) })) { app.toast(t('ly.road.min')); return false; }
+    app.select({ kind: 'road', ids: new Set([road]) });
+    return true;
   }
   /** Back one point of a new road. */
   function popPoint() {
@@ -72,12 +144,11 @@ export function createRoadMode(app) {
     if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); finishRoad(); }
   });
 
-  /* ── map events (an existing road is edited in the panel only) ───── */
+  /* ── map events (while the panel edits an existing road, none) ───── */
   app.modes.road = {
     click(pt) {
       if (app.roadEdit >= 0) return;
-      const s = snapPt(pt);
-      const point = (!s.snapped || s.edge) && snapRoadPoint(pt) || [s.lon, s.lat];
+      const point = roadPoint(pt);
       if (!insideAoi(...point)) return;
       const last = app.drawing[app.drawing.length - 1];
       if (last?.[0] === point[0] && last[1] === point[1]) return;
@@ -104,5 +175,5 @@ export function createRoadMode(app) {
     },
   };
 
-  return { roadPanel, roadButton, roadDimensions, syncRoadPanel, beginRoad };
+  return { roadPanel, roadButton, roadDimensions, syncRoadPanel, beginRoad, updateRoad, dragRoadPoint, dropRoadPoint, cancelRoadPoint, deleteRoadPoint };
 }
