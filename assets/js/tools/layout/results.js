@@ -14,6 +14,7 @@ import { manualElectricalLayers, manualModuleKey, solveManualElectrical } from '
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { blockedTables, fillKeepouts, keepoutOf } from './substation.js?v=__BUILD__';
 import { tablesOnStorage } from './storage.js?v=__BUILD__';
+import { storageLines, storageObjects } from './storage-report.js?v=__BUILD__';
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS } from './state.js?v=__BUILD__';
 import { heightFromProject } from './terrain.js?v=__BUILD__';
@@ -408,7 +409,7 @@ export function createResults(app) {
     return (solution.substations || []).map((station) => {
       const load = loads.get(station.id);
       return {
-        id: station.id, name: controls.names.substation(station), kva: station.kva, length: station.length, width: station.width,
+        id: station.id, name: controls.names.substation(station), kva: station.kva, length: station.length, width: station.width, height: station.height,
         inverters: (load?.inverters || []).map((id) => controls.names.inverter(solution.inverterById.get(id) || { id })),
         ac: load?.ac ?? 0, dc: load?.dc ?? 0, estimated: Boolean(load?.estimated && load.inverters.length), over: Boolean(load?.over),
       };
@@ -467,7 +468,7 @@ export function createResults(app) {
         label: `${byId.get(station.id)?.name ?? station.name ?? ''} · ${F.int.format(station.kva)} kVA`,
       })),
     };
-    const fmt = { m1: (v) => F.m1.format(v), int: (v) => F.int.format(v), label: t };
+    const fmt = { m1: (v) => F.m1.format(v), int: (v) => F.int.format(v), plain: (v) => F.plain.format(v), label: t };
     const stations = sheetStationRows(stationRows, fmt);
     const reserve = solution.schedule?.settings.reserve ?? 0;
     const sources = [[t('ly.p.siteSource'), pr.siteSource?.trim() || t('ly.p.sourceMissing')]];
@@ -481,6 +482,7 @@ export function createResults(app) {
       size: state.sheet.size, orient: state.sheet.orient,
       fmtRatio: (v) => F.int.format(v),
       sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin, pv, pvGroups, electrical,
+      storage: storageObjects(state.storage),
       underlay: underlay.sheetPaths(),
       tx: {
         sub: t('ly.p.drawing'), dataHead: t('ly.p.data'), legendHead: t('ly.p.legend'),
@@ -488,6 +490,7 @@ export function createResults(app) {
         road: t('ly.p.road'), roadMargin: t('ly.p.roadMargin'),
         inverter: t('ly.p.inverter'), trench: t('ly.el.trenches'), dc: t('ly.p.dc'), ac: t('ly.el.xlsx.item.ac'), outlet: t('ly.el.outlet'),
         dcPos: t('ly.el.xlsx.item.dcPos'), dcNeg: t('ly.el.xlsx.item.dcNeg'), extension: t('ly.p.extension'), acMissing: t('ly.p.acMissing'),
+        storage: storageLines(state.storage, fmt),
         substation: t('ly.p.substation'), keepout: t('ly.p.keepout'),
         compartments: [t('ly.p.ss.mv'), t('ly.p.ss.tr'), t('ly.p.ss.lv')],
         cablesHead: t('ly.p.cables', { r: F.plain.format(reserve) }), cables: sheetCableRows(solution.schedule, fmt),

@@ -1,5 +1,5 @@
 /** PVCollada 2.0 shading-scene export for PVsyst 8.1.5 and later. */
-import { tableSurface } from './terrain.js?v=__BUILD__';
+import { groundUnder, tableSurface } from './terrain.js?v=__BUILD__';
 import { substationGeometry } from './substation.js?v=__BUILD__';
 
 const COLLADA = 'http://www.collada.org/2008/03/COLLADASchema';
@@ -112,8 +112,25 @@ function substationObjects(substations, frame, terrain, altitude) {
   });
 }
 
+const STORAGE_COLORS = { container: '0.34 0.6 0.57 1', cabinet: '0.85 0.88 0.87 1', pcs: '0.42 0.47 0.7 1' };
+/** Each battery container, cabinet and PCS (storageObjects) in the same way: a named closed box that shades the panels. */
+function storageBoxes(storage, frame, terrain, altitude) {
+  return storage.map((item, k) => {
+    const id = `storage-${k + 1}`, material = `storage-${item.type}`;
+    const [x0, y0] = frame.toLocal(...item.point), ring = item.corners.map((p) => frame.toLocal(...p));
+    const points = [0, item.height].flatMap((z) => ring.map(([x, y]) => [x - x0, y - y0, z]));
+    return {
+      geometry: mesh(id, points, BOX, material),
+      node: `<node id="${id}-node" name="${attr(item.name)}">
+  <translate>${coords([x0, y0, groundUnder(ring, terrain) - altitude])}</translate>
+  <instance_geometry url="#${id}">${materialBinding(material)}</instance_geometry>
+</node>`,
+    };
+  });
+}
+
 /** The layout frame and PVCollada both use east/north/up in metres. */
-export function buildPvsyst({ layout, removed, terrain, clearance, project, substations = [], flat = false, now = new Date() }) {
+export function buildPvsyst({ layout, removed, terrain, clearance, project, substations = [], storage = [], flat = false, now = new Date() }) {
   const { frame, params, result } = layout;
   const { gapMod, modLen, modWid, wp, tilt, azimuth } = params;
   const [lon, lat] = frame.toLonLat(0, 0);
@@ -171,9 +188,11 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, subs
   <pv:length>${scalar(Math.max(modLen, modWid) * 1000)}</pv:length><pv:width>${scalar(Math.min(modLen, modWid) * 1000)}</pv:width>
   <pv:depth>0</pv:depth>
 </pv:module></pv:modules></pv:components>`;
-  const stations = substationObjects(substations, frame, terrain, altitude);
+  const stations = substationObjects(substations, frame, terrain, altitude), batteries = storageBoxes(storage, frame, terrain, altitude);
+  const objects = [...stations, ...batteries];
   const materials = [['modules', '0.12 0.26 0.48 1'], ['terrain', '0.42 0.51 0.31 1'],
-    ...(stations.length ? [['substation', '0.8 0.79 0.74 1']] : [])];
+    ...(stations.length ? [['substation', '0.8 0.79 0.74 1']] : []),
+    ...Object.entries(STORAGE_COLORS).filter(([type]) => storage.some((item) => item.type === type)).map(([type, color]) => [`storage-${type}`, color])];
   const after = (items) => items.map((item) => `\n${item}`).join('');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <COLLADA xmlns="${COLLADA}" xmlns:pv="${PVCOLLADA}" version="1.5.0">
@@ -199,7 +218,7 @@ ${materials.map(([id]) => `<material id="${id}" name="${id}"><instance_effect ur
 </library_materials>
 <library_geometries>
 ${groundGeometry(terrain, altitude)}
-${[...models.values()].map(({ geometry }) => geometry).join('\n')}${after(stations.map(({ geometry }) => geometry))}
+${[...models.values()].map(({ geometry }) => geometry).join('\n')}${after(objects.map(({ geometry }) => geometry))}
 </library_geometries>
 <library_nodes>
 ${[...models.values()].map(({ node }) => node).join('\n')}
@@ -210,7 +229,7 @@ ${[...models.values()].map(({ node }) => node).join('\n')}
     ${technique('<pv:instance_terrain id="site-terrain"/>')}
   </instance_geometry>
 </node>
-${scene.join('\n')}${after(stations.map(({ node }) => node))}
+${scene.join('\n')}${after(objects.map(({ node }) => node))}
 </visual_scene></library_visual_scenes>
 <scene><instance_visual_scene url="#site"/></scene>
 </COLLADA>

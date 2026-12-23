@@ -25,6 +25,8 @@ const CABLE = {
 };
 // The substation as on the map: a concrete kiosk, the transformer compartment darker, the LV (AC) panel, the keep-out dashed.
 const SS = { concrete: '#d9dbd4', transformer: '#a9aea6', panel: '#ceadf3', keepout: '#e5483b', warn: '#b91c1c' };
+// Battery containers, cabinets and PCS
+const ST = { container: '#8fd3c8', cabinet: '#e3eae8', pcs: '#b5bdf5' };
 // + and − of a string 0.10 m apart and strings 0.25 m apart, as on the map and in the DXF; never under this on paper
 const PAIR_MIN_MM = 0.26;
 const SANS = 'Commissioner, Arial, sans-serif', MONO = "'JetBrains Mono', Consolas, monospace";
@@ -140,6 +142,7 @@ export function sheetStationRows(rows = [], { m1, int }) {
  *   electrical visible inverters, AC outlet, trench centrelines, and DC/AC cable paths in WGS84; in the manual
  *     design (manual: true) dc holds the extensions ('bridge') and the + / − home runs with their lanes (m),
  *     acMissing the inverters without an AC route, substations the stations with { reach, label, over }
+ *   storage the batteries, cabinets and PCS (storageObjects), with tx.storage (storageLines) for the legend
  *   underlay [{ xy: Mercator [x, y, …], box, closed }] (optional DXF drawing, thin grey lines)
  *   tx { sub, legend, legendHead, dataHead, rows, sourcesHead, sources, sourceNote, block, scaleLbl, stamp,
  *        cablesHead, cables (sheetCableRows), stationsHead, stationCols, stations (sheetStationRows), stationNote, … }
@@ -170,6 +173,7 @@ export function renderSheet(d) {
   const extent = [
     ...d.sites,
     ...(d.electrical?.substations || []).filter(({ point }) => point).map((station) => substationRing(station, station.reach ?? station.clearance ?? 0)),
+    ...(d.storage || []).map(({ corners }) => corners),
   ];
   const [minX, minY, maxX, maxY] = projectBounds(extent, d.viewport, d.workArea);
   const centreX = (minX + maxX) / 2, centreY = (minY + maxY) / 2;
@@ -251,6 +255,22 @@ export function renderSheet(d) {
     const top = Math.min(...paper.map(([, y]) => y)), cx = paper.reduce((sum, [x]) => sum + x, 0) / paper.length;
     return text(cx, top - (reach > 0 ? reach * 1000 / ratio : 0) - 0.9, label, { fs: fs * 0.78, mono: true, bold: true, anchor: 'middle', halo: true, fill: over ? SS.warn : INK });
   };
+  /** A battery, cabinet or PCS: its footprint, and its name inside along the longer side once it can be read. */
+  const storageShape = ({ id, type, name, corners }) => {
+    const [a, b, c] = corners.map(project), across = [c[0] - b[0], c[1] - b[1]], along = [b[0] - a[0], b[1] - a[1]];
+    const [long, short] = Math.hypot(...along) >= Math.hypot(...across) ? [along, across] : [across, along];
+    const out = [`<g data-layer="storage" data-storage="${esc(id)}"><path d="${ringPath(corners)}" fill="${ST[type]}" stroke="${INK}" stroke-width="0.2" stroke-linejoin="round"/>`];
+    const size = Math.min(fs * 0.78, Math.hypot(...short) * 0.5, (Math.hypot(...long) * 0.92) / (0.62 * String(name).length));
+    if (size >= 0.9) {
+      let turn = (Math.atan2(long[1], long[0]) * 180) / Math.PI;
+      while (turn >= 80) turn -= 180;
+      while (turn < -100) turn += 180;
+      const x = (a[0] + c[0]) / 2, y = (a[1] + c[1]) / 2;
+      out.push(`<g transform="rotate(${r2(turn)} ${r2(x)} ${r2(y)})">${text(x, y + size * 0.35, name, { fs: size, bold: true, anchor: 'middle' })}</g>`);
+    }
+    out.push('</g>');
+    return out.join('');
+  };
   const visible = (q) => Math.min(q[0], q[2], q[4], q[6]) < clipEast && Math.max(q[0], q[2], q[4], q[6]) > clipWest
     && Math.min(q[1], q[3], q[5], q[7]) < clipNorth && Math.max(q[1], q[3], q[5], q[7]) > clipSouth;
   const coord = ([x, y]) => `${r2(x)} ${r2(y)}`;
@@ -311,6 +331,7 @@ export function renderSheet(d) {
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="none" stroke="${GREEN}" stroke-width="0.5" stroke-linejoin="round"/>`);
   // the substations under the cables and the equipment
   for (const station of substations) o.push(substationShape(station));
+  for (const item of d.storage || []) o.push(storageShape(item));
   const halo = (path, width) => cableStroke(path, { colour: '#fff', width });
   const laneMm = Math.max(1000 / ratio, PAIR_MIN_MM / 0.10);     // paper mm per metre of lane offset
   for (const [key, , paths] of cableLayers) {
@@ -441,6 +462,10 @@ export function renderSheet(d) {
     if (substations.length && d.tx.substation) items.push([stationMark(sw, h), d.tx.substation]);
     if (substations.some(({ reach, clearance }) => (reach ?? clearance) > 0) && d.tx.keepout) {
       items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="none" stroke="${SS.keepout}" stroke-width="0.25" stroke-dasharray="1.2 0.8"/>`, d.tx.keepout]);
+    }
+    if (d.storage?.length) for (const { type, label, value } of d.tx.storage || []) {
+      items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ST[type]}" stroke="${INK}" stroke-width="0.2"/>`,
+        fit(`${label}: ${value}`, c.w - 2 * pad - sw - 2, fs * 0.9)]);
     }
     for (const [key, label] of cableLayers) {
       if (!d.tx[label]) continue;
