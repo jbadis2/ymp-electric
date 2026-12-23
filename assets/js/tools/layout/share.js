@@ -59,8 +59,10 @@ export function createShare(app) {
     if (state.align !== 'grid') p.set('al', state.align);
     if (state.align === 'custom' && state.inputs.tableSizes) p.set('ts', state.inputs.tableSizes);
     if (!state.autoPitch) p.set('ap', '0');
+    if (state.terrainPitch) p.set('tp', '1');
     for (const [f, key] of Object.entries(URL_KEYS)) {
       if (f === 'pitch' && state.autoPitch) continue;
+      if (f === 'minGap' && !state.terrainPitch) continue;
       const v = parseNum(state.inputs[f]);
       if (Number.isFinite(v) && v !== DEFAULTS[f]) p.set(key, String(v));
     }
@@ -100,6 +102,7 @@ export function createShare(app) {
     if (ALIGNMENTS.includes(p.get('al'))) state.align = p.get('al');
     if (state.align === 'custom') state.inputs.tableSizes = (p.get('ts') || '').slice(0, TABLE_SIZES_TEXT_MAX);
     if (p.has('ap')) state.autoPitch = p.get('ap') !== '0';
+    state.terrainPitch = state.autoPitch && p.get('tp') === '1';
     for (const [f, key] of Object.entries(URL_KEYS)) {
       const n = parseNum(p.get(key));
       if (p.has(key) && Number.isFinite(n)) state.inputs[f] = F.plain.format(n);

@@ -7,6 +7,7 @@ import { lonLatToMerc, localFrame } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { drawElectricalOverlay } from './electrical-overlay.js?v=__BUILD__';
 import { manualElectricalLayers } from './manual-electrical.js?v=__BUILD__';
+import { rowSpacing } from './terrain-pitch.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { drawSubstationLabels, drawSubstations } from './substation-overlay.js?v=__BUILD__';
 import { keepoutOf } from './substation.js?v=__BUILD__';
@@ -152,7 +153,7 @@ export function createOverlay(app) {
     // module corners: 0 front-left, 1 front-right, 2 back-right, 3 back-left; the back is away from the sun
     const q = lay.mods[0]?.m, depth = g.ml * Math.cos((p.tilt * Math.PI) / 180);
     if (q && depth > 1e-6) {
-      const len = Math.min(0.5 * g.h, 0.4 * Math.max(0, p.pitch - g.a)) / depth;   // stays inside the row gap
+      const len = Math.min(0.5 * g.h, 0.4 * Math.max(0, (rowSpacing(p, app.layoutBase?.tables)?.min ?? p.pitch) - g.a)) / depth;   // stays inside the row gap
       look.shadow = [(q[6] - q[0]) * len, (q[7] - q[1]) * len];
     }
     // half-cut cells: 6 across the short side, two halves of n cells along the long side

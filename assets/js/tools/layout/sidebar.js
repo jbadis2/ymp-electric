@@ -133,11 +133,20 @@ export function createSidebar(app) {
     if (document.activeElement !== tableSizes) tableSizes.value = custom ? state.inputs.tableSizes : tableTotal(parseNum(state.inputs.cols), state.stack);
     for (const b of root.querySelectorAll('[data-basemap]')) b.setAttribute('aria-pressed', String(b.dataset.basemap === state.basemap));
     tableOptions.hidden = !tableMode;
-    $('#ly-auto-pitch').setAttribute('aria-pressed', String(state.autoPitch));
+    $('#ly-auto-pitch').setAttribute('aria-pressed', String(state.autoPitch && !state.terrainPitch));
+    $('#ly-terrain-pitch').setAttribute('aria-pressed', String(state.terrainPitch));
+    $('#ly-min-gap').hidden = !state.terrainPitch;
+    syncTerrainPitch();
     inputs.pitch.classList.toggle('ly-auto-value', state.autoPitch);     // editable: typing turns Auto off
     const az = parseNum(state.inputs.azimuth);
     $('#ly-compass').querySelector('.ly-compass-arrow').style.transform = `rotate(${Number.isFinite(az) ? az : 0}deg)`;
     $('#ly-attr').textContent = BASEMAPS[state.basemap].attribution;
+  }
+
+  /** By slope there is no single pitch: the field shows the range of the fill until a value is typed. */
+  function syncTerrainPitch() {
+    if (state.terrainPitch) inputs.pitch.value = '';
+    inputs.pitch.placeholder = state.terrainPitch ? app.pitchRange() || '—' : '';
   }
 
   // one field for the size of the tables: several sizes switch the alignment to the given sizes,
@@ -164,7 +173,7 @@ export function createSidebar(app) {
     }
     if (!NUM_FIELDS.includes(name)) return;
     if (e.target.readOnly) return;
-    if (name === 'pitch') state.autoPitch = false;                     // a typed pitch is kept in every mode
+    if (name === 'pitch') state.autoPitch = state.terrainPitch = false;                     // a typed pitch is kept in every mode
     state.inputs[name] = e.target.value.slice(0, 20);
     if (name === 'tilt') { const v = parseNum(e.target.value); if (Number.isFinite(v)) tiltRange.value = String(Math.round(v)); }
     app.schedule();
@@ -172,6 +181,7 @@ export function createSidebar(app) {
   form.addEventListener('focusout', (e) => {
     const name = e.target.name;
     if (!NUM_FIELDS.includes(name) || e.target.readOnly) return;
+    if (name === 'pitch' && state.terrainPitch) return;
     const v = parseNum(state.inputs[name]);
     if (Number.isFinite(v)) { state.inputs[name] = F.plain.format(v); e.target.value = state.inputs[name]; }
   });
@@ -203,9 +213,14 @@ export function createSidebar(app) {
     if (bm) { state.basemap = bm.dataset.basemap; map.setBasemap(state.basemap); syncControls(); save(); changed(); }
   });
   $('#ly-auto-pitch').addEventListener('click', () => {
-    state.autoPitch = !state.autoPitch;
+    state.autoPitch = state.terrainPitch || !state.autoPitch;
+    state.terrainPitch = false;
+    app.schedule(true);
+  });
+  $('#ly-terrain-pitch').addEventListener('click', () => {
+    state.autoPitch = state.terrainPitch = !state.terrainPitch;
     app.schedule(true);
   });
 
-  return { deleteSite, deleteZone, deleteRoad, renderZones, syncControls };
+  return { deleteSite, deleteZone, deleteRoad, renderZones, syncControls, syncTerrainPitch };
 }

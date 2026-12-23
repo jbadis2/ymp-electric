@@ -18,6 +18,8 @@ import { storageLines, storageObjects } from './storage-report.js?v=__BUILD__';
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS } from './state.js?v=__BUILD__';
 import { heightFromProject } from './terrain.js?v=__BUILD__';
+import { terrainDesign } from './terrain-scene.js?v=__BUILD__';
+import { packGround, rowSpacing, spacingText, unpackGround } from './terrain-pitch.js?v=__BUILD__';
 import { sheetCableRows, sheetStationRows } from './sheet.js?v=__BUILD__';
 
 export function createResults(app) {
@@ -75,6 +77,8 @@ export function createResults(app) {
     const p = { ...DEFAULTS };
     for (const f of NUM_FIELDS) p[f] = parseNum(state.inputs[f]);
     p.orient = state.orient; p.stack = state.stack; p.tableMode = state.tableMode; p.align = state.align; p.autoPitch = state.autoPitch;
+    p.terrainPitch = state.terrainPitch;
+    if (!p.terrainPitch) p.minGap = DEFAULTS.minGap;
     if (p.align === 'custom') {
       if (p.tableMode === 'row') p.align = 'grid';
       else p.tableSizes = parseTableSizes(state.inputs.tableSizes, p.stack);
@@ -144,6 +148,7 @@ export function createResults(app) {
         state.inputs.pitch = F.plain.format(p.pitch);
       }
     }
+    let awaitsGround = false;
     const errors = validate(p);
     for (const lbl of form.querySelectorAll('[data-field]')) {
       const sizes = lbl.dataset.field === 'cols';            // one field for the size or the sizes of the tables
@@ -190,22 +195,28 @@ export function createResults(app) {
       // a link or project of before the ΕΓΣΑ87 grid opens on the plane it was made on
       const grid = !restoring || app.linkGrid === true ? 2 : null;
       const source = { ...fillGeometry(state), ...(grid && { grid }), params: p, ...(keep.length && { keep }) };
-      placeTables(source, grid ? siteLocal : localSites(source), junctions);
+      if (!p.terrainPitch) placeTables(source, grid ? siteLocal : localSites(source), junctions);
+      else if (ground?.key === groundPlace()?.key) placeTables({ ...source, grid: 2, ground: { ...ground.value, latitude: lat } }, siteLocal, true);
+      else awaitsGround = restoring;                 // a shared link: filled once the heights are here
     } else if (app.layout) {
       // out of date only while something differs from the fill: putting a value back is enough
       app.stale = paramsChanged(p, app.layout.params) || !state.fill
         || JSON.stringify(fillGeometry(state.fill)) !== JSON.stringify(fillGeometry(state));
     }
+    if (restoring && awaitsGround) loadGround().then((ok) => {
+      if (ok) recompute(true);
+      else if (ok === false) { state.filled = false; save(); changed(); }
+    });
     if (restoring) app.linkJunctions = app.linkGrid = false;
-    if (restoring && !app.layout) state.filled = false;
+    if (restoring && !app.layout && !awaitsGround) state.filled = false;   // a link stays filled while its heights load
     if (!state.filled) state.fill = null;
     if (doFill && lastError && app.layout) app.stale = true;
 
     const canFill = !!(lastParams && siteLocal);
     const fb = $('#ly-fill');
-    fb.disabled = !canFill;
+    fb.disabled = !canFill || Boolean(groundRequest);
     fb.classList.toggle('pulse', canFill && (!app.layout || app.stale));
-    fb.querySelector('span').textContent = t(app.layout ? 'ly.refill' : 'ly.fill');
+    fb.querySelector('span').textContent = t(groundRequest ? 'ly.terrain.loading' : app.layout ? 'ly.refill' : 'ly.fill');
     $('#ly-unfill').hidden = !app.layout;
     renderResults();
     map.redraw();
@@ -213,15 +224,45 @@ export function createResults(app) {
     changed();
   }
 
+  /* ── heights of the ground, for the pitch by slope (the data and the area of the 3D view) ── */
+  let ground = null, groundRequest = null;      // { key, value } of the last area loaded; the request on its way
+  function groundPlace() {
+    if (!siteLocal) return null;
+    const { bounds } = terrainDesign(state, null, null, siteLocal.f);
+    return { frame: siteLocal.f, bounds, key: JSON.stringify([state.origin, bounds]) };
+  }
+  /** Loads the heights of the sites as they are now. False: not available; null: no longer asked for. */
+  async function loadGround() {
+    if (groundRequest) return null;
+    const request = groundRequest = new AbortController();
+    let failed = false;
+    try {
+      for (let place = groundPlace(); place && ground?.key !== place.key; place = groundPlace()) {
+        recompute();                              // the button shows the wait
+        const signal = AbortSignal.any([request.signal, AbortSignal.timeout(12000)]);
+        const terrain = await app.loadProjectTerrain(place.frame, place.bounds, signal);
+        if (request.signal.aborted) return null;
+        ground = { key: place.key, value: packGround(terrain) };
+      }
+    } catch { failed = true; }
+    finally { if (groundRequest === request) groundRequest = null; }
+    if (request.signal.aborted) return null;
+    recompute();
+    if (failed) toast(t('ly.terrain.failed'));
+    return !failed && Boolean(siteLocal);
+  }
+  function cancelGround() { groundRequest?.abort(); groundRequest = null; }
+
   /** The tables of a fill, with their ids. */
   function tablesOf({ params: p, ...source }, { f, sites }, junctions) {
     const local = (ring) => ring.map(([lon, lat]) => f.toLocal(lon, lat));
     const zones = [...source.zones, ...(source.keep || [])].map(local);
     const roads = source.roads.map(({ points, width, offset }) => ({ points: local(points), width, offset }));
+    const heights = source.ground ? { terrain: unpackGround(source.ground), latitude: source.ground.latitude } : null;
     const candidates = [];
     let geom = null;
     sites.forEach((site, si) => {
-      const r = fill(site, zones, p, roads, sites, junctions);
+      const r = fill(site, zones, p, roads, sites, junctions, heights);
       geom = r.geom;
       for (const tb of r.tables) candidates.push({ ...tb, row: `${si}:${tb.row}` });
     });
@@ -272,6 +313,7 @@ export function createResults(app) {
   }
 
   function restoreLayout() {
+    cancelGround();
     app.layout = app.layoutBase = null;
     app.stale = false;
     lastTables = null;
@@ -352,7 +394,9 @@ export function createResults(app) {
     const lost = app.electricalSolution.strings.filter(({ pending }) => pending).length;
     if (lost) app.toastUndo(t('ly.refill.lost', { n: F.int.format(lost) }));
   }
-  $('#ly-fill').addEventListener('click', runFill);
+  $('#ly-fill').addEventListener('click', async () => {
+    if (!state.terrainPitch || await loadGround()) runFill();     // without heights nothing is filled as if level
+  });
   $('#ly-unfill').addEventListener('click', () => {
     const panels = lastSummary?.modules || 0;
     pushHistory();
@@ -371,8 +415,10 @@ export function createResults(app) {
     out.modules.textContent = s ? F.int.format(s.modules) : dash;
     out.tables.textContent = s && app.layout.params.tableMode !== 'row' ? F.int.format(s.tables) : dash;
     out.rows.textContent = s ? F.int.format(s.rows) : dash;
-    out.gcr.textContent = p ? `${F.pct.format((tableGeom(p).D / p.pitch) * 100)}%` : dash;
-    out.gap.textContent = p ? fmtLen(Math.max(0, p.pitch - tableGeom(p).a)) : dash;
+    const spacing = p && spacingOf(p);
+    out.gcr.textContent = spacing ? spacing.gcr : dash;
+    out.gap.textContent = spacing ? spacing.gap : dash;
+    app.syncTerrainPitch?.();
     out.area.textContent = siteLocal ? fmtArea(siteLocal.area) : dash;
     out.msg.hidden = !lastError;
     out.msg.textContent = lastError;
@@ -384,6 +430,14 @@ export function createResults(app) {
     res.classList.toggle('stale', !s || app.stale);
     refreshElectrical();
   }
+
+  /** Pitch, row gap and GCR as text; by slope they come from the fill on the map. */
+  function spacingOf(p) {
+    if (!p.terrainPitch) return spacingText(p, tableGeom(p), [], F, fmtLen);
+    const fillParams = app.layout?.params;
+    return fillParams?.terrainPitch ? spacingText(fillParams, app.layout.result.geom, app.layoutBase.tables, F, fmtLen) : spacingText(p, tableGeom(p), [], F, fmtLen);
+  }
+  const pitchRange = () => (state.terrainPitch && app.layout?.params.terrainPitch ? spacingOf(app.layout.params).range : '');
 
   /** "96 × 28 + 6 × 14" (tables × modules per table), or '' when it would not help. */
   function tableSizesText(s) {
@@ -400,7 +454,7 @@ export function createResults(app) {
       t('ly.x.title'),
       `${F.kwp.format(s.kwp)} kWp · ${F.int.format(s.modules)} × ${F.m0.format(p.wp)} Wp`,
       `${t('ly.x.layout')}: ${p.stack}${p.orient} · ${p.tableMode === 'row' ? t('ly.rows') : tableCount + tableCapacity} · β ${F.plain.format(p.tilt)}° · ${t('ly.azimuth')} ${F.plain.format(p.azimuth)}°`,
-      `${t('ly.x.pitch')} ${fmtLen(p.pitch)} · GCR ${F.pct.format((tableGeom(p).D / p.pitch) * 100)}% · ${t('ly.x.site')} ${siteLocal ? fmtArea(siteLocal.area) : '—'}`,
+      `${t('ly.x.pitch')} ${spacingOf(p).pitch} · GCR ${spacingOf(p).gcr} · ${t('ly.x.site')} ${siteLocal ? fmtArea(siteLocal.area) : '—'}`,
       app.stamp(),
     ];
   }
@@ -453,8 +507,8 @@ export function createResults(app) {
         : sizes || `${count} ${t('ly.x.tables').toLowerCase()}`;
       rows.push([t('ly.x.layout'), `${p.stack}${p.orient} · ${structure}`]);
       rows.push([t('ly.p.tiltaz'), `${F.plain.format(p.tilt)}° / ${F.plain.format(p.azimuth)}°`]);
-      rows.push([t('ly.p.pitchgap'), `${fmtLen(p.pitch)} / ${fmtLen(Math.max(0, p.pitch - g.a))}`]);
-      rows.push([t('ly.m.gcr'), `${F.pct.format((g.D / p.pitch) * 100)}%`]);
+      rows.push([t('ly.p.pitchgap'), `${spacingOf(p).pitch} / ${spacingOf(p).gap}`]);
+      rows.push([t('ly.m.gcr'), spacingOf(p).gcr]);
       rows.push([t('ly.p.setbacks'), `${fmtLen(p.setback)} / ${fmtLen(p.keepout)}`]);
     }
     const solution = app.electricalSolution, drawing = app.electricalDrawing;
@@ -514,6 +568,6 @@ export function createResults(app) {
 
   return {
     refreshElectrical, electricalSolutionFor, roadsChanged, roadSnapsWithout, cancelCalc, schedule, siteChanged, afterEdit, recompute,
-    restoreLayout, rebuildLayout, summaryLines, layoutStatus, sheetData, substationRows,
+    pitchRange, restoreLayout, rebuildLayout, summaryLines, layoutStatus, sheetData, substationRows,
   };
 }

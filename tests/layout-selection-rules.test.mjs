@@ -121,12 +121,12 @@ test('one field holds one table size or several', () => {
 
 test('the inputs kept for undo are those the panels on the map were made with', () => {
   const state = {
-    inputs: { cols: '10', tilt: '25', tableSizes: '' }, orient: 'P', stack: 2, tableMode: 'table', align: 'grid', autoPitch: true,
-    fill: { params: { cols: 14, tilt: 20, orient: 'L', stack: 1, tableMode: 'table', align: 'custom', autoPitch: false, tableSizes: [28, 14] } },
+    inputs: { cols: '10', tilt: '25', tableSizes: '' }, orient: 'P', stack: 2, tableMode: 'table', align: 'grid', autoPitch: true, terrainPitch: true,
+    fill: { params: { cols: 14, tilt: 20, orient: 'L', stack: 1, tableMode: 'table', align: 'custom', autoPitch: false, terrainPitch: false, tableSizes: [28, 14] } },
   };
   const design = designOfFill(state, String);
   assert.deepEqual(design, {
-    inputs: { cols: '14', tilt: '20', tableSizes: '28, 14' }, orient: 'L', stack: 1, tableMode: 'table', align: 'custom', autoPitch: false,
+    inputs: { cols: '14', tilt: '20', tableSizes: '28, 14' }, orient: 'L', stack: 1, tableMode: 'table', align: 'custom', autoPitch: false, terrainPitch: false,
   });
   assert.equal(state.inputs.cols, '10');
 });

@@ -11,13 +11,14 @@ import { manualElectricalFromProject, parseManualElectrical } from './manual-ele
 import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD__';
 import { parseStorage } from './storage.js?v=__BUILD__';
 import { designOf } from './design-inputs.js?v=__BUILD__';
+import { parseGround } from './terrain-pitch.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:layout:v1';
-export const NUM_FIELDS = ['setback', 'keepout', 'modLen', 'modWid', 'wp', 'cols', 'gapTable', 'tilt', 'azimuth', 'gapMod', 'pitch'];
+export const NUM_FIELDS = ['setback', 'keepout', 'modLen', 'modWid', 'wp', 'cols', 'gapTable', 'tilt', 'azimuth', 'gapMod', 'pitch', 'minGap'];
 export const CONFIGS = ['1P', '2P', '3P', '4P', '1L', '2L', '3L', '4L'];
 export const ALIGNMENTS = ['grid', 'free', 'opt', 'custom'];
 export const TABLE_SIZES_TEXT_MAX = 1000;
-export const URL_KEYS = { setback: 'sb', keepout: 'ko', modLen: 'ml', modWid: 'mw', wp: 'wp', cols: 'nc', gapTable: 'gt', tilt: 'b', azimuth: 'az', gapMod: 'gm', pitch: 'd' };
+export const URL_KEYS = { setback: 'sb', keepout: 'ko', modLen: 'ml', modWid: 'mw', wp: 'wp', cols: 'nc', gapTable: 'gt', tilt: 'b', azimuth: 'az', gapMod: 'gm', pitch: 'd', minGap: 'mg' };
 const GREECE = { lon: 23.9, lat: 38.4, z: 6.6 };
 export const hasSavedView = (view) => view && [view.lon, view.lat, view.z].every(Number.isFinite);
 const point = (p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [p[0], p[1]] : null;
@@ -28,7 +29,7 @@ function ring(r) {
 }
 
 function parseSavedFill(value) {
-  const { origin, sites, zones, roads, params, stale, keep = [], junctions, grid } = value || {};
+  const { origin, sites, zones, roads, params, stale, keep = [], junctions, grid, ground } = value || {};
   const centre = point(origin);
   if (!centre || !Array.isArray(sites) || !sites.length || !Array.isArray(zones) || !Array.isArray(roads) || !params) return null;
   const boundaries = sites.map(ring), exclusions = zones.map(ring), access = roads.map(parseRoad);
@@ -37,8 +38,11 @@ function parseSavedFill(value) {
   const { orient, stack, tableMode, align, autoPitch } = params;
   if (!['P', 'L'].includes(orient) || !['table', 'row'].includes(tableMode)
     || !ALIGNMENTS.includes(align) || typeof autoPitch !== 'boolean') return null;
-  const p = { ...DEFAULTS, orient, stack, tableMode, align, autoPitch };
+  const heights = params.terrainPitch === true ? parseGround(ground) : null;
+  if (params.terrainPitch === true && !heights) return null;
+  const p = { ...DEFAULTS, orient, stack, tableMode, align, autoPitch, terrainPitch: Boolean(heights) };
   for (const f of NUM_FIELDS) p[f] = typeof params[f] === 'number' ? params[f] : NaN;
+  if (params.minGap === undefined) p.minGap = DEFAULTS.minGap;     // saved before the pitch by slope
   if (align === 'custom' && tableMode === 'table') p.tableSizes = parseTableSizes(params.tableSizes, stack);
   if (validate(p).length || !Number.isFinite(p.pitch) || p.pitch < tableGeom(p).a - 1e-9) return null;
   return {
@@ -46,6 +50,7 @@ function parseSavedFill(value) {
     ...(stations.length && { keep: stations }),   // the substations kept clear at that fill
     ...(junctions === true && { junctions }),     // and the corners where roads meet
     ...([true, 1, 2].includes(grid) && { grid }), // filled on the ΕΓΣΑ87 grid (see results.js)
+    ...(heights && { ground: heights }),          // the heights its rows were spaced on
   };
 }
 
@@ -68,6 +73,7 @@ export function createStore(app) {
     inputs: defaultInputs(),
     orient: DEFAULTS.orient, stack: DEFAULTS.stack, tableMode: DEFAULTS.tableMode, align: DEFAULTS.align,
     autoPitch: DEFAULTS.autoPitch,
+    terrainPitch: DEFAULTS.terrainPitch,   // only together with autoPitch
     filled: false,
     fill: null,              // geometry and parameters used by the last fill
     mountHeight: DEFAULT_MOUNT_HEIGHT,
@@ -100,6 +106,7 @@ export function createStore(app) {
     if (s.tableMode === 'table' || s.tableMode === 'row') state.tableMode = s.tableMode;
     if (ALIGNMENTS.includes(s.align)) state.align = s.align;
     if (typeof s.autoPitch === 'boolean') state.autoPitch = s.autoPitch;
+    state.terrainPitch = state.autoPitch && s.terrainPitch === true;
     const electrical = manualElectricalFromProject(s);
     state.manualElectrical = electrical.manual;
     state.legacyElectrical = electrical.archive;
@@ -125,7 +132,7 @@ export function createStore(app) {
     ymp: 'layout', v: 1,
     view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
     inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
-    autoPitch: state.autoPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
+    autoPitch: state.autoPitch, terrainPitch: state.terrainPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
     ...(state.filled && state.fill && { fill: { ...state.fill, stale: app.stale } }),
     manualElectrical: state.manualElectrical, ...(state.legacyElectrical && { legacyElectrical: state.legacyElectrical }),
     ...(state.storage.length && { storage: state.storage }), mountHeight: state.mountHeight,
@@ -156,8 +163,8 @@ export function createStore(app) {
 
   /* ── undo / redo (geometry, the fill with its inputs, removed modules) ── */
   const undoStack = [], redoStack = [];
-  const fillState = ({ origin, sites, zones, roads, params, keep, junctions, grid }) => ({
-    origin, sites, zones, roads, params, ...(keep && { keep }), ...(junctions && { junctions }), ...(grid && { grid }),
+  const fillState = ({ origin, sites, zones, roads, params, keep, junctions, grid, ground }) => ({
+    origin, sites, zones, roads, params, ...(keep && { keep }), ...(junctions && { junctions }), ...(grid && { grid }), ...(ground && { ground }),
   });
   const geomState = (design = designOf(state)) => JSON.stringify({
     b: state.sites, z: state.zones, roads: state.roads, o: state.origin,

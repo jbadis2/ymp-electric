@@ -1005,6 +1005,7 @@ html[data-tool="layout"] .footer { display: none; }
   flex: none; padding: 0 12px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--surface);
   font-size: 12.5px; font-weight: 700; cursor: pointer; color: var(--ink-2);
 }
+.ly-terrain-toggle { width: 100%; min-height: 36px; margin-top: 6px; }
 .ly-toggle[aria-pressed="true"] { background: var(--pop); border-color: var(--pop); color: var(--on-pop); }
 
 /* map */

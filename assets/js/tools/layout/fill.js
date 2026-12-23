@@ -16,6 +16,7 @@
  */
 
 import { roadExclusions } from './road-junctions.js?v=__BUILD__';
+import { terrainSpacing } from './terrain-pitch.js?v=__BUILD__';
 
 const D2R = Math.PI / 180;
 const EPS = 1e-7;
@@ -33,6 +34,8 @@ export const DEFAULTS = {
   azimuth: 0,        // degrees, 0 = south
   pitch: 8,          // d, metres
   autoPitch: true,   // d from the winter-solstice rule of the Pitch Calculator
+  terrainPitch: false, // the same rule from the height of the ground under the tables (terrain-pitch.js)
+  minGap: 1,         // m, least clear gap between rows with terrainPitch
   gapMod: 0.02,      // m between modules
   gapTable: 0.5,     // m between tables along a row
   setback: 3,        // m from the boundary
@@ -57,6 +60,7 @@ export const LIMITS = {
   gapTable: { min: 0, max: 50 },
   setback: { min: 0, max: 100 },
   keepout: { min: 0, max: 100 },
+  minGap: { min: 0, max: 50 },
 };
 
 export const NUMERIC = Object.keys(LIMITS);
@@ -81,6 +85,7 @@ export function validate(p) {
   const custom = p.tableMode !== 'row' && p.align === 'custom';
   for (const f of NUMERIC) {
     if (f === 'pitch' && p.autoPitch) continue;
+    if (f === 'minGap' && !p.terrainPitch) continue;
     if (f === 'cols' && (p.tableMode === 'row' || custom)) continue;
     if (f === 'gapTable' && p.tableMode === 'row') continue;
     const v = p[f], lim = LIMITS[f];
@@ -666,11 +671,13 @@ function placeCustomRun({ a, b, sizes }, g, p, allowed, fits) {
  * @param {{points:number[][],width:number,offset:number}[]} roads  centerlines in local metres, one offset per side
  * @param {number[][][]} roadBoundaries  all site boundaries for consistent road end cuts
  * @param {boolean} junctions    keep panels off the rounded corners where roads meet too
+ * @param {{terrain:object, latitude:number}|null} ground  heights in the same local metres, for p.terrainPitch
  * @returns {{ tables, frame, geom, rows }}
  *   tables: [{ row, cols, corners: [[x,y]×4], modules: [{ key, corners }] }]
- *   (cols: module slots across that table; custom sizes may leave some empty)
+ *   (cols: module slots across that table; custom sizes may leave some empty;
+ *   with p.terrainPitch also pitch, the distance to the table or row in front)
  */
-export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary], junctions = true) {
+export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary], junctions = true, ground = null) {
   const g = tableGeom(p);
   const A = p.azimuth * D2R;
   const r = [Math.cos(A), -Math.sin(A)];          // along the row
@@ -703,14 +710,22 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   // per-table check then runs only on the three best phases ('opt': on every
   // phase that could still beat the best, counting modules).
   const cands = [];
-  for (let k = 0; k < phases; k++) {
-    const v0 = vMin + (p.pitch * k) / phases;
+  const freeAt = (v) => {
+    const open = stripFree(v, v + g.a, outer, p.setback, zs, p.keepout);
+    return roadParts.length && open.length ? subtractRoads(open, v, v + g.a, roadParts) : open;
+  };
+  const rowsFrom = (v0) => {
     const rows = [];
     for (let v = v0; v + g.a <= vMax + 1e-9; v += p.pitch) {
-      const open = stripFree(v, v + g.a, outer, p.setback, zs, p.keepout);
-      const free = roadParts.length && open.length ? subtractRoads(open, v, v + g.a, roadParts) : open;
+      const free = freeAt(v);
       if (free.length) rows.push({ v, free });
     }
+    return rows;
+  };
+  if (p.terrainPitch) return onTerrain();
+  for (let k = 0; k < phases; k++) {
+    const v0 = vMin + (p.pitch * k) / phases;
+    const rows = rowsFrom(v0);
     let rough = 0;
     if (opt) {
       const placed = rows.map((row) => {
@@ -756,30 +771,76 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
     if (!best || count > best.count) best = { count, placed };
   }
 
-  // Tables and modules in local x, y.
-  const tables = [];
-  const cb = Math.cos(p.tilt * D2R);
-  let rowIdx = 0;
-  for (const row of best.placed) {
-    if (!row.items.length) continue;
-    for (const { u, c: cols, panels = p.stack * cols } of row.items) {
-      const box = (u1, v1, u2, v2) => [toXY(u1, v1), toXY(u2, v1), toXY(u2, v2), toXY(u1, v2)];
-      const modules = [];
-      for (let s = 0; s < p.stack; s++) {
-        const v1 = row.v + s * (g.ml + p.gapMod) * cb, v2 = v1 + g.ml * cb;
-        for (let c = 0; c < cols && modules.length < panels; c++) {
-          const u1 = u + c * (g.mw + p.gapMod), u2 = u1 + g.mw;
-          const corners = box(u1, v1, u2, v2);
-          const cx = (corners[0][0] + corners[2][0]) / 2, cy = (corners[0][1] + corners[2][1]) / 2;
-          modules.push({ key: `${Math.round(cx * 20)}:${Math.round(cy * 20)}`, corners });
+  return build(best.placed);
+
+  /** Tables and modules in local x, y. */
+  function build(placedRows) {
+    const tables = [];
+    const cb = Math.cos(p.tilt * D2R);
+    let rowIdx = 0;
+    for (const row of placedRows) {
+      if (!row.items.length) continue;
+      for (const { u, v = row.v, pitch, c: cols, panels = p.stack * cols } of row.items) {
+        const box = (u1, v1, u2, v2) => [toXY(u1, v1), toXY(u2, v1), toXY(u2, v2), toXY(u1, v2)];
+        const modules = [];
+        for (let s = 0; s < p.stack; s++) {
+          const v1 = v + s * (g.ml + p.gapMod) * cb, v2 = v1 + g.ml * cb;
+          for (let c = 0; c < cols && modules.length < panels; c++) {
+            const u1 = u + c * (g.mw + p.gapMod), u2 = u1 + g.mw;
+            const corners = box(u1, v1, u2, v2);
+            const cx = (corners[0][0] + corners[2][0]) / 2, cy = (corners[0][1] + corners[2][1]) / 2;
+            modules.push({ key: `${Math.round(cx * 20)}:${Math.round(cy * 20)}`, corners });
+          }
         }
+        // Custom sizes may leave the end of the last row empty.
+        tables.push({ row: rowIdx, cols, corners: box(u, v, u + widthOf(g, p.gapMod, cols), v + g.a), modules, ...(pitch && { pitch }) });
       }
-      // Custom sizes may leave the end of the last row empty.
-      tables.push({ row: rowIdx, cols, corners: box(u, row.v, u + widthOf(g, p.gapMod, cols), row.v + g.a), modules });
+      rowIdx++;
     }
-    rowIdx++;
+    return { tables, frame, geom: g, rows: rowIdx };
   }
-  return { tables, frame, geom: g, rows: rowIdx };
+
+  /**
+   * p.terrainPitch: each row, or with aligned columns each table of a column, stands as
+   * close to those in front of it as the ground under them allows (terrain-pitch.js).
+   * The starts are ranked with quick heights, then the best three (with continuous rows, the best) are placed exactly.
+   */
+  function onTerrain() {
+    const spacing = ground && terrainSpacing(ground, p, g, toXY);
+    if (!spacing) return empty;
+    const columns = p.align === 'grid' && p.tableMode !== 'row';
+    const us = outer.map(([u]) => u), uMin = Math.min(...us), uMax = Math.max(...us);
+    const fitsAt = (v) => (u1, u2) => boxFits([u1, v, u2, v + g.a], outer, p.setback, zs, p.keepout, roadParts);
+    const anywhere = () => true;
+    const itemsAt = (v, u0, exact) => {
+      const free = freeAt(v), fits = exact ? fitsAt(v) : anywhere;
+      if (!opt) return placeRow(free, g.W, g.step, p.align, u0).filter((u) => fits(u, u + g.W)).map((u) => ({ u, c: g.cols }));
+      return free.flatMap(([a, b]) => {
+        const sizes = custom ? packCustom(b - a) : packSizes(b - a, g, p, minCols);
+        if (!sizes.length) return [];
+        return custom ? placeCustomRun({ a, b, sizes }, g, p, allowed, fits) : placeRun({ a, b, sizes }, g, p, minCols, fits);
+      });
+    };
+    const place = ({ v0, u0 }, exact) => {
+      const placed = columns
+        ? spacing.columns({ v0, u0, uMin, uMax, vMax, exact, fits: (u, v) => fitsAt(v)(u, u + g.W) })
+        : spacing.rows({ v0, vMax, exact, itemsAt: (v, precise) => itemsAt(v, u0, precise), width: ({ c }) => widthOf(g, p.gapMod, c) });
+      let count = 0;
+      for (const { items } of placed) for (const { c, panels = p.stack * c } of items) count += panels;
+      return { placed, count };
+    };
+    const starts = Array.from({ length: phases }, (_, k) => {
+      const v0 = vMin + (p.pitch * k) / phases;
+      const start = { v0, u0: opt || p.align === 'free' ? 0 : bestColumnOffset(rowsFrom(v0), g.W, g.step) };
+      return { ...start, rough: place(start, false).count };
+    }).sort((x, y) => y.rough - x.rough);
+    let top = null;
+    for (const start of starts.slice(0, p.tableMode === 'row' ? 1 : 3)) {
+      const result = place(start, true);
+      if (!top || result.count > top.count) top = result;
+    }
+    return build(top.placed);
+  }
 }
 
 /**

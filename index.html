@@ -627,8 +627,14 @@
                   <span class="input-unit"><input type="text" inputmode="decimal" name="pitch" data-i18n-aria="ly.pitch"><i>m</i></span>
                   <button type="button" class="ly-toggle" id="ly-auto-pitch" aria-pressed="true" data-i18n-title="ly.auto.title"><span data-i18n="ly.auto">Αυτόματο</span></button>
                 </div>
+                <button type="button" class="ly-toggle ly-terrain-toggle" id="ly-terrain-pitch" aria-pressed="false" data-i18n-title="ly.terrain.title"><span data-i18n="ly.terrain">Αυτόματο βάσει κλίσης</span></button>
                 <span class="err" aria-live="polite"></span>
               </div>
+              <label class="field" data-field="minGap" id="ly-min-gap" hidden>
+                <span class="lbl" data-i18n="ly.minGap">Ελάχιστο κενό σειρών</span>
+                <span class="input-unit"><input type="text" inputmode="decimal" name="minGap"><i>m</i></span>
+                <span class="err" aria-live="polite"></span>
+              </label>
 
               <span class="lbl ly-lbl" data-i18n="ly.align">Ευθυγράμμιση</span>
               <div class="ly-seg" role="group" data-i18n-aria="ly.align">

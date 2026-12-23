@@ -12,6 +12,7 @@ import { summary, tableBreakdown, tableGeom } from './fill.js?v=__BUILD__';
 import { createTerrain, groundUnder, heightFromProject, tableSurface } from './terrain.js?v=__BUILD__';
 import { terrainDesign } from './terrain-scene.js?v=__BUILD__';
 import { storageLines, storageObjects } from './storage-report.js?v=__BUILD__';
+import { spacingText } from './terrain-pitch.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
@@ -75,8 +76,9 @@ export function createExports(app) {
       add('ly.x.layout', `${p.stack}${p.orient} · ${parts[0] ?? (p.tableMode === 'row' ? t('ly.rows') : '—')}${parts.length > 1 ? ' +' : ''}`);
       parts.slice(1).forEach((part, i) => add('', `${part}${i < parts.length - 2 ? ' +' : ''}`));
       add('ly.p.tiltaz', `${F.plain.format(p.tilt)}° / ${F.plain.format(p.azimuth)}°`);
-      add('ly.p.pitchgap', `${app.fmtLen(p.pitch)} / ${app.fmtLen(Math.max(0, p.pitch - g.a))}`);
-      add('ly.m.gcr', `${F.pct.format((g.D / p.pitch) * 100)}%`);
+      const spacing = spacingText(p, g, app.layoutBase?.tables, F, app.fmtLen);
+      add('ly.p.pitchgap', `${spacing.pitch} / ${spacing.gap}`);
+      add('ly.m.gcr', spacing.gcr);
     }
     for (const { type, value } of storageLines(state.storage, { int: (v) => F.int.format(v), plain: (v) => F.plain.format(v) })) add(`ly.st.${type}`, value);
     add('ly.p.designer', pr.designer);
