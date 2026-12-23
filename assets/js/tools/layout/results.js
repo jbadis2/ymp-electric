@@ -13,6 +13,7 @@ import { designOfFill } from './design-inputs.js?v=__BUILD__';
 import { manualElectricalLayers, manualModuleKey, solveManualElectrical } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { blockedTables, fillKeepouts, keepoutOf } from './substation.js?v=__BUILD__';
+import { tablesOnStorage } from './storage.js?v=__BUILD__';
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS } from './state.js?v=__BUILD__';
 import { heightFromProject } from './terrain.js?v=__BUILD__';
@@ -292,6 +293,8 @@ export function createResults(app) {
     const edited = applyEdits(lb.tables, state.edits);
     // no panels on a substation or within its keep-out: those tables are left out, as a zone would leave them
     const blocked = blockedTables(edited.tables, state.manualElectrical.substations, f, lb.params.keepout);
+    // nor on a battery or PCS: they keep only their own footprint
+    for (const id of tablesOnStorage(edited.tables, state.storage, f)) blocked.add(id);
     const tables = blocked.size ? edited.tables.filter(({ id }) => !blocked.has(id)) : edited.tables;
     const editedIds = edited.edited;
     const mods = [], tabs = [], tq = [];
