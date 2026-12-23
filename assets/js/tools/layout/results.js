@@ -90,9 +90,12 @@ export function createResults(app) {
   const paramsChanged = (p, previous) => Object.keys(p).some((key) => key === 'tableSizes'
     ? !sameSizes(p[key], previous[key]) : !Object.is(p[key], previous[key]));
   const formatSizes = (sizes) => [...sizes].reverse().map((size) => F.int.format(size)).join(' / ');
-  /** `grid`: filled on the ΕΓΣΑ87 grid. A fill saved before that keeps its own plane, so its tables and strings stay. */
+  /**
+   * `grid`: 2 = filled on the ΕΓΣΑ87 grid, 1 = on that grid with the coordinates of its first day.
+   * A fill saved before that keeps its own plane, so its tables and strings stay.
+   */
   function localSites({ origin, sites, grid }) {
-    const f = (grid ? planFrame : localFrame)(...origin);
+    const f = grid ? planFrame(...origin, grid === 1 ? 1 : 3) : localFrame(...origin);
     return { f, sites: sites.map((ring) => ring.map(([lon, lat]) => f.toLocal(lon, lat))) };
   }
 
@@ -157,7 +160,7 @@ export function createResults(app) {
 
     siteLocal = null;
     if (state.sites.length) {
-      siteLocal = localSites({ ...fillGeometry(state), grid: true });
+      siteLocal = localSites({ ...fillGeometry(state), grid: 2 });
       siteLocal.area = state.sites.reduce((sum, r) => sum + landArea(r), 0);
     } else { app.layout = null; state.filled = false; }
     app.roadShapes = geographicRoads(state.roads, state.sites, state.origin);
@@ -169,20 +172,26 @@ export function createResults(app) {
 
     const saved = restoring ? state.fill : null;
     if (doFill && siteLocal && saved) {
-      placeTables(saved, localSites(saved), saved.junctions === true);
+      // `true` is of the first day, by either rule: the one whose tables carry the saved work
+      const source = saved.grid === true
+        ? [2, 1].map((grid) => ({ ...saved, grid })).reduce((a, b) => (savedWorkOn(b) > savedWorkOn(a) ? b : a)) : saved;
+      placeTables(source, localSites(source), saved.junctions === true);
       app.stale = !!app.layout && (saved.stale || paramsChanged(p, saved.params)
         || JSON.stringify(fillGeometry(saved)) !== JSON.stringify(fillGeometry(state)));
     } else if (doFill && lastParams && siteLocal && !lastError) {
       // the substations as keep-out zones, as they stand at this fill
       const keep = fillKeepouts(state.manualElectrical.substations, p.keepout);
       const junctions = !restoring || app.linkJunctions === true;
-      placeTables({ ...fillGeometry(state), grid: true, params: p, ...(keep.length && { keep }) }, siteLocal, junctions);
+      // a link or project of before the ΕΓΣΑ87 grid opens on the plane it was made on
+      const grid = !restoring || app.linkGrid === true ? 2 : null;
+      const source = { ...fillGeometry(state), ...(grid && { grid }), params: p, ...(keep.length && { keep }) };
+      placeTables(source, grid ? siteLocal : localSites(source), junctions);
     } else if (app.layout) {
       // out of date only while something differs from the fill: putting a value back is enough
       app.stale = paramsChanged(p, app.layout.params) || !state.fill
         || JSON.stringify(fillGeometry(state.fill)) !== JSON.stringify(fillGeometry(state));
     }
-    if (restoring) app.linkJunctions = false;
+    if (restoring) app.linkJunctions = app.linkGrid = false;
     if (restoring && !app.layout) state.filled = false;
     if (!state.filled) state.fill = null;
     if (doFill && lastError && app.layout) app.stale = true;
@@ -199,6 +208,33 @@ export function createResults(app) {
     changed();
   }
 
+  /** The tables of a fill, with their ids. */
+  function tablesOf({ params: p, ...source }, { f, sites }, junctions) {
+    const local = (ring) => ring.map(([lon, lat]) => f.toLocal(lon, lat));
+    const zones = [...source.zones, ...(source.keep || [])].map(local);
+    const roads = source.roads.map(({ points, width, offset }) => ({ points: local(points), width, offset }));
+    const candidates = [];
+    let geom = null;
+    sites.forEach((site, si) => {
+      const r = fill(site, zones, p, roads, sites, junctions);
+      geom = r.geom;
+      for (const tb of r.tables) candidates.push({ ...tb, row: `${si}:${tb.row}` });
+    });
+    assignIds(candidates);
+    return { geom, candidates, zones, roads };
+  }
+  /** How many saved edits, removed modules and strings find their place on the tables of this fill. */
+  function savedWorkOn(source) {
+    const local = localSites(source);
+    if (local.sites.some((r) => selfIntersects(r))) return 0;
+    const { candidates } = tablesOf(source, local, source.junctions === true);
+    const ids = new Set(candidates.map(({ id }) => id)), keys = new Set(candidates.flatMap((tb) => tb.modules.map(({ key }) => key)));
+    const { del, move, add } = state.edits;
+    const used = [...del, ...Object.keys(move), ...add.map(({ src }) => src),
+      ...state.manualElectrical.strings.flatMap(({ modules }) => modules.map(({ tableId }) => tableId))];
+    return used.filter((id) => ids.has(id)).length + [...state.removed].filter((key) => keys.has(key)).length;
+  }
+
   /**
    * `junctions`: panels also keep off the rounded corners where roads meet. A fill saved before
    * those existed keeps its tables, so its strings stay; the tables now on a road show as conflicts.
@@ -211,20 +247,10 @@ export function createResults(app) {
     }
 
     const p = source.params;
-    const local = (ring) => ring.map(([lon, lat]) => f.toLocal(lon, lat));
-    const zones = [...source.zones, ...(source.keep || [])].map(local);
-    const roads = source.roads.map(({ points, width, offset }) => ({ points: local(points), width, offset }));
-    const candidates = [];
-    let geom = null;
-    sites.forEach((site, si) => {
-      const r = fill(site, zones, p, roads, sites, junctions);
-      geom = r.geom;
-      for (const tb of r.tables) candidates.push({ ...tb, row: `${si}:${tb.row}` });
-    });
-    assignIds(candidates);
+    const { geom, candidates, zones, roads } = tablesOf(source, { f, sites }, junctions);
     if (!candidates.length && !lastError) lastError = t('ly.err.none');
     // On refill, keep removals on unchanged tables. On reopen, the saved layout owns the removals.
-    const previous = app.layout ? app.layout.result.tables : state.filled ? null : lastTables;
+    const previous = app.layout ? app.layout.placed : state.filled ? null : lastTables;
     const fits = fitChecker(sites, zones, p, roads);
     const onRoad = new Set();
     if (!junctions && roads.length) {
@@ -233,8 +259,8 @@ export function createResults(app) {
     }
     app.layoutBase = { tables: candidates, geom, frame: f, params: p, fits, onRoad };
     app.layout = buildLayout(app.layoutBase);
-    state.removed = carryRemoved(state.removed, app.layout.result.tables, previous);
-    lastTables = app.layout.result.tables;
+    state.removed = carryRemoved(state.removed, app.layout.placed, previous);
+    lastTables = app.layout.placed;
     state.fill = { ...structuredClone(source), ...(roads.length && junctions && { junctions: true }) };
     state.filled = true;
     app.stale = false;
@@ -289,6 +315,7 @@ export function createResults(app) {
     const conflicts = findConflicts(tables, editedIds, lb.fits);
     for (const { id } of tables) if (lb.onRoad.has(id) && !editedIds.has(id)) conflicts.add(id);
     return {
+      placed: edited.tables,           // also those that give way to a substation
       result: { tables, geom: lb.geom }, mods, tabs, tq, frame: f, params: lb.params, moduleByRef, conflicts, blocked,
     };
   }
@@ -296,7 +323,7 @@ export function createResults(app) {
   function rebuildLayout() {
     if (!app.layout || !app.layoutBase) return;
     app.layout = buildLayout(app.layoutBase);
-    lastTables = app.layout.result.tables;
+    lastTables = app.layout.placed;
     const ids = new Set(app.layout.tq.map((x) => x.id));
     app.selection = new Set([...app.selection].filter((id) => ids.has(id)));
     app.syncEditUi();
@@ -385,6 +412,9 @@ export function createResults(app) {
     });
   }
 
+  /** What a drawing must say about its panels: older than the inputs, tables on something they may not touch. */
+  const layoutStatus = () => (app.layout ? [app.stale && t('ly.p.layoutStale'),
+    app.layout.conflicts.size && t('ly.sel.conflicts', { n: F.int.format(app.layout.conflicts.size) })].filter(Boolean) : []);
   function sheetData() {
     const p = app.layout?.params || lastParams, s = lastSummary;
     const all = state.sites.flat();
@@ -405,7 +435,7 @@ export function createResults(app) {
     if (state.roads.length) rows.push([t('ly.p.roads'), F.int.format(state.roads.length)]);
     rows.push([t('ly.power'), s ? `${F.kwp.format(s.kwp)} kWp` : dash]);
     rows.push([t('ly.m.modules'), s && p ? `${F.int.format(s.modules)} × ${F.m0.format(p.wp)} Wp` : dash]);
-    if (app.stale && app.layout) rows.push([t('ly.p.layoutStatus'), t('ly.p.layoutStale')]);
+    for (const status of layoutStatus()) rows.push([t('ly.p.layoutStatus'), status]);
     if (pr.model) rows.push([t('ly.p.model'), pr.model]);
     if (p) {
       const count = s ? F.int.format(s.tables) : dash;
@@ -475,6 +505,6 @@ export function createResults(app) {
 
   return {
     refreshElectrical, electricalSolutionFor, roadsChanged, cancelCalc, schedule, siteChanged, afterEdit, recompute,
-    restoreLayout, rebuildLayout, summaryLines, sheetData, substationRows,
+    restoreLayout, rebuildLayout, summaryLines, layoutStatus, sheetData, substationRows,
   };
 }

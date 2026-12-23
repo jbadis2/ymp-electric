@@ -135,10 +135,11 @@ export function egsaToWgs(E, N) {
 /**
  * WGS84 [lon, lat] → ΕΓΣΑ87 [E, N] metres: the exact inverse of egsaToWgs. The point is taken
  * at height 0 of GGRS87, which stands some tens of metres off the WGS84 ellipsoid.
+ * One pass is the rule of 23/12/2026, up to 3 mm off, kept for the layouts saved with it.
  */
-export function wgsToEgsa(lon, lat) {
+export function wgsToEgsa(lon, lat, passes = 3) {
   let glon, glat, off, h = 0;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < passes; i++) {
     const [X, Y, Z] = toECEF(WGS84, lon, lat, h);
     [glon, glat, off] = fromECEF(GRS80, X - EGSA_SHIFT[0], Y - EGSA_SHIFT[1], Z - EGSA_SHIFT[2]);
     h -= off;
@@ -169,14 +170,14 @@ export function localFrame(lon0, lat0) {
  * The plane a layout is filled in. In Greece it is the ΕΓΣΑ87 grid itself, moved to a
  * whole metre near the origin: rows run along the axes of the topographic drawing and a
  * panel has its exact size in CAD. Grid north is within about 2° of true north.
- * Elsewhere it is the local plane.
+ * Elsewhere it is the local plane. `passes`: see wgsToEgsa.
  */
-export function planFrame(lon0, lat0) {
+export function planFrame(lon0, lat0, passes = 3) {
   if (!isGreeceLonLat(lon0, lat0)) return localFrame(lon0, lat0);
-  const [E0, N0] = wgsToEgsa(lon0, lat0).map(Math.round);
+  const [E0, N0] = wgsToEgsa(lon0, lat0, passes).map(Math.round);
   return {
     lon0, lat0,
-    toLocal: (lon, lat) => { const [E, N] = wgsToEgsa(lon, lat); return [E - E0, N - N0]; },
+    toLocal: (lon, lat) => { const [E, N] = wgsToEgsa(lon, lat, passes); return [E - E0, N - N0]; },
     toLonLat: (x, y) => egsaToWgs(E0 + x, N0 + y),
   };
 }
@@ -276,27 +277,35 @@ export function parsePoint(line, sys = 'auto') {
   return { lon, lat, sys: 'wgs' };
 }
 
-/** Several points, one per line (blank lines and a header line are skipped). */
+/**
+ * Several points, one per line (blank lines and a header line are skipped).
+ * `broken`: the lines that look like coordinates but do not read, as { n, text }: a corner would be missing.
+ */
 export function parsePointList(text, sys = 'auto') {
-  const pts = [];
+  const pts = [], broken = [];
   let bad = 0;
-  const lines = String(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const all = String(text).split(/\r?\n/).map((l) => l.trim()), lines = all.filter(Boolean);
   // A list in ΕΓΣΑ87 has big numbers on every line: decide the system once for all lines.
   let listSys = sys;
   if (sys === 'auto') {
     const big = lines.some((l) => { const p = splitPair(l); return p && Math.abs(parseAngle(p[0])) > 1000; });
     listSys = big ? 'egsa' : 'wgs';
   }
-  for (const l of lines) {
-    const p = parsePoint(l, listSys);
-    if (p) pts.push(p); else if (/\d/.test(l)) bad++;
-  }
+  const number = /^[-−+]?\d/;
+  all.forEach((l, i) => {
+    const p = l && parsePoint(l, listSys);
+    if (p) pts.push(p);
+    else if (/\d/.test(l)) {
+      bad++;
+      if (number.test(l) || l.split(/[\s;,]+/).filter((part) => number.test(part)).length > 1) broken.push({ n: i + 1, text: l });
+    }
+  });
   // a closed ring repeats the first point at the end
   if (pts.length > 3) {
     const f = pts[0], e = pts[pts.length - 1];
     if (Math.abs(f.lon - e.lon) < 1e-9 && Math.abs(f.lat - e.lat) < 1e-9) pts.pop();
   }
-  return { points: pts, bad, sys: listSys };
+  return { points: pts, bad, broken, sys: listSys };
 }
 
 /** First polygon ring of a KML document → [[lon, lat], …] or null. */

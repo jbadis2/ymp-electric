@@ -21,7 +21,9 @@ import { egsaToWgs, lonLatToMerc } from './geo.js?v=__BUILD__';
 
 const UNIT_M = { 1: 0.0254, 2: 0.3048, 3: 1609.344, 4: 0.001, 5: 0.01, 6: 1, 7: 1000, 8: 0.0000254, 9: 0.0000254, 10: 0.9144, 14: 0.1, 15: 10, 16: 100 };
 const MAX_VERTICES = 3000000;
-const ARC_STEP = Math.PI / 18;          // 10° per segment
+const ARC_STEP = Math.PI / 18;          // at most 10° per segment
+const ARC_ERROR = 0.001;                // a chord stays within 1 mm of its arc (drawing in metres)
+const ARC_BUDGET = 1000000;             // vertices after which arcs are drawn coarsely
 const DEG = Math.PI / 180;
 
 /* ── bytes → text ──────────────────────────────────────────────────── */
@@ -104,8 +106,13 @@ export function stripMtext(s) {
 }
 
 /* ── geometry helpers (flat [x, y, …] arrays) ──────────────────────── */
-function pushArc(out, cx, cy, r, a0, sweep, first) {
-  const n = Math.max(2, Math.ceil(Math.abs(sweep) / ARC_STEP));
+/** Segments of an arc: setbacks are measured from the chords, so they must follow the true line. */
+function arcSegments(r, sweep, coarse) {
+  const step = coarse || !(r > ARC_ERROR) ? ARC_STEP : Math.min(ARC_STEP, Math.max(DEG / 20, 2 * Math.acos(1 - ARC_ERROR / r)));
+  return Math.max(2, Math.ceil(Math.abs(sweep) / step));
+}
+function pushArc(out, cx, cy, r, a0, sweep, first, coarse) {
+  const n = arcSegments(r, sweep, coarse);
   for (let k = first ? 0 : 1; k <= n; k++) {
     const a = a0 + (sweep * k) / n;
     out.push(cx + r * Math.cos(a), cy + r * Math.sin(a));
@@ -113,14 +120,14 @@ function pushArc(out, cx, cy, r, a0, sweep, first) {
 }
 
 /** Points between A and B (B excluded) of a bulged segment; A is already in out. */
-function pushBulge(out, ax, ay, bx, by, b) {
+function pushBulge(out, ax, ay, bx, by, b, coarse) {
   const dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy);
   if (!d || Math.abs(b) < 1e-9) return;
   const theta = 4 * Math.atan(b);
   const h = (d / 2) * ((1 - b * b) / (2 * b));
   const cx = (ax + bx) / 2 - (dy / d) * h, cy = (ay + by) / 2 + (dx / d) * h;
   const r = Math.hypot(ax - cx, ay - cy), a0 = Math.atan2(ay - cy, ax - cx);
-  const n = Math.max(2, Math.ceil(Math.abs(theta) / ARC_STEP));
+  const n = arcSegments(r, theta, coarse);
   for (let k = 1; k < n; k++) {
     const a = a0 + (theta * k) / n;
     out.push(cx + r * Math.cos(a), cy + r * Math.sin(a));
@@ -128,14 +135,14 @@ function pushBulge(out, ax, ay, bx, by, b) {
 }
 
 /** Polyline from vertices [x, y, bulge] with the bulges as arcs. */
-function bulgedPath(xs, ys, bs, closed) {
+function bulgedPath(xs, ys, bs, closed, coarse) {
   const out = [];
   const n = xs.length;
   for (let i = 0; i < n; i++) {
     out.push(xs[i], ys[i]);
     if (bs[i] && (i < n - 1 || closed)) {
       const j = (i + 1) % n;
-      pushBulge(out, xs[i], ys[i], xs[j], ys[j], bs[i]);
+      pushBulge(out, xs[i], ys[i], xs[j], ys[j], bs[i], coarse);
     }
   }
   return out;
@@ -146,7 +153,7 @@ function sampleSpline(deg, knots, cx, cy, w) {
   const n = cx.length;
   const t0 = knots[deg], t1 = knots[n];
   if (!(t1 > t0)) return null;
-  const count = Math.min(400, Math.max(16, n * 6));
+  const count = Math.min(2000, Math.max(64, n * 24));
   const out = [];
   const dx = new Float64Array(deg + 1), dy = new Float64Array(deg + 1), dw = new Float64Array(deg + 1);
   let k = deg;
@@ -251,7 +258,7 @@ export function parseDxf(input) {
     poly = null;
     if (!p || p.skip || p.xs.length < 2) return;
     const closed = !!(p.flags & 1);
-    const pts = bulgedPath(p.xs, p.ys, p.bs, closed);
+    const pts = bulgedPath(p.xs, p.ys, p.bs, closed, vertices > ARC_BUDGET);
     addPath(p.layer, pts, closed, p.mir);
   }
 
@@ -285,7 +292,7 @@ export function parseDxf(input) {
           else if (c === 42 && xs.length) bs[bs.length - 1] = parseFloat(vals[i]) || 0;
         }
         const closed = !!(num(70, 0) & 1);
-        addPath(layer, bulgedPath(xs, ys, bs, closed), closed, mirror());
+        addPath(layer, bulgedPath(xs, ys, bs, closed, vertices > ARC_BUDGET), closed, mirror());
         break;
       }
       case 'POLYLINE': {
@@ -295,7 +302,7 @@ export function parseDxf(input) {
       }
       case 'CIRCLE': {
         const out = [];
-        pushArc(out, num(10), num(20), num(40), 0, 2 * Math.PI, true);
+        pushArc(out, num(10), num(20), num(40), 0, 2 * Math.PI, true, vertices > ARC_BUDGET);
         out.length -= 2;
         addPath(layer, out, true, mirror());
         break;
@@ -305,7 +312,7 @@ export function parseDxf(input) {
         let a1 = num(51) * DEG;
         while (a1 <= a0) a1 += 2 * Math.PI;
         const out = [];
-        pushArc(out, num(10), num(20), num(40), a0, a1 - a0, true);
+        pushArc(out, num(10), num(20), num(40), a0, a1 - a0, true, vertices > ARC_BUDGET);
         addPath(layer, out, false, mirror());
         break;
       }
@@ -316,7 +323,7 @@ export function parseDxf(input) {
         let t0 = num(41, 0), t1 = num(42, 2 * Math.PI);
         while (t1 <= t0) t1 += 2 * Math.PI;
         const full = Math.abs(t1 - t0 - 2 * Math.PI) < 1e-6;
-        const k = Math.max(4, Math.ceil((t1 - t0) / ARC_STEP));
+        const k = Math.max(4, arcSegments(Math.hypot(mx, my) * Math.max(1, ratio), t1 - t0, vertices > ARC_BUDGET));
         const out = [];
         for (let i = 0; i <= (full ? k - 1 : k); i++) {
           const a = t0 + ((t1 - t0) * i) / k, c = Math.cos(a), s = Math.sin(a);
@@ -590,7 +597,7 @@ export function simplify(pts, tol) {
   return out;
 }
 
-const r8 = (v) => Math.round(v * 1e8) / 1e8;
+const r9 = (v) => Math.round(v * 1e9) / 1e9;          // 0.1 mm
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
 /**
@@ -633,7 +640,7 @@ export function georeference(parsed, name = '') {
   } else return { error: 'local' };
 
   const ok = crs === 'egsa' ? (x, y) => inEgsa(x * scale, y * scale) : inDeg;
-  // ΕΓΣΑ87 → WGS84, simplified to 2 cm (lon/lat: ~2e-7°)
+  // ΕΓΣΑ87 → WGS84, closed lines (possible plots and zones) to 1 mm, open ones to 2 cm
   let toLL = (x, y) => [x, y];
   if (crs === 'egsa') {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -647,7 +654,7 @@ export function georeference(parsed, name = '') {
     const fit = egsaTransform([(x0 - m) * scale, (y0 - m) * scale, (x1 + m) * scale, (y1 + m) * scale]);
     toLL = (x, y) => fit(x * scale, y * scale);
   }
-  const tol = crs === 'egsa' ? 0.02 / scale : 2e-7;
+  const tol = (closed) => (crs === 'egsa' ? (closed ? 0.001 : 0.02) / scale : closed ? 1e-8 : 2e-7);
   const layerIndex = new Map(parsed.layers.map((l, i) => [l.name, i]));
   const out = { v: 1, name: String(name).slice(0, 200), crs, scale, layers: parsed.layers, lines: [], points: [], texts: [], bbox: null, skipped: 0, truncated: !!parsed.truncated };
   let w = Infinity, s = Infinity, e = -Infinity, nn = -Infinity;
@@ -663,13 +670,13 @@ export function georeference(parsed, name = '') {
     let closed = l.closed;
     if (clean.length >= 8 && clean[0] === clean[clean.length - 2] && clean[1] === clean[clean.length - 1]) { clean.length -= 2; closed = true; }
     if (clean.length < 4) continue;
-    pts = simplify(clean, tol);
+    pts = simplify(clean, tol(closed));
     const ll = new Array(pts.length);
     let bad = false;
     for (let i = 0; i < pts.length; i += 2) {
       if (!ok(pts[i], pts[i + 1])) { bad = true; break; }
       const [lon, lat] = toLL(pts[i], pts[i + 1]);
-      ll[i] = r8(lon); ll[i + 1] = r8(lat);
+      ll[i] = r9(lon); ll[i + 1] = r9(lat);
       grow(lon, lat);
     }
     if (bad) { out.skipped++; continue; }
@@ -679,7 +686,7 @@ export function georeference(parsed, name = '') {
     if (!ok(p.x, p.y)) { out.skipped++; continue; }
     const [lon, lat] = toLL(p.x, p.y);
     grow(lon, lat);
-    out.points.push([layerIndex.get(p.layer), r8(lon), r8(lat)]);
+    out.points.push([layerIndex.get(p.layer), r9(lon), r9(lat)]);
   }
   for (const tx of texts) {
     if (!ok(tx.x, tx.y)) { out.skipped++; continue; }
@@ -690,7 +697,7 @@ export function georeference(parsed, name = '') {
     const [ax, ay] = lonLatToMerc(lon, lat), [bx, by] = lonLatToMerc(lon2, lat2);
     const h = crs === 'egsa' ? tx.h * scale : tx.h * 111320;
     grow(lon, lat);
-    out.texts.push([layerIndex.get(tx.layer), r8(lon), r8(lat), r3(h), r3(Math.atan2(by - ay, bx - ax) / DEG), tx.s.slice(0, 500), tx.hj | 0, tx.vj | 0]);
+    out.texts.push([layerIndex.get(tx.layer), r9(lon), r9(lat), r3(h), r3(Math.atan2(by - ay, bx - ax) / DEG), tx.s.slice(0, 500), tx.hj | 0, tx.vj | 0]);
   }
   if (!out.lines.length && !out.points.length && !out.texts.length) return { error: 'local' };
   // keep only the layers that are used after the filter

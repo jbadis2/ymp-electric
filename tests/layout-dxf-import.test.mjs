@@ -248,3 +248,21 @@ test('the fast ΕΓΣΑ87 fit matches egsaToWgs to 0.2 mm over a drawing, and is
   }
   assert.equal(egsaTransform([200000, 3900000, 800000, 4600000]).name, 'egsaToWgs', 'exact transform for a huge extent');
 });
+
+test('a closed plot with a curved side follows the true arc to about a millimetre', async () => {
+  const { landArea, wgsToEgsa } = await import('../assets/js/tools/layout/geo.js');
+  const [x0, y0, w, h, r] = [397100, 4335100, 120, 80, 200];
+  const half = Math.asin(w / 2 / r), bulge = -Math.tan(half / 2);      // the top side curves into the plot
+  const vertices = [[0, 0, 0], [w, 0, 0], [w, h, bulge], [0, h, 0]];
+  const dxf = ['0', 'SECTION', '2', 'ENTITIES', '0', 'LWPOLYLINE', '8', 'B', '90', '4', '70', '1',
+    ...vertices.flatMap(([x, y, b]) => ['10', String(x0 + x), '20', String(y0 + y), '42', String(b)]), '0', 'ENDSEC', '0', 'EOF'].join('\n');
+  const flat = importDxf(dxf).underlay.lines[0][2], ring = [];
+  for (let i = 0; i < flat.length; i += 2) ring.push([flat[i], flat[i + 1]]);
+  const centre = [x0 + w / 2, y0 + h + r * Math.cos(half)];
+  const top = ring.map((p) => wgsToEgsa(...p)).filter(([, y]) => y > y0 + 1);
+  for (let i = 0; i < top.length - 1; i++) {
+    const mid = [(top[i][0] + top[i + 1][0]) / 2, (top[i][1] + top[i + 1][1]) / 2];
+    for (const p of [top[i], mid]) assert.ok(Math.abs(Math.hypot(p[0] - centre[0], p[1] - centre[1]) - r) < 0.0025);
+  }
+  assert.ok(Math.abs(landArea(ring) - (w * h - (r * r / 2) * (2 * half - Math.sin(2 * half)))) < 0.2);
+});

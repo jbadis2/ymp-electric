@@ -292,3 +292,9 @@ test('ΕΓΣΑ87 in, ΕΓΣΑ87 out: the two conversions are exact inverses acro
     assert.ok(Math.hypot(e - E, n - N) < 1e-5, `${E} ${N}: ${Math.hypot(e - E, n - N)} m`);
   }
 });
+
+test('a coordinate line that does not read is named, a header is not', () => {
+  const list = (third) => parsePointList(['ΕΓΣΑ87 (EPSG:2100)', '1 400000.00 4300000.00', third, '3 400100.00 4300100.00', '4 400000.00 4300100.00'].join('\n'));
+  assert.deepEqual(list('2 400100.00 4300000.00').broken, []);
+  for (const line of ['2 400100.00 43000x0.00', '400100.00 430000.00', '400100.00']) assert.deepEqual(list(line).broken, [{ n: 3, text: line }]);
+});

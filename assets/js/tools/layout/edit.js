@@ -173,18 +173,19 @@ export function deleteTables(edits, ids) {
 }
 
 /**
- * Removed-module keys after tables were moved (or copied) by d: a removed
- * module stays removed in its new place. `tables` are the tables in their
- * current place; with `keep` the old keys stay (a copy leaves the original).
+ * Removed-module keys after an edit: a module removed from a table stays removed at the same
+ * slot of that table, wherever it stands. `before` and `after` are all the tables; `sources`
+ * maps a new copy to the table it was made from.
  */
-export function shiftRemoved(removed, tables, d, keep = false) {
-  const out = new Set(removed);
-  for (const tb of tables) {
-    for (const md of tb.modules) {
-      if (!removed.has(md.key)) continue;
-      if (!keep) out.delete(md.key);
-      out.add(modKey(md.corners.map(([x, y]) => [x + d[0], y + d[1]])));
-    }
+export function followRemoved(removed, before, after, sources = new Map()) {
+  const out = new Set(removed), slots = new Map();
+  for (const tb of before) {
+    const gone = tb.modules.flatMap((md, slot) => (removed.has(md.key) ? [slot] : []));
+    if (gone.length) slots.set(tb.id, gone);
+    for (const slot of gone) out.delete(tb.modules[slot].key);
+  }
+  for (const tb of after) {
+    for (const slot of slots.get(sources.get(tb.id) ?? tb.id) || []) if (tb.modules[slot]) out.add(tb.modules[slot].key);
   }
   return out;
 }

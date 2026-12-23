@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from '../assets/js/tools/layout/state.js';
 import { createProject } from '../assets/js/tools/layout/project.js';
+import { createShare } from '../assets/js/tools/layout/share.js';
 import { createResults } from '../assets/js/tools/layout/results.js';
 import { moveTables } from '../assets/js/tools/layout/edit.js';
 import { localFrame } from '../assets/js/tools/layout/geo.js';
@@ -124,12 +125,21 @@ test('JSON import preserves the exact active panel assignments, and accepts proj
   assert.equal(app.stale, false);
   assert.deepEqual([...app.layout.manualAssignments], assignments);
 
-  const legacy = JSON.parse(view);
+  // such a project was filled on the local plane, not on the ΕΓΣΑ87 grid
+  const older = JSON.parse(view);
+  delete older.fill.grid;
+  await reopen(JSON.stringify(older));
+  const refs = app.layout.mods.slice(0, 3).map(({ ref }) => ref);
+  older.manualElectrical.strings[0].modules = refs;
+  await reopen(JSON.stringify(older));
+  const before = [...app.layout.manualAssignments];
+  assert.equal(before.length, 3);
+  const legacy = JSON.parse(JSON.stringify(app.snapshot()));
   delete legacy.fill;
   delete legacy.view;
   await reopen(JSON.stringify(legacy));
   assert.equal(app.stale, false);
-  assert.deepEqual([...app.layout.manualAssignments], assignments);
+  assert.deepEqual([...app.layout.manualAssignments], before);
   assert.equal(fits(), 1);
 });
 
@@ -212,7 +222,54 @@ test('undo and redo across a fill put every panel back in its exact place', (con
   assert.notDeepEqual(second, first);
   app.undo();
   assert.deepEqual(places(), first);
-  assert.equal(state.fill.grid, true);
+  assert.equal(state.fill.grid, 2);
   app.redo();
   assert.deepEqual(places(), second);
+});
+
+test('a fill of the first day of the grid opens with its edits, whichever conversion made it', async (context) => {
+  const { app, state, reopen } = fixture(context);
+  app.recompute(true);
+  const made = structuredClone(state.fill);
+  for (const grid of [1, 2]) {
+    state.edits = { del: [], move: {}, add: [], n: 1 };
+    state.removed = new Set();
+    state.fill = { ...made, grid };
+    app.restoreLayout();
+    state.edits.del = app.layout.result.tables.map(({ id }) => id).slice(1);
+    app.rebuildLayout();
+    state.removed = new Set([app.layout.mods[0].key]);
+    const saved = JSON.parse(JSON.stringify(app.snapshot())), left = app.layout.mods.map(({ key }) => key);
+    saved.fill.grid = true;
+    await reopen(JSON.stringify(saved));
+    assert.deepEqual(app.layout.mods.map(({ key }) => key), left);
+    assert.equal(state.removed.size, 1);
+    assert.ok([1, 2].includes(state.fill.grid));
+  }
+});
+
+test('a shared link opens the panels on the plane they were made on, and an old address keeps the saved work', (context) => {
+  const { app, state } = fixture(context);
+  Object.assign(app, { clearProjectSession() {}, afterLoad: () => app.restoreLayout(), siteCentre: () => origin });
+  const share = createShare(app);
+  const angle = () => {
+    const [a, b] = app.layout.result.tables[0].corners.map((c) => frame.toLocal(...app.layout.frame.toLonLat(...c)));
+    return Math.atan2(b[1] - a[1], b[0] - a[0]);
+  };
+  app.recompute(true);
+  const { grid, ...before } = state.fill;
+  for (const fill of [{ ...before, grid }, before]) {
+    state.fill = structuredClone(fill);
+    app.restoreLayout();
+    const sent = angle(), link = share.hashParams();
+    state.sites = [ring(-9, -9, 9, 9)];
+    share.applyHash(link);
+    assert.ok(Math.abs(angle() - sent) < 1e-6);
+    assert.equal(!!state.fill.grid, !!fill.grid);
+  }
+  state.removed = new Set([app.layout.mods[0].key]);
+  const old = share.hashParams();
+  old.set('sites', state.sites[0].map((p) => p.map((v) => v.toFixed(7)).join(',')).join(';'));
+  share.applyHash(old);
+  assert.equal(state.removed.size, 1, 'the address repeats the saved work');
 });

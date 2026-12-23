@@ -46,10 +46,11 @@ export function createProject(app) {
     const r = parsePointList(dlgText.value, 'auto');
     const parts = [];
     if (r.points.length) parts.push(t('ly.dlg.count', { n: r.points.length, sys: r.sys === 'egsa' ? 'ΕΓΣΑ87' : 'WGS84' }));
-    if (r.bad) parts.push(t('ly.dlg.bad', { n: r.bad }));
+    if (r.broken.length) parts.push(t('ly.dlg.broken', { n: r.broken[0].n, text: r.broken[0].text.slice(0, 40) }));
+    else if (r.bad) parts.push(t('ly.dlg.bad', { n: r.bad }));
     dlgInfo.textContent = parts.join(' · ');
     dlgInfo.classList.toggle('bad', r.bad > 0);
-    $('#ly-dlg-apply').disabled = r.points.length < 3;
+    $('#ly-dlg-apply').disabled = r.points.length < 3 || r.broken.length > 0;
     return r;
   };
   $('#ly-btn-coords').addEventListener('click', () => {
@@ -61,7 +62,7 @@ export function createProject(app) {
   $('#ly-dlg-cancel').addEventListener('click', () => dlg.close());
   $('#ly-dlg-apply').addEventListener('click', () => {
     const r = dlgParse();
-    if (r.points.length < 3) return;
+    if (r.points.length < 3 || r.broken.length) return;
     dlg.close();
     app.setMode('pan');
     pushHistory();

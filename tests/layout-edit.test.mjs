@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { fill, summary, DEFAULTS } from '../assets/js/tools/layout/fill.js';
 import {
   emptyEdits, hasEdits, parseEdits, assignIds, applyEdits, moveTables, copyTables, deleteTables,
-  shiftRemoved, findConflicts, fitChecker, quadsOverlap, quadInBox, quadHitsBox, modKey,
+  followRemoved, findConflicts, fitChecker, quadsOverlap, quadInBox, quadHitsBox, modKey,
 } from '../assets/js/tools/layout/edit.js';
 
 const SITE = [[0, 0], [120, 0], [120, 80], [0, 80]];
@@ -152,15 +152,27 @@ test('removed modules follow a moved or copied table', () => {
   const tables = base();
   const tb = tables[0];
   const removed = new Set([tb.modules[0].key]);
-  const d = [0.5, 0];
-  const moved = shiftRemoved(removed, [tb], d);
-  assert.ok(!moved.has(tb.modules[0].key));
-  const r = applyEdits(tables, moveTables(emptyEdits(), [tb.id], d));
+  const r = applyEdits(tables, moveTables(emptyEdits(), [tb.id], [0.5, 0]));
+  const moved = followRemoved(removed, tables, r.tables);
   const now = r.tables.find((x) => x.id === tb.id);
-  assert.ok(moved.has(now.modules[0].key));
+  assert.deepEqual([...moved], [now.modules[0].key]);
   assert.equal(summary({ tables: r.tables, geom: GEOM }, P, moved).modules, modulesOf(tables) - 1);
-  const copied = shiftRemoved(removed, [tb], d, true);
-  assert.equal(copied.size, 2);
+  const copy = copyTables(emptyEdits(), [tb.id], [0.5, 0]), c = applyEdits(tables, copy.edits);
+  assert.equal(followRemoved(removed, tables, c.tables, new Map([[copy.ids[0], tb.id]])).size, 2);
+});
+
+test('a removed module stays with its own table when that table crosses another one', () => {
+  const tables = base(), [tb, other] = tables;
+  const step = [other.corners[0][0] - tb.corners[0][0], other.corners[0][1] - tb.corners[0][1]];
+  let removed = new Set([tb.modules[0].key]), edits = emptyEdits(), now = tables;
+  const holes = () => now.flatMap((x) => x.modules.flatMap(({ key }, slot) => (removed.has(key) ? [[x.id, slot]] : [])));
+  for (const d of [step, [0, -200], [-step[0], 200 - step[1]]]) {
+    edits = moveTables(edits, [tb.id], d);
+    const next = applyEdits(tables, edits).tables;
+    removed = followRemoved(removed, now, next);
+    now = next;
+    assert.deepEqual(holes(), [[tb.id, 0]]);
+  }
 });
 
 test('conflicts: overlap, outside the setback, in a zone; a free spot is fine', () => {

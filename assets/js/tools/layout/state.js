@@ -44,7 +44,7 @@ function parseSavedFill(value) {
     origin: centre, sites: boundaries, zones: exclusions, roads: access, params: p, stale: stale === true,
     ...(stations.length && { keep: stations }),   // the substations kept clear at that fill
     ...(junctions === true && { junctions }),     // and the corners where roads meet
-    ...(grid === true && { grid }),               // filled on the ΕΓΣΑ87 grid
+    ...([true, 1, 2].includes(grid) && { grid }), // filled on the ΕΓΣΑ87 grid (see results.js)
   };
 }
 

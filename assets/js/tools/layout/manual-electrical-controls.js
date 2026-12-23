@@ -1018,7 +1018,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     } else if (action.type === 'outlet') {
       stop({ ...data, acPoint: point });
     } else if (action.type === 'substation') {
-      const id = data.nextSubstation, station = newSubstation(id, point, { rotation: rowAngle() });
+      const id = data.nextSubstation, station = newSubstation(id, point, { rotation: stationAngle(point) });
       selection = some('substation', new Set([id]));
       const before = blockedCount();
       stop({ ...data, nextSubstation: id + 1, substations: [...data.substations, station] });
@@ -1233,6 +1233,14 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     const azimuth = app.layout?.params?.azimuth ?? parseNum(state.inputs?.azimuth);
     return Number.isFinite(azimuth) ? normalAngle(-azimuth) : 0;
   }
+  /** The same at a point, from true east: the rows may follow the ΕΓΣΑ87 grid. */
+  function stationAngle(point) {
+    const plan = app.layout?.frame, a = (rowAngle() * Math.PI) / 180;
+    if (!plan) return rowAngle();
+    const [x, y] = plan.toLocal(...point);
+    const [u, v] = localFrame(...point).toLocal(...plan.toLonLat(x + 10 * Math.cos(a), y + 10 * Math.sin(a)));
+    return normalAngle((Math.atan2(v, u) * 180) / Math.PI);
+  }
   /** The project with one station changed. */
   function substationAt(data, id, patch) {
     return { ...data, substations: data.substations.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)) };
@@ -1240,7 +1248,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   /** The outline of the station about to be placed or moved, at the pointer. */
   function ghostStation(point) {
     const moving = action?.type === 'move-substation' && substationById(action.id);
-    const station = moving ? { ...moving, point } : newSubstation(project().nextSubstation, point, { rotation: rowAngle() });
+    const station = moving ? { ...moving, point } : newSubstation(project().nextSubstation, point, { rotation: stationAngle(point) });
     return station && substationGeometry(station);
   }
   /** After a station is placed or moved: how many tables give way to it. */

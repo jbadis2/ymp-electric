@@ -13,7 +13,10 @@ export function createShare(app) {
   const { F, projectDefaults, state, siteCentre } = app;
 
   /* ── share link ──────────────────────────────────────────────────── */
-  const ringStr = (r) => r.map(([lon, lat]) => `${lon.toFixed(7)},${lat.toFixed(7)}`).join(';');
+  const ringStr = (r) => r.map(([lon, lat]) => `${lon.toFixed(10)},${lat.toFixed(10)}`).join(';');
+  // links of older versions carry 7 decimals
+  const sameSites = (a, b) => a.length === b.length && a.every((r, i) => r.length === b[i].length
+    && r.every((p, j) => p.every((v, k) => Math.abs(v - b[i][j][k]) < 1.01e-7)));
   const parseRing = (s) => {
     const r = String(s || '').split(';').map((p) => p.split(',').map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
     return r.length >= 3 ? r : null;
@@ -31,7 +34,7 @@ export function createShare(app) {
   };
   // a substation: "lon,lat,length,width,rotation,kva,clearance[,height]" (they keep panels off, so the link carries them)
   const stationStr = ({ point, length, width, rotation, kva, clearance, height }) =>
-    [point[0].toFixed(7), point[1].toFixed(7), length, width, rotation, kva, clearance, height].join(',');
+    [point[0].toFixed(10), point[1].toFixed(10), length, width, rotation, kva, clearance, height].join(',');
   const parseStations = (s) => String(s || '').split('|').map((item, id) => {
     const [lon, lat, length, width, rotation, kva, clearance, height] = item.split(',').map(Number);
     return { id, point: [lon, lat], length, width, rotation, kva, clearance, height };
@@ -56,6 +59,7 @@ export function createShare(app) {
     if (state.zones.length) p.set('zones', state.zones.map(ringStr).join('|'));
     if (state.roads.length) p.set('roads', state.roads.map(roadStr).join('|'));
     if (state.filled && state.fill?.junctions) p.set('rj', '1');       // filled around the road junctions
+    if (state.filled && state.fill?.grid) p.set('g', '1');            // and on the ΕΓΣΑ87 grid
     if (state.manualElectrical.substations.length) p.set('ss', state.manualElectrical.substations.map(stationStr).join('|'));
     return p;
   }
@@ -64,7 +68,7 @@ export function createShare(app) {
     const v = (p.get('v') || '').split(',').map(Number);
     // The address bar often repeats this browser's own (older) state, or carries no layout:
     // then the saved work is kept as it is. Only a link with other sites replaces it.
-    if (!sites.length || sites.map(ringStr).join('|') === state.sites.map(ringStr).join('|')) {
+    if (!sites.length || sameSites(sites, state.sites)) {
       if (!state.sites.length && !state.aoi && v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
       if (!sites.length && !state.sites.length && !state.zones.length && !state.roads.length && p.has('roads')) {
         state.roads = p.get('roads').split('|').map(parseSharedRoad).filter(Boolean);
@@ -94,6 +98,7 @@ export function createShare(app) {
     state.roads = roads.filter(Boolean);
     state.filled = p.get('f') === '1' && state.roads.length === roads.length;
     app.linkJunctions = p.get('rj') === '1';
+    app.linkGrid = p.get('g') === '1';
     if (p.has('zones')) state.zones = (p.get('zones') || '').split('|').map(parseRing).filter(Boolean);
     if (p.has('ss')) state.manualElectrical = parseManualElectrical({ v: 1, substations: parseStations(p.get('ss')) });
     app.afterLoad();

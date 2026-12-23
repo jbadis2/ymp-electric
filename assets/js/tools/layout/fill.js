@@ -246,10 +246,11 @@ function subtractInterval(A, lo, hi) {
 }
 
 /** Cross-section of a polygon with the line v = const (uv frame) → interval set. */
-function section(poly, v) {
+const section = (poly, v) => sectionOf(poly.map((p, i) => [p, poly[(i + 1) % poly.length]]), v);
+/** The same from the polygon's edges; those that do not reach the line may be left out. */
+function sectionOf(edges, v) {
   const xs = [];
-  for (let i = 0, n = poly.length; i < n; i++) {
-    const [u1, v1] = poly[i], [u2, v2] = poly[(i + 1) % n];
+  for (const [[u1, v1], [u2, v2]] of edges) {
     if ((v1 > v) !== (v2 > v)) xs.push(u1 + ((v - v1) * (u2 - u1)) / (v2 - v1));
   }
   xs.sort((p, q) => p - q);
@@ -416,12 +417,21 @@ function subtractRoads(free, va, vb, roads) {
 /* ── one strip: where can a table stand? ─────────────────────────────── */
 function stripFree(va, vb, outer, setback, zones, keepout) {
   const lo = va + 1e-6, hi = vb - 1e-6;
+  // only the edges within the clearance of the strip can matter on its lines
+  const near = (poly, r) => {
+    const out = [];
+    for (let i = 0, m = poly.length; i < m; i++) {
+      const A = poly[i], B = poly[(i + 1) % m];
+      if (Math.max(A[1], B[1]) + r >= lo && Math.min(A[1], B[1]) - r <= hi) out.push([A, B]);
+    }
+    return out;
+  };
+  const outerEdges = near(outer, setback), zoneEdges = zones.map((z) => near(z, keepout));
   const vs = new Set([lo, hi]);
   const n = Math.max(1, Math.ceil((hi - lo) / 0.25));
   for (let i = 1; i < n; i++) vs.add(lo + ((hi - lo) * i) / n);
-  const addBreaks = (poly, r) => {
-    for (let i = 0, m = poly.length; i < m; i++) {
-      const A = poly[i], B = poly[(i + 1) % m];
+  const addBreaks = (edges, r) => {
+    for (const [A, B] of edges) {
       const cand = [A[1]];
       if (r > 0) {
         const du = B[0] - A[0], dv = B[1] - A[1], L = Math.hypot(du, dv) || 1;
@@ -431,26 +441,25 @@ function stripFree(va, vb, outer, setback, zones, keepout) {
       for (const v of cand) vs.add(Math.min(hi, Math.max(lo, v)));
     }
   };
-  addBreaks(outer, setback);
-  for (const z of zones) addBreaks(z, keepout);
+  addBreaks(outerEdges, setback);
+  for (const edges of zoneEdges) addBreaks(edges, keepout);
 
   let free = null;
   for (const v of vs) {
-    let s = section(outer, v);
-    for (let i = 0, m = outer.length; i < m && s.length; i++) {
-      if (setback > 0) {
-        const c = capsuleSection(outer[i], outer[(i + 1) % m], setback, v);
+    let s = sectionOf(outerEdges, v);
+    const clear = (edges, r) => {
+      if (!(r > 0)) return;
+      for (const [A, B] of edges) {
+        if (!s.length) return;
+        if (Math.max(A[1], B[1]) + r < v || Math.min(A[1], B[1]) - r > v) continue;
+        const c = capsuleSection(A, B, r, v);
         if (c) s = subtractInterval(s, c[0], c[1]);
       }
-    }
-    for (const z of zones) {
-      for (const [a, b] of section(z, v)) s = subtractInterval(s, a, b);
-      if (keepout > 0) {
-        for (let i = 0, m = z.length; i < m && s.length; i++) {
-          const c = capsuleSection(z[i], z[(i + 1) % m], keepout, v);
-          if (c) s = subtractInterval(s, c[0], c[1]);
-        }
-      }
+    };
+    clear(outerEdges, setback);
+    for (const edges of zoneEdges) {
+      for (const [a, b] of sectionOf(edges, v)) s = subtractInterval(s, a, b);
+      clear(edges, keepout);
     }
     free = free ? intersectSets(free, s) : s;
     if (!free.length) break;

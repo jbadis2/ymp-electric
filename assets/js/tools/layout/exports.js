@@ -65,6 +65,7 @@ export function createExports(app) {
       const g = tableGeom(p), fmt = (n) => F.int.format(n);
       add('ly.power', `${F.kwp.format(s.kwp)} kWp`);
       add('ly.m.modules', `${fmt(s.modules)} × ${F.m0.format(p.wp)} Wp`);
+      for (const status of app.layoutStatus()) add('ly.p.layoutStatus', status);
       add('ly.p.model', pr.model);
       // "tables × modules per table", three sizes per row so the block stays narrow
       const sizes = p.tableMode === 'row' ? [] : s.tableSizes;

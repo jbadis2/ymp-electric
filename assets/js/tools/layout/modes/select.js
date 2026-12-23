@@ -4,7 +4,7 @@
  * the status line. The default tool uses the same commands on the tables it selects.
  */
 import { isAdd } from '../selection-rules.js?v=__BUILD__';
-import { moveTables, shiftRemoved, copyTables, deleteTables } from '../edit.js?v=__BUILD__';
+import { moveTables, followRemoved, copyTables, deleteTables } from '../edit.js?v=__BUILD__';
 import { t } from '../../../i18n.js?v=__BUILD__';
 
 export function createSelectMode(app) {
@@ -13,36 +13,34 @@ export function createSelectMode(app) {
   const setSelection = (ids) => app.select(ids.length || ids.size ? { kind: 'tables', ids: new Set(ids) } : null);
 
   /** One edit command: an undo step, the new edits, the removed modules following the tables. */
-  function commitEdit(next, removed = state.removed, after = null) {
+  function commitEdit(next, { sources, after } = {}) {
     pushHistory();
+    const tables = app.layout.placed;
     state.edits = next;
-    state.removed = removed;
     app.rebuildLayout();
+    state.removed = followRemoved(state.removed, tables, app.layout.placed, sources);
     after?.();                       // the strings and cables of these tables, in the same undo step
     app.afterEdit();
   }
   const selectedTables = () => (app.layout ? app.layout.result.tables.filter((tb) => app.selection.has(tb.id)) : []);
   function moveSelection(d) {
     if (!app.selection.size || Math.hypot(d[0], d[1]) < 1e-6) return;
-    commitEdit(moveTables(state.edits, [...app.selection], d), shiftRemoved(state.removed, selectedTables(), d),
-      () => app.electricalControls.followTables([...app.selection]));
+    commitEdit(moveTables(state.edits, [...app.selection], d),
+      { after: () => app.electricalControls.followTables([...app.selection]) });
   }
   function copySelection(d, ids = [...app.selection]) {
     if (!ids.length) return [];
-    const want = new Set(ids), src = app.layout.result.tables.filter((tb) => want.has(tb.id));
-    const r = copyTables(state.edits, ids, d);
-    commitEdit(r.edits, shiftRemoved(state.removed, src, d, true));
+    const there = new Set(app.layout.placed.map(({ id }) => id)), from = ids.filter((id) => there.has(id));
+    const r = copyTables(state.edits, from, d);
+    commitEdit(r.edits, { sources: new Map(r.ids.map((id, i) => [id, from[i]])) });
     return r.ids;
   }
   function deleteSelection() {
     if (!app.selection.size) return;
-    // the removed modules of deleted tables go too: nothing of them is left
-    const removed = new Set(state.removed);
-    for (const tb of selectedTables()) for (const md of tb.modules) removed.delete(md.key);
     const ids = [...app.selection];
     app.select(null);
     let strings = 0;
-    commitEdit(deleteTables(state.edits, ids), removed, () => { strings = app.electricalControls.dropStringsOn(ids); });
+    commitEdit(deleteTables(state.edits, ids), { after: () => { strings = app.electricalControls.dropStringsOn(ids); } });
     app.toastDeleted({ tables: ids.length, strings });
   }
   /** Arrow keys: 0.1 m (Shift 1 m) along the rows (←/→) or across them (↑/↓ towards the back). */

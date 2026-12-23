@@ -662,6 +662,7 @@ registerStrings({
     'ly.dlg.cancel': 'Άκυρο',
     'ly.dlg.count': '{n} κορυφές · {sys}',
     'ly.dlg.bad': '{n} γραμμές δεν διαβάστηκαν',
+    'ly.dlg.broken': 'Η γραμμή {n} δεν διαβάστηκε: {text}',
 
     'ly.err.search': 'Δεν αναγνωρίστηκαν συντεταγμένες.',
     'ly.err.file': 'Δεν βρέθηκε πολύγωνο στο αρχείο.',
@@ -1376,6 +1377,7 @@ registerStrings({
     'ly.dlg.cancel': 'Cancel',
     'ly.dlg.count': '{n} corners · {sys}',
     'ly.dlg.bad': '{n} lines not read',
+    'ly.dlg.broken': 'Line {n} was not read: {text}',
 
     'ly.err.search': 'No coordinates recognised.',
     'ly.err.file': 'No polygon found in the file.',
