@@ -15,6 +15,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
   <link rel="stylesheet" href="assets/css/styles.css?v=__BUILD__">
+  <link rel="stylesheet" href="assets/css/home.css?v=__BUILD__">
   <script src="assets/js/firebase-config.js?v=__BUILD__"></script>
   <script src="assets/js/access-key.js?v=__BUILD__"></script>
   <script src="assets/js/auth-gate.js?v=__BUILD__"></script>
@@ -122,117 +123,31 @@
 
     <!-- ═══ Home: choose a tool (shown when the address has no #tool=…) ═══ -->
     <section class="tool home" data-tool="home" id="tool-home" hidden>
+      <div class="home-stage" id="home-stage" aria-hidden="true"></div>
       <h1 class="home-title" data-i18n="home.title">Εργαλειοθήκη</h1>
       <nav class="home-grid" data-i18n-aria="tools.aria">
         <button type="button" class="home-card" data-home-tool="pitch">
-          <span class="home-media"><svg class="ill ill-pitch" id="ill-pitch" viewBox="0 0 320 180" aria-hidden="true">
-            <defs>
-              <pattern id="p-grid" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" class="ill-grid"/></pattern>
-              <pattern id="p-hatch" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M7 0L0 7" class="ill-mute"/></pattern>
-              <radialGradient id="p-sun"><stop offset="0" stop-color="#ffe14a" stop-opacity=".85"/><stop offset=".3" stop-color="#c8f03c" stop-opacity=".35"/><stop offset="1" stop-color="#c8f03c" stop-opacity="0"/></radialGradient>
-              <linearGradient id="p-mod" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#1b2d52"/><stop offset="1" stop-color="#3a5fa8"/></linearGradient>
-            </defs>
-            <rect width="320" height="180" fill="url(#p-grid)"/>
-            <path d="M29.4 76.2A100 100 0 0 1 89.2 16.4" class="ill-mute" stroke-dasharray="1 4" fill="none"/>
-            <polygon class="ill-shade" id="p-shade1"/>
-            <polygon class="ill-shade" id="p-shade2"/>
-            <rect x="8" y="150" width="304" height="7" fill="url(#p-hatch)"/>
-            <path d="M8 150H312" class="ill-ink"/>
-            <path d="M65 143V150M115 118V150M213 143V150M263 118V150" class="ill-ink" stroke-width="1.6"/>
-            <polygon points="60,140 123.4,110.4 125.1,114 61.7,143.6" fill="url(#p-mod)"/>
-            <polygon points="208,140 271.4,110.4 273.1,114 209.7,143.6" fill="url(#p-mod)"/>
-            <path d="M60 140L123.4 110.4M208 140L271.4 110.4" stroke="#9fc0ff" stroke-opacity=".75"/>
-            <line id="p-ray" class="ill-acc" stroke-dasharray="3 3"/>
-            <g id="p-sun-g"><circle r="26" fill="url(#p-sun)"/><circle r="6" fill="#ffe14a"/></g>
-          </svg></span>
-          <span class="home-num" aria-hidden="true">01</span>
+          <span class="home-num" aria-hidden="true">1</span>
           <span class="home-body"><b data-i18n="tool.pitch">Pitch Calculator</b><small data-i18n="tool.pitch.sub">Απόσταση σειρών</small></span>
-          <span class="home-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
+          <svg class="home-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
         <button type="button" class="home-card" data-home-tool="sizing">
-          <span class="home-media"><svg class="ill ill-sizing" viewBox="0 0 320 180" aria-hidden="true">
-            <defs>
-              <pattern id="z-grid" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" class="ill-grid"/></pattern>
-              <pattern id="z-cells" width="6.5" height="9" patternUnits="userSpaceOnUse"><path d="M6.5 0V9M0 9H6.5" stroke="#cfe0ff" stroke-opacity=".16" fill="none"/></pattern>
-              <linearGradient id="z-mod" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34569a"/><stop offset="1" stop-color="#1a2b4f"/></linearGradient>
-              <g id="z-m"><rect width="26" height="36" rx="1.5" fill="url(#z-mod)"/><rect width="26" height="36" rx="1.5" fill="url(#z-cells)" stroke="#9fc0ff" stroke-opacity=".35"/></g>
-            </defs>
-            <rect width="320" height="180" fill="url(#z-grid)"/>
-            <path class="z-str" d="M66 66h6M98 66h6M130 66h6M162 66h6M66 114h6M98 114h6M130 114h6M162 114h6M194 66H236M194 114H236"/>
-            <path class="z-flow" d="M194 66H236M194 114H236"/>
-            <use href="#z-m" x="40" y="48"/><use href="#z-m" x="72" y="48"/><use href="#z-m" x="104" y="48"/><use href="#z-m" x="136" y="48"/><use href="#z-m" x="168" y="48"/><use href="#z-m" x="40" y="96"/><use href="#z-m" x="72" y="96"/><use href="#z-m" x="104" y="96"/><use href="#z-m" x="136" y="96"/><use href="#z-m" x="168" y="96"/>
-            <g class="z-hl"><rect x="40" y="48" width="26" height="36" rx="1.5" data-n="0"/><rect x="72" y="48" width="26" height="36" rx="1.5" data-n="140"/><rect x="104" y="48" width="26" height="36" rx="1.5" data-n="280"/><rect x="136" y="48" width="26" height="36" rx="1.5" data-n="420"/><rect x="168" y="48" width="26" height="36" rx="1.5" data-n="560"/><rect x="40" y="96" width="26" height="36" rx="1.5" data-n="0"/><rect x="72" y="96" width="26" height="36" rx="1.5" data-n="140"/><rect x="104" y="96" width="26" height="36" rx="1.5" data-n="280"/><rect x="136" y="96" width="26" height="36" rx="1.5" data-n="420"/><rect x="168" y="96" width="26" height="36" rx="1.5" data-n="560"/></g>
-            <text x="206" y="60" class="ill-t">S1</text><text x="206" y="108" class="ill-t">S2</text>
-            <rect x="236" y="48" width="64" height="84" rx="7" class="ill-box"/>
-            <path d="M244 124L292 56" class="ill-mute"/>
-            <path d="M247 66h13M247 71h13M274 112q4-5 8 0t8 0" class="z-inv"/>
-            <circle cx="236" cy="66" r="2.6" class="z-term"/><circle cx="236" cy="114" r="2.6" class="z-term"/>
-          </svg></span>
-          <span class="home-num" aria-hidden="true">02</span>
+          <span class="home-num" aria-hidden="true">2</span>
           <span class="home-body"><b data-i18n="tool.sizing">PV Sizing</b><small data-i18n="tool.sizing.sub">Πλαίσια, inverters, strings</small></span>
-          <span class="home-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
+          <svg class="home-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
         <button type="button" class="home-card" data-home-tool="sld">
-          <span class="home-media"><svg class="ill ill-sld" viewBox="0 0 320 180" aria-hidden="true">
-            <defs>
-              <pattern id="d-dots" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="5" cy="5" r=".7" class="ill-dot"/></pattern>
-            </defs>
-            <rect width="320" height="180" fill="url(#d-dots)"/>
-            <g class="d-file d-dxf"><rect x="56" y="24" width="184" height="132" rx="4"/><g class="d-tag"><rect x="209" y="34" width="26" height="13" rx="6.5"/><text x="222" y="43.2" text-anchor="middle">DXF</text></g><path d="M212 60h20M212 68h14M212 76h18" class="d-lines"/></g>
-            <g class="d-file d-pdf"><rect x="56" y="24" width="184" height="132" rx="4"/><path d="M212 96h20M212 104h14M212 112h18" class="d-lines"/><g class="d-tag"><rect x="209" y="128" width="26" height="13" rx="6.5"/><text x="222" y="137.2" text-anchor="middle">PDF</text></g></g>
-            <g class="d-sheet">
-              <rect x="56" y="24" width="184" height="132" rx="4" class="d-paper"/>
-              <rect x="62" y="30" width="172" height="120" class="d-frame"/>
-              <path d="M170 126h64M170 138h64M196 126v24M176 36h52v40h-52zM176 45h52" class="d-frame"/>
-              <path d="M181 53h5M181 61h5M181 69h5" class="d-lgd"/>
-              <path d="M190 53h30M190 61h24M190 69h27M180 86h44M180 93h36M180 100h40" class="d-note"/>
-              <text x="174" y="135" class="d-tb">SLD-01</text><text x="200" y="147" class="d-tb">YMP · A3</text>
-              <path d="M92 50V56M92 66V70H108V74M140 50V56M140 66V70H124V74M116 96V100M116 112V117M116 129V134M103 85H92V89" class="d-wire"/>
-              <g class="d-sym" data-n="0"><rect x="85" y="36" width="14" height="14"/><path d="M85 50L99 36"/></g>
-              <g class="d-sym" data-n="0"><rect x="133" y="36" width="14" height="14"/><path d="M133 50L147 36"/></g>
-              <g class="d-sym" data-n="120"><path d="M92 56v2l5 7M92 65v1M89 58h6"/></g>
-              <g class="d-sym" data-n="120"><path d="M140 56v2l5 7M140 65v1M137 58h6"/></g>
-              <g class="d-sym" data-n="260"><rect x="103" y="74" width="26" height="22"/><path d="M103 96L129 74M106 79h6M106 81.5h6M118 90q2 -3 4 0t4 0"/></g>
-              <g class="d-sym" data-n="260"><path d="M87 89h10M89 91.5h6M91 94h2"/></g>
-              <g class="d-sym" data-n="400"><path d="M116 100v2l5 7M116 111v1M114 107l4 4M118 107l-4 4"/></g>
-              <g class="d-sym" data-n="520"><circle cx="116" cy="123" r="6"/><path d="M113 123h6"/></g>
-              <g class="d-sym" data-n="640"><rect x="108" y="134" width="16" height="10"/><path d="M108 139h16M113 134v10M119 134v10"/></g>
-              <g class="d-tags"><text x="92" y="33">PV1</text><text x="140" y="33">PV2</text><text x="78" y="64">Q1</text><text x="154" y="64">Q2</text><text x="141" y="88">INV1</text><text x="130" y="108">Q3</text><text x="130" y="125">P1</text><text x="136" y="142">NET</text></g>
-            </g>
-          </svg></span>
-          <span class="home-num" aria-hidden="true">03</span>
+          <span class="home-num" aria-hidden="true">3</span>
           <span class="home-body"><b data-i18n="tool.sld">SLD Editor</b><small data-i18n="tool.sld.sub">Μονογραμμικό, PDF, DXF</small></span>
-          <span class="home-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
+          <svg class="home-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
         <button type="button" class="home-card" data-home-tool="layout">
-          <span class="home-media"><svg class="ill ill-layout" viewBox="0 0 320 180" aria-hidden="true">
-            <defs>
-              <pattern id="l-grid" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" class="ill-grid"/></pattern>
-              <linearGradient id="l-mod" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34569a"/><stop offset="1" stop-color="#1a2b4f"/></linearGradient>
-              <rect id="l-m" width="8" height="9" rx=".8" fill="url(#l-mod)" stroke="#9fc0ff" stroke-opacity=".4" stroke-width=".5"/>
-            </defs>
-            <rect width="320" height="180" fill="url(#l-grid)"/>
-            <polygon points="38,44 246,30 284,138 122,156 50,130" class="l-site"/>
-            <g class="l-row" data-n="0"><use href="#l-m" x="51.1" y="52"/><use href="#l-m" x="60.3" y="52"/><use href="#l-m" x="69.5" y="52"/><use href="#l-m" x="78.7" y="52"/><use href="#l-m" x="87.9" y="52"/><use href="#l-m" x="97.1" y="52"/><use href="#l-m" x="106.3" y="52"/><use href="#l-m" x="115.5" y="52"/><use href="#l-m" x="124.7" y="52"/><use href="#l-m" x="133.9" y="52"/><use href="#l-m" x="143.1" y="52"/><use href="#l-m" x="152.3" y="52"/><use href="#l-m" x="161.5" y="52"/><use href="#l-m" x="170.7" y="52"/><use href="#l-m" x="179.9" y="52"/><use href="#l-m" x="189.1" y="52"/><use href="#l-m" x="198.3" y="52"/><use href="#l-m" x="207.5" y="52"/><use href="#l-m" x="216.7" y="52"/><use href="#l-m" x="225.9" y="52"/><use href="#l-m" x="235.1" y="52"/></g>
-            <g class="l-row" data-n="110"><use href="#l-m" x="50.4" y="68"/><use href="#l-m" x="59.6" y="68"/><use href="#l-m" x="68.8" y="68"/><use href="#l-m" x="78" y="68"/><use href="#l-m" x="87.2" y="68"/><use href="#l-m" x="96.4" y="68"/><use href="#l-m" x="105.6" y="68"/><use href="#l-m" x="114.8" y="68"/><use href="#l-m" x="124" y="68"/><use href="#l-m" x="133.2" y="68"/><use href="#l-m" x="142.4" y="68"/><use href="#l-m" x="151.6" y="68"/><use href="#l-m" x="160.8" y="68"/><use href="#l-m" x="170" y="68"/><use href="#l-m" x="179.2" y="68"/><use href="#l-m" x="188.4" y="68"/><use href="#l-m" x="197.6" y="68"/><use href="#l-m" x="206.8" y="68"/><use href="#l-m" x="216" y="68"/><use href="#l-m" x="225.2" y="68"/><use href="#l-m" x="234.4" y="68"/><use href="#l-m" x="243.6" y="68"/></g>
-            <g class="l-row" data-n="220"><use href="#l-m" x="54.3" y="84"/><use href="#l-m" x="63.5" y="84"/><use href="#l-m" x="72.7" y="84"/><use href="#l-m" x="81.9" y="84"/><use href="#l-m" x="91.1" y="84"/><use href="#l-m" x="100.3" y="84"/><use href="#l-m" x="109.5" y="84"/><use href="#l-m" x="118.7" y="84"/><use href="#l-m" x="127.9" y="84"/><use href="#l-m" x="137.1" y="84"/><use href="#l-m" x="146.3" y="84"/><use href="#l-m" x="155.5" y="84"/><use href="#l-m" x="164.7" y="84"/><use href="#l-m" x="173.9" y="84"/><use href="#l-m" x="183.1" y="84"/><use href="#l-m" x="192.3" y="84"/><use href="#l-m" x="201.5" y="84"/><use href="#l-m" x="210.7" y="84"/><use href="#l-m" x="219.9" y="84"/><use href="#l-m" x="229.1" y="84"/><use href="#l-m" x="238.3" y="84"/><use href="#l-m" x="247.5" y="84"/></g>
-            <g class="l-row" data-n="330"><use href="#l-m" x="58.2" y="100"/><use href="#l-m" x="67.4" y="100"/><use href="#l-m" x="76.6" y="100"/><use href="#l-m" x="85.8" y="100"/><use href="#l-m" x="95" y="100"/><use href="#l-m" x="104.2" y="100"/><use href="#l-m" x="113.4" y="100"/><use href="#l-m" x="122.6" y="100"/><use href="#l-m" x="131.8" y="100"/><use href="#l-m" x="141" y="100"/><use href="#l-m" x="150.2" y="100"/><use href="#l-m" x="159.4" y="100"/><use href="#l-m" x="168.6" y="100"/><use href="#l-m" x="177.8" y="100"/><use href="#l-m" x="187" y="100"/><use href="#l-m" x="196.2" y="100"/><use href="#l-m" x="205.4" y="100"/><use href="#l-m" x="214.6" y="100"/><use href="#l-m" x="223.8" y="100"/><use href="#l-m" x="233" y="100"/><use href="#l-m" x="242.2" y="100"/><use href="#l-m" x="251.4" y="100"/></g>
-            <g class="l-row" data-n="440"><use href="#l-m" x="57.6" y="116"/><use href="#l-m" x="66.8" y="116"/><use href="#l-m" x="76" y="116"/><use href="#l-m" x="85.2" y="116"/><use href="#l-m" x="94.4" y="116"/><use href="#l-m" x="103.6" y="116"/><use href="#l-m" x="112.8" y="116"/><use href="#l-m" x="122" y="116"/><use href="#l-m" x="131.2" y="116"/><use href="#l-m" x="140.4" y="116"/><use href="#l-m" x="149.6" y="116"/><use href="#l-m" x="158.8" y="116"/><use href="#l-m" x="168" y="116"/><use href="#l-m" x="177.2" y="116"/><use href="#l-m" x="186.4" y="116"/><use href="#l-m" x="195.6" y="116"/><use href="#l-m" x="204.8" y="116"/><use href="#l-m" x="214" y="116"/><use href="#l-m" x="223.2" y="116"/><use href="#l-m" x="232.4" y="116"/><use href="#l-m" x="241.6" y="116"/><use href="#l-m" x="250.8" y="116"/><use href="#l-m" x="260" y="116"/></g>
-            <g class="l-row" data-n="550"><use href="#l-m" x="91.1" y="132"/><use href="#l-m" x="100.3" y="132"/><use href="#l-m" x="109.5" y="132"/><use href="#l-m" x="118.7" y="132"/><use href="#l-m" x="127.9" y="132"/><use href="#l-m" x="137.1" y="132"/><use href="#l-m" x="146.3" y="132"/><use href="#l-m" x="155.5" y="132"/><use href="#l-m" x="164.7" y="132"/><use href="#l-m" x="173.9" y="132"/><use href="#l-m" x="183.1" y="132"/><use href="#l-m" x="192.3" y="132"/><use href="#l-m" x="201.5" y="132"/><use href="#l-m" x="210.7" y="132"/><use href="#l-m" x="219.9" y="132"/><use href="#l-m" x="229.1" y="132"/><use href="#l-m" x="238.3" y="132"/></g>
-            <g class="l-nodes"><circle cx="38" cy="44" r="2.6"/><circle cx="246" cy="30" r="2.6"/><circle cx="284" cy="138" r="2.6"/><circle cx="122" cy="156" r="2.6"/><circle cx="50" cy="130" r="2.6"/></g>
-            <path d="M38 36.5L246 22.5M38 33.5v6M246 19.5v6" class="ill-mute"/>
-            <text x="142" y="25" class="ill-t l-dimt" transform="rotate(-3.85 142 25)">208,4 m</text>
-            <g class="l-north"><path d="M300 12l5.5 14-5.5-3.4-5.5 3.4z"/><text x="300" y="38">N</text></g>
-            <path d="M14 168h36M14 165v6M50 165v6" class="ill-ink"/><text x="55" y="171" class="ill-t">20 m</text>
-          </svg></span>
-          <span class="home-num" aria-hidden="true">04</span>
+          <span class="home-num" aria-hidden="true">4</span>
           <span class="home-body"><b data-i18n="tool.layout">PV Layout</b><small data-i18n="tool.layout.sub">Χωροθέτηση σε χάρτη</small></span>
-          <span class="home-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></span>
+          <svg class="home-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
         <button type="button" class="home-card home-card-locked" data-home-tool="preview">
-          <span class="home-media home-media-locked" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/></svg>
-          </span>
+          <svg class="home-lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 1 1 8 0v3"/></svg>
           <span class="home-body"><b data-i18n="tool.preview">Κλειδωμένο εργαλείο</b></span>
         </button>
       </nav>

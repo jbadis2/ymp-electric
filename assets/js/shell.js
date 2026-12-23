@@ -15,6 +15,7 @@ import { createSizingTool } from './tools/sizing/app.js?v=__BUILD__';
 import { createSldTool } from './tools/sld/app.js?v=__BUILD__';
 import { createLayoutTool } from './tools/layout/app.js?v=__BUILD__';
 import { createPreviewTool } from './tools/preview/app.js?v=__BUILD__';
+import { initHome } from './home.js?v=__BUILD__';
 
 const LANG_KEY = 'ymp:lang';
 const THEME_KEY = 'ymp:theme';
@@ -113,7 +114,6 @@ function showTool(id, { fromUser = false } = {}) {
   $('#brand-tag').textContent = toolTitle(id);
   document.title = pageTitle(id);
   tools[id]?.onShow?.();
-  if (id === HOME) pitchSvg?.reset();
   if (fromUser) { changed(); window.scrollTo(0, 0); }
 }
 
@@ -129,65 +129,6 @@ const homeCards = [...document.querySelectorAll('[data-home-tool]')];
 for (const card of homeCards) {
   card.addEventListener('click', () => goTo(card.dataset.homeTool));
 }
-// Card illustrations are still pictures; they play only while the card is hovered or
-// focused. Staggered delays (data-n, in ms) go in through the CSSOM: the CSP forbids
-// inline style attributes.
-for (const el of document.querySelectorAll('.ill [data-n]')) el.style.setProperty('--n', el.dataset.n);
-
-// Pitch illustration: on hover the sun runs along its arc; the ray through the top edge
-// of the first row and the shadows follow the real geometry. The rows are spaced so that
-// at the lowest sun (25°) the shadow just reaches the second row. When the cursor
-// leaves, the sun eases back.
-const pitchIll = $('#ill-pitch');
-const pitchSvg = (() => {
-  if (!pitchIll) return null;
-  const q = (id) => pitchIll.querySelector(`#${id}`);
-  const el = { sun: q('p-sun-g'), ray: q('p-ray'), s1: q('p-shade1'), s2: q('p-shade2') };
-  const rows = [{ bx: 60, tx: 123.4 }, { bx: 208, tx: 271.4 }];
-  const G = 150, BY = 140, TY = 110.4, AMIN = 25, AMAX = 62, AREST = 45, MID = (AMIN + AMAX) / 2, AMP = (AMAX - AMIN) / 2;
-  const card = pitchIll.closest('.home-card');
-  let deg = AREST, hovered = false, t = 0, last = 0, raf = 0;
-  function draw() {
-    const a = deg * Math.PI / 180, k = 1 / Math.tan(a);
-    rows.forEach((r, i) => {
-      const b = r.bx + (G - BY) * k, tip = r.tx + (G - TY) * k;
-      el[`s${i + 1}`].setAttribute('points', `${r.bx},${BY} ${r.tx},${TY} ${tip.toFixed(1)},${G} ${b.toFixed(1)},${G}`);
-    });
-    const tip = rows[0].tx + (G - TY) * k;
-    const sx = rows[0].tx - 100 * Math.cos(a), sy = TY - 100 * Math.sin(a);
-    el.sun.setAttribute('transform', `translate(${sx.toFixed(1)} ${sy.toFixed(1)})`);
-    el.ray.setAttribute('x1', sx.toFixed(1)); el.ray.setAttribute('y1', sy.toFixed(1));
-    el.ray.setAttribute('x2', tip.toFixed(1)); el.ray.setAttribute('y2', G);
-  }
-  function frame(now) {
-    const dt = last ? Math.min(now - last, 50) : 16; last = now;
-    if (hovered) {
-      // start from the resting sun and head down first, so the shadow soon reaches row 2
-      if (!t) t = Math.asin((MID - AREST) / AMP) / (2 * Math.PI) * 9000;
-      t += dt;
-      deg = MID - AMP * Math.sin((t / 9000) * 2 * Math.PI);
-    } else {
-      deg += (AREST - deg) * Math.min(1, dt / 120);
-      if (Math.abs(AREST - deg) < 0.05) deg = AREST;
-    }
-    draw();
-    raf = hovered || deg !== AREST ? requestAnimationFrame(frame) : 0;
-    if (!raf) last = 0;
-  }
-  const still = matchMedia('(prefers-reduced-motion: reduce)');
-  function play(on) {
-    if (still.matches) return;
-    hovered = on; if (on) t = 0;
-    if (!raf) raf = requestAnimationFrame(frame);
-  }
-  card.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') play(true); });
-  card.addEventListener('pointerleave', () => play(false));
-  card.addEventListener('focus', () => play(true));
-  card.addEventListener('blur', () => play(false));
-  draw();
-  return { reset() { hovered = false; deg = AREST; draw(); } };
-})();
-
 // On the home page the keys 1, 2, 3 … open the tools in card order.
 document.addEventListener('keydown', (e) => {
   if (active !== HOME || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -294,6 +235,8 @@ async function ensureLatestBuild() {
   } catch { /* offline or blocked: keep the current page */ }
 }
 ensureLatestBuild();
+
+initHome();
 
 /* ── boot ─────────────────────────────────────────────────────────────── */
 $('#year').textContent = String(new Date().getFullYear());

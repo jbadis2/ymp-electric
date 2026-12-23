@@ -690,8 +690,6 @@ html.auth-leaving body { visibility: hidden; }        /* on the way to login.htm
 /* ==========================================================================
    Home — tool chooser (shown when the address has no #tool=…)
    ========================================================================== */
-#tool-home { max-width: 1240px; margin: 4vh auto 0; }
-.home-title { font-size: clamp(30px, 4.4vw, 48px); font-weight: 700; letter-spacing: -0.035em; line-height: 1.1; margin: 0 0 18px; }
 /* home: the brand lockup is larger and centred at the top; in the tools it is back
    to its usual size on the left */
 .brand-mark { transition: width .4s cubic-bezier(.2, .8, .2, 1), height .4s cubic-bezier(.2, .8, .2, 1); }
@@ -709,125 +707,6 @@ html.auth-leaving body { visibility: hidden; }        /* on the way to login.htm
   html[data-tool="home"] .wordmark { font-size: 24px; }
 }
 
-/* tool cards: an animated 16:9 illustration on top, name + play button in a strip below */
-.home-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; }
-.home-card {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
-  column-gap: 12px; width: 100%; padding: 0;
-  border-radius: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
-  text-align: left; cursor: pointer; overflow: hidden; isolation: isolate; box-shadow: var(--shadow);
-  transition: transform .35s cubic-bezier(.2, .8, .2, 1), border-color .25s, box-shadow .35s;
-  animation: home-in .6s cubic-bezier(.2, .8, .2, 1) both;
-}
-.home-card:nth-child(2) { animation-delay: .08s; }
-.home-card:nth-child(3) { animation-delay: .16s; }
-html.intro-play .home-card { animation-play-state: paused; }
-@keyframes home-in { from { opacity: 0; transform: translateY(18px); } }
-.home-media {
-  grid-column: 1 / -1; position: relative; display: block; aspect-ratio: 16 / 9;
-  overflow: hidden; background: var(--surface-2); border-bottom: 1px solid var(--line);
-}
-.ill { display: block; width: 100%; height: 100%; transition: transform .8s cubic-bezier(.2, .8, .2, 1); }
-
-/* ── tool illustrations (inline SVG, themed through the shell's colours) ── */
-.ill-grid { fill: none; stroke: var(--line); stroke-width: .6; }
-.ill-dot { fill: var(--line-strong); }
-.ill-ink { stroke: var(--ink-2); stroke-width: 1.2; }
-.ill-mute { stroke: var(--ink-3); stroke-width: .8; stroke-opacity: .7; }
-.ill-acc { stroke: var(--sun); stroke-width: 1.2; }
-.ill-acc-fill { fill: var(--sun); }
-.ill-t { font-family: var(--font-num); font-size: 8px; font-weight: 600; fill: var(--ink-3); letter-spacing: .04em; }
-.ill-t-acc { fill: var(--sun); }
-.ill-box { fill: var(--surface); stroke: var(--line-strong); }
-.ill-wire { fill: none; stroke: var(--line-strong); stroke-width: 1.6; stroke-linecap: round; }
-.ill-shade { fill: var(--shade); }
-
-
-/* Every illustration is a still picture until the card is hovered (or focused);
-   then it plays. On touch screens it stays still. */
-
-/* sizing: two strings of modules wired to an inverter. On hover the modules
-   light up one by one along each string, then current runs to the inverter. */
-.z-hl rect { fill: var(--pop-hl); opacity: 0; }
-.z-str { fill: none; stroke: var(--ink-3); stroke-width: 1.2; stroke-opacity: .8; }
-.z-flow { fill: none; stroke: var(--sun); stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: .1 8; opacity: 0; transition: opacity .3s; }
-.z-inv { fill: none; stroke: var(--ink-2); stroke-width: 1.4; stroke-linecap: round; transition: stroke .35s; }
-.z-term { fill: var(--surface); stroke: var(--ink-2); stroke-width: 1.2; }
-.home-card:is(:hover, :focus-visible) .z-hl rect { animation: z-lit .5s ease-out both; animation-delay: calc(var(--n, 0) * 1ms); }
-@keyframes z-lit { 0% { opacity: 0; } 40% { opacity: .65; } 100% { opacity: .28; } }
-.home-card:is(:hover, :focus-visible) .z-flow { opacity: 1; transition-delay: .7s; animation: z-flow .6s linear .7s infinite; }
-@keyframes z-flow { to { stroke-dashoffset: -8.1; } }
-.home-card:is(:hover, :focus-visible) .z-inv { stroke: var(--sun); transition-delay: .9s; }
-
-/* SLD: a drawing sheet with a branching single-line diagram; on hover the symbols light
-   up from the PV generators down to the grid, and the sheet slides aside to fan out
-   its PDF and DXF exports */
-.d-paper { fill: var(--surface); stroke: var(--line-strong); }
-.d-frame { fill: none; stroke: var(--line-strong); stroke-width: .8; }
-.d-tb { font-family: var(--font-num); font-size: 6px; font-weight: 600; fill: var(--ink-3); }
-.d-wire { fill: none; stroke: var(--ink-2); stroke-width: 1.2; }
-.d-sym { fill: none; stroke: var(--ink-2); stroke-width: 1.2; stroke-linejoin: round; }
-.d-lgd { stroke: var(--sun); stroke-width: 1.6; }
-.d-note { stroke: var(--line-strong); stroke-width: 1.6; stroke-linecap: round; }
-.d-tags text { font-family: var(--font-num); font-size: 5.5px; font-weight: 600; fill: var(--ink-3); text-anchor: middle; }
-.d-file > rect { fill: var(--surface-2); stroke: var(--line-strong); }
-.d-lines { stroke: var(--line-strong); stroke-width: 2; stroke-linecap: round; }
-.d-tag rect { fill: var(--sun-soft); stroke: var(--sun); stroke-width: .8; }
-.d-tag text { font-family: var(--font-num); font-size: 6.5px; font-weight: 700; fill: var(--sun-strong); }
-.d-sheet, .d-file { transition: transform .7s cubic-bezier(.2, .8, .2, 1); transform-box: fill-box; transform-origin: center; }
-.d-pdf { transform: translate(3px, -3px); }
-.d-dxf { transform: translate(6px, -6px); }
-.home-card:is(:hover, :focus-visible) .d-sheet { transform: translate(-30px, 0); }
-.home-card:is(:hover, :focus-visible) .d-pdf { transform: translate(40px, 4px) rotate(3deg); }
-.home-card:is(:hover, :focus-visible) .d-dxf { transform: translate(70px, 10px) rotate(7deg); transition-delay: .08s; }
-.d-sym { transition: stroke .35s; }
-.home-card:is(:hover, :focus-visible) .d-sym { stroke: var(--sun); transition-delay: calc(150ms + var(--n, 0) * 1ms); }
-
-.home-num {
-  position: absolute; z-index: 2; top: 12px; left: 12px; font-family: var(--font-num); font-size: 12px; font-weight: 600;
-  letter-spacing: .08em; color: rgba(255, 255, 255, .85);
-  padding: 3px 8px; border-radius: 999px; background: rgba(10, 11, 10, .45); border: 1px solid rgba(255, 255, 255, .16);
-  backdrop-filter: blur(6px); transition: color .25s, background-color .25s, border-color .25s;
-}
-.home-body { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 14px 0 16px 18px; }
-/* tool name: bold ink at rest; on hover a lime→yellow fill wipes across it */
-.home-body b {
-  align-self: flex-start; max-width: 100%;
-  font-size: 21px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.2;
-  color: transparent; -webkit-background-clip: text; background-clip: text;
-  background-image: var(--accent-grad), linear-gradient(var(--ink), var(--ink));
-  background-repeat: no-repeat; background-size: 0% 100%, 100% 100%;
-  transition: background-size .5s cubic-bezier(.2, .8, .2, 1);
-}
-.home-card:is(:hover, :focus-visible) .home-body b { background-size: 100% 100%, 100% 100%; }
-.home-card:is(:hover, :focus-visible) .home-num { color: var(--on-pop); background: var(--pop); border-color: var(--pop); }
-@media (forced-colors: active) { .home-body b { color: CanvasText; background: none; } }
-.home-body small { font-size: 13.5px; color: var(--ink-3); }
-.home-play {
-  position: relative; z-index: 2; display: grid; place-items: center; width: 46px; height: 46px; margin-right: 16px; border-radius: 50%;
-  background: var(--surface-2); border: 1px solid var(--line-strong);
-  transition: background-color .25s, border-color .25s, transform .35s cubic-bezier(.2, .8, .2, 1), box-shadow .25s;
-}
-.home-play svg { width: 18px; height: 18px; margin-left: 2px; fill: var(--ink); transition: fill .25s; }
-.home-card:hover, .home-card:focus-visible { transform: translateY(-4px); border-color: color-mix(in srgb, var(--sun) 55%, transparent); box-shadow: 0 22px 44px -22px rgba(10, 11, 10, .55); }
-.home-card:focus-visible { outline: 2px solid var(--sun); outline-offset: 3px; }
-/* a gentle zoom on hover only; at rest the whole photo shows */
-.home-card:hover .ill, .home-card:focus-visible .ill { transform: scale(1.04); }
-.home-card:hover .home-play, .home-card:focus-visible .home-play {
-  background: var(--pop); border-color: var(--pop); transform: scale(1.08);
-  box-shadow: 0 0 0 6px rgba(var(--pop-rgb), .18), 0 0 22px rgba(var(--pop-rgb), .4);
-}
-.home-card:hover .home-play svg, .home-card:focus-visible .home-play svg { fill: var(--on-pop); }
-.home-card:active { transform: translateY(-1px) scale(.99); }
-
-@media (max-width: 860px) {
-  .home-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .home-card { animation: none; }
-  .ill, .home-card { transition: none; }
-  .ill * { animation: none !important; transition: none !important; }
-}
 html[data-tool="home"] #btn-share { display: none; }
 html[data-tool="home"] #btn-print { display: none; }
 /* PV Layout prints from its project sheet (Export), so the header button would repeat it. */
@@ -1377,20 +1256,6 @@ html[data-tool="layout"] .footer { display: none; }
   .ly-side, .ly-res { border: 0; border-top: 1px solid var(--line); overflow: visible; }
 }
 
-/* home card illustration: a site outline filled row by row with modules */
-.l-site { fill: color-mix(in srgb, var(--sun) 6%, transparent); stroke: var(--sun); stroke-width: 1.4; stroke-dasharray: 5 3; }
-.l-nodes circle { fill: var(--surface); stroke: var(--sun); stroke-width: 1.3; }
-.l-north path { fill: var(--ink-2); }
-.l-north text { font-family: var(--font-num); font-size: 8px; font-weight: 700; fill: var(--ink-2); text-anchor: middle; }
-.l-row { transform-box: fill-box; transform-origin: left center; }
-.home-card:is(:hover, :focus-visible) .l-row { animation: l-fill .5s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--n, 0) * 1ms); }
-@keyframes l-fill { from { opacity: 0; transform: scaleX(0); } }
-.home-card:is(:hover, :focus-visible) .l-site { animation: l-ants 1s linear infinite; }
-@keyframes l-ants { to { stroke-dashoffset: -8; } }
-.home-card:nth-child(4) { animation-delay: .24s; }
-@media (min-width: 1100px) { .home-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; } }
-@media (min-width: 861px) and (max-width: 1099px) { .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-
 /* Project sheet: preview over the tool, and the only thing printed. */
 .ly-print { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--bg); }
 .ly-print[hidden] { display: none; }
@@ -1488,14 +1353,6 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-electrical-more .ly-el-check { display: flex; gap: 6px; align-items: center; min-height: 34px; font-size: 12px; }
 
 /* Locked preview */
-.home-card-locked { grid-template-columns: minmax(0, 1fr); }
-.home-media-locked {
-  display: grid; place-items: center;
-  background-image: linear-gradient(var(--bg-grid) 1px, transparent 1px), linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px);
-  background-size: 19px 19px;
-}
-.home-media-locked::before { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--surface-2) 65%, transparent); }
-.home-media-locked svg { position: relative; width: 35px; fill: none; stroke: var(--ink-2); stroke-width: 1.4; stroke-linecap: round; }
 .preview-gate {
   display: grid; gap: 8px; width: min(100%, 360px); margin: clamp(32px, 12vh, 132px) auto;
   padding: 24px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow);
