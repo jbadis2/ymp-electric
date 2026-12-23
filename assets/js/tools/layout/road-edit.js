@@ -1,0 +1,90 @@
+/**
+ * PV Layout — editing a placed road, without DOM or drawing: which road is under a point, which of
+ * its handles fit on the screen, and its points while one of them is dragged.
+ */
+const HANDLE_GAP = 18;      // px between two handles
+const MID_MIN = 40;         // px: a shorter piece has no handle in its middle, as on the plots
+const SAME = 1e-7;          // degrees: the rounding of shared links
+
+/** Nearest place on a line: its distance, and how far along the line it is from the nearer end. */
+function nearestOnLine([px, py], line) {
+  let best = Infinity, at = 0, length = 0;
+  for (let i = 1; i < line.length; i++) {
+    const [ax, ay] = line[i - 1], dx = line[i][0] - ax, dy = line[i][1] - ay, len = Math.hypot(dx, dy);
+    if (!len) continue;
+    const k = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (len * len)));
+    const d = Math.hypot(px - ax - k * dx, py - ay - k * dy);
+    if (d < best) { best = d; at = length + k * len; }
+    length += len;
+  }
+  return { distance: best, toEnd: Math.min(at, length - at) };
+}
+
+function inRing([x, y], ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[i], [bx, by] = ring[j];
+    if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * The road under a point, or -1. `roads`: { axis, half, body }, all in the units of the point, body
+ * as rings; a thin road is taken within `slack` of its axis. Where roads meet, the one that goes on
+ * through the spot wins over one that ends there, then the nearest axis.
+ */
+export function roadUnder(point, roads, slack = 0) {
+  const hits = [];
+  roads.forEach(({ axis, half, body }, index) => {
+    const near = nearestOnLine(point, axis);
+    if (near.distance <= slack || body.some((ring) => inRing(point, ring))) hits.push({ index, half, ...near });
+  });
+  const through = hits.filter((hit) => hits.every((other) => other === hit || hit.toEnd > other.half));
+  const best = (through.length ? through : hits).reduce((a, b) => (a && a.distance < b.distance ? a : b), null);
+  return best ? best.index : -1;
+}
+
+/**
+ * The handles that fit without covering each other. `points` on the screen; the `active` one first,
+ * then the two ends, then the rest. Returns the indices of the points and of the pieces with a
+ * handle in their middle.
+ */
+export function visibleHandles(points, active = -1) {
+  const shown = new Set(), taken = [];
+  const free = ([x, y]) => taken.every(([a, b]) => Math.hypot(a - x, b - y) >= HANDLE_GAP);
+  for (const i of [active, 0, points.length - 1, ...points.keys()]) {
+    if (!points[i] || shown.has(i) || !free(points[i])) continue;
+    shown.add(i);
+    taken.push(points[i]);
+  }
+  const mids = [];
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [a, b] = [points[i], points[i + 1]], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    if (!shown.has(i) || !shown.has(i + 1) || Math.hypot(b[0] - a[0], b[1] - a[1]) < MID_MIN || !free(mid)) continue;
+    mids.push(i);
+    taken.push(mid);
+  }
+  return { points: [...shown].sort((a, b) => a - b), mids };
+}
+
+/**
+ * The points as a drag of a handle starts: { points, at }, `at` the one that follows the pointer.
+ * 'mid' puts a new point in the piece; 'dup' pulls one out of a point, on the side the drag heads to
+ * (`toNext`), which at an end makes the road longer.
+ */
+export function grabPoint(line, { kind, index }, toNext = true) {
+  const points = [...line];
+  if (kind === 'vertex') return { points, at: index };
+  const at = kind === 'mid' || toNext ? index + 1 : index;
+  const [a, b] = [line[index], kind === 'mid' ? line[index + 1] : line[index]];
+  points.splice(at, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+  return { points, at };
+}
+
+/** Is the ring of a selected or dragged point a road ('r<i>'), not a plot ('s<i>') or a zone (index)? */
+export const isRoad = (ring) => typeof ring === 'string' && ring[0] === 'r';
+
+/** Would the point lie on one next to it on the road? */
+export const onNeighbour = (points, at, [lon, lat]) => [points[at - 1], points[at + 1]]
+  .some((p) => p && Math.abs(p[0] - lon) < SAME && Math.abs(p[1] - lat) < SAME);

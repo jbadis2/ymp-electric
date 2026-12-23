@@ -50,6 +50,21 @@ export function createSidebar(app) {
     app.siteChanged();
     app.toastDeleted({ zones: 1 });
   }
+  function deleteRoad(i) {
+    pushHistory();
+    if (app.mode === 'road') app.setMode('pan');
+    state.roads.splice(i, 1);
+    app.select(null);
+    app.roadsChanged();
+    app.toastDeleted({ roads: 1 });
+  }
+  /** A road of the list: selected on the map; once more opens its panel. */
+  function pickRoad(i) {
+    if (app.mode === 'pan' && app.selectedRoad === i) { app.beginRoad(i); return; }
+    if (app.mode !== 'pan') app.setMode('pan');
+    app.select({ kind: 'road', ids: new Set([i]) });
+    map.fitLonLat(state.roads[i].points, 100, 20);
+  }
   function renderZones() {
     const fill1 = (ul, list, sel, name, onSel, onDel) => {
       ul.textContent = '';
@@ -80,6 +95,7 @@ export function createSidebar(app) {
     const roads = document.createDocumentFragment();
     state.roads.forEach(({ width, offset }, i) => {
       const li = document.createElement('li');
+      li.className = i === app.pickedRoad() ? 'sel' : '';
       const edit = document.createElement('button');
       edit.type = 'button';
       edit.className = 'ly-zone-name';
@@ -88,19 +104,14 @@ export function createSidebar(app) {
       const size = document.createElement('span');
       size.textContent = t('ly.road.dimensions', { width: fmtLen(width), offset: fmtLen(offset) });
       edit.append(name, size);
-      edit.addEventListener('click', () => app.beginRoad(i));
+      edit.addEventListener('click', () => pickRoad(i));
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'ly-zone-del';
       del.title = `${t('ly.del')}: ${name.textContent}`;
       del.setAttribute('aria-label', del.title);
       del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-      del.addEventListener('click', () => {
-        pushHistory();
-        if (app.mode === 'road') app.setMode('pan');
-        state.roads.splice(i, 1);
-        app.roadsChanged();
-      });
+      del.addEventListener('click', () => deleteRoad(i));
       li.append(edit, del);
       roads.append(li);
     });
@@ -196,5 +207,5 @@ export function createSidebar(app) {
     app.schedule(true);
   });
 
-  return { deleteSite, deleteZone, renderZones, syncControls };
+  return { deleteSite, deleteZone, deleteRoad, renderZones, syncControls };
 }

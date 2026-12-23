@@ -181,7 +181,7 @@ export function createStore(app) {
     state.edits = parseEdits(g.e);
     state.manualElectrical = parseManualElectrical(g.el);
     state.storage = parseStorage(g.st);
-    app.selectedVertex = null; app.selectedZone = -1; app.selectedSite = -1; app.drawing = null;
+    app.selectedVertex = null; app.selectedZone = -1; app.selectedSite = app.selectedRoad = -1; app.drawing = null;
     app.cmd = null; app.tableDrag = null; app.selBox = null;
     if (app.mode === 'road' || app.mode === 'electrical') app.setMode('pan');
     if (JSON.stringify(before.f) !== JSON.stringify(g.f)) {

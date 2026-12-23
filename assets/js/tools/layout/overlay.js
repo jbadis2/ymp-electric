@@ -88,20 +88,28 @@ export function createOverlay(app) {
   }
 
   /** The surfaces to draw: the saved roads, with the road being drawn or edited joined to them. */
-  let draftKey = '', draftSurfaces = [];
-  function roadSurfaces(draft) {
-    if (!draft) return app.roadShapes.surfaces;
+  let draftKey = '', draftShapes = null;
+  function roadShapes(draft, index) {
+    if (!draft) return app.roadShapes;
     const roads = [...state.roads];
-    roads[app.roadEdit < 0 ? roads.length : app.roadEdit] = draft;
+    roads[index < 0 ? roads.length : index] = draft;
     const key = JSON.stringify([roads, state.sites, state.origin]);
     if (key !== draftKey) {
-      const network = geographicRoads(roads, state.sites, state.origin);
-      draftSurfaces = network.surfaces;
+      draftShapes = geographicRoads(roads, state.sites, state.origin);
       // no valid width yet: the centre line alone
-      if (!(draft.width > 0)) draftSurfaces.push({ body: [], pavement: [], margin: [], width: 0, lines: [{ points: draft.points }] });
+      if (!(draft.width > 0)) draftShapes.surfaces.push({ body: [], pavement: [], margin: [], width: 0, lines: [{ points: draft.points }] });
       draftKey = key;
     }
-    return draftSurfaces;
+    return draftShapes;
+  }
+
+  /** A lime edge around the selected road; the roads are drawn on top, so only the outside shows. */
+  function drawRoadEdge(ctx, { body }) {
+    ctx.beginPath();
+    for (const ring of body) pathRing(ctx, ring);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 9; ctx.strokeStyle = C.halo; ctx.stroke();
+    ctx.lineWidth = 6; ctx.strokeStyle = C.site; ctx.stroke();
   }
 
   const ramp = (x, a, b) => Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -378,8 +386,10 @@ export function createOverlay(app) {
       ctx.fillStyle = C.siteFill; ctx.fill();
       ctx.lineWidth = sel ? 3 : 2.2; ctx.strokeStyle = sel ? C.sel : C.site; ctx.stroke();
     });
-    const roadHover = !forExport && app.mode === 'road' && app.roadEdit < 0 && app.hoverPt ? snapPt(app.hoverPt) : null;
-    const roadSnap = roadHover && (!roadHover.snapped || roadHover.edge) ? snapRoadPoint(app.hoverPt) : null;
+    const roadDrag = !forExport && app.dragging?.points ? app.dragging : null;
+    const roadPt = roadDrag ? roadDrag.pt : app.mode === 'road' && app.roadEdit < 0 ? app.hoverPt : null;
+    const roadHover = !forExport && roadPt ? snapPt(roadPt) : null;
+    const roadSnap = roadHover && (!roadHover.snapped || roadHover.edge) ? snapRoadPoint(roadPt) : null;
     const roadTarget = roadSnap || (roadHover?.snapped ? [roadHover.lon, roadHover.lat] : null);
     const drafting = !forExport && app.mode === 'road' && app.drawing?.length > 0;
     let draftRoad = null;
@@ -391,7 +401,8 @@ export function createOverlay(app) {
       const size = width > 0 && offset >= 0 && Number.isFinite(width + 2 * offset) ? { width, offset } : { width: 0, offset: 0 };
       if (points.length > 1) draftRoad = { points, ...size };
     }
-    const surfaces = roadSurfaces(draftRoad);
+    if (roadDrag) draftRoad = { ...roadDrag.road, points: roadDrag.points };
+    const { roads, surfaces } = roadShapes(draftRoad, roadDrag ? app.pickedRoad() : app.roadEdit);
     for (const { margin } of surfaces) {
       if (!margin.length) continue;
       ctx.beginPath();
@@ -399,6 +410,8 @@ export function createOverlay(app) {
       ctx.fillStyle = C.roadBand;
       ctx.fill();
     }
+    const pickedRoad = forExport ? null : roads[app.pickedRoad()];
+    if (pickedRoad) drawRoadEdge(ctx, pickedRoad);
     for (const surface of surfaces) drawRoads(ctx, m, surface);
     if (roadHover?.snapped && !roadSnap) drawSnap(ctx, roadHover);
     if (drafting) {
@@ -516,6 +529,16 @@ export function createOverlay(app) {
             ctx.fillStyle = col; ctx.globalAlpha = 0.75; ctx.fill(); ctx.globalAlpha = 1;
           }
         });
+      }
+      const handles = app.roadHandles();
+      for (const { index, at } of handles?.vertices || []) {
+        const sel = index === handles.active;
+        ctx.beginPath(); ctx.arc(...at, sel ? 7 : 5, 0, Math.PI * 2);
+        ctx.fillStyle = sel ? C.site : '#0a0b0a'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = sel ? '#0a0b0a' : C.site; ctx.stroke();
+      }
+      for (const { at } of handles?.mids || []) {
+        ctx.beginPath(); ctx.arc(...at, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = C.site; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = C.halo; ctx.stroke();
       }
     }
     // drawing in progress

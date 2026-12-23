@@ -122,6 +122,12 @@ export function createResults(app) {
 
   let lastParams = null, lastSummary = null, lastError = '', siteLocal = null;
   let lastTables = null;     // tables of the last fill, kept when a road change clears the layout
+  const mercator = (ring) => ring.map(([lon, lat]) => lonLatToMerc(lon, lat));
+  // the axes (there and back, as rings), then the edges of the asphalt
+  const roadSnaps = ({ roads, surfaces }) => [roads.map(({ axis }) => mercator([...axis, ...axis.slice(1, -1).reverse()])),
+    surfaces.flatMap(({ body }) => body.map(mercator))];
+  /** What a point of a road can snap to: the other roads. */
+  const roadSnapsWithout = (index) => roadSnaps(geographicRoads(state.roads.filter((_, i) => i !== index), state.sites, state.origin));
   app.roadShapes = geographicRoads(); app.roadSnapSites = []; app.roadSnapRoads = [];
   /**
    * Inputs → derived values and checks. The modules are placed only by fill()
@@ -166,11 +172,8 @@ export function createResults(app) {
       siteLocal.area = state.sites.reduce((sum, r) => sum + landArea(r), 0);
     } else { app.layout = null; state.filled = false; }
     app.roadShapes = geographicRoads(state.roads, state.sites, state.origin);
-    const mercator = (ring) => ring.map(([lon, lat]) => lonLatToMerc(lon, lat));
     app.roadSnapSites = state.sites.map(mercator);
-    // the axes (there and back, as rings), then the edges of the asphalt
-    app.roadSnapRoads = [app.roadShapes.roads.map(({ axis }) => mercator([...axis, ...axis.slice(1, -1).reverse()])),
-      app.roadShapes.surfaces.flatMap(({ body }) => body.map(mercator))];
+    app.roadSnapRoads = roadSnaps(app.roadShapes);
 
     const saved = restoring ? state.fill : null;
     if (doFill && siteLocal && saved) {
@@ -510,7 +513,7 @@ export function createResults(app) {
   }
 
   return {
-    refreshElectrical, electricalSolutionFor, roadsChanged, cancelCalc, schedule, siteChanged, afterEdit, recompute,
+    refreshElectrical, electricalSolutionFor, roadsChanged, roadSnapsWithout, cancelCalc, schedule, siteChanged, afterEdit, recompute,
     restoreLayout, rebuildLayout, summaryLines, layoutStatus, sheetData, substationRows,
   };
 }

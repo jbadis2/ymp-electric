@@ -4,6 +4,7 @@
  * the map and a click still selects.
  */
 import { isAdd } from '../selection-rules.js?v=__BUILD__';
+import { isRoad } from '../road-edit.js?v=__BUILD__';
 import { t } from '../../../i18n.js?v=__BUILD__';
 
 export function createPanMode(app) {
@@ -15,6 +16,7 @@ export function createPanMode(app) {
   function deleteVertex(v) {
     const ring = v && ringRef(v.ring);
     if (!ring) return false;
+    if (isRoad(v.ring)) return app.deleteRoadPoint(v);
     if (ring.length <= 3) { app.toast(t('ly.vertex.min')); return false; }
     pushHistory();
     ring.splice(v.index, 1);
@@ -67,6 +69,7 @@ export function createPanMode(app) {
       if (press === 'tables') { app.modes.select.drag(pt); return; }
       if (press === 'box') { app.electricalBox.x1 = pt.sx; app.electricalBox.y1 = pt.sy; map.redraw(); return; }
       if (!app.dragging) return;
+      if (isRoad(app.dragging.ring)) { app.dragRoadPoint(pt); return; }
       const ring = ringRef(app.dragging.ring);
       if (!app.dragging.pushed) { app.select(null); pushHistory(); app.dragging.pushed = true; }
       if (app.dragging.kind === 'mid') {
@@ -95,7 +98,8 @@ export function createPanMode(app) {
         const box = app.electricalBox;
         app.electricalBox = null;
         if (moved) app.pickBox(box); else map.redraw();
-      } else if (app.dragging) {
+      } else if (isRoad(app.dragging?.ring)) app.dropRoadPoint();
+      else if (app.dragging) {
         app.dragging = null;
         if (moved) { app.siteChanged(); app.syncEditUi(); }
       }
@@ -106,6 +110,7 @@ export function createPanMode(app) {
       storage()?.cancelDrag();
       app.tableDrag = null;
       app.electricalBox = null;
+      if (isRoad(app.dragging?.ring)) app.cancelRoadPoint();
       if (app.dragging?.pushed) app.siteChanged();
       app.dragging = null;
     },
@@ -126,7 +131,7 @@ export function createPanMode(app) {
     cursor(pt) {
       if (controls().dragTarget(pt) || storage()?.hit(pt) != null || hitHandle(pt) || onSelectedTable(pt)) return 'move';
       if (lineToDrag(pt) && controls().dragTarget(pt, true)) return 'move';
-      return moduleAt(pt) ? 'pointer' : app.layout ? 'default' : '';
+      return moduleAt(pt) || app.roadAt(pt) >= 0 ? 'pointer' : app.layout ? 'default' : '';
     },
     key(e) {
       if (e.key === 'Escape' && (controls().dragging() || storage()?.dragging() || app.electricalBox || app.tableDrag || app.dragging)) { app.modes.pan.cancel(); map.redraw(); return true; }
