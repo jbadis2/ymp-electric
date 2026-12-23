@@ -5,7 +5,7 @@
 import { storageCorners } from './storage.js?v=__BUILD__';
 
 const EDGE = '#171d19', HALO = 'rgba(10, 11, 10, 0.78)', LIME = '#c8f03c';
-const BODY = { container: 'rgba(228, 234, 238, 0.95)', cabinet: 'rgba(143, 214, 196, 0.95)', pcs: 'rgba(163, 180, 246, 0.95)' };
+const BODY = { container: 'rgba(143, 211, 200, 0.95)', cabinet: 'rgba(227, 234, 232, 0.95)', pcs: 'rgba(181, 189, 245, 0.95)' };   // as on the project sheet
 const mix = ([ax, ay], [bx, by], k) => [ax + (bx - ax) * k, ay + (by - ay) * k];
 const span = ([ax, ay], [bx, by]) => Math.hypot(bx - ax, by - ay);
 
