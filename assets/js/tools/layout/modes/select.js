@@ -32,7 +32,7 @@ export function createSelectMode(app) {
     if (!ids.length) return [];
     const there = new Set(app.layout.placed.map(({ id }) => id)), from = ids.filter((id) => there.has(id));
     const r = copyTables(state.edits, from, d);
-    commitEdit(r.edits, { sources: new Map(r.ids.map((id, i) => [id, from[i]])) });
+    commitEdit(r.edits, { sources: new Map(r.ids.map((id, i) => [id, from[i]])), after: () => app.electricalControls.followTables(r.ids) });
     return r.ids;
   }
   function deleteSelection() {

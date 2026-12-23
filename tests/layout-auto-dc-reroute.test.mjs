@@ -81,6 +81,7 @@ function setup(context, rects, { sites = [box(-4, -4, 33, 22)], inverters = [[11
     });
     controls.refresh();
   };
+  app.electricalSolutionFor = (project) => solveManualElectrical({ project, sites: state.sites, layout, stale: app.stale, removed: state.removed });
   app.afterEdit();
   const element = (id) => $(`#ly-el-${id}`);
   const click = (id) => element(id).events.click();
@@ -365,6 +366,27 @@ test('B5: the automatic cables follow a moved table, the hand-drawn ones stay, i
   assert.notDeepEqual(route(0).waypoints, before.routes.find(({ kind, string }) => kind === 'positive' && string === 0).waypoints);
   assert.equal(route(0).automatic, true);
   assert.deepEqual(route(1, 'negative').waypoints, [geo([4, 10])]);
+  app.undo();
+  assert.deepEqual(project(), before);
+});
+
+test('a table moved onto the automatic cable of another inverter: that cable goes round it, in the same undo step', (context) => {
+  const rects = [
+    { corners: box(0, 10, 10, 2), points: [[2, 11.8], [6, 11.8]], inverter: 0 },
+    { corners: box(16, 0, 8, 2), points: [[18, 1.8], [21, 1.8]], inverter: 1 },
+  ];
+  const { app, controls, click, project, route } = setup(context, rects, { inverters: [[11.5, 0], [25, 5]] });
+  click('auto-route');
+  const before = project(), table = app.layout.result.tables[1];
+  app.pushHistory();
+  for (const mod of table.modules) { const [x, y] = local(mod.center); mod.center = geo([x - 9, y + 4]); }
+  table.corners = box(7, 4, 8, 2);
+  app.afterEdit();
+  const flagged = () => app.electricalSolution.dc[0].issues.includes('crosses-table');
+  assert.ok(flagged(), 'the saved cable is reported, also when a project is opened');
+  controls.followTables(['table-1']);
+  assert.notDeepEqual(route(0), before.routes.find(({ kind, string }) => kind === 'positive' && string === 0));
+  assert.ok(!flagged());
   app.undo();
   assert.deepEqual(project(), before);
 });

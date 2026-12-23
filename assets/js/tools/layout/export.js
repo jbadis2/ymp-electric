@@ -36,7 +36,7 @@ import { joinSegments, nearestAci, simplifyPath, triangulate, unionOutline } fro
 import { placeEquipment } from './dxf-annotation.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 import { keepoutOf, substationGeometry, substationRing } from './substation.js?v=__BUILD__';
-import { offsetLine } from './cable-quantities.js?v=__BUILD__';
+import { conductorShape } from './cable-clearance.js?v=__BUILD__';
 
 export const DXF_LAYERS = {
   BOUNDARY: 'PV-BOUNDARY', ROADS: 'PV-ROADS', ROADS_FILL: 'PV-ROADS-FILL', MODULES: 'PV-MODULES',
@@ -290,10 +290,10 @@ function cableSets(electrical, E, overview) {
     if (ok(points)) add(EL.AC_ROUTES, ACI.acRoute, 'CONTINUOUS', E(points), { shared: true });
   }
   const byInverter = (a, b) => (a.inverter ?? -1) - (b.inverter ?? -1);
-  for (const { inverter, kind, points, lane } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
+  for (const { inverter, kind, points, ...route } of dc.filter(({ points }) => ok(points)).sort(byInverter)) {
     const [base, color] = DC_KINDS[kind] || [EL.DC, ACI.dc];
     // + and − of a string side by side (0.10 m), strings 0.25 m apart, as on the map
-    const drawn = lane ? offsetLine(E(points), lane) : E(points);
+    const drawn = route.lane ? conductorShape(E(points), route) : E(points);
     add(perInverter(base, inverter), color, 'CONTINUOUS', drawn, { under: base === EL.DC_STRING, off: kind === 'bridge' ? dcRoutes.length > 0 : routed });
   }
   for (const { inverter, points } of acRoutes.sort(byInverter)) {
@@ -793,11 +793,11 @@ function electricalFolders(solution, d) {
 
   // cables: the schedule's routes; + and − on their lanes as on the map and in the DXF
   const lanes = new Map();
-  for (const run of solution.dc || []) for (const { kind, lane } of run.drawing || []) if (lane) lanes.set(`${run.string}|${kind}`, lane);
-  const laned = (points, lane) => {
-    if (!lane) return points;
+  for (const run of solution.dc || []) for (const route of run.drawing || []) if (route.lane) lanes.set(`${run.string}|${route.kind}`, route);
+  const laned = (points, route) => {
+    if (!route) return points;
     const frame = localFrame(...points[0]);
-    return offsetLine(points.map((p) => frame.toLocal(...p)), lane).map(([x, y]) => frame.toLonLat(x, y));
+    return conductorShape(points.map((p) => frame.toLocal(...p)), route).map(([x, y]) => frame.toLonLat(x, y));
   };
   const ends = (cable) => {
     const str = cable.string == null ? '' : stringName(cable.string);

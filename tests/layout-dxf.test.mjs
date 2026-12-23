@@ -4,7 +4,7 @@ import { egsaToWgs, localFrame, planFrame, wgsToEgsa } from '../assets/js/tools/
 import { buildLayoutDXF, DXF_ELECTRICAL_LAYERS, DXF_LAYERS } from '../assets/js/tools/layout/export.js';
 import { joinSegments, nearestAci } from '../assets/js/tools/layout/dxf-geometry.js';
 import { DEFAULTS, fill, tableGeom } from '../assets/js/tools/layout/fill.js';
-import { offsetLine } from '../assets/js/tools/layout/cable-quantities.js';
+import { conductorShape } from '../assets/js/tools/layout/cable-clearance.js';
 import { routeStringCables } from '../assets/js/tools/layout/cable-router.js';
 import { manualElectricalLayers, manualModuleKey, parseManualElectrical, solveManualElectrical } from '../assets/js/tools/layout/manual-electrical.js';
 
@@ -498,7 +498,7 @@ test('a shared road crossing exports once in the overview with each DC conductor
     details.forEach(({ points }, i) => {
       // the route, moved to its lane: + and − of a string 0.10 m apart, strings 0.25 m apart
       const route = electrical.dc.find((entry) => entry.kind === kind && entry.string === i);
-      const expected = offsetLine(route.points.map((point) => wgsToEgsa(...point)), route.lane);
+      const expected = conductorShape(route.points.map((point) => wgsToEgsa(...point)), route);
       assert.equal(points.length, expected.length);
       points.forEach((point, j) => assert.ok(len(point, expected[j]) < 0.00008));
     });

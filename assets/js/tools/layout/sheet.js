@@ -5,7 +5,7 @@
 import { lonLatToMerc, mercToLonLat } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { acCableShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
-import { offsetLine } from './cable-quantities.js?v=__BUILD__';
+import { conductorShape } from './cable-clearance.js?v=__BUILD__';
 import { COMPARTMENTS, substationRing } from './substation.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 
@@ -339,7 +339,7 @@ export function renderSheet(d) {
     const path = paths.filter(ok).map(linePath).join('');
     if (key === 'dcPos') {
       // each conductor on its lane (paper y runs down: left is a negative offset), edged in its inverter's colour
-      const shapes = homeRuns.map((route) => [route, paperPath(route.lane ? offsetLine(route.points.map(project), -route.lane * laneMm) : route.points.map(project))]);
+      const shapes = homeRuns.map((route) => [route, paperPath(route.lane ? conductorShape(route.points.map(project), route, 1000 / ratio, { wide: (laneMm * ratio) / 1000, down: true }) : route.points.map(project))]);
       o.push('<g data-layer="electrical-dc">');
       for (const [{ inverter }, shape] of shapes) o.push(cableStroke(shape, { colour: inverterColor(inverter ?? 0), width: CABLE.dcPos.width + 0.12 }));
       for (const [{ kind, inverter, string }, shape] of shapes) {

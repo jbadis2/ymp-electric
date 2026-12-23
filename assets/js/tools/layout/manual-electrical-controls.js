@@ -222,11 +222,15 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   }
   /** The automatic cables of an inverter's strings, drawn anew; the ones drawn by hand stay. */
   const routeInverter = (id) => commit(withCables(project(), new Set([id]), stringsOf(id)));
-  /** After tables moved: the automatic cables of their inverters follow, in the same undo step. */
+  /** After tables moved or came: the automatic cables of their inverters follow, and those now under a table, in the same undo step. */
   function followTables(tableIds) {
     const moved = new Set(tableIds), owners = new Set(project().strings
       .filter(({ inverter: id, modules }) => id != null && modules.some(({ tableId }) => moved.has(tableId))).map(({ inverter: id }) => id));
-    if (owners.size && liveLayout()) commit(withCables(project(), owners), false);
+    if (!liveLayout()) return;
+    for (const { inverter: id, drawing } of app.electricalSolutionFor(project()).dc) {
+      if (id != null && drawing.some(({ automatic, issue }) => automatic && issue === 'crosses-table')) owners.add(id);
+    }
+    if (owners.size) commit(withCables(project(), owners), false);
   }
   /** After tables were deleted: the strings wholly on them go too, in the same undo step. Their count. */
   function dropStringsOn(tableIds) {
