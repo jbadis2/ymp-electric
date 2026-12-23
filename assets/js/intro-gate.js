@@ -2,10 +2,10 @@
  * YMP Electric — intro gate. Loaded as a tiny blocking script in <head> so the
  * decision is made before the first paint (no flash of the page or the intro).
  *
- * The brand intro (design: ChatGPT, "plasma"; runs in intro.js) plays once per
- * browser session. It is skipped for prefers-reduced-motion, and can be forced
- * with ?intro in the URL. The overlay hides itself through CSS even if the
- * module scripts fail to run.
+ * The brand intro (the "String" symbol draws itself; runs in intro.js) plays
+ * once per browser session. It is skipped for prefers-reduced-motion, and can
+ * be forced with ?intro in the URL. The overlay hides itself through CSS even
+ * if intro.js fails to run.
  */
 (function () {
   try {

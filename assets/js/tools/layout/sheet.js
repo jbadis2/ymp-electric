@@ -40,6 +40,9 @@ const inverterMark = (x, y, colour) =>
   `<rect x="${r2(x - 1.25)}" y="${r2(y - 0.9)}" width="2.5" height="1.8" rx="0.22" fill="#fff" stroke="${esc(colour)}" stroke-width="0.42"/>`;
 const stationMark = (w, h) => `<rect width="${r2(w)}" height="${r2(h)}" fill="${SS.concrete}" stroke="${INK}" stroke-width="0.25"/>`
   + `<rect x="${r2(w * COMPARTMENTS[0])}" width="${r2(w * COMPARTMENTS[1])}" height="${r2(h)}" fill="${SS.transformer}" stroke="${INK}" stroke-width="0.12"/>`;
+/** The brand symbol, one line (the same path as the header and icon.svg), as a round mark of the given diameter. */
+const brandMark = (cx, cy, diameter) => `<g transform="translate(${r2(cx)} ${r2(cy)}) scale(${(diameter / 59).toFixed(4)})">`
+  + '<path transform="rotate(-20)" fill="none" stroke="url(#lySheetString)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" d="M-12.5 -22.8H12.5A26 26 0 0 1 23.37 -11.4H-23.37A26 26 0 0 0 -26 0H26A26 26 0 0 1 23.37 11.4H-23.37A26 26 0 0 0 -12.5 22.8H12.5"/></g>';
 const outletMark = (x, y) => `<rect x="${r2(x - 1.65)}" y="${r2(y - 1.5)}" width="3.3" height="3" rx="0.25" fill="#fff" stroke="${CABLE.ac.colour}" stroke-width="0.42"/>`;
 
 /** Shorten a string to fit about `mm` millimetres at font size fs. */
@@ -185,8 +188,7 @@ export function renderSheet(d) {
   const [clipX, clipY] = P(clipWest, clipNorth), [clipRight, clipBottom] = P(clipEast, clipSouth);
 
   o.push(`<defs><clipPath id="lyMapClip"><rect x="${r2(clipX)}" y="${r2(clipY)}" width="${r2(clipRight - clipX)}" height="${r2(clipBottom - clipY)}"/></clipPath>`
-    + '<linearGradient id="lySheetSun" x1=".2" y1="0" x2=".5" y2="1"><stop offset=".42" stop-color="#c8f03c"/><stop offset="1" stop-color="#2a63d4"/></linearGradient>'
-    + '<mask id="lySheetMask"><rect width="32" height="32" fill="#fff"/><g transform="rotate(-20 16 16)" fill="#000"><rect x="-6" y="16.4" width="44" height="1.5"/><rect x="-6" y="20" width="44" height="2"/><rect x="-6" y="24.1" width="44" height="2.6"/></g></mask></defs>');
+    + '<linearGradient id="lySheetString" gradientUnits="userSpaceOnUse" x1="0" y1="-26" x2="0" y2="26"><stop offset=".25" stop-color="#a3d614"/><stop offset=".62" stop-color="#22b08c"/><stop offset="1" stop-color="#2a63d4"/></linearGradient></defs>');
   o.push(`<rect width="${W}" height="${H}" fill="#fff"/>`);
 
   /* ── layout drawing ────────────────────────────────────────────────── */
@@ -382,8 +384,9 @@ export function renderSheet(d) {
 
   const header = (c, y) => {
     const s = fs * 4.2;
-    o.push(`<g transform="translate(${r2(c.x + pad)} ${r2(y)}) scale(${r2(s / 32)})"><circle cx="16" cy="16" r="11.5" fill="url(#lySheetSun)" mask="url(#lySheetMask)"/></g>`);
-    const tx = c.x + pad + s + 2.6;
+    const mark = fs * 3.2;   // as tall as the two lines of lettering, centred on them
+    o.push(brandMark(c.x + pad + mark / 2, y + fs * 2.4, mark));
+    const tx = c.x + pad + mark + fs * 1.1;
     o.push(`<text x="${r2(tx)}" y="${r2(y + s * 0.52)}" font-family="${SANS}" font-size="${r2(fs * 1.75)}" fill="${INK}"><tspan font-weight="800">YMP</tspan><tspan font-weight="400">electric</tspan></text>`);
     o.push(text(tx, y + s * 0.92, d.tx.sub, { fs: fs * 0.9, fill: GREY }));
     const y2 = y + s + 3;
