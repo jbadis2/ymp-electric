@@ -3,8 +3,7 @@
  * alignment, auto pitch and basemap buttons (syncControls).
  */
 import { BASEMAPS } from './map.js?v=__BUILD__';
-import { localFrame } from './geo.js?v=__BUILD__';
-import { area } from './fill.js?v=__BUILD__';
+import { landArea } from './geo.js?v=__BUILD__';
 import { emptyEdits } from './edit.js?v=__BUILD__';
 import { t, parseNum } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS, CONFIGS, TABLE_SIZES_TEXT_MAX } from './state.js?v=__BUILD__';
@@ -52,7 +51,6 @@ export function createSidebar(app) {
     app.toastDeleted({ zones: 1 });
   }
   function renderZones() {
-    const f = state.origin ? localFrame(...state.origin) : null;
     const fill1 = (ul, list, sel, name, onSel, onDel) => {
       ul.textContent = '';
       list.forEach((z, i) => {
@@ -61,7 +59,7 @@ export function createSidebar(app) {
         const nm = document.createElement('button');
         nm.type = 'button';
         nm.className = 'ly-zone-name';
-        const a = f ? area(z.map(([lon, lat]) => f.toLocal(lon, lat))) : 0;
+        const a = landArea(z);
         nm.innerHTML = '<b></b><span></span>';
         nm.querySelector('b').textContent = name(i + 1);
         nm.querySelector('span').textContent = `${F.int.format(Math.round(a))} m²`;

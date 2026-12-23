@@ -2,9 +2,9 @@
  * PV Layout — computation and results: inputs, fill, table edits, manual electrical
  * design, and the summary lines / sheet data used by exports and print.
  */
-import { localFrame, lonLatToMerc, mercToLonLat, wgsToEgsa } from './geo.js?v=__BUILD__';
+import { landArea, localFrame, lonLatToMerc, mercToLonLat, wgsToEgsa } from './geo.js?v=__BUILD__';
 import {
-  DEFAULTS, LIMITS, autoPitch, parseTableSizes, validate, tableGeom, area, selfIntersects, sitesOverlap, fill,
+  DEFAULTS, LIMITS, autoPitch, parseTableSizes, validate, tableGeom, selfIntersects, sitesOverlap, fill,
   carryRemoved, summary, tableBreakdown, edgeLengths,
 } from './fill.js?v=__BUILD__';
 import { assignIds, fitChecker, applyEdits, hasEdits, findConflicts, emptyEdits } from './edit.js?v=__BUILD__';
@@ -157,7 +157,7 @@ export function createResults(app) {
     siteLocal = null;
     if (state.sites.length) {
       siteLocal = localSites(state);
-      siteLocal.area = siteLocal.sites.reduce((sum, r) => sum + area(r), 0);
+      siteLocal.area = state.sites.reduce((sum, r) => sum + landArea(r), 0);
     } else { app.layout = null; state.filled = false; }
     app.roadShapes = geographicRoads(state.roads, state.sites, state.origin);
     const mercator = (ring) => ring.map(([lon, lat]) => lonLatToMerc(lon, lat));

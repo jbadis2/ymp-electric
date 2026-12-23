@@ -156,6 +156,23 @@ export function localFrame(lon0, lat0) {
   };
 }
 
+/**
+ * Land area of a lon/lat ring, m². In Greece it is measured on the ΕΓΣΑ87 grid, as
+ * topographic drawings and the cadastre state it (the grid is up to 0.08% smaller
+ * than the ground near 24° E); elsewhere on the local plane.
+ */
+export function landArea(ring) {
+  if (ring.length < 3) return 0;
+  const plane = ring.every(([lon, lat]) => isGreeceLonLat(lon, lat)) ? wgsToEgsa : localFrame(...ring[0]).toLocal;
+  const pts = ring.map(([lon, lat]) => plane(lon, lat));
+  const [x0, y0] = pts[0];
+  let s = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    s += (pts[i][0] - x0) * (pts[i + 1][1] - y0) - (pts[i + 1][0] - x0) * (pts[i][1] - y0);
+  }
+  return Math.abs(s) / 2;
+}
+
 /* ── coordinate text ─────────────────────────────────────────────────── */
 /** "38.1234" | "38,1234" | "38°07'24.2\"N" → degrees, or NaN. */
 export function parseAngle(raw) {

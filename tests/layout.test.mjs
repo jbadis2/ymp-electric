@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  egsaToWgs, wgsToEgsa, tmForward, tmInverse, GRS80, EGSA87, localFrame,
+  egsaToWgs, wgsToEgsa, tmForward, tmInverse, GRS80, EGSA87, localFrame, landArea,
   lonLatToMerc, mercToLonLat, parsePoint, parsePointList, parseKml, parseGeoJson, parseAngle,
 } from '../assets/js/tools/layout/geo.js';
 import { fill, summary, tableGeom, autoPitch, area, selfIntersects, validate, DEFAULTS } from '../assets/js/tools/layout/fill.js';
@@ -267,4 +267,21 @@ test('project sheet: zoomed-in framing stays inside the locked work area in both
     assert.ok(w > 0 && h > 0 && w <= fullW && h <= fullH);
     assert.ok(w < fullW || h < fullH);
   }
+});
+
+/* ── land area ───────────────────────────────────────────────────────── */
+test('land area: a plot in ΕΓΣΑ87 has the area of the topographic drawing', () => {
+  const plot = [[397000, 4335000], [397160, 4335000], [397160, 4335100], [397000, 4335100]];
+  const ring = plot.map(([E, N]) => egsaToWgs(E, N));
+  near(landArea(ring), 16000, 0.01, 'plot');
+  near(landArea([...ring].reverse()), 16000, 0.01, 'plot, other direction');
+  const f = localFrame(...ring[0]);
+  assert.ok(area(ring.map((p) => f.toLocal(...p))) > 16008, 'the ground is larger than the grid here');
+  assert.equal(landArea(ring.slice(0, 2)), 0);
+});
+
+test('land area: outside Greece it is the area on the ground', () => {
+  const f = localFrame(2.35, 48.85);
+  const ring = [[0, 0], [100, 0], [100, 100], [0, 100]].map((p) => f.toLonLat(...p));
+  near(landArea(ring), 10000, 0.01, 'Paris');
 });

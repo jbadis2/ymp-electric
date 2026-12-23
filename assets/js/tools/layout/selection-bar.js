@@ -3,8 +3,7 @@
  * is being drawn it shows the next step instead, with Finish and Cancel.
  */
 import { t } from '../../i18n.js?v=__BUILD__';
-import { area } from './fill.js?v=__BUILD__';
-import { localFrame } from './geo.js?v=__BUILD__';
+import { landArea, localFrame } from './geo.js?v=__BUILD__';
 
 const CHIPS = 6;    // more inverters than this go in a list
 
@@ -77,8 +76,7 @@ export function createSelectionBar(app) {
 
   const panelsOf = (strings) => strings.reduce((n, { modules }) => n + modules.length, 0);
   function ringText(ring) {
-    const f = localFrame(...(state.origin || ring[0]));
-    return `${F.int.format(Math.round(area(ring.map((p) => f.toLocal(...p)))))} m²`;
+    return `${F.int.format(Math.round(landArea(ring)))} m²`;
   }
 
   /** Fill the section of each kind; returns the title. */

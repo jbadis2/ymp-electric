@@ -2,8 +2,7 @@
  * PV Layout — project actions: search, coordinates dialog, file open / import (project, KML,
  * GeoJSON), clear, restore, new project; load and session reset.
  */
-import { localFrame, parsePoint, parsePointList, parseKmlRings, parseGeoJson } from './geo.js?v=__BUILD__';
-import { area } from './fill.js?v=__BUILD__';
+import { landArea, parsePoint, parsePointList, parseKmlRings, parseGeoJson } from './geo.js?v=__BUILD__';
 import { emptyEdits } from './edit.js?v=__BUILD__';
 import { hasSavedView } from './state.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
@@ -21,8 +20,7 @@ export function createProject(app) {
     app.siteChanged();
     app.select({ kind: 'site', ids: new Set([state.sites.length - 1]) });
     if (fit) map.fitLonLat(r);
-    const f = localFrame(...state.origin);
-    toast(t('ly.toast.site', { a: fmtArea(area(r.map(([lon, lat]) => f.toLocal(lon, lat)))) }));
+    toast(t('ly.toast.site', { a: fmtArea(landArea(r)) }));
   }
 
   /* ── search ──────────────────────────────────────────────────────── */
