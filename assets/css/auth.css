@@ -32,7 +32,7 @@
 .auth-scene.is-dusk::after {
   background:
     linear-gradient(to top, rgba(8, 14, 13, .82), rgba(8, 14, 13, .5) 60px, transparent 190px),
-    linear-gradient(to bottom, rgba(16, 27, 36, .46), rgba(16, 27, 36, .34) 26%, transparent 58%);
+    linear-gradient(to bottom, rgba(16, 27, 36, .38), rgba(16, 27, 36, .25) 26%, transparent 58%);
 }
 .auth-scene.is-day::after {
   background:
