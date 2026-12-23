@@ -177,7 +177,7 @@ export function createStore(app) {
     state.sites = g.b; state.zones = g.z; state.roads = g.roads; state.origin = g.o; state.removed = new Set(g.r);
     state.edits = parseEdits(g.e);
     state.manualElectrical = parseManualElectrical(g.el);
-    app.selectedVertex = null; app.selectedZone = -1; app.selectedSite = -1; app.drawing = null;
+    app.selectedVertex = null; app.selectedZone = -1; app.selectedSite = app.selectedRoad = -1; app.drawing = null;
     app.cmd = null; app.tableDrag = null; app.selBox = null;
     if (app.mode === 'road' || app.mode === 'electrical') app.setMode('pan');
     if (JSON.stringify(before.f) !== JSON.stringify(g.f)) {

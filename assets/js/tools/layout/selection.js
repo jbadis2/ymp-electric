@@ -17,6 +17,7 @@ export function createSelection(app) {
     if (electrical) return electrical;
     if (app.selection.size && app.layout) return { kind: 'tables', ids: app.selection };
     if (app.selectedVertex) return { kind: 'corner', ids: only(0), vertex: app.selectedVertex };
+    if (state.roads[app.selectedRoad]) return { kind: 'road', ids: only(app.selectedRoad) };
     if (state.zones[app.selectedZone]) return { kind: 'zone', ids: only(app.selectedZone) };
     if (state.sites[app.selectedSite]) return { kind: 'site', ids: only(app.selectedSite) };
     return null;
@@ -26,13 +27,14 @@ export function createSelection(app) {
   function select(next) {
     const kind = next?.kind, id = next ? [...next.ids][0] : null;
     const zone = kind === 'zone' ? id : -1, site = kind === 'site' ? id : -1;
-    const lists = zone !== app.selectedZone || site !== app.selectedSite;
+    const lists = zone !== app.selectedZone || site !== app.selectedSite, road = app.pickedRoad();
     app.selectedZone = zone;
     app.selectedSite = site;
+    app.selectedRoad = kind === 'road' ? id : -1;
     app.selectedVertex = kind === 'corner' ? next.vertex : null;
     app.selection = kind === 'tables' ? new Set(next.ids) : new Set();
     controls().setSelection(ELECTRICAL.has(kind) ? next : null);
-    if (lists) app.renderZones();
+    if (lists || road !== app.pickedRoad()) app.renderZones();
     app.syncEditUi();
     controls().refresh();
     map.redraw();
@@ -61,6 +63,8 @@ export function createSelection(app) {
     if (line) return line;
     const table = tableAt(pt);
     if (table) return { kind: 'tables', ids: only(table) };
+    const road = app.roadAt(pt);
+    if (road >= 0) return { kind: 'road', ids: only(road) };
     const zone = zoneAt(pt);
     if (zone >= 0) return { kind: 'zone', ids: only(zone) };
     const site = siteUnder(pt);
@@ -85,6 +89,7 @@ export function createSelection(app) {
     const [id] = now.ids;
     if (now.kind === 'tables') app.deleteTables();
     else if (now.kind === 'corner') app.deleteVertex(now.vertex);
+    else if (now.kind === 'road') app.deleteRoad(id);
     else if (now.kind === 'zone') app.deleteZone(id);
     else if (now.kind === 'site') app.deleteSite(id);
     else controls().deleteSelected();

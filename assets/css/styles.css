@@ -1291,7 +1291,7 @@ html[data-tool="layout"] .footer { display: none; }
   #ly-sheet[data-page="a4p"] { page: ly-a4p; width: 210mm; height: 297mm; }
 }
 .ly-list-lbl { display: block; margin: 14px 0 6px; }
-#ly-sites li.sel { border-color: var(--accent); }
+#ly-sites li.sel, #ly-roads li.sel { border-color: var(--accent); }
 
 /* Selection bar on the map, the "Undo" message over it, and the toolbars around them */
 .ly-tools { flex-wrap: wrap; max-width: calc(100% - 82px); }

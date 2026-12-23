@@ -98,8 +98,9 @@ export function createLayoutTool({ root, toast, changed }) {
   app.aoiBox = null;         // { x0, y0, x1, y1 } while dragging a work area
   app.aoiDraft = null;       // work area drawn on the map, awaiting confirmation
   app.selectedZone = -1;
-  app.selectedVertex = null;  // { ring: 's<i>' (site) | zone index, index }
+  app.selectedVertex = null;  // { ring: 's<i>' (site) | 'r<i>' (road) | zone index, index }
   app.selectedSite = -1;
+  app.selectedRoad = -1;
   app.stale = false;         // inputs changed since the last fill
   app.layout = null;         // { result, mods: [{ key, m: Float64Array(8) }], tabs: [Float64Array(8)], frame }
   app.layoutBase = null;     // the fill before the manual edits: { tables (with ids), geom, frame, params, fits }

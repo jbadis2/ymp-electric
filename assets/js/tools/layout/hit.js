@@ -5,14 +5,48 @@
 import { lonLatToMerc, mercToLonLat } from './geo.js?v=__BUILD__';
 import { quadInBox, quadHitsBox } from './edit.js?v=__BUILD__';
 import { nearestRoadEdge } from './roads.js?v=__BUILD__';
+import { isRoad, roadUnder, visibleHandles } from './road-edit.js?v=__BUILD__';
 
 export function createHitTest(app) {
   const { state, map, underlay } = app;
 
   /* ── geometry helpers ────────────────────────────────────────────── */
-  const ringRef = (r) => (typeof r === 'string' ? state.sites[Number(r.slice(1))] : state.zones[r]);
+  const ringRef = (r) => (isRoad(r) ? state.roads[Number(r.slice(1))]?.points : typeof r === 'string' ? state.sites[Number(r.slice(1))] : state.zones[r]);
   const scr = (lon, lat) => map.lonLatToScreen(lon, lat);
+  /** The road whose points are shown: the selected one, or the one of the selected point. */
+  const pickedRoad = () => (isRoad(app.selectedVertex?.ring) ? Number(app.selectedVertex.ring.slice(1)) : app.selectedRoad);
+  /** The handles of that road on the screen, also while one is dragged. */
+  function roadHandles() {
+    const ring = `r${pickedRoad()}`, points = app.dragging?.points || ringRef(ring);
+    if (!points) return null;
+    const active = app.selectedVertex?.ring === ring ? app.selectedVertex.index : -1;
+    const q = points.map((p) => scr(...p)), { points: shown, mids } = visibleHandles(q, active);
+    return {
+      ring, active, vertices: shown.map((index) => ({ index, at: q[index] })),
+      mids: mids.map((index) => ({ index, at: [(q[index][0] + q[index + 1][0]) / 2, (q[index][1] + q[index + 1][1]) / 2] })),
+    };
+  }
+  function hitRoadHandle(pt) {
+    const handles = roadHandles(), finger = pt.e?.pointerType === 'touch';
+    if (!handles) return null;
+    let best = null, near = Infinity;
+    for (const [kind, list, reach] of [['vertex', handles.vertices, finger ? 18 : 9], ['mid', handles.mids, finger ? 14 : 8]]) {
+      for (const { index, at: [x, y] } of list) {
+        const d = Math.hypot(x - pt.sx, y - pt.sy);
+        if (d < reach && d < near) { near = d; best = { kind, ring: handles.ring, index }; }
+      }
+    }
+    return best;
+  }
+  function roadAt(pt) {
+    const { roads } = app.roadShapes, mpp = map.metresPerPixel();
+    return roadUnder([pt.sx, pt.sy], roads.map(({ axis, width, body }) => ({
+      axis: axis.map((p) => scr(...p)), half: width / 2 / mpp, body: body.map((ring) => ring.map((p) => scr(...p))),
+    })), 6);
+  }
   function hitHandle(pt) {
+    const onRoad = hitRoadHandle(pt);          // the selected road is on top
+    if (onRoad) return onRoad;
     const rings = [];
     state.sites.forEach((b, i) => rings.push([`s${i}`, b]));
     state.zones.forEach((z, i) => rings.push([i, z]));
@@ -146,7 +180,10 @@ export function createHitTest(app) {
     let best = null, bd = 12;
     const tryLL = (lon, lat) => { const [x, y] = scr(lon, lat); const d = Math.hypot(x - pt.sx, y - pt.sy); if (d < bd) { bd = d; best = [lon, lat]; } };
     const guides = app.mode === 'electrical' && app.electricalControls?.snapRoute() ? state.manualElectrical.trenches : [];
-    const lines = [...state.sites, ...state.zones, ...state.roads.map(({ points }) => points), ...guides,
+    // a road point being dragged does not catch on itself or on the ones beside it
+    const { points: dragged, at, road: own } = app.dragging || {};
+    const roads = state.roads.map((road) => (dragged && road === own ? dragged.filter((_, i) => Math.abs(i - at) > 1) : road.points));
+    const lines = [...state.sites, ...state.zones, ...roads, ...guides,
       ...(app.drawing?.length ? [app.drawing] : [])];
     for (const r of lines) for (const [lon, lat] of r) tryLL(lon, lat);
     if (app.layout && Math.min(app.layout.result.geom.mw, app.layout.result.geom.ml) / map.metresPerPixel() > 4) {
@@ -191,7 +228,7 @@ export function createHitTest(app) {
     const [nearX] = map.screenToMerc(pt.sx + 12, pt.sy);
     // a site edge first, then the middle of another road, then its edge
     const hit = nearestRoadEdge([x, y], app.roadSnapSites, nearX - x)
-      || (app.roadEdit < 0 && app.roadSnapRoads.map((rings) => nearestRoadEdge([x, y], rings, nearX - x)).find(Boolean));
+      || (app.roadEdit < 0 && (app.dragging?.snapRoads || app.roadSnapRoads).map((rings) => nearestRoadEdge([x, y], rings, nearX - x)).find(Boolean));
     if (!hit) return null;
     const point = mercToLonLat(...hit.point);
     return insideAoi(...point) ? point : null;
@@ -212,7 +249,7 @@ export function createHitTest(app) {
     ? [...lonLatToMerc(state.aoi[0], state.aoi[1]), ...lonLatToMerc(state.aoi[2], state.aoi[3])] : null;
 
   return {
-    ringRef, scr, hitHandle, moduleAt, removedAt, modulesAlong, liveTable, tableAt, tablesInBox, localDelta, zoneAt, siteAt, snapPt,
+    ringRef, scr, pickedRoad, roadHandles, roadAt, hitHandle, moduleAt, removedAt, modulesAlong, liveTable, tableAt, tablesInBox, localDelta, zoneAt, siteAt, snapPt,
     snapDraw, snapRoadPoint, allPoints, insideAoi, aoiMercator,
   };
 }
