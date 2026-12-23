@@ -1,14 +1,12 @@
 /**
- * Pitch Calculator — live SVG section.
+ * Pitch Calculator — flat technical section, as SVG.
  *
- * renderSection(): exact cross section of two consecutive rows in front, with
- *                  the rows, the roof and the shadow running back from it in
- *                  oblique projection, the design ray, dimensions and angles.
+ * renderSection(): exact cross section of two consecutive rows with the design
+ *                  ray, dimensions and angles. It is the drawing of the printed
+ *                  sheet, and of the page where the 3D view (view.js) cannot run.
  *
- * World coordinates are metres with y pointing up; everything in the section
- * plane is converted to screen pixels by one uniform "fit" transform, so it is
- * always to scale. The depth is a picture only: it is a fixed screen vector, so
- * lengths and angles on the back edges equal those of the section.
+ * World coordinates are metres with y pointing up; everything is converted to
+ * screen pixels by one uniform "fit" transform, so it is always to scale.
  * Texts and strokes are in screen pixels (the SVG is rendered 1:1 in its box).
  */
 
@@ -41,7 +39,7 @@ function fit(points, W, H, pad) {
 }
 
 /* ── drawing primitives (screen space) ───────────────────────────────── */
-class Canvas {
+export class Canvas {
   constructor(W, H) { this.W = W; this.H = H; this.small = W < 560; this.parts = []; this.defs = ''; }
   raw(s) { this.parts.push(s); }
   line(a, b, cls) { this.raw(`<line x1="${r1(a[0])}" y1="${r1(a[1])}" x2="${r1(b[0])}" y2="${r1(b[1])}" class="${cls}"/>`); }
@@ -140,55 +138,26 @@ ${this.parts.join('\n')}
   }
 }
 
-/* ── one row: its stand in the section plane ──────────────────────────── */
-function drawStand(cv, S, u, { a, h, k, s, L }, flat) {
-  const block = clamp(0.4 * k * s, 2, 11) / s;               // footing under each leg
-  const w = clamp(0.035 * L * s, 4, 15) / s;
-  const front = u + 0.03 * a, rear = u + 0.9 * a;
-  if (flat) cv.line(S(u - 0.02 * a, block), S(u + 0.97 * a, block), 'd-rail');
-  cv.line(S(front, 0), S(front, k + 0.03 * h), 'd-leg');
-  cv.line(S(rear, 0), S(rear, k + 0.9 * h), 'd-leg');
-  if (h * s > 46) cv.line(S(u + 0.6 * a, block), S(rear, k + 0.5 * h), 'd-brace');
-  for (const x of [front, rear]) cv.poly([S(x - w, 0), S(x + w, 0), S(x + w, block), S(x - w, block)], 'd-foot');
-}
-
-/* ── the table of modules, running back along v from its cut edge ─────── */
-function drawTable(cv, low, top, count, v, id) {
-  const t = norm(sub(top, low));
-  const n = [t[1], -t[0]];                                   // towards the sky
-  const L = len(sub(top, low));
-  const T = clamp(L * 0.02, 3.5, 8);                          // thickness of the frame
-  const at = (f, z = 0, off = 0) => add(add(mix(low, top, f), mul(n, off)), mul(v, z));
-  /* the glass, running back: modules, cells and the light on it */
-  cv.gradient(`${id}g`, at(0), at(1, 1), [0, 'd-glass-a'], [0.55, 'd-glass-b'], [1, 'd-glass-c']);
-  cv.poly([at(0), at(1), at(1, 1), at(0, 1)], 'd-glass', `${id}g`);
-  const across = 3;
-  if (L / count > 34) {
-    let cells = '';
-    const rows = count > 2 ? 4 : 6, cols = 4;
-    for (let i = 0; i < count; i++) for (let q = 1; q < rows; q++) cells += `M${pt(at((i + q / rows) / count))}L${pt(at((i + q / rows) / count, 1))}`;
-    for (let j = 0; j < across; j++) for (let q = 1; q < cols; q++) cells += `M${pt(at(0, (j + q / cols) / across))}L${pt(at(1, (j + q / cols) / across))}`;
-    cv.path(cells, 'd-cells');
+/* ── one row: modules with their frames, two purlins each, legs ────────── */
+function drawRow(cv, S, u, { a, h, k, s, L }, count) {
+  const low = S(u, k), top = S(u + a, k + h);
+  const t = norm(sub(top, low)), n = [-t[1], t[0]];           // n: into the table, away from the sky
+  const at = (f, off = 0) => add(mix(low, top, f), mul(n, off));
+  const T = clamp(L * s * 0.022, 3, 6), px = L * s;
+  const base = mul(norm(sub(S(1, 0), S(0, 0))), 5);
+  for (const f of [0.1, 0.88]) {
+    const foot = S(u + (f > 0.5 ? Math.max(f * a, 0.42 * h) : f * a), 0);
+    cv.line(foot, at(f, T), 'd-leg');
+    cv.line(sub(foot, base), add(foot, base), 'd-leg');
   }
-  cv.gradient(`${id}s`, at(0.35, 0.5), at(0.75, 0.6), [0, 'd-shine-0'], [0.5, 'd-shine-1'], [1, 'd-shine-0']);
-  cv.poly([at(0.42), at(0.62), at(0.78, 1), at(0.58, 1)], 'd-shine', `${id}s`);
-  let frames = '';
-  for (let i = 1; i < count; i++) frames += `M${pt(at(i / count))}L${pt(at(i / count, 1))}`;
-  for (let j = 1; j < across; j++) frames += `M${pt(at(0, j / across))}L${pt(at(1, j / across))}`;
-  cv.path(frames, 'd-frames');
-  cv.poly([at(0), at(1), at(1, 1), at(0, 1)], 'd-outline');
-  /* the cut: purlins, frame and glass of each module */
-  const gap = count > 1 ? 1.6 / L : 0;
+  const gap = count > 1 ? 1.5 / px : 0;
   for (let i = 0; i < count; i++) {
     const f0 = i / count + (i ? gap : 0), f1 = (i + 1) / count - (i < count - 1 ? gap : 0);
-    if (L / count > 26) {
-      for (const q of [0.22, 0.78]) {
-        const f = (i + q) / count, w = 3.4 / L;
-        cv.poly([at(f - w, 0, -T), at(f + w, 0, -T), at(f + w, 0, -T - 6), at(f - w, 0, -T - 6)], 'd-purlin');
-      }
+    if (px / count > 26) for (const q of [0.22, 0.78]) {
+      const f = (i + q) / count, w = 3 / px;
+      cv.poly([at(f - w, T), at(f + w, T), at(f + w, T + 5), at(f - w, T + 5)], 'd-purlin');
     }
-    cv.poly([at(f0, 0, -T), at(f1, 0, -T), at(f1), at(f0)], 'd-frame');
-    cv.line(at(f0, 0, 0.6), at(f1, 0, 0.6), 'd-edge');
+    cv.poly([at(f0), at(f1), at(f1, T), at(f0, T)], 'd-module');
   }
 }
 
@@ -208,23 +177,18 @@ function section(W, H, mode, input, r, fmt, sheet) {
   const toSun = [-Math.cos(al), Math.sin(al)];
   const top1 = P(a, k + h);
 
-  /* fit: both rows, a ray of a readable length, the depth and the labels */
-  const pad = small ? { l: 30, r: 14, t: gamma ? 56 : 78, b: gamma ? 96 : 112 } : { l: 84, r: 24, t: gamma ? 40 : 84, b: gamma ? 108 : 146 };
-  if (sheet) { pad.t = 26; pad.b = 122; }           // the title stands above the drawing there
+  /* fit: both rows, a ray of a readable length and the labels */
+  const pad = small ? { l: 30, r: 14, t: 56, b: gamma ? 96 : 112 } : { l: 84, r: 24, t: sheet ? 26 : 48, b: gamma && !sheet ? 108 : 122 };
   const rows = [P(0, 0), P(0, k), top1, P(d, 0), P(d + a, 0), P(d + a, k + h)];
-  const s0 = fit(rows, W, H, pad).s;
-  const depthAngle = clamp(gamma + beta + 34, 64, 140) * D2R;
-  const depthLen = clamp(0.36 * L * s0, 14, small ? 56 : Math.min(150, (gamma ? 0.2 : 0.26) * H));
-  const back = mul([Math.cos(depthAngle), Math.sin(depthAngle)], depthLen);   // y up
-  /* β sits between table and roof line, clear of the brace and the rear leg; where that is too narrow, past the top end */
+  /* β sits between table and roof line, clear of the rear leg; where that is too narrow, past the top end */
   const betaRoom = small ? 11 : 17;
   const betaFits = (scale) => betaRoom / Math.sin(Math.max(beta, 0.5) * D2R / 2) + 15 <= 0.6 * L * scale;
   const boxFor = (hOff, px) => [
     ...rows,
     [P(d, -(small ? 84 : 100) / px)[0], P(d, 0)[1]],                          // the dimensions stand off a steep roof sideways
-    add(top1, mul(toSun, (small ? 120 : 200) / px)),
+    add(top1, mul(toSun, (small ? 90 : 130) / px)),
     P(d + a + (hOff + (small ? 14 : 104)) / px, k + h / 2),                   // end of the h label
-    add(add(P(d + a, k + h), mul(back, 1 / px)), mul([-Math.sin(g + beta * D2R), Math.cos(g + beta * D2R)], 34 / px)),
+    add(P(d + a, k + h), mul([-Math.sin(g + beta * D2R), Math.cos(g + beta * D2R)], 34 / px)),
   ];
   const wide = beta > 60 ? 62 : 46;
   const settle = (hOff) => {                        // labels are in pixels, the box in metres
@@ -236,14 +200,11 @@ function section(W, H, mode, input, r, fmt, sheet) {
   const hOff = inside && beta <= 60 ? 28 : wide;
   const f = settle(hOff);
   const s = f.s;
-  const drop = f.slack * (gamma ? 0.55 : 1);        // the roof stands low, the sky takes the rest
+  const drop = f.slack * 0.5;
   const toS = (p) => add(f.toS(p), [0, drop]);
   const S = (u, w) => toS(P(u, w));
-  const v = [back[0], -back[1]];
   const row = { a, h, k, s, L };
-
   const along = [Math.cos(g), -Math.sin(g)];        // roof direction on screen
-  const down = [Math.sin(g), Math.cos(g)];          // into the roof
   const o = S(0, 0);
   const roofY = (x) => o[1] - (x - o[0]) * Math.tan(g);
   const edgeL = [0, roofY(0)], edgeR = [W, roofY(W)];
@@ -251,62 +212,20 @@ function section(W, H, mode, input, r, fmt, sheet) {
   const hi1 = S(a, k + h), low2 = S(d, k);
   const dir = [toSun[0], -toSun[1]];
   const room = Math.min(
-    (hi1[0] - (small ? 30 : 64)) / Math.max(-dir[0], 1e-6),
-    (hi1[1] - (sheet ? 40 : small ? 74 : 84)) / Math.max(-dir[1], 1e-6),
+    (hi1[0] - 24) / Math.max(-dir[0], 1e-6),
+    (hi1[1] - (sheet ? 20 : 64)) / Math.max(-dir[1], 1e-6),
   );
-  const sun = add(hi1, mul(dir, Math.max(room, 60)));
+  const sun = add(hi1, mul(dir, Math.max(room, 40)));
 
-  /* sky: tone, then the light around the sun */
-  cv.gradient('pcSky', [0, 0], [0, H], [0, 'd-sky-a'], [1, 'd-sky-b']);
-  cv.poly([[0, 0], [W, 0], [W, H], [0, H]], 'd-sky', 'pcSky');
-  cv.glow('pcAir', sun, Math.max(0.62 * W, 260), [0, 'd-air-a'], [0.35, 'd-air-b'], [1, 'd-air-c']);
-  cv.poly([[0, 0], [W, 0], [W, H], [0, H]], 'd-air', 'pcAir');
-
-  /* light that reaches row 2, bounded below by the design ray */
-  const far = W + H;
-  const lit = [low2, S(d + a, k + h)];
-  const m = mix(...lit, 0.5);
-  cv.gradient('pcBeam', m, add(m, mul(dir, Math.min(0.8 * W, 900))), [0, 'd-beam-a'], [1, 'd-beam-b']);
-  cv.poly([lit[0], lit[1], add(lit[1], mul(dir, far)), add(lit[0], mul(dir, far))], 'd-beam', 'pcBeam');
-
-  /* roof: the surface running back, the shadows on it, the cut body */
-  const reach = mul(v, 1.28);
-  cv.gradient('pcTop', o, add(o, mul(down, reach[0] * down[0] + reach[1] * down[1])), [0, 'd-top-a'], [1, 'd-top-b']);
-  const shift = mul(along, W);                    // wide enough for any depth vector
-  cv.poly([sub(edgeL, shift), add(edgeR, shift), add(add(edgeR, shift), reach), add(sub(edgeL, shift), reach)], 'd-top', 'pcTop');
-  const step = GRID_STEPS.find((q) => q * s >= (small ? 34 : 52)) ?? 1000;      // metric joints, as on the scale bar
-  const joint = mul(along, step * s);
-  const first = -Math.ceil((o[0] + W) / joint[0]), last = Math.ceil((2 * W - o[0]) / joint[0]);
-  let joints = '';
-  if (last - first < 400) for (let i = first; i <= last; i++) joints += `M${pt(add(o, mul(joint, i)))}L${pt(add(add(o, mul(joint, i)), reach))}`;
-  for (const z of [0.33, 0.66]) joints += `M${pt(add(sub(edgeL, shift), mul(reach, z)))}L${pt(add(add(edgeR, shift), mul(reach, z)))}`;
-  cv.path(joints, 'd-joints');
-  cv.line(add(sub(edgeL, shift), reach), add(add(edgeR, shift), reach), 'd-far');
-  const strip = (u0, u1, cls, fill) => cv.poly([S(u0, 0), S(u1, 0), add(S(u1, 0), v), add(S(u0, 0), v)], cls, fill);
-  strip(0, a, 'd-under');
-  cv.gradient('pcNext', S(d + a, 0), S(d + a, 0).map((q, i) => q + along[i] * Math.min(0.9 * c * s + 20, 240)), [0, 'd-next-a'], [1, 'd-next-b']);
-  strip(d, d + a + c, 'd-next', 'pcNext');
-  if (!noShade) strip(a, d, 'd-shadow');
-  const slab = small ? 7 : 11;
-  const deep = Math.max(H, edgeL[1], edgeR[1]) + 40;
-  cv.gradient('pcBody', o, add(o, mul(down, small ? 150 : 260)), [0, 'd-body-a'], [1, 'd-body-b']);
-  cv.poly([edgeL, edgeR, [W, deep], [0, deep]], 'd-body', 'pcBody');
-  const lower = mul([0, 1], slab / Math.cos(g));
-  cv.poly([edgeL, edgeR, add(edgeR, lower), add(edgeL, lower)], 'd-slab');
-  cv.line(add(edgeL, lower), add(edgeR, lower), 'd-slabline');
-
-  /* row 1, then the shadow volume it leaves, then row 2 */
-  drawStand(cv, S, 0, row, !gamma);
-  drawTable(cv, S(0, k), hi1, stack, v, 'pcA');
-  if (!noShade) {
-    cv.gradient('pcShade', hi1, S(a, 0), [0, 'd-shade-a'], [1, 'd-shade-b']);
-    cv.poly([hi1, low2, add(low2, v), add(hi1, v)], 'd-plane');
-    cv.line(add(hi1, v), add(low2, v), 'd-planeline');
-    cv.poly([hi1, low2, S(d, 0), S(a, 0)], 'd-shade', 'pcShade');
-  }
-  drawStand(cv, S, d, row, !gamma);
-  drawTable(cv, low2, S(d + a, k + h), stack, v, 'pcB');
+  /* the shadow behind row 1, the roof with its hatching */
+  if (!noShade) cv.poly([hi1, low2, S(d, 0), S(a, 0)], 'd-shade');
+  let hatch = '';
+  const size = 9, lean = add(mul(along, -size), [size * Math.sin(g), size * Math.cos(g)]);
+  for (let q = 0; q <= W / along[0]; q += 12) { const p = add(edgeL, mul(along, q)); hatch += `M${pt(p)}L${pt(add(p, lean))}`; }
+  cv.path(hatch, 'd-hatch');
   cv.line(edgeL, edgeR, 'd-ground');
+  drawRow(cv, S, 0, row, stack);
+  drawRow(cv, S, d, row, stack);
 
   /* angles */
   const span = len(sub(hi1, low2));
@@ -337,27 +256,24 @@ function section(W, H, mode, input, r, fmt, sheet) {
 
   /* the design ray: from the sun, past the top of row 1, to the foot of row 2 */
   const end = noShade ? hi1 : low2;
-  cv.gradient('pcRay', sun, end, [0, 'd-ray-a'], [0.3, 'd-ray-b'], [1, 'd-ray-b']);
-  cv.line(sun, end, 'd-raycase');
-  cv.raw(`<line x1="${r1(sun[0])}" y1="${r1(sun[1])}" x2="${r1(end[0])}" y2="${r1(end[1])}" class="d-raycore" stroke="url(#pcRay)"/>`);
-  cv.glow('pcSun', sun, small ? 46 : 78, [0, 'd-sun-a'], [0.16, 'd-sun-a'], [0.24, 'd-sun-b'], [1, 'd-sun-c']);
-  cv.raw(`<circle cx="${r1(sun[0])}" cy="${r1(sun[1])}" r="${small ? 46 : 78}" fill="url(#pcSun)"/>`);
-  for (const p of noShade ? [hi1] : [hi1, low2]) cv.circle(p, 4, 'd-node');
+  cv.line(sun, end, 'd-raycore');
+  cv.circle(sun, 9, 'd-sun');
+  for (const p of noShade ? [hi1] : [hi1, low2]) cv.circle(p, 3.5, 'd-node');
 
   /* dimensions: along the roof below it; length and height on the free side */
   const [near, second] = small ? [38, 70] : [48, 88];
   cv.group('a', () => cv.measure(S(0, 0), S(a, 0), near, `a = ${fmt.m(a)}`, '', { over: -1 }));
   cv.group('c', () => cv.measure(S(a, 0), S(d, 0), near, `c = ${fmt.m(c)}`, 'accent'));
   cv.group('d', () => cv.measure(S(0, 0), S(d, 0), second, `d = ${fmt.m(d)}`, 'strong'));
-  cv.group('L', () => cv.measure(add(low2, v), add(S(d + a, k + h), v), -20, `L = ${fmt.m(L)}`));
+  cv.group('L', () => cv.measure(low2, S(d + a, k + h), -20, `L = ${fmt.m(L)}`));
   cv.group('h', () => cv.measure(S(d + a, k + h), S(d + a, k), -hOff, `h = ${fmt.m(h)}`, '', { beside: along }));
 
-  /* scale bar, as on the map of PV Layout */
+  const step = GRID_STEPS.find((q) => q * s >= (small ? 34 : 52)) ?? 1000;
   const bar = step * s;
   const x0 = gamma ? W - 16 - bar : 16;             // on the free side of the roof
-  cv.path(`M${r1(x0)},${H - 22}v6h${r1(bar)}v-6`, 'd-scale');
-  cv.text([gamma ? x0 - 9 : x0 + bar + 9, H - 18], fmt.len(step), 'd-scaletext', 0, gamma ? 'end' : 'start');
-
+  const y0 = H - (gamma && !small && !sheet ? 60 : 22);                        // on the page the title stands in that corner
+  cv.path(`M${r1(x0)},${r1(y0)}v6h${r1(bar)}v-6`, 'd-scale');
+  cv.text([gamma ? x0 - 9 : x0 + bar + 9, y0 + 4], fmt.len(step), 'd-scaletext', 0, gamma ? 'end' : 'start');
   return cv.svg();
 }
 

@@ -14,6 +14,7 @@
  */
 import { calculate, validate, DEFAULTS, MODES } from './calc.js?v=__BUILD__';
 import { renderSection } from './diagrams.js?v=__BUILD__';
+import { createView } from './view.js?v=__BUILD__';
 import { t, numberFormat, parseNum } from '../../i18n.js?v=__BUILD__';
 import './strings.js?v=__BUILD__';
 
@@ -80,6 +81,7 @@ export function createPitchTool({ root, toast, changed }) {
     tabs: [...root.querySelectorAll('.mode')],
     betaRange: $('#pc-beta-range'),
     diagram: $('#pc-diagram'),
+    title: $('.diagram-card h3'),
     results: $('.results'),
   };
   const out = (id) => $(`#pc-out-${id}`);
@@ -180,9 +182,25 @@ export function createPitchTool({ root, toast, changed }) {
   }
 
   let sheet = false;   // true while the page is being printed
+  let view;            // the 3D view; null where WebGL is not available
   function drawDiagram() {
     if (!last || root.hidden) return;
-    renderSection(els.diagram, last.mode, last.input, last.result, fmt, { sheet });
+    const { mode, input, result } = last;
+    els.title.textContent = t(sheet ? 'pc.diagram.title' : 'pc.view.title');
+    if (sheet) { renderSection(els.diagram, mode, input, result, fmt, { sheet }); return; }
+    if (view === undefined) {
+      const canvas = document.createElement('canvas'), overlay = document.createElement('div');
+      canvas.className = 'pc-3d'; overlay.className = 'pc-over';
+      try { view = { ...createView(canvas, overlay), parts: [canvas, overlay] }; } catch { view = null; }
+      canvas.addEventListener('webglcontextlost', () => { view = null; drawDiagram(); });
+    }
+    if (!view) {
+      els.title.textContent = t('pc.diagram.title');
+      renderSection(els.diagram, mode, input, result, fmt);
+      return;
+    }
+    if (view.parts[0].parentNode !== els.diagram) els.diagram.replaceChildren(...view.parts);
+    view.show(mode, input, result, fmt, els.diagram.clientWidth, els.diagram.clientHeight);
   }
 
   /* pointing at an input or a result picks out its quantity in the drawing */

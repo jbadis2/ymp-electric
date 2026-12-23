@@ -2131,7 +2131,7 @@ html[data-tool="layout"] .toast {
 
   /* the section: a scene that fills its box */
   #tool-pitch .diagram-card { position: relative; padding: 0; overflow: hidden; background: var(--pc-sky); }
-  #tool-pitch .diagram-card .card-head { justify-content: flex-start; position: absolute; z-index: 1; inset: 0 0 auto; margin: 0; padding: 16px 20px; pointer-events: none; }
+  #tool-pitch .diagram-card .card-head { justify-content: flex-end; position: absolute; z-index: 1; inset: auto 0 0; margin: 0; padding: 14px 18px; pointer-events: none; }
   #tool-pitch .diagram-card h3 { width: auto; }
   #tool-pitch .badge { background: var(--pc-sky); }
   #tool-pitch .diagram { position: absolute; inset: 0; display: grid; }
@@ -2143,7 +2143,7 @@ html[data-tool="layout"] .toast {
   #tool-pitch .diagram[data-pick] .d-q { opacity: .25; }
   #tool-pitch .diagram-card :is([data-pick~="c"] [data-k="c"], [data-pick~="d"] [data-k="d"], [data-pick~="L"] [data-k="L"],
     [data-pick~="alpha"] [data-k="alpha"], [data-pick~="beta"] [data-k="beta"], [data-pick~="gamma"] [data-k="gamma"]) { opacity: 1; }
-  #tool-pitch .diagram[data-pick] .d-dim { stroke-width: 2; }
+  #tool-pitch .diagram[data-pick] :is(.d-dim, .v-dim) { stroke-width: 2; }
 
   /* notes */
   #tool-pitch .notes h3 { margin-bottom: 10px; }
@@ -2153,16 +2153,17 @@ html[data-tool="layout"] .toast {
   @media (min-width: 1100px) {
     html[data-tool="pitch"] body { min-height: 100vh; display: flex; flex-direction: column; }
     html[data-tool="pitch"] .topbar { max-width: none; width: 100%; padding: 12px 20px; }
-    html[data-tool="pitch"] .layout { flex: 1; display: grid; width: 100%; max-width: none; padding: 0; }
+    html[data-tool="pitch"] .layout { width: 100%; max-width: 1360px; padding: 16px 20px; }
     html[data-tool="pitch"] .footer { display: none; }
-    #tool-pitch {
-      display: grid; grid-template: auto minmax(0, 1fr) / 320px minmax(0, 1fr);
-      border-top: 1px solid var(--line); background: var(--surface);
+    #tool-pitch {   /* one instrument of a fixed size, not a page that grows with the window */
+      display: grid; grid-template: auto minmax(0, 1fr) / 320px minmax(0, 1fr); overflow: hidden;
+      border: 1px solid var(--line); border-radius: 16px; background: var(--surface);
     }
     #tool-pitch .grid { display: contents; }
     #tool-pitch .card { border: 0; border-radius: 0; box-shadow: none; background: none; }
     #tool-pitch .modes { grid-area: 1 / 1; grid-template-columns: 1fr; margin: 0; padding: 16px 16px 4px; }
     #tool-pitch .inputs { grid-area: 2 / 1; position: static; padding: 16px; }
+    #tool-pitch[data-mode="pitched"] .group:first-child { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px; align-items: end; }
     #tool-pitch .results {
       grid-area: 1 / 2 / -1 / -1; display: flex; flex-direction: column; gap: 0;
       border-left: 1px solid var(--line);
@@ -2187,9 +2188,19 @@ html[data-tool="layout"] .toast {
     #tool-pitch .metrics dd { position: relative; top: 12px; margin-top: -8px; line-height: 64px; }   /* same baseline as the large figure */
     #tool-pitch .metrics .accent dd { top: 9px; }
 
-    #tool-pitch .diagram-card { flex: 1; min-height: 400px; border-block: 1px solid var(--line); background: var(--pc-sky); }
+    #tool-pitch .diagram-card { flex: none; height: 380px; border-block: 1px solid var(--line); background: var(--pc-sky); }
     #tool-pitch .notes { padding: 14px 24px 18px; }
     #tool-pitch .notes ul { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; padding-left: 16px; }
+  }
+
+  /* ── very wide: the notes beside the drawing ── */
+  @media (min-width: 1640px) {
+    html[data-tool="pitch"] .layout { max-width: 1660px; padding-block: 24px; }
+    #tool-pitch .results { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1000px) minmax(0, 1fr); }
+    #tool-pitch .hero { grid-column: 1 / -1; padding-block: 35px 33px; }
+    #tool-pitch .diagram-card { height: auto; min-height: 380px; border-bottom: 0; }
+    #tool-pitch .notes { padding: 20px 24px; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+    #tool-pitch .notes ul { grid-template-columns: 1fr; gap: 14px; }
   }
 
   /* ── narrow: the same parts as cards, one under the other ── */
@@ -2203,73 +2214,64 @@ html[data-tool="layout"] .toast {
     #tool-pitch .hero-sub { margin-top: 4px; text-wrap: pretty; }
     #tool-pitch .notes { border-style: solid; background: var(--surface); }
     #tool-pitch .metrics { grid-template-columns: 1fr 1fr; gap: 12px 16px; padding-top: 14px; border-top: 1px solid var(--line); }
-    #tool-pitch .diagram-card { height: clamp(330px, 66vw, 560px); }
+    #tool-pitch .diagram-card { height: clamp(320px, 52vw, 400px); }
+    #tool-pitch .diagram-card .card-head { inset: 0 0 auto; justify-content: flex-start; }
   }
+
+  /* the 3D view and the dimensions over it */
+  #tool-pitch .diagram-card {
+    --v-lime: #c8f03c;
+    background:
+      radial-gradient(90% 120% at 0% 0%, rgba(255, 240, 160, .16), transparent 55%),
+      linear-gradient(180deg, color-mix(in srgb, #5b8def 26%, var(--bg)), color-mix(in srgb, #5b8def 7%, var(--bg)) 78%);
+  }
+  #tool-pitch :is(.pc-3d, .pc-over) { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #tool-pitch .pc-3d { cursor: grab; touch-action: pan-y; }
+  #tool-pitch .pc-3d:active { cursor: grabbing; }
+  #tool-pitch .pc-over { pointer-events: none; }
+  #tool-pitch .v-sun-a { stop-color: #fff3b4; }
+  #tool-pitch .v-sun-b { stop-color: #ffe14a; stop-opacity: .55; }
+  #tool-pitch .v-sun-c { stop-color: #ffe14a; stop-opacity: 0; }
+  #tool-pitch .v-ray-a { stop-color: #ffe76a; }
+  #tool-pitch .v-ray-b { stop-color: var(--v-lime); }
+  #tool-pitch .v-case { stroke: rgba(10, 16, 28, .55); stroke-width: 5; }
+  #tool-pitch .v-ray { stroke-width: 2.2; }
+  #tool-pitch .v-node { fill: #10161f; stroke: var(--v-lime); stroke-width: 2.2; }
+  #tool-pitch .v-lead { stroke: rgba(255, 255, 255, .42); stroke-width: 1; }
+  #tool-pitch .v-dim { stroke: rgba(255, 255, 255, .72); stroke-width: 1.2; }
+  #tool-pitch .v-tick { stroke: #fff; stroke-width: 1.8; }
+  #tool-pitch .v-text { font: 600 13px var(--font-num); fill: #fff; }
+  #tool-pitch .v-text.strong { font-size: 16px; font-weight: 700; }
+  #tool-pitch .v-text.accent { fill: var(--v-lime); font-weight: 700; }
+  #tool-pitch :is(.v-dim, .v-tick).accent { stroke: var(--v-lime); }
+  #tool-pitch .v-ext { stroke: color-mix(in srgb, var(--ink) 45%, transparent); }
+  #tool-pitch .v-dim.out { stroke: var(--ink-2); }
+  #tool-pitch .v-tick.out { stroke: var(--ink); }
+  #tool-pitch .v-text.out { fill: var(--ink); }
+  #tool-pitch .v-tag { fill: color-mix(in srgb, var(--bg) 72%, transparent); }
+  #tool-pitch .v-tag.cut { fill: rgba(20, 26, 36, .82); }
+  #tool-pitch .v-ref { stroke: rgba(255, 255, 255, .75); stroke-dasharray: 5 4; }
+  #tool-pitch .v-sector { fill: rgba(255, 255, 255, .16); }
+  #tool-pitch .v-sector.sun { fill: var(--v-lime); }
+  #tool-pitch .v-arc { fill: none; stroke: #fff; stroke-width: 1.5; }
+  #tool-pitch .v-arc.sun { stroke: var(--v-lime); }
+  #tool-pitch .v-greek { font: italic 500 19px var(--font-greek); fill: #fff; stroke: rgba(10, 16, 28, .6); stroke-width: 4; paint-order: stroke; }
+  #tool-pitch .v-greek.sun { fill: #10161f; stroke: none; font-weight: 700; }
+  #tool-pitch .v-greek.out { fill: var(--ink); stroke: none; }
 }
 
-/* ── the section drawing: same on screen and on the printed sheet ─────── */
-#tool-pitch {
-  --sc-accent: var(--pop); --sc-on: var(--on-pop);
-  --sc-air: #5b8def;                                                      /* tint of the sky */
-  --sc-glass-1: #14294f; --sc-glass-2: #22488f; --sc-glass-3: #4c7fd4;    /* the modules of the main menu and the map */
-  --sc-sky: color-mix(in srgb, var(--sc-air) 20%, var(--bg));
-  --sc-light: #fff0a0;
-  --sc-roof: color-mix(in srgb, var(--ink) 25%, var(--surface));
-  --sc-body: color-mix(in srgb, var(--ink) 9%, var(--surface));
-  --sc-metal: color-mix(in srgb, var(--ink) 62%, var(--surface));
-}
+/* ── the flat section: the printed sheet, and the page without WebGL ───── */
+#tool-pitch { --sc-accent: var(--pop); --sc-on: var(--on-pop); }
 #tool-pitch .diagram svg { overflow: hidden; }
-#tool-pitch .d-sky-a { stop-color: var(--sc-sky); }
-#tool-pitch .d-sky-b { stop-color: color-mix(in srgb, var(--sc-air) 6%, var(--surface)); }
-#tool-pitch .d-air-a { stop-color: var(--sc-light); stop-opacity: .26; }
-#tool-pitch .d-air-b { stop-color: var(--sc-light); stop-opacity: .06; }
-#tool-pitch .d-air-c { stop-color: var(--sc-light); stop-opacity: 0; }
-#tool-pitch .d-beam-a { stop-color: var(--sc-light); stop-opacity: .1; }
-#tool-pitch .d-beam-b { stop-color: var(--sc-light); stop-opacity: 0; }
-#tool-pitch .d-sun-a { stop-color: #ffee9c; }
-#tool-pitch .d-sun-b { stop-color: #ffe14a; stop-opacity: .5; }
-#tool-pitch .d-sun-c { stop-color: #ffe14a; stop-opacity: 0; }
-
-#tool-pitch .d-top-a { stop-color: var(--sc-roof); }
-#tool-pitch .d-top-b { stop-color: color-mix(in srgb, var(--sc-roof) 72%, var(--sc-sky)); }
-#tool-pitch .d-joints { fill: none; stroke: color-mix(in srgb, var(--ink) 9%, transparent); }
-#tool-pitch .d-far { stroke: color-mix(in srgb, var(--ink) 26%, transparent); }
-#tool-pitch .d-under { fill: rgba(9, 18, 48, .24); }
-#tool-pitch .d-next-a { stop-color: rgb(9, 18, 48); stop-opacity: .24; }
-#tool-pitch .d-next-b { stop-color: rgb(9, 18, 48); stop-opacity: 0; }
-#tool-pitch .d-shadow { fill: rgba(9, 18, 48, .58); }
-#tool-pitch .d-body-a { stop-color: var(--sc-body); }
-#tool-pitch .d-body-b { stop-color: color-mix(in srgb, var(--ink) 3%, var(--surface)); }
-#tool-pitch .d-slab { fill: color-mix(in srgb, var(--ink) 24%, var(--surface)); }
-#tool-pitch .d-slabline { stroke: color-mix(in srgb, var(--ink) 34%, var(--surface)); stroke-width: 1; }
-#tool-pitch .d-ground { stroke: var(--ink); stroke-width: 2; }
-
-#tool-pitch .d-shade-a { stop-color: #3d63c8; stop-opacity: .2; }
-#tool-pitch .d-shade-b { stop-color: #3d63c8; stop-opacity: .5; }
-#tool-pitch .d-plane { fill: color-mix(in srgb, var(--sc-accent) 3%, transparent); }
-#tool-pitch .d-planeline { stroke: color-mix(in srgb, var(--sc-accent) 45%, transparent); stroke-width: 1; }
-
-#tool-pitch .d-leg { stroke: var(--sc-metal); stroke-width: 4; }
-#tool-pitch .d-rail { stroke: var(--sc-metal); stroke-width: 3; }
-#tool-pitch .d-brace { stroke: var(--sc-metal); stroke-width: 2; }
-#tool-pitch .d-foot { fill: color-mix(in srgb, var(--ink) 48%, var(--surface)); }
-#tool-pitch .d-purlin { fill: var(--sc-metal); }
-#tool-pitch .d-frame { fill: color-mix(in srgb, #cfd8e3 88%, var(--ink)); stroke: #0c1424; stroke-width: .8; }
-#tool-pitch .d-edge { stroke: #6fa2f7; stroke-width: 2.4; }
-#tool-pitch .d-glass-a { stop-color: var(--sc-glass-1); }
-#tool-pitch .d-glass-b { stop-color: var(--sc-glass-2); }
-#tool-pitch .d-glass-c { stop-color: var(--sc-glass-3); }
-#tool-pitch .d-cells { fill: none; stroke: rgba(255, 255, 255, .13); stroke-width: .8; }
-#tool-pitch .d-frames { fill: none; stroke: #c3cede; stroke-width: 1.6; }
-#tool-pitch .d-outline { fill: none; stroke: #c3cede; stroke-width: 1.4; stroke-linejoin: round; }
-#tool-pitch .d-shine-0 { stop-color: #fff; stop-opacity: 0; }
-#tool-pitch .d-shine-1 { stop-color: #fff; stop-opacity: .2; }
-
-#tool-pitch .d-ray-a { stop-color: var(--sun-yellow); }
-#tool-pitch .d-ray-b { stop-color: var(--sc-accent); }
-#tool-pitch .d-raycase { stroke: color-mix(in srgb, var(--surface) 75%, transparent); stroke-width: 5; }
-#tool-pitch .d-raycore { stroke-width: 2.2; }
-#tool-pitch .d-node { fill: var(--surface); stroke: var(--sc-accent); stroke-width: 2.2; }
+#tool-pitch .d-ground { stroke: var(--ink); stroke-width: 1.8; }
+#tool-pitch .d-hatch { fill: none; stroke: color-mix(in srgb, var(--ink) 38%, transparent); }
+#tool-pitch .d-shade { fill: color-mix(in srgb, var(--ink) 11%, transparent); }
+#tool-pitch .d-leg { stroke: var(--ink-2); stroke-width: 2.4; }
+#tool-pitch .d-purlin { fill: var(--ink-2); }
+#tool-pitch .d-module { fill: #2a57a8; stroke: var(--ink); stroke-width: 1; }
+#tool-pitch .d-sun { fill: #f0c000; }
+#tool-pitch .d-raycore { stroke: var(--sc-accent); stroke-width: 1.8; }
+#tool-pitch .d-node { fill: var(--surface); stroke: var(--sc-accent); stroke-width: 2; }
 
 #tool-pitch .d-ext { stroke: color-mix(in srgb, var(--ink-3) 60%, transparent); stroke-width: 1; }
 #tool-pitch .d-ref { stroke: color-mix(in srgb, var(--ink) 55%, transparent); stroke-dasharray: 5 4; }
@@ -2279,9 +2281,8 @@ html[data-tool="layout"] .toast {
 #tool-pitch .d-dimtext.strong { font-size: 16px; font-weight: 700; }
 #tool-pitch .d-dim.strong { stroke: var(--ink); stroke-width: 1.4; }
 #tool-pitch :is(.d-dim, .d-tick).accent { stroke: var(--sc-accent); }
-#tool-pitch .d-dim.accent { stroke-width: 1.6; }
 #tool-pitch .d-dimtext.accent { fill: var(--sc-accent); font-weight: 700; }
-#tool-pitch .d-sector { fill: color-mix(in srgb, var(--ink) 12%, transparent); }
+#tool-pitch .d-sector { fill: color-mix(in srgb, var(--ink) 10%, transparent); }
 #tool-pitch .d-sector.sun { fill: var(--sc-accent); }
 #tool-pitch .d-arc { fill: none; stroke: var(--ink); stroke-width: 1.4; }
 #tool-pitch .d-arc.sun { stroke: var(--sc-accent); }
@@ -2290,11 +2291,7 @@ html[data-tool="layout"] .toast {
 #tool-pitch .d-greek.sun.in { fill: var(--sc-on); font-weight: 700; }
 #tool-pitch .d-scale { fill: none; stroke: var(--ink-2); stroke-width: 1.6; }
 #tool-pitch .d-scaletext { font: 600 11px var(--font-num); fill: var(--ink-2); }
-@media print {
-  #tool-pitch { --sc-accent: var(--sun-strong); --sc-on: #fff; }
-  #tool-pitch :is(.d-sky, .d-air) { display: none; }
-  #tool-pitch .d-sun-a { stop-color: #f0c000; }
-}
+@media print { #tool-pitch { --sc-accent: var(--sun-strong); --sc-on: #fff; } }
 @media screen and (max-width: 600px) { #tool-pitch .d-greek { font-size: 16px; } }
 
 /* ==========================================================================
