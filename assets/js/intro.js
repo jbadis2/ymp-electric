@@ -21,7 +21,7 @@
   var path = document.getElementById('ympIntroPath');
   var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-  var DRAW = 1600, GLOW = 600, FADE = 400;                // ms; GLOW and FADE as in styles.css
+  var DRAW = 1000, GLOW = 400, FADE = 300;                // ms; GLOW and FADE as in styles.css
   var WIDTH = 7, STEPS = 240;
   var TURNS = [33, 93.6, 157.4, 218.1];                   // middle of each turn, along the line
   var running = false, frame = 0, timer = 0, length = 0, times = null;
@@ -49,7 +49,7 @@
   function draw(elapsed) {
     var drawn = Math.max(.01, reached(elapsed / DRAW));
     var point = path.getPointAtLength(drawn);
-    line.setAttribute('stroke-width', WIDTH * Math.min(1, elapsed / 140));
+    line.setAttribute('stroke-width', WIDTH * Math.min(1, elapsed / 90));
     line.setAttribute('stroke-dasharray', drawn + ' ' + (length + WIDTH));
     tipLight.setAttribute('cx', point.x);
     tipLight.setAttribute('cy', point.y);

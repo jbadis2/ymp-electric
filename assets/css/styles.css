@@ -464,12 +464,12 @@ html.auth-leaving body { visibility: hidden; }        /* on the way to login.htm
 
 /* ── brand intro (first open of a visit, replay on logo click): the "String"
    symbol draws itself on its dark background, glows once, the overlay fades.
-   Script in assets/js/intro.js, which also holds the .6s and .4s below. ── */
+   Script in assets/js/intro.js, which also holds the .4s and .3s below. ── */
 .ymp-intro { display: none; }
 .intro-play .ymp-intro {
   position: fixed; inset: 0; z-index: 1000;
   display: grid; place-items: center; pointer-events: none;
-  background: #14181a; transition: opacity .4s ease;
+  background: #14181a; transition: opacity .3s ease;
   /* failsafe: never cover the app for long, even if intro.js does not run */
   animation: ymp-intro-failsafe 0s 4s forwards;
 }
@@ -482,7 +482,7 @@ html.auth-leaving body { visibility: hidden; }        /* on the way to login.htm
 /* the glow is a blurred copy, painted once: only its opacity moves */
 .ymp-intro-glow { opacity: 0; will-change: opacity; }
 .ymp-intro-glow use { filter: blur(5px); }
-.ymp-intro.is-lit .ymp-intro-glow { animation: ymp-intro-glow .6s ease-in-out forwards; }
+.ymp-intro.is-lit .ymp-intro-glow { animation: ymp-intro-glow .4s ease-in-out forwards; }
 
 @keyframes ymp-intro-glow { 45% { opacity: .9; } 100% { opacity: .2; } }
 @keyframes ymp-intro-failsafe { to { visibility: hidden; } }
