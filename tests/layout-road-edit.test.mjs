@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from '../assets/js/tools/layout/state.js';
+import { createStorageControls } from '../assets/js/tools/layout/storage-controls.js';
 import { createResults } from '../assets/js/tools/layout/results.js';
 import { createHitTest } from '../assets/js/tools/layout/hit.js';
 import { createSelection } from '../assets/js/tools/layout/selection.js';
@@ -91,11 +92,12 @@ function fixture(context) {
     underlay: { snapCorner: () => null, snapEdge: () => null },
     electricalControls: {
       refresh() {}, setSelection() {}, selected: () => null, equipmentAt: () => null, lineAt: () => null, startDrag: () => false,
-      cancelDrag() {}, dragging: () => false, snapRoute: () => false, dragTarget: () => null,
+      cancelDrag() {}, stationAngle: () => 0, dragging: () => false, snapRoute: () => false, dragTarget: () => null,
     },
   };
   Object.assign(app, createStore(app), { save: () => { saves++; } });
   Object.assign(app, createHitTest(app));
+  app.storageControls = createStorageControls(app);
   Object.assign(app, createSelection(app));
   Object.assign(app, createResults(app));
   Object.assign(app, createPanMode(app));
@@ -241,4 +243,23 @@ test('panels above a road keep the click', (context) => {
   app.select(null);
   f.click(x, y, { pointerType: 'touch' });
   assert.equal(app.selected().kind, 'tables');
+});
+
+test('a battery beside or on a road is picked before it; undo of either leaves the other', (context) => {
+  const { app, state, click, road, points } = fixture(context);
+  state.roads = [road([[-50, 0], [50, 0]], 6)];
+  state.storage = [{ id: 0, type: 'container', name: '', point: at(20, 0), rotation: 0, length: 6.06, width: 2.44, height: 2.9 }];
+  app.recompute();
+  click(20, 0);
+  assert.equal(app.selected().kind, 'storage');
+  assert.equal(app.pickedRoad(), -1);
+  click(-20, 0);
+  assert.equal(app.selected().kind, 'road');
+  assert.equal(app.selectedStorage, null);
+  app.updateRoad(0, { width: 8 });
+  assert.equal(state.roads[0].width, 8);
+  assert.equal(state.storage.length, 1);
+  app.undo();
+  assert.equal(state.roads[0].width, 6);
+  assert.deepEqual([state.storage.length, points()], [1, [[-50, 0], [50, 0]]]);
 });

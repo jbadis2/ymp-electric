@@ -44,7 +44,7 @@ function setup(context) {
   const app = {
     $, changed() {}, toast: (text) => toasts.push(text), root: { querySelector: $ }, form: { querySelectorAll: () => [] }, modes: {}, mode: 'pan',
     F: { plain: format, m0: format, m2: format, kwp: format, int: format, pct: format },
-    fmtLen: String, fmtArea: String, syncControls() {}, syncEditUi() {}, stale: false, selection: new Set(), selectedStorage: null,
+    fmtLen: String, fmtArea: String, syncControls() {}, syncEditUi() {}, stale: false, selection: new Set(), selectedStorage: null, selectedRoad: -1, pickedRoad: () => app.selectedRoad, roadAt: () => -1,
     map: {
       redraw() {}, setBasemap() {}, setClip() {}, setView() {}, fitLonLat() {},
       lonLatToScreen: (...p) => { const [x, y] = frame.toLocal(...p); return [x * SCALE, -y * SCALE]; }, screenToLonLat: (x, y) => geo(x / SCALE, -y / SCALE),
