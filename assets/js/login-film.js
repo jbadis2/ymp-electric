@@ -7,7 +7,7 @@
  * simply stays. With reduced motion or data saving no film is fetched.
  */
 const VIDEO = 'assets/video/';
-const FILMS = ['dusk'];                        // scenes with a film; the others show their still
+const FILMS = ['dusk', 'day'];                 // scenes with a film; the others show their still
 const VERSION = '?v=__BUILD__';
 const SWITCH_MS = 800;                         // a little longer than the fade in auth.css
 
