@@ -7,6 +7,7 @@
  * simply stays. With reduced motion or data saving no film is fetched.
  */
 const VIDEO = 'assets/video/';
+const FILMS = ['dusk'];                        // scenes with a film; the others show their still
 const VERSION = '?v=__BUILD__';
 const SWITCH_MS = 800;                         // a little longer than the fade in auth.css
 
@@ -15,7 +16,7 @@ const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 const link = navigator.connection;
 const scenes = Object.fromEntries(['dusk', 'day'].map((name) => {
   const box = document.querySelector(`.auth-scene.is-${name}`);
-  return [name, { name, box, video: box.querySelector('video'), failed: false }];
+  return [name, { name, box, video: box.querySelector('video'), failed: !FILMS.includes(name) }];
 }));
 
 const current = () => (root.dataset.theme === 'light' ? scenes.day : scenes.dusk);

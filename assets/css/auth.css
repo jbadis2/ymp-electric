@@ -43,6 +43,8 @@
 /* ── top: language + theme ────────────────────────────────────────────── */
 .auth-top { position: absolute; top: 0; right: 0; display: flex; justify-content: flex-end; gap: 8px; padding: 20px 24px 0; }
 .auth-top .lang-switch, .auth-top .btn { border-color: var(--line); }
+.auth-top :focus-visible { outline-offset: -3px; }
+.auth-top .lang-switch button:focus-visible { outline-offset: 1px; }
 
 /* ── centred column: logo + card ──────────────────────────────────────── */
 .auth-main {
