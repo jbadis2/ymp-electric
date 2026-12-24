@@ -1,0 +1,78 @@
+/**
+ * PV Layout 3D: the camera. It turns around a target on the ground with a gentle perspective: at
+ * the target the scale is that of the zoom, nearer things are a little larger and farther smaller.
+ */
+const HALF_ANGLE = 0.235;        // tangent of half the field of view, on the shorter side
+export const MIN_PITCH = 0.08, MAX_PITCH = 1.52, MIN_ZOOM = 0.55, MAX_ZOOM = 18;
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const mix = (a, b, t) => a + (b - a) * t;
+
+/**
+ * The camera over a scene (metres from the terrain centre, x east, y north, z up). `eye` points
+ * from the target to the camera, `sx`/`sy` are screen halves per metre at the target.
+ */
+export function cameraFrame({ azimuth, pitch, zoom, target: [tx, ty] = [0, 0] }, scene, clearance, width, height) {
+  const high = Math.max(scene.high, scene.raisedHigh + clearance);
+  const span = Math.hypot(scene.width, scene.height, high - scene.low) / 2;
+  const scale = zoom / (span * 1.05);
+  const distance = 1 / (scale * HALF_ANGLE);
+  const groundAt = (x, y) => scene.groundAt?.(x, y) ?? 0;
+  // From afar the middle of the block, up close the ground at the target.
+  const target = [tx, ty, mix((scene.low + high) / 2, groundAt(tx, ty), smooth(1.3, 4, zoom))];
+  const s = Math.sin(azimuth), c = Math.cos(azimuth);
+  const at = (angle) => {
+    const eye = [s * Math.cos(angle), -c * Math.cos(angle), Math.sin(angle)];
+    return { angle, eye, camera: target.map((value, i) => value + eye[i] * distance) };
+  };
+  // On sloping ground the camera stays above the hill and the panels behind it.
+  let view = at(pitch);
+  const buried = ({ camera: [x, y, z] }) => Math.abs(x) < scene.width / 2 && Math.abs(y) < scene.height / 2
+    && z < groundAt(x, y) + clearance + 2.5;
+  while (view.angle < MAX_PITCH && buried(view)) view = at(Math.min(MAX_PITCH, view.angle + 0.02));
+  const { eye, camera } = view;
+  const u = Math.sin(view.angle), v = Math.cos(view.angle);
+  let near = Infinity, far = 0;
+  for (const x of [-0.5, 0.5]) for (const y of [-0.5, 0.5]) for (const z of [scene.low, high]) {
+    const d = dot(camera, eye) - dot([x * scene.width, y * scene.height, z], eye);
+    near = Math.min(near, d);
+    far = Math.max(far, d);
+  }
+  far = Math.max(far, distance) * 1.02 + 1;
+  near = Math.max(near * 0.98 - 1, distance * 0.03);
+  return {
+    right: [c, s, 0], up: [-s * u, c * u, v], eye, camera, target, distance, span, scale, near, far, high,
+    sx: scale * Math.min(1, height / width), sy: scale * Math.min(1, width / height),
+  };
+}
+
+/** Where the ray through a screen point (-1..1, y up) meets the level of the target, or null above the horizon. */
+export function pointOnGround({ right, up, eye, camera, target, distance, sx, sy }, [nx, ny]) {
+  const ray = eye.map((value, i) => -value + right[i] * nx / (sx * distance) + up[i] * ny / (sy * distance));
+  if (ray[2] > -0.02) return null;
+  const t = (target[2] - camera[2]) / ray[2];
+  return [camera[0] + ray[0] * t, camera[1] + ray[1] * t];
+}
+
+/**
+ * The view from the sun over the whole scene: a matrix from metres to 0..1 (column by column) and
+ * the size of one texel in metres. It depends on the scene only, so shadows do not swim.
+ */
+export function shadowFrame(scene, clearance, size) {
+  const [x, y, z] = scene.sun, flat = Math.hypot(x, y) || 1;
+  const axes = [[-y / flat, x / flat, 0], [-x * z / flat, -y * z / flat, flat], [-x, -y, -z]];
+  const high = Math.max(scene.high, scene.raisedHigh + clearance);
+  const corners = [-0.5, 0.5].flatMap((i) => [-0.5, 0.5].flatMap((j) => [scene.low, high].map((k) => [i * scene.width, j * scene.height, k])));
+  const matrix = new Float32Array(16);
+  matrix[15] = 1;
+  let texel = 0;
+  axes.forEach((axis, row) => {
+    const reach = corners.map((corner) => dot(corner, axis));
+    const from = Math.min(...reach) - 0.5, length = Math.max(...reach) + 0.5 - from;
+    axis.forEach((value, column) => { matrix[column * 4 + row] = value / length; });
+    matrix[12 + row] = -from / length;
+    if (row < 2) texel = Math.max(texel, length / size);
+  });
+  return { matrix, texel };
+}
