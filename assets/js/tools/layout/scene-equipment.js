@@ -1,4 +1,4 @@
-import { clipGround, groundUnder } from './terrain.js?v=__BUILD__';
+import { clipGround } from './terrain.js?v=__BUILD__';
 import { COMPARTMENTS } from './substation.js?v=__BUILD__';
 import { rgbBytes, UV } from './scene-kit.js?v=__BUILD__';
 
@@ -23,16 +23,50 @@ const cells = (count) => {
   return [[0, 0], [u, 0], [u, v], [0, v]];
 };
 
+/**
+ * How a box stands on the ground: the plane that follows the slope under its rectangle, raised
+ * until no ground comes through. Returns its middle, its axes (length, width, up; orthonormal)
+ * and `gap`, the deepest hollow left under it.
+ */
+export function restingPlane(corners, terrain) {
+  const [a, b, c, d] = corners, mid = [0, 1].map((k) => (a[k] + c[k]) / 2);
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]), width = Math.hypot(d[0] - a[0], d[1] - a[1]);
+  const U = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], V = [-U[1], U[0]];
+  const GRID = [-0.5, -0.25, 0, 0.25, 0.5], SPREAD = 0.625;   // sum of the squares of GRID
+  let level = 0, alongU = 0, alongV = 0;
+  for (const i of GRID) for (const j of GRID) {
+    const h = terrain.height([mid[0] + U[0] * i * length + V[0] * j * width, mid[1] + U[1] * i * length + V[1] * j * width]);
+    level += h / 25;
+    alongU += h * i / (5 * SPREAD * length);
+    alongV += h * j / (5 * SPREAD * width);
+  }
+  let above = -Infinity, below = Infinity;
+  for (const triangle of terrain.trianglesUnder(corners)) for (const [x, y, h] of clipGround(triangle, corners)) {
+    const dx = x - mid[0], dy = y - mid[1];
+    const over = h - level - alongU * (dx * U[0] + dy * U[1]) - alongV * (dx * V[0] + dy * V[1]);
+    above = Math.max(above, over);
+    below = Math.min(below, over);
+  }
+  if (!Number.isFinite(above)) above = below = 0;
+  const lu = Math.hypot(1, alongU), lup = Math.hypot(1, alongU, alongV);
+  const E = [U[0] / lu, U[1] / lu, alongU / lu];
+  const N = [(-U[0] * alongU - V[0] * alongV) / lup, (-U[1] * alongU - V[1] * alongV) / lup, 1 / lup];
+  const W = [N[1] * E[2] - N[2] * E[1], N[2] * E[0] - N[0] * E[2], N[0] * E[1] - N[1] * E[0]];
+  return { middle: [...mid, level + above], axes: [E, W, N], gap: above - below };
+}
+
 /** PV Layout 3D: inverters, substations, batteries and PCS. */
 export function addEquipment({ vertex, triangles, color }, terrain, design, overlay) {
   /**
    * An object on the ground: a rectangle `length` x `width` from the corner `a` along the unit
-   * vector U, standing at height `ground`. Its parts are given per side, as someone facing that
+   * vector U, laid on the slope under it. Its parts are given per side, as someone facing that
    * side sees them (0 front, 1 right, 2 back, 3 left): s from the left, out from the wall, z up.
    */
-  function stand(a, U, length, width, ground) {
+  function stand(a, U, length, width) {
     const V = [-U[1], U[0]];
-    const at = (u, v, z) => [a[0] + U[0] * u + V[0] * v, a[1] + U[1] * u + V[1] * v, ground + z];
+    const flat = (u, v) => [a[0] + U[0] * u + V[0] * v, a[1] + U[1] * u + V[1] * v];
+    const { middle, axes: [E, W, N], gap } = restingPlane([flat(0, 0), flat(length, 0), flat(length, width), flat(0, width)], terrain);
+    const at = (u, v, z) => [0, 1, 2].map((k) => middle[k] + E[k] * (u - length / 2) + W[k] * (v - width / 2) + N[k] * z);
     const place = [
       (s, out, z) => at(s, -out, z), (s, out, z) => at(length + out, s, z),
       (s, out, z) => at(length - s, width + out, z), (s, out, z) => at(-out, width - s, z),
@@ -57,7 +91,7 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
     };
     /** A border on the ground from `inner` to `outer` metres around the rectangle, darker next to the walls. */
     const border = (inner, outer, lift, rgb, kind, near = 1) => {
-      const ring = (d) => [at(-d, -d, 0), at(length + d, -d, 0), at(length + d, width + d, 0), at(-d, width + d, 0)];
+      const ring = (d) => [flat(-d, -d), flat(length + d, -d), flat(length + d, width + d), flat(-d, width + d)];
       const from = ring(inner), to = ring(outer);
       for (let i = 0; i < 4; i++) {
         const j = (i + 1) % 4, piece = [from[i], from[j], to[j], to[i]];
@@ -71,11 +105,13 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
         }
       }
     };
+    // on uneven ground, a concrete base that reaches down into the hollows
+    if (gap > 0.02) box(0, [0.01, length - 0.01], [-width + 0.01, -0.01], [-gap - 0.1, 0], SLAB, { kind: SURFACE.concrete, foot: 0.8 });
     return { at, quad, plate, box, border, length, width };
   }
-  const onCorners = ([a, b, , d], ground) => {
+  const onCorners = ([a, b, , d]) => {
     const length = Math.hypot(b[0] - a[0], b[1] - a[1]), width = Math.hypot(d[0] - a[0], d[1] - a[1]);
-    return length > 0.1 && width > 0.1 ? stand(a, [(b[0] - a[0]) / length, (b[1] - a[1]) / length], length, width, ground) : null;
+    return length > 0.1 && width > 0.1 ? stand(a, [(b[0] - a[0]) / length, (b[1] - a[1]) / length], length, width) : null;
   };
   const cssColor = (css) => [...color(css)].slice(0, 3).map((value) => value / 255);
   const metal = { kind: SURFACE.metal }, concrete = { kind: SURFACE.concrete };
@@ -89,7 +125,7 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
   function around([x, y], length, width) {
     const angle = -(design.azimuth || 0) * Math.PI / 180, U = [Math.cos(angle), Math.sin(angle)], V = [-U[1], U[0]];
     const a = [x - (U[0] * length + V[0] * width) / 2, y - (U[1] * length + V[1] * width) / 2];
-    return stand(a, U, length, width, terrain.height([x, y]));
+    return stand(a, U, length, width);
   }
 
   /** A string inverter on a galvanised frame, under a sunshade in the colour of its strings. */
@@ -151,9 +187,7 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
    * louvred), a vent grille at the back, gravel with a kerb around it.
    */
   function kiosk({ corners, height }, detail) {
-    const centre = [0, 1].map((k) => (corners[0][k] + corners[2][k]) / 2);
-    const ground = Math.min(...[...corners, centre].map((p) => terrain.height(p)));
-    const s = onCorners(corners, ground);
+    const s = onCorners(corners);
     if (!s) return;
     const { length, width, box, plate } = s;
     const CONCRETE = [0.81, 0.80, 0.76], BASEMENT = [0.56, 0.56, 0.53], ROOF = [0.68, 0.685, 0.665], METAL = [0.40, 0.455, 0.44];
@@ -200,11 +234,10 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
   }
 
   /**
-   * A battery container, cabinet or PCS of exactly its length, width and height, on the lowest
-   * ground under it. Roof and band carry the colour of the type.
+   * A battery container, cabinet or PCS of exactly its length, width and height. Roof and band carry the colour of the type.
    */
   function storageBox({ type, corners, height }, detail) {
-    const s = onCorners(corners, groundUnder(corners, terrain));
+    const s = onCorners(corners);
     if (!s) return;
     if (!detail) simpleBox(s, type, height);
     else if (type === 'container') container(s, height);

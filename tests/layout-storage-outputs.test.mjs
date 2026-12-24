@@ -74,29 +74,34 @@ const vertices = (bytes) => {
 };
 const designOf = (storage, extra = {}) => terrainDesign({ sites, roads: [], origin, removed: new Set(), storage }, null, { inverters: [], ...extra }, frame);
 
-test('3D: a box of the true size, turned about its centre, upright on the lowest ground under it', () => {
+test('3D: a box of the true size, turned about its centre, lying on the slope under it', () => {
   const design = { ...designOf(items), sites: [] }, terrain = terrainOver(design.bounds);
   const [w, s, e, n] = design.bounds, mid = [(w + e) / 2, (s + n) / 2];
-  const colours = new Set();
+  const colours = new Set(), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const unit = (v) => v.map((x) => x / Math.hypot(...v));
+  const up = unit([-0.12, 0.07, 1]);   // square to slope()
   for (const [i, spec] of SPEC.entries()) {
     const only = { ...design, storage: [design.storage[i]] };
     const plain = vertices(terrainScene(terrain, { ...design, storage: [] }).triangles).length;
     const scene = terrainScene(terrain, only), added = vertices(scene.triangles).slice(plain);
-    const body = added.filter(({ material }) => material !== 13);   // without the slab on the ground around it
-    const roof = body.filter(({ p: [,, z] }) => Math.abs(z - (lowest(spec) - slope(mid)) - spec.height) < 1e-4).map(({ rgb }) => rgb);
+    const c = Math.cos(spec.rotation * RAD), sn = Math.sin(spec.rotation * RAD);
+    const along = unit([c, sn, 0.12 * c - 0.07 * sn]);
+    const across = [up[1] * along[2] - up[2] * along[1], up[2] * along[0] - up[0] * along[2], up[0] * along[1] - up[1] * along[0]];
+    const body = added.filter(({ material }) => material !== 13).map((v) => {   // without the slab on the ground around it
+      const d = [v.p[0] + mid[0] - spec.at[0], v.p[1] + mid[1] - spec.at[1], v.p[2] + slope(mid) - slope(spec.at)];
+      return { ...v, q: [dot(d, along), dot(d, across), dot(d, up)] };
+    });
+    const roof = body.filter(({ q }) => Math.abs(q[2] - spec.height) < 1e-3).map(({ rgb }) => rgb);
     colours.add(roof.sort((a, b) => roof.filter((v) => v === b).length - roof.filter((v) => v === a).length)[0]);
     assert.ok(body.every(({ lifted }) => lifted === 0), 'the mounting height of the panels does not lift it');
-    const corners = turned(spec.at, spec.length, spec.width, spec.rotation), low = lowest(spec) - slope(mid);
     const seen = new Set();
-    const c = Math.cos(spec.rotation * RAD), sn = Math.sin(spec.rotation * RAD);
-    for (const { p: [x, y, z] } of body) {
-      const k = corners.findIndex((corner) => Math.hypot(corner[0] - mid[0] - x, corner[1] - mid[1] - y) < 2e-3);
-      if (k >= 0 && Math.abs(z - low - spec.height) < 1e-4) seen.add(`${k} top`);
-      if (k >= 0 && Math.abs(z - low) < 1e-4) seen.add(`${k} base`);
-      // handles and hinges stand out of the walls by a few centimetres, nothing over or under it
-      const dx = x + mid[0] - spec.at[0], dy = y + mid[1] - spec.at[1];
-      assert.ok(Math.abs(dx * c + dy * sn) < spec.length / 2 + 0.05 && Math.abs(dy * c - dx * sn) < spec.width / 2 + 0.05, `${spec.type} vertex ${dx}, ${dy}`);
-      assert.ok(z > low - 1e-3 && z < low + spec.height + 1e-3);
+    for (const { q: [x, y, z] } of body) {
+      const k = turned([0, 0], spec.length, spec.width, 0).findIndex((corner) => Math.hypot(corner[0] - x, corner[1] - y) < 3e-3);
+      if (k >= 0 && Math.abs(z - spec.height) < 1e-3) seen.add(`${k} top`);
+      if (k >= 0 && Math.abs(z) < 1e-3) seen.add(`${k} base`);
+      // handles and hinges stand out of the walls by a few centimetres; nothing goes into the ground
+      assert.ok(Math.abs(x) < spec.length / 2 + 0.05 && Math.abs(y) < spec.width / 2 + 0.05, `${spec.type} vertex ${x}, ${y}`);
+      assert.ok(z > -1e-3 && z < spec.height + 1e-3, `${spec.type} height ${z}`);
     }
     assert.equal(seen.size, 8, 'all eight corners');
   }

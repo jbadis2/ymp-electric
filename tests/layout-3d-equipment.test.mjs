@@ -4,6 +4,7 @@ import { localFrame } from '../assets/js/tools/layout/geo.js';
 import { createTerrain } from '../assets/js/tools/layout/terrain.js';
 import { terrainDesign, terrainScene, TERRAIN_VERTEX_BYTES } from '../assets/js/tools/layout/terrain-scene.js';
 import { fenceSpans } from '../assets/js/tools/layout/scene-roads.js';
+import { restingPlane } from '../assets/js/tools/layout/scene-equipment.js';
 import { MAX_STORAGE, newStorageItem } from '../assets/js/tools/layout/storage.js';
 
 const origin = [22.42, 39.62], frame = localFrame(...origin);
@@ -70,4 +71,31 @@ test('3D: every size of storage item gives finite geometry; a thousand of them s
   const design = designOf({ storage: many });
   const bytes = (d) => terrainScene(terrainOver(d.bounds), d).triangles.length;
   assert.ok(bytes(design) - bytes({ ...design, storage: [] }) < 8e6);
+});
+
+test('3D: equipment rests on the ground: none of it comes through, on slopes, ridges and hollows', () => {
+  const shapes = {
+    flat: () => 7, slope: ([x, y]) => 0.3 * x - 0.2 * y, ridge: ([x, y]) => -0.4 * Math.abs(x) + 0.05 * y,
+    hollow: ([x, y]) => 0.03 * (x * x + y * y), bumps: ([x, y]) => Math.sin(x * 1.3) * Math.cos(y * 1.1),
+  };
+  for (const [name, height] of Object.entries(shapes)) {
+    const steps = 20, ground = [];
+    for (let j = 0; j <= steps; j++) for (let i = 0; i <= steps; i++) ground.push(height([i - 10, j - 10]));
+    const terrain = createTerrain([-10, -10, 10, 10], steps, steps, ground);
+    for (const angle of [0, 0.7, 2.4]) {
+      const at = (u, v) => [u * Math.cos(angle) - v * Math.sin(angle), u * Math.sin(angle) + v * Math.cos(angle)];
+      const { middle, axes: [e, w, n], gap } = restingPlane([at(-3, -1.2), at(3, -1.2), at(3, 1.2), at(-3, 1.2)], terrain);
+      for (const [a, b, value] of [[e, e, 1], [w, w, 1], [n, n, 1], [e, w, 0], [w, n, 0], [n, e, 0]]) near(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], value, 1e-9, name);
+      assert.ok(n[2] > 0);
+      let touch = Infinity;
+      for (let u = -3; u <= 3; u += 0.1) for (let v = -1.2; v <= 1.2; v += 0.1) {
+        const [x, y] = at(u, v), plane = middle[2] - ((x - middle[0]) * n[0] + (y - middle[1]) * n[1]) / n[2];
+        const air = plane - terrain.height([x, y]);
+        assert.ok(air > -1e-6 && air < gap + 1e-6, `${name} ${air} of ${gap}`);
+        touch = Math.min(touch, air);
+      }
+      assert.ok(touch < 0.06, `${name} hangs ${touch} over the ground`);
+      if (name === 'flat' || name === 'slope') near(gap, 0, 1e-9, name);
+    }
+  }
 });
