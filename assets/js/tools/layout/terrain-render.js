@@ -58,6 +58,8 @@ const SHADERS = (lit) => [`
 
     // How much of the sun reaches this point: 0 in a cast shadow .. 1.
     float sunlit = 1.;
+    // Opacity a surface may lower: soft edges, paint and mesh that fade from afar.
+    float cover = 1.;
 
     float grain(vec2 p) {
       vec2 q = fract(p * vec2(.1031, .0973));
@@ -109,7 +111,7 @@ ${PANEL_SURFACES}${EQUIPMENT_SURFACES}${ROAD_SURFACES}
         else if (surface.z > 1.5) shaded = glass(surface.xy, n, light);
         else shaded = (surface.z > .5 ? ground() : rgb) * light;
       }
-      gl_FragColor = vec4(mix(shaded, HAZE, haze), opacity);
+      gl_FragColor = vec4(mix(shaded, HAZE, haze), opacity * cover);
     }
   `];
 
