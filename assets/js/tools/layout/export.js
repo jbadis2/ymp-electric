@@ -26,9 +26,9 @@
  * plant's extent (A3). Opens zoomed on the plan ($TILEMODE 1, VPORT *ACTIVE),
  * square to the ΕΓΣΑ87 grid the layout is filled on (see levelAngle).
  * Greek text as \U+XXXX escapes.
- * KML: WGS84, for Google Earth. Folders: sites (zones, roads), modules (3D),
- * substations (boxes of their height, keep-out), battery storage (boxes), inverters, DC (+, −,
- * extensions, jumpers), AC and trenches; cables named by their schedule tag.
+ * KML: WGS84, for Google Earth. What stands on the ground, and the site boundary. Folders:
+ * sites, roads, modules (3D), substations and battery storage (boxes of their height), inverters.
+ * No cables, trenches, keep-out zones or clearances.
  */
 import { localFrame, wgsToEgsa } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './road-junctions.js?v=__BUILD__';
@@ -693,17 +693,12 @@ const kmlColor = (hex, alpha = 1) => {
   const h = hex.replace('#', '');
   return `${Math.round(alpha * 255).toString(16).padStart(2, '0')}${h.slice(4, 6)}${h.slice(2, 4)}${h.slice(0, 2)}`;
 };
-const lineStyle = (id, hex, width, alpha = 1) => `<Style id="${id}"><LineStyle><color>${kmlColor(hex, alpha)}</color><width>${width}</width></LineStyle></Style>`;
 const ICON = 'http://maps.google.com/mapfiles/kml/shapes/placemark_square.png';
-// The map's colours: + red, − blue, AC lavender, links light grey, trenches sand, YMP lime labels.
 const KML_COLORS = {
-  lime: '#c8f03c', dcPos: '#e0283e', dcNeg: '#3d63c9', link: '#e4e8e6', ac: '#ceadf3', trench: '#bfb08c',
-  concrete: '#ced1c9', roof: '#171d19', keepout: '#ff4d4d',
+  lime: '#c8f03c', ac: '#ceadf3', concrete: '#ced1c9', roof: '#171d19',
   container: '#579991', cabinet: '#d9e0de', pcs: '#6b78b3',
 };
 
-const okLine = (points) => Array.isArray(points) && points.length >= 2;
-const metres = (v) => (Number.isFinite(v) ? v.toFixed(1) : null);
 const centroid = (pts) => [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
 
 function placemark({ name, style, rows, data, geometry }) {
@@ -717,144 +712,49 @@ const folder = (name, items) => (items.length ? `<Folder><name>${esc(name)}</nam
 
 /** Default names (English, no i18n) for files built outside the app. */
 const KML_NAMES = {
-  folders: {
-    sites: 'Sites', modules: 'Modules', substations: 'Substations', storage: 'Storage', inverters: 'Inverters', dc: 'DC', ac: 'AC',
-    trenches: 'Trenches', dcPos: 'DC +', dcNeg: 'DC −', extensions: 'Extensions', jumpers: 'Jumpers',
-  },
-  fields: {
-    tag: 'Tag', kind: 'Kind', from: 'From', to: 'To', route: 'Route (m)', installed: 'Installed (m)', type: 'Type',
-    station: 'Substation', kva: 'kVA', size: 'L × W × H (m)', clearance: 'Clearance (m)', inverters: 'Inverters',
-    strings: 'Strings', length: 'Length (m)', depth: 'Depth (m)', ac: 'AC (m)',
-  },
-  site: (n) => `Site ${n}`, zone: (n) => `Zone ${n}`, road: (n) => `Road ${n}`, roadMargin: (n) => `Road ${n} clearance`, modules: 'Modules',
-  outlet: 'AC panel', trench: (n) => `Trench ${n}`, keepout: (name, m) => `${name} keep-out ${m} m`,
-  kind: (kind) => ({ 'dc+': 'DC+', 'dc-': 'DC−', extension: 'Extension', jumper: 'Jumper', ac: 'AC' }[kind] || kind),
+  folders: { sites: 'Sites', roads: 'Roads', modules: 'Modules', substations: 'Substations', storage: 'Storage', inverters: 'Inverters' },
+  fields: { kind: 'Kind', station: 'Substation', kva: 'kVA', size: 'L × W × H (m)', inverters: 'Inverters', strings: 'Strings' },
+  site: (n) => `Site ${n}`, road: (n) => `Road ${n}`, modules: 'Modules', outlet: 'AC panel',
   storageType: (type) => ({ container: 'Battery', cabinet: 'Cabinet', pcs: 'PCS' }[type] || type),
 };
 
-/**
- * The electrical design as KML folders, from the solved manual design: the
- * stations as boxes of their real height with their keep-out, the inverters,
- * and every cable of the schedule on the route the map and the DXF draw, named
- * by its tag and carrying the installed length the Excel lists.
- */
-function electricalFolders(solution, d) {
-  const N = { ...KML_NAMES, ...(d.names || {}) };
-  const F = { ...KML_NAMES.fields, ...(d.names?.fields || {}) };
-  const out = { substations: [], inverters: [], dc: [], ac: [], trenches: [] };
+/** The equipment of the solved electrical design: the stations as boxes of their real height, a point per inverter and the AC panel. */
+function equipmentMarks(solution, N, roofOf) {
+  const F = N.fields, out = { substations: [], inverters: [] };
   if (!solution) return out;
-  const schedule = solution.schedule || {};
-  const cables = schedule.cables || [];
   const inverterName = (id) => N.inverter?.(id) || solution.inverterById?.get(id)?.name || `INV-${id + 1}`;
   const stationName = (id) => N.station?.(id) || solution.substationById?.get(id)?.name || `SS-${id + 1}`;
-  const stringName = (id) => N.string?.(id) || `STR ${id + 1}`;
-  const destination = (station) => (station == null ? N.outlet : stationName(station));
   const kva = (value) => (N.kva ? N.kva(value) : String(Math.round(value)));
 
-  // substations: an extruded box of the kiosk's height, a label on its roof, the keep-out on the ground
   for (const station of solution.substations || []) {
     const corners = station.corners || substationGeometry(station).corners;
     const height = Number.isFinite(station.height) && station.height > 0 ? station.height : 0;
     const name = stationName(station.id);
-    const roof = d.roof?.(corners, height) ?? (() => height);
-    const box = height ? extruded(corners, roof) : poly(corners);
-    const fed = (station.inverters || []).map(inverterName).join(', ');
+    const roof = roofOf?.(corners, height) ?? (() => height);
     out.substations.push(placemark({
       name: `${name} · ${kva(station.kva)} kVA`, style: 'ss',
       rows: [[F.kva, kva(station.kva)], [F.size, [station.length, station.width, station.height].filter(Number.isFinite).map((v) => v.toFixed(2)).join(' × ')],
-        [F.clearance, metres(keepoutOf(station, d.keepout))], [F.inverters, fed]],
+        [F.inverters, (station.inverters || []).map(inverterName).join(', ')]],
       data: { name, kva: station.kva, length_m: station.length, width_m: station.width, height_m: station.height },
-      geometry: `<MultiGeometry>${point(centroid(corners), height && roof(centroid(corners)))}${box}</MultiGeometry>`,
+      geometry: `<MultiGeometry>${point(centroid(corners), height && roof(centroid(corners)))}${height ? extruded(corners, roof) : poly(corners)}</MultiGeometry>`,
     }));
-    const reach = keepoutOf(station, d.keepout);
-    if (reach > 0 && station.point) {
-      out.substations.push(placemark({ name: N.keepout(name, metres(reach)), style: 'keepout', geometry: poly(substationRing(station, reach)) }));
-    }
   }
 
-  // inverters: a point each, with the station it feeds
-  const perInverter = new Map((schedule.inverters || []).map((row) => [row.inverter, row]));
-  const acCable = new Map(cables.filter(({ kind }) => kind === 'ac').map((cable) => [cable.inverter, cable]));
+  const perInverter = new Map((solution.schedule?.inverters || []).map((row) => [row.inverter, row]));
   for (const entry of solution.inverters || []) {
     const id = entry.id ?? entry.inverter;
     if (!Array.isArray(entry.point)) continue;
     const owner = entry.owner ?? solution.owners?.get?.(id) ?? null;
     const station = owner != null ? stationName(owner) : solution.outlet ? N.outlet : null;
-    const row = perInverter.get(id), ac = acCable.get(id);
+    const strings = perInverter.get(id)?.strings ?? null;
     out.inverters.push(placemark({
-      name: inverterName(id), style: 'inv',
-      rows: [[F.station, station], [F.strings, row?.strings ?? null], [F.ac, metres(ac?.total)], [F.tag, ac?.tag]],
-      data: { name: inverterName(id), station, strings: row?.strings },
-      geometry: point(entry.point),
+      name: inverterName(id), style: 'inv', rows: [[F.station, station], [F.strings, strings]],
+      data: { name: inverterName(id), station, strings }, geometry: point(entry.point),
     }));
   }
   if (!(solution.substations || []).length && Array.isArray(solution.outlet)) {
-    out.ac.push(placemark({ name: N.outlet, style: 'outlet', geometry: point(solution.outlet) }));
+    out.inverters.push(placemark({ name: N.outlet, style: 'outlet', geometry: point(solution.outlet) }));
   }
-
-  // cables: the schedule's routes; + and − on their lanes as on the map and in the DXF
-  const lanes = new Map();
-  for (const run of solution.dc || []) for (const route of run.drawing || []) if (route.lane) lanes.set(`${run.string}|${route.kind}`, route);
-  const laned = (points, route) => {
-    if (!route) return points;
-    const frame = localFrame(...points[0]);
-    return conductorShape(points.map((p) => frame.toLocal(...p)), route).map(([x, y]) => frame.toLonLat(x, y));
-  };
-  const ends = (cable) => {
-    const str = cable.string == null ? '' : stringName(cable.string);
-    if (cable.kind === 'dc+') return [`${str} +`, inverterName(cable.inverter)];
-    if (cable.kind === 'dc-') return [`${str} −`, inverterName(cable.inverter)];
-    if (cable.kind === 'ac') return [inverterName(cable.inverter), destination(cable.station)];
-    return [str, str];
-  };
-  const cableMark = (cable, style, points) => {
-    const [from, to] = ends(cable);
-    return placemark({
-      name: cable.tag, style,
-      rows: [[F.tag, cable.tag], [F.kind, N.kind(cable.kind)], [F.from, from], [F.to, to],
-        [F.route, metres(cable.route)], [F.installed, metres(cable.total)], [F.type, cable.type]],
-      data: { tag: cable.tag, kind: cable.kind, installed_m: metres(cable.total), route_m: metres(cable.route) },
-      geometry: line(points),
-    });
-  };
-  const dc = { 'dc+': [], 'dc-': [], extension: [], jumper: [] };
-  const STYLE = { 'dc+': 'dcPos', 'dc-': 'dcNeg', extension: 'ext', jumper: 'jumper', ac: 'ac' };
-  // a jumper has no route: its mark across the module link, in the order the schedule lists them
-  const marks = new Map();
-  for (const mark of schedule.jumpers || []) {
-    const key = `${mark.inverter}|${mark.string}`;
-    if (!marks.has(key)) marks.set(key, []);
-    marks.get(key).push(mark.points);
-  }
-  for (const cable of cables) {
-    if (cable.kind === 'jumper') {
-      const points = marks.get(`${cable.inverter}|${cable.string}`)?.shift();
-      if (okLine(points)) dc.jumper.push(cableMark(cable, STYLE.jumper, points));
-      continue;
-    }
-    if (!okLine(cable.points)) continue;
-    if (cable.kind === 'ac') { out.ac.push(cableMark(cable, STYLE.ac, cable.points)); continue; }
-    if (!dc[cable.kind]) continue;
-    const side = cable.kind === 'dc+' ? 'positive' : cable.kind === 'dc-' ? 'negative' : null;
-    dc[cable.kind].push(cableMark(cable, STYLE[cable.kind], side ? laned(cable.points, lanes.get(`${cable.string}|${side}`)) : cable.points));
-  }
-  out.dc = [
-    folder(N.folders.dcPos, dc['dc+']), folder(N.folders.dcNeg, dc['dc-']),
-    folder(N.folders.extensions, dc.extension), folder(N.folders.jumpers, dc.jumper),
-  ].filter(Boolean);
-
-  // trenches as drawn, each with its length and depth from the schedule
-  const trenchRows = new Map((schedule.trenches || []).map((row) => [row.index, row]));
-  (solution.trenches || []).forEach((points, index) => {
-    if (!okLine(points)) return;
-    const row = trenchRows.get(index);
-    out.trenches.push(placemark({
-      name: N.trench(index + 1), style: 'trench',
-      rows: [[F.length, metres(row?.length)], [F.depth, row ? row.depth.toFixed(2) : null]],
-      data: { length_m: metres(row?.length), depth_m: row?.depth },
-      geometry: line(points),
-    }));
-  });
   return out;
 }
 
@@ -870,12 +770,11 @@ function storageMarks(storage, N, roofOf) {
 
 /**
  * KML document (Google Earth). Module corners can include metres above ground.
- * `d.electrical` is the solved manual design (with its cable schedule); `d.keepout`
- * the zone keep-out that widens each station's free ground; `d.storage` the batteries,
- * cabinets and PCS (storageObjects).
+ * `d.electrical` is the solved manual design, `d.storage` the batteries, cabinets and
+ * PCS (storageObjects), `d.roof(corners, height)` gives the roof over the ground at a point.
  */
 export function buildLayoutKML(d) {
-  const N = { ...KML_NAMES, ...(d.names || {}), folders: { ...KML_NAMES.folders, ...(d.names?.folders || {}) } };
+  const N = { ...KML_NAMES, ...(d.names || {}), folders: { ...KML_NAMES.folders, ...(d.names?.folders || {}) }, fields: { ...KML_NAMES.fields, ...(d.names?.fields || {}) } };
   const parts = [];
   parts.push('<?xml version="1.0" encoding="UTF-8"?>');
   parts.push('<kml xmlns="http://www.opengis.net/kml/2.2"><Document>');
@@ -885,26 +784,15 @@ export function buildLayoutKML(d) {
     parts.push(`<LookAt><longitude>${lon.toFixed(8)}</longitude><latitude>${lat.toFixed(8)}</latitude><heading>${heading.toFixed(1)}</heading><tilt>53</tilt><range>${range.toFixed(1)}</range><altitudeMode>clampToGround</altitudeMode></LookAt>`);
   }
   parts.push('<Style id="site"><LineStyle><color>ff3cf0c8</color><width>2.5</width></LineStyle><PolyStyle><fill>0</fill></PolyStyle></Style>');
-  parts.push('<Style id="zone"><LineStyle><color>ff4f5aff</color><width>2</width></LineStyle><PolyStyle><color>404f5aff</color></PolyStyle></Style>');
   const { roads } = geographicRoads(d.roads, d.sites, d.origin);
-  if (roads.length) {
-    parts.push('<Style id="road"><PolyStyle><color>ff8b8277</color><outline>0</outline></PolyStyle></Style>');
-    parts.push('<Style id="roadMargin"><PolyStyle><color>ffc2e9e1</color><outline>0</outline></PolyStyle></Style>');
-  }
+  if (roads.length) parts.push('<Style id="road"><PolyStyle><color>ff8b8277</color><outline>0</outline></PolyStyle></Style>');
   parts.push('<Style id="pv"><LineStyle><color>ffffc09f</color><width>0.6</width></LineStyle><PolyStyle><color>e66e3a1f</color></PolyStyle></Style>');
-  const el = electricalFolders(d.electrical, { ...d, names: N });
+  const el = equipmentMarks(d.electrical, N, d.roof);
   if (d.electrical) {
     const C = KML_COLORS;
     parts.push(`<Style id="ss"><IconStyle><scale>0</scale></IconStyle><LabelStyle><color>${kmlColor(C.lime)}</color></LabelStyle><LineStyle><color>${kmlColor(C.roof)}</color><width>1.5</width></LineStyle><PolyStyle><color>${kmlColor(C.concrete, 0.95)}</color></PolyStyle></Style>`);
-    parts.push(`<Style id="keepout"><LineStyle><color>${kmlColor(C.keepout)}</color><width>2</width></LineStyle><PolyStyle><fill>0</fill></PolyStyle></Style>`);
     parts.push(`<Style id="inv"><IconStyle><color>${kmlColor(C.lime)}</color><scale>0.9</scale><Icon><href>${ICON}</href></Icon></IconStyle><LabelStyle><scale>0.8</scale></LabelStyle></Style>`);
     parts.push(`<Style id="outlet"><IconStyle><color>${kmlColor(C.ac)}</color><scale>0.9</scale><Icon><href>${ICON}</href></Icon></IconStyle><LabelStyle><scale>0.8</scale></LabelStyle></Style>`);
-    parts.push(lineStyle('dcPos', C.dcPos, 2));
-    parts.push(lineStyle('dcNeg', C.dcNeg, 2));
-    parts.push(lineStyle('ext', C.link, 1.5));
-    parts.push(lineStyle('jumper', C.link, 3));
-    parts.push(lineStyle('ac', C.ac, 2.5));
-    parts.push(lineStyle('trench', C.trench, 5, 0.85));
   }
 
   const storage = d.storage || [];
@@ -914,21 +802,14 @@ export function buildLayoutKML(d) {
 
   const siteItems = [];
   (d.sites || []).forEach((b, i) => siteItems.push(`<Placemark><name>${esc(N.site(i + 1))}</name><styleUrl>#site</styleUrl>${poly(b)}</Placemark>`));
-  (d.zones || []).forEach((z, i) => siteItems.push(`<Placemark><name>${esc(N.zone(i + 1))}</name><styleUrl>#zone</styleUrl>${poly(z)}</Placemark>`));
-  roads.forEach(({ margin }, i) => {
-    if (margin.length) siteItems.push(`<Placemark><name>${esc(N.roadMargin(i + 1))}</name><styleUrl>#roadMargin</styleUrl><MultiGeometry>${margin.map((r) => poly(r)).join('')}</MultiGeometry></Placemark>`);
-  });
-  roads.forEach(({ body }, i) => {
-    if (body.length) siteItems.push(`<Placemark><name>${esc(N.road(i + 1))}</name><styleUrl>#road</styleUrl><MultiGeometry>${body.map((r) => poly(r)).join('')}</MultiGeometry></Placemark>`);
-  });
+  const roadItems = roads.flatMap(({ body }, i) => (body.length
+    ? [`<Placemark><name>${esc(N.road(i + 1))}</name><styleUrl>#road</styleUrl><MultiGeometry>${body.map((r) => poly(r)).join('')}</MultiGeometry></Placemark>`] : []));
   const moduleItems = (d.modules || []).length
     ? [`<Placemark><name>${esc(N.modules)}</name><styleUrl>#pv</styleUrl><MultiGeometry>${d.modules.map((m) => poly(m, m[0].length === 3)).join('')}</MultiGeometry></Placemark>`]
     : [];
   parts.push(...[
-    folder(N.folders.sites, siteItems), folder(N.folders.modules, moduleItems),
-    folder(N.folders.substations, el.substations),
-    folder(N.folders.storage, storageMarks(storage, { ...N, fields: { ...KML_NAMES.fields, ...(N.fields || {}) } }, d.roof)), folder(N.folders.inverters, el.inverters),
-    folder(N.folders.dc, el.dc), folder(N.folders.ac, el.ac), folder(N.folders.trenches, el.trenches),
+    folder(N.folders.sites, siteItems), folder(N.folders.roads, roadItems), folder(N.folders.modules, moduleItems),
+    folder(N.folders.substations, el.substations), folder(N.folders.storage, storageMarks(storage, N, d.roof)), folder(N.folders.inverters, el.inverters),
   ].filter(Boolean));
   parts.push('</Document></kml>');
   return parts.join('\n');

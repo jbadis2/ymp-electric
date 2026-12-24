@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { localFrame } from '../assets/js/tools/layout/geo.js';
-import { createTerrain } from '../assets/js/tools/layout/terrain.js';
+import { createTerrain, restingPlane, restingRoof } from '../assets/js/tools/layout/terrain.js';
 import { terrainDesign, terrainScene, TERRAIN_VERTEX_BYTES } from '../assets/js/tools/layout/terrain-scene.js';
 import { fenceSpans } from '../assets/js/tools/layout/scene-roads.js';
-import { restingPlane } from '../assets/js/tools/layout/scene-equipment.js';
 import { MAX_STORAGE, newStorageItem } from '../assets/js/tools/layout/storage.js';
 
 const origin = [22.42, 39.62], frame = localFrame(...origin);
@@ -96,6 +95,10 @@ test('3D: equipment rests on the ground: none of it comes through, on slopes, ri
       }
       assert.ok(touch < 0.06, `${name} hangs ${touch} over the ground`);
       if (name === 'flat' || name === 'slope') near(gap, 0, 1e-9, name);
+      // its roof, the way the KML asks for it: every point of the top face, 2.9 m along the up axis
+      const top = restingRoof([at(-3, -1.2), at(3, -1.2), at(3, 1.2), at(-3, 1.2)], 2.9, terrain);
+      const corner = [0, 1, 2].map((k) => middle[k] + e[k] * 3 - w[k] * 1.2 + n[k] * 2.9);
+      near(top(corner), corner[2], 1e-9, name);
     }
   }
 });

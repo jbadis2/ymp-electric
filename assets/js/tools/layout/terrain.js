@@ -71,8 +71,43 @@ export function clipGround(triangle, ring) {
   return polygon;
 }
 
-/** The lowest ground under a footprint (its corners and centre): where a box on it stands. */
-export const groundUnder = (corners, terrain) => Math.min(...[...corners, lerpPoint(corners[0], corners[2], 0.5)].map((p) => terrain.height(p)));
+/**
+ * How a box stands on the ground: the plane that follows the slope under its rectangle, raised
+ * until no ground comes through. Returns its middle, its axes (length, width, up; orthonormal)
+ * and `gap`, the deepest hollow left under it.
+ */
+export function restingPlane(corners, terrain) {
+  const [a, b, c, d] = corners, mid = [0, 1].map((k) => (a[k] + c[k]) / 2);
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]), width = Math.hypot(d[0] - a[0], d[1] - a[1]);
+  const U = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], V = [-U[1], U[0]];
+  const GRID = [-0.5, -0.25, 0, 0.25, 0.5], SPREAD = 0.625;   // sum of the squares of GRID
+  let level = 0, alongU = 0, alongV = 0;
+  for (const i of GRID) for (const j of GRID) {
+    const h = terrain.height([mid[0] + U[0] * i * length + V[0] * j * width, mid[1] + U[1] * i * length + V[1] * j * width]);
+    level += h / 25;
+    alongU += h * i / (5 * SPREAD * length);
+    alongV += h * j / (5 * SPREAD * width);
+  }
+  let above = -Infinity, below = Infinity;
+  for (const triangle of terrain.trianglesUnder(corners)) for (const [x, y, h] of clipGround(triangle, corners)) {
+    const dx = x - mid[0], dy = y - mid[1];
+    const over = h - level - alongU * (dx * U[0] + dy * U[1]) - alongV * (dx * V[0] + dy * V[1]);
+    above = Math.max(above, over);
+    below = Math.min(below, over);
+  }
+  if (!Number.isFinite(above)) above = below = 0;
+  const lu = Math.hypot(1, alongU), lup = Math.hypot(1, alongU, alongV);
+  const E = [U[0] / lu, U[1] / lu, alongU / lu];
+  const N = [(-U[0] * alongU - V[0] * alongV) / lup, (-U[1] * alongU - V[1] * alongV) / lup, 1 / lup];
+  const W = [N[1] * E[2] - N[2] * E[1], N[2] * E[0] - N[0] * E[2], N[0] * E[1] - N[1] * E[0]];
+  return { middle: [...mid, level + above], axes: [E, W, N], gap: above - below };
+}
+
+/** Height of the roof of such a box over a point of the map, `height` metres above its floor. */
+export function restingRoof(corners, height, terrain) {
+  const { middle: [x0, y0, z0], axes: [,, [nx, ny, nz]] } = restingPlane(corners, terrain);
+  return ([x, y]) => z0 + (height - (x - x0) * nx - (y - y0) * ny) / nz;
+}
 
 const CROSS_SLOPE = 0.15;   // the most a table follows the ground along its row (fixed racks take about 15 %)
 

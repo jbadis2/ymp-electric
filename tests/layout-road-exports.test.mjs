@@ -10,7 +10,7 @@ const toLonLat = (point) => frame.toLonLat(...point);
 const sites = [[[-40, -30], [40, -30], [40, 30], [-40, 30]].map(toLonLat)];
 const roads = [{ points: [[0, -20], [0, 20]].map(toLonLat), width: 6, offset: 2 }];
 
-test('DXF draws only the road with its fill; KML keeps the road and its separately defined clearance', () => {
+test('DXF draws only the road with its fill; KML the road alone', () => {
   const project = { sites, zones: [], roads, origin, tables: [], modules: [], lines: [] };
   const dxf = buildLayoutDXF(project);
   assert.ok(dxf.includes(`POLYLINE\r\n8\r\n${DXF_LAYERS.ROADS}\r\n`));
@@ -18,10 +18,10 @@ test('DXF draws only the road with its fill; KML keeps the road and its separate
   assert.ok(!dxf.includes('PV-ROAD-MARGIN'), 'no clearance band in CAD');
   const kml = buildLayoutKML({
     ...project, title: 'Road test',
-    names: { site: String, zone: String, road: (n) => `Road ${n}`, roadMargin: (n) => `Road ${n} clearance` },
   });
   assert.match(kml, /<name>Road 1<\/name><styleUrl>#road<\/styleUrl><MultiGeometry><Polygon>/);
-  assert.match(kml, /<name>Road 1 clearance<\/name><styleUrl>#roadMargin<\/styleUrl><MultiGeometry><Polygon>/);
+  assert.match(kml, /<Folder><name>Roads<\/name>/);
+  assert.doesNotMatch(kml, /clearance|roadMargin/);
 });
 
 test('PDF prints 6 m of road and the full 10 m exclusion band at its drawing scale', () => {

@@ -159,11 +159,12 @@ test('each substation is a named closed box with its real footprint, rotation an
     const vertex = numbers(geometry.match(/<float_array[^>]+count="24">([^<]+)/)[1]);
     const points = Array.from({ length: 8 }, (_, i) => [vertex[3 * i] + tx, vertex[3 * i + 1] + ty, vertex[3 * i + 2] + tz + altitude]);
     const footprint = substationGeometry(station).corners.map((p) => frame.toLocal(...p));
-    const ground = Math.min(...[...footprint, frame.toLocal(...station.point)].map((p) => terrain.height(p)));
     footprint.forEach(([x, y], i) => {
-      for (const [z, point] of [[ground, points[i]], [ground + station.height, points[i + 4]]]) {
-        assert.ok(Math.hypot(point[0] - x, point[1] - y, point[2] - z) < 1e-5, `${n}:${i} ${point} ≠ ${[x, y, z]}`);
-      }
+      const floor = points[i], roof = points[i + 4], next = points[(i + 1) % 4];
+      assert.ok(Math.hypot(floor[0] - x, floor[1] - y) < 0.01, `${n}:${i} ${floor} ≠ ${[x, y]}`);
+      assert.ok(Math.abs(floor[2] - terrain.height(floor)) < 1e-5, 'the floor lies on the ground');
+      assert.ok(Math.abs(Math.hypot(...roof.map((v, k) => v - floor[k])) - station.height) < 1e-5);
+      assert.ok(Math.abs(Math.hypot(...next.map((v, k) => v - floor[k])) - (i % 2 ? station.width : station.length)) < 1e-3);
     });
     // twelve triangles facing out: the divergence theorem gives the box volume, positive
     const indices = numbers(geometry.match(/<p>([^<]+)<\/p>/)[1]);
@@ -180,6 +181,22 @@ test('each substation is a named closed box with its real footprint, rotation an
   // the long side turns 30° counter-clockwise from east
   assert.ok(Math.abs(Math.atan2(along[4] - along[1], along[3] - along[0]) * (180 / Math.PI) - 30) < 0.01);
   assert.ok(Math.hypot(bx + 10, by + 21) < 1e-3);
+});
+
+test('tables of one size on ground that bends keep each its own lean along the row', () => {
+  const steps = 10, bend = ([x, y]) => 100 + 0.004 * x * x + 0.01 * y, ground = [];
+  for (let j = 0; j <= steps; j++) for (let i = 0; i <= steps; i++) ground.push(bend([i * 5 - 25, j * 5 - 25]));
+  const uneven = createTerrain([-25, -25, 25, 25], steps, steps, ground);
+  const field = { ...layout, result: { tables: all } };
+  const xml = buildPvsyst({ layout: field, removed: new Set(), terrain: uneven, clearance, now });
+  const actual = importedCorners(xml, uneven.height([0, 0]));
+  assert.ok(all.length > 4 && new Set([...xml.matchAll(/<geometry id="(rack-[^"]+)"/g)].map(([, id]) => id)).size > 1);
+  for (const { corners, modules } of all) {
+    const height = tableSurface(corners, params.tilt, clearance, uneven);
+    for (const p of modules.flatMap((module) => module.corners)) {
+      assert.ok(actual.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - height(p)) < 0.02), String(p));
+    }
+  }
 });
 
 test('tables under a station or its keep-out, left out of the layout, are not in the scene', () => {

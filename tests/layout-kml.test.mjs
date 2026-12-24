@@ -62,7 +62,7 @@ async function downloadKml(context, loadProjectTerrain) {
   assert.equal(meshes.length, 2, 'only the live modules receive altitudes');
   assert.match(text, /<LookAt>.*<tilt>53<\/tilt>.*<\/LookAt>/);
   assert.match(text, /<styleUrl>#site<\/styleUrl><Polygon><outerBoundaryIs>/);
-  assert.match(text, /<styleUrl>#zone<\/styleUrl><Polygon><outerBoundaryIs>/);
+  assert.doesNotMatch(text, /zone|roadMargin|clearance|<LineString>/, 'only what stands on the ground, and the boundary');
   assert.match(text, /<styleUrl>#road<\/styleUrl><MultiGeometry><Polygon><outerBoundaryIs>/);
   for (const [i, mesh] of meshes.entries()) {
     assert.equal(mesh.length, 5);

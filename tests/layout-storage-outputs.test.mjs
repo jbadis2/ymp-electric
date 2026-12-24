@@ -45,7 +45,6 @@ const items = SPEC.map(({ type, at, name, ...size }, id) => ({ ...newStorageItem
 const sites = [rect(-20, -20, 20, 20).map(geo)];
 const slope = ([x, y]) => 100 + 0.12 * x - 0.07 * y;
 const terrainOver = ([w, s, e, n]) => createTerrain([w, s, e, n], 1, 1, [[w, s], [e, s], [w, n], [e, n]].map(slope));
-const lowest = ({ at, length, width, rotation }) => Math.min(...turned(at, length, width, rotation).map(slope));
 
 const params = { gapMod: 0.02, modLen: 2, modWid: 1, wp: 600, tilt: 20, azimuth: 0, orient: 'P', stack: 1, pitch: 6, keepout: 1 };
 const layout = { frame, params, result: { tables: [{ corners: rect(0, 0, 2.02, 1.88), modules: [
@@ -131,7 +130,7 @@ test('3D: a low substation is drawn at its own height', () => {
 const numbers = (text) => text.trim().split(/\s+/).map(Number);
 const now = new Date('2026-12-23T10:00:00Z');
 
-test('PVsyst: each item is a closed z-up box with its place, turn, height and name, on the sloping ground', (context) => {
+test('PVsyst: each item is a closed z-up box with its place, turn, height and name, lying on the slope', (context) => {
   context.after(() => setLang('el'));
   setLang('el');
   const terrain = terrainOver([-60, -60, 60, 60]);
@@ -149,10 +148,10 @@ test('PVsyst: each item is a closed z-up box with its place, turn, height and na
     const [tx, ty, tz] = numbers(move), v = numbers(geometry.match(/count="24">([^<]+)/)[1]);
     const points = Array.from({ length: 8 }, (_, k) => [v[3 * k] + tx, v[3 * k + 1] + ty, v[3 * k + 2] + tz + slope([0, 0])]);
     turned(spec.at, spec.length, spec.width, spec.rotation).forEach((corner, k) => {
-      near2(points[k], corner, 1e-3);
-      near2(points[k + 4], corner, 1e-3);
-      near(points[k][2], lowest(spec), 1e-3);
-      near(points[k + 4][2], lowest(spec) + spec.height, 1e-3);
+      near2(points[k], corner, 0.07);   // a slope of 14 % makes 12 m a little shorter on the plan
+      near(points[k][2], slope(points[k]), 1e-5, 'the floor on the ground');
+      near(Math.hypot(...points[k + 4].map((v, i) => v - points[k][i])), spec.height, 1e-5);
+      near(Math.hypot(...points[(k + 1) % 4].map((v, i) => v - points[k][i])), k % 2 ? spec.width : spec.length, 2e-3);
     });
     const index = numbers(geometry.match(/<p>([^<]+)</)[1]);
     let volume = 0;

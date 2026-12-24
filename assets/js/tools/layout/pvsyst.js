@@ -1,5 +1,5 @@
 /** PVCollada 2.0 shading-scene export for PVsyst 8.1.5 and later. */
-import { groundUnder, tableSurface } from './terrain.js?v=__BUILD__';
+import { restingPlane, tableSurface } from './terrain.js?v=__BUILD__';
 import { substationGeometry } from './substation.js?v=__BUILD__';
 
 const COLLADA = 'http://www.collada.org/2008/03/COLLADASchema';
@@ -88,24 +88,29 @@ function groundGeometry(terrain, altitude) {
 const BOX = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
   ...[0, 1, 2, 3].flatMap((i) => { const j = (i + 1) % 4; return [i, j, j + 4, i, j + 4, i + 4]; })];
 
+/** A closed box of its true size lying on the slope under it, as in the 3D view; its floor reaches down into any hollow. */
+function restingBox(ring, height, terrain, altitude) {
+  const { middle: [x, y, z], axes: [e, w, n], gap } = restingPlane(ring, terrain);
+  const length = Math.hypot(ring[1][0] - ring[0][0], ring[1][1] - ring[0][1]), width = Math.hypot(ring[3][0] - ring[0][0], ring[3][1] - ring[0][1]);
+  const points = [-gap, height].flatMap((h) => [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+    .map(([a, b]) => [0, 1, 2].map((k) => e[k] * a * length / 2 + w[k] * b * width / 2 + n[k] * h)));
+  return { points, place: coords([x, y, z - altitude]) };
+}
+
 /**
- * Each substation as a closed box with its real footprint, rotation and
- * height, standing on the lowest ground under it like the 3D kiosk. Plain
- * COLLADA geometry without a PVCollada tag: PVsyst imports it as a generic
- * shading object, under the station's name.
+ * Each substation as a closed box. Plain COLLADA geometry without a PVCollada tag: PVsyst
+ * imports it as a generic shading object, under the station's name.
  */
 function substationObjects(substations, frame, terrain, altitude) {
   return substations.map((station, k) => {
     const n = k + 1, id = `substation-${n}`;
-    const centre = frame.toLocal(...station.point);
     const ring = substationGeometry(station).corners.map((p) => frame.toLocal(...p));
-    const ground = Math.min(...[...ring, centre].map((p) => terrain.height(p)));
-    const points = [0, station.height].flatMap((z) => ring.map(([x, y]) => [x - centre[0], y - centre[1], z]));
+    const { points, place } = restingBox(ring, station.height, terrain, altitude);
     const name = attr(station.name?.trim() || `Substation ${n}`);
     return {
       geometry: mesh(id, points, BOX, 'substation'),
       node: `<node id="${id}-node" name="${name}">
-  <translate>${coords([centre[0], centre[1], ground - altitude])}</translate>
+  <translate>${place}</translate>
   <instance_geometry url="#${id}">${materialBinding('substation')}</instance_geometry>
 </node>`,
     };
@@ -117,12 +122,11 @@ const STORAGE_COLORS = { container: '0.34 0.6 0.57 1', cabinet: '0.85 0.88 0.87 
 function storageBoxes(storage, frame, terrain, altitude) {
   return storage.map((item, k) => {
     const id = `storage-${k + 1}`, material = `storage-${item.type}`;
-    const [x0, y0] = frame.toLocal(...item.point), ring = item.corners.map((p) => frame.toLocal(...p));
-    const points = [0, item.height].flatMap((z) => ring.map(([x, y]) => [x - x0, y - y0, z]));
+    const { points, place } = restingBox(item.corners.map((p) => frame.toLocal(...p)), item.height, terrain, altitude);
     return {
       geometry: mesh(id, points, BOX, material),
       node: `<node id="${id}-node" name="${attr(item.name)}">
-  <translate>${coords([x0, y0, groundUnder(ring, terrain) - altitude])}</translate>
+  <translate>${place}</translate>
   <instance_geometry url="#${id}">${materialBinding(material)}</instance_geometry>
 </node>`,
     };
@@ -139,7 +143,7 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, subs
   const bearing = (azimuth + 180) % 360;
   const longUpSlope = params.orient === 'L' ? modWid > modLen : modLen >= modWid;
   const orientation = longUpSlope ? 'portrait' : 'landscape';
-  const models = new Map(), scene = [];
+  const models = new Map(), sizes = new Map(), scene = [];
   let moduleCount = 0;
   for (const table of result.tables) {
     const racks = liveRacks(table, removed);
@@ -148,8 +152,11 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, subs
     const surface = tableSurface(table.corners, tilt, clearance, terrain);
     for (const { rows, cols, corners } of racks) {
       const [x0, y0] = corners[0], z0 = surface(corners[0]);
-      const id = `rack-${rows}x${cols}`;
-      if (!models.has(id)) {
+      // tables follow the ground along the row: racks of one size share a model only when they lean alike
+      const size = `rack-${rows}x${cols}`, span = Math.hypot(corners[1][0] - x0, corners[1][1] - y0);
+      const key = `${size} ${Math.round((surface(corners[1]) - z0) / span * 1000)}`;
+      const id = models.get(key)?.id ?? (sizes.set(size, (sizes.get(size) || 0) + 1), sizes.get(size) > 1 ? `${size}-${sizes.get(size)}` : size);
+      if (!models.has(key)) {
         const points = corners.map((p) => [p[0] - x0, p[1] - y0, surface(p) - z0]);
         const geometry = mesh(id, points, [0, 1, 2, 0, 2, 3], 'modules', `<pv:rack>
   <pv:rack_type>fixed_tilt</pv:rack_type>
@@ -164,7 +171,7 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, subs
   </instance_geometry>
   ${technique('<pv:table><pv:type>fixed</pv:type></pv:table>')}
 </node>`;
-        models.set(id, { geometry, node });
+        models.set(key, { id, geometry, node });
       }
       const n = scene.length + 1;
       scene.push(`<node id="table-${n}" name="Table ${n}">

@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { localFrame } from '../assets/js/tools/layout/geo.js';
 import { manualModuleKey, parseManualElectrical, solveManualElectrical } from '../assets/js/tools/layout/manual-electrical.js';
-import { substationRing } from '../assets/js/tools/layout/substation.js';
 import { buildLayoutKML } from '../assets/js/tools/layout/export.js';
 import { createExports } from '../assets/js/tools/layout/exports.js';
 import { setLang } from '../assets/js/i18n.js?v=__BUILD__';
@@ -71,35 +70,23 @@ const placemarks = (xml) => [...xml.matchAll(/<Placemark>([\s\S]*?)<\/Placemark>
   description: inner.match(/<description>([^<]*)<\/description>/)?.[1] || '',
   inner,
 }));
-/** The content of a folder, sub-folders included. */
-function folderOf(xml, name) {
-  const start = xml.indexOf(`<Folder><name>${name}</name>`);
-  if (start < 0) return '';
-  let depth = 0;
-  for (const match of xml.slice(start).matchAll(/<(\/?)Folder>/g)) {
-    depth += match[1] ? -1 : 1;
-    if (!depth) return xml.slice(start, start + match.index);
-  }
-  return '';
-}
-const lineCoords = (inner) => inner.match(/<LineString>.*?<coordinates>([^<]+)/)[1].split(' ').map((c) => c.split(',').map(Number));
 const near = (a, b, delta) => assert.ok(Math.abs(a - b) <= delta, `${a} vs ${b}`);
 
-test('KML of the electrical design: two stations, one inverter, one string and its AC cable', () => {
+test('KML of the electrical design: stations and inverter, without cables, trenches or keep-outs', () => {
   const solution = design();
   const kml = buildLayoutKML({
-    title: 'Test & co', lines: ['1 MWp'], sites: [[geo([-5, -5]), geo([60, -5]), geo([60, 40]), geo([-5, 40])]], zones: [], roads: [], origin,
-    modules: [], electrical: solution, keepout: 0,
+    title: 'Test & co', lines: ['1 MWp'], sites: [[geo([-5, -5]), geo([60, -5]), geo([60, 40]), geo([-5, 40])]], zones: [[geo([5, 20]), geo([9, 20]), geo([9, 24])]], roads: [], origin,
+    modules: [], electrical: solution,
   });
   assertWellFormed(kml);
   const marks = placemarks(kml);
   const byName = new Map(marks.map((m) => [m.name, m]));
-  for (const name of ['Sites', 'Substations', 'Inverters', 'DC', 'DC +', 'DC −', 'Jumpers', 'AC', 'Trenches']) {
-    assert.ok(kml.includes(`<Folder><name>${name}</name>`), `folder ${name}`);
-  }
-  assert.doesNotMatch(kml, /<Folder><name>Modules<\/name>/, 'no empty folders');
+  assert.ok(solution.schedule.cables.length && solution.trenches.length, 'the design has cables and a trench');
+  assert.deepEqual([...kml.matchAll(/<Folder><name>([^<]+)/g)].map(([, name]) => name), ['Sites', 'Substations', 'Inverters'], 'no empty folders');
+  assert.deepEqual(marks.map(({ style }) => style), ['site', 'ss', 'ss', 'inv']);
+  assert.doesNotMatch(kml, /LineString|INV1-|keep-?out|Trench|zone/i);
 
-  // stations: an extruded box at their real height, a roof label, the keep-out on the ground
+  // stations: an extruded box at their real height, a roof label
   const ss1 = byName.get('SS-1 · 1600 kVA'), ss2 = byName.get('North · 800 kVA');
   assert.ok(ss1 && ss2, 'both stations, named with their rating');
   assert.match(ss1.inner, /<Polygon><extrude>1<\/extrude><altitudeMode>relativeToGround<\/altitudeMode>/);
@@ -111,12 +98,6 @@ test('KML of the electrical design: two stations, one inverter, one string and i
   assert.match(ss2.inner, /,2\.600 /, 'the second station at its own height');
   assert.match(ss1.description, /Inverters: INV-1/);
   assert.doesNotMatch(ss2.description, /Inverters/, 'the second station feeds nothing');
-  const keep = byName.get('SS-1 keep-out 2.0 m');
-  assert.equal(keep.style, 'keepout');
-  const keepRing = keep.inner.match(/<coordinates>([^<]+)/)[1].split(' ').map((c) => c.split(',').map(Number));
-  const expected = substationRing(solution.substationById.get(0), 2);
-  near(keepRing[0][0], expected[0][0], 1e-8); near(keepRing[0][1], expected[0][1], 1e-8);
-  assert.ok(byName.has('North keep-out 1.5 m'));
 
   // the inverter with the station it feeds
   const inv = byName.get('INV-1');
@@ -126,30 +107,6 @@ test('KML of the electrical design: two stations, one inverter, one string and i
   const [ix, iy] = frame.toLocal(ilon, ilat);
   near(ix, 20, 1e-3); near(iy, 6, 1e-3);
 
-  // cables: named by tag, with the installed length of the schedule
-  const byTag = new Map(solution.schedule.cables.map((cable) => [cable.tag, cable]));
-  for (const [tag, style, folder] of [['INV1-S01+', 'dcPos', 'DC'], ['INV1-S01−', 'dcNeg', 'DC'], ['INV1-S01-J1', 'jumper', 'DC'], ['INV1-AC', 'ac', 'AC']]) {
-    const mark = byName.get(tag);
-    assert.ok(mark, `cable ${tag}`);
-    assert.equal(mark.style, style);
-    assert.ok(folderOf(kml, folder).includes(`<name>${tag}</name>`), `${tag} in ${folder}`);
-    assert.match(mark.description, new RegExp(`Installed \\(m\\): ${byTag.get(tag).total.toFixed(1)}`));
-    assert.match(mark.inner, new RegExp(`<Data name="installed_m"><value>${byTag.get(tag).total.toFixed(1)}</value></Data>`));
-  }
-  assert.match(byName.get('INV1-AC').description, /To: SS-1/);
-  // + and − on their lanes, 0.10 m apart, as on the map and in the DXF
-  const plus = lineCoords(byName.get('INV1-S01+').inner).map(([lon, lat]) => frame.toLocal(lon, lat));
-  const minus = lineCoords(byName.get('INV1-S01−').inner).map(([lon, lat]) => frame.toLocal(lon, lat));
-  near(Math.abs(plus.at(-2)[0] - minus.at(-2)[0]), 0.10, 0.01);
-  // the AC cable ends at the LV panel of its station
-  const ac = lineCoords(byName.get('INV1-AC').inner);
-  const panel = solution.substationById.get(0).panel;
-  near(ac.at(-1)[0], panel[0], 1e-8); near(ac.at(-1)[1], panel[1], 1e-8);
-
-  // the trench, with its length
-  const trench = byName.get('Trench 1');
-  assert.equal(trench.style, 'trench');
-  assert.match(trench.description, /Length \(m\): 17\.0/);
   assert.doesNotMatch(kml, /Test & co/, 'the title is escaped');
 });
 
@@ -185,8 +142,6 @@ test('KML download carries the electrical design with Greek folder names', async
   await $('#ly-x-kml').click();
   const text = await kml;
   assertWellFormed(text);
-  for (const name of ['Οικόπεδα', 'Υποσταθμοί', 'Inverters', 'DC', 'AC', 'Χαντάκια']) assert.match(text, new RegExp(`<Folder><name>${name}</name>`));
+  assert.deepEqual([...text.matchAll(/<Folder><name>([^<]+)/g)].map(([, name]) => name), ['Οικόπεδα', 'Υποσταθμοί', 'Inverters']);
   assert.match(text, /<name>ΥΣ-1 · 1\.600 kVA<\/name>/);
-  assert.match(text, /<name>INV1-AC<\/name><description>Κωδικός: INV1-AC/);
-  assert.match(text, /<name>Χαντάκι 1<\/name>/);
 });
