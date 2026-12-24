@@ -7,6 +7,8 @@ export const ROAD_SURFACES = `
 
     vec3 roadSurface(float kind, vec2 uv, vec3 n, vec3 light) {
       vec2 p = mod(world.xy + 1024., 2048.);
+      // lying on the ground: lit by its soft slope, as the grass next to it
+      if (kind < 20.5 || (kind > 22.5 && kind < 23.5)) light = lighting(normalize(vec3(uv * 2. - 1., 1.)));
       if (kind < 21.5) {
         // asphalt: broad worn patches, aggregate up close
         float worn = field(p * .11) - .5, patches = field(p * .9 + 7.) - .5;
@@ -16,10 +18,10 @@ export const ROAD_SURFACES = `
         return rgb * tone * light;
       }
       if (kind < 22.5) {
-        // gravel that thins out into the grass
+        // gravel that thins out into the grass; its colour carries the slope
         float reach = uv.y + (field(p * 3.1) - .5) * .55 + (field(p * .7) - .5) * .35;
         cover = (1. - smoothstep(.35, .95, reach)) * (1. - smoothstep(.85, 1., uv.y)) * mix(.55, 1., smoothstep(3., 12., pixelsPerMetre));
-        return stones(rgb, world.xy) * light;
+        return stones(vec3(.56, .53, .455), world.xy) * lighting(normalize(vec3(rgb.xy * 2. - 1., 1.)));
       }
       if (kind < 23.5) {
         // road paint, rubbed off a little

@@ -27,13 +27,13 @@ export const EQUIPMENT_SURFACES = `
         // ribbed sheet: each rib has a lit and a shaded flank
         float t = fract(cell.x);
         float flank = smoothstep(.08, .16, t) * (1. - smoothstep(.24, .32, t)) - smoothstep(.58, .66, t) * (1. - smoothstep(.74, .82, t));
-        return painted(rgb * (1. + flank * .16 * shows(.22)), n, light, .10);
+        return painted(rgb * (1. + flank * .16 * shows(.22 * abs(dot(n, eye)))), n, light, .10);
       }
       if (kind < 12.5) {
         // louvres: a slat catches the light on its upper edge, the gap under it is dark
         float t = fract(cell.y);
         float slat = mix(.42, 1.34, smoothstep(.18, .60, t)) * (1. - .55 * smoothstep(.90, 1., t));
-        return rgb * mix(.86, slat, shows(.06)) * light;
+        return rgb * mix(.86, slat, shows(.07 * sqrt(max(0., 1. - eye.z * eye.z)))) * light;
       }
       if (kind < 13.5) {
         vec2 p = mod(vec2(world.x + world.y * .37, world.y - world.x * .21 + world.z * 1.7) + 1024., 2048.);
@@ -73,8 +73,8 @@ export const EQUIPMENT_SURFACES = `
       }
       if (kind < 18.5) return stones(rgb, world.xy) * light;
       // a wall of doors from afar: joints and handles
-      float t = fract(cell.x), joint = 1. - smoothstep(.0, .035, min(t, 1. - t));
+      float t = fract(cell.x), joint = 1. - smoothstep(.0, max(.03, .9 / pixelsPerMetre), min(t, 1. - t));
       float handle = step(.82, t) * step(t, .87) * step(.36, cell.y) * step(cell.y, .60);
-      return painted(rgb * (1. - .55 * max(joint, handle) * shows(.12)), n, light, .12);
+      return painted(rgb * (1. - .55 * max(joint * shows(.4), handle * shows(.15))), n, light, .12);
     }
 `;

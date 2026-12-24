@@ -13,6 +13,7 @@ export function terrainDesign(state, layout, electrical, frame) {
   const sites = state.sites.map(local);
   const network = geographicRoads(state.roads, state.sites, state.origin);
   const roads = network.roads.flatMap(({ body }) => body.map(local));
+  const roadEnds = network.roads.flatMap(({ axis }) => (axis.length ? local([axis[0], axis.at(-1)]) : []));
   const roadSurfaces = network.surfaces.map(({ width, outlined, body, lines }) => ({
     width, outlined, body: body.map(local), lines: lines.map((line) => ({ ...line, points: local(line.points) })),
   }));
@@ -28,7 +29,7 @@ export function terrainDesign(state, layout, electrical, frame) {
     ...substations.map(({ corners }) => corners), ...storage.map(({ corners }) => corners)]);
   const pad = Math.max(5, Math.max(e - w, n - s) * 0.10);
   return {
-    sites, roads, roadSurfaces, equipment, tables, substations, storage, bounds: [w - pad, s - pad, e + pad, n + pad],
+    sites, roads, roadSurfaces, roadEnds, equipment, tables, substations, storage, bounds: [w - pad, s - pad, e + pad, n + pad],
     projectBounds: [w, s, e, n], tilt: layout?.params.tilt ?? 0,
     latitude: frame.toLonLat(0, 0)[1], azimuth: layout?.params.azimuth ?? 0,
     removed: state.removed, assignments: layout?.manualAssignments,

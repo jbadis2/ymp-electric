@@ -30,6 +30,10 @@ test('fence: closed without roads, open where one crosses, standing where one on
   assert.equal(fenceSpans(a, b, [across(-50, -30, -2, 0.5), across(-50, -30, 0.5, 3)]).length, 2);
   // inside or outside the plot with its edge on the boundary: the fence stands along it
   for (const [low, high] of [[-40, -35], [-45, -40]]) assert.deepEqual(fenceSpans(a, b, [across(low, high, -80, 80)]), [[0, 120]]);
+  // along a road inside the plot, with the mouth of a road from outside: open where asphalt is on both sides
+  const mouth = fenceSpans(a, b, [across(-40, -35, -80, 80), [[-6, -40], [-3, -44], [3, -44], [6, -40]]]);
+  near(mouth[0][1], 54 - 0.25 + 0.075, 1e-6);
+  near(mouth[1][0], 66 + 0.25 - 0.075, 1e-6);
   // centred on the boundary: covered all along
   assert.deepEqual(fenceSpans(a, b, [across(-42.5, -37.5, -80, 80)]), []);
   assert.deepEqual(fenceSpans(a, a, []), []);
