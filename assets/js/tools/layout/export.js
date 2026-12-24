@@ -919,7 +919,7 @@ export function buildLayoutKML(d) {
     if (margin.length) siteItems.push(`<Placemark><name>${esc(N.roadMargin(i + 1))}</name><styleUrl>#roadMargin</styleUrl><MultiGeometry>${margin.map((r) => poly(r)).join('')}</MultiGeometry></Placemark>`);
   });
   roads.forEach(({ body }, i) => {
-    siteItems.push(`<Placemark><name>${esc(N.road(i + 1))}</name><styleUrl>#road</styleUrl><MultiGeometry>${body.map((r) => poly(r)).join('')}</MultiGeometry></Placemark>`);
+    if (body.length) siteItems.push(`<Placemark><name>${esc(N.road(i + 1))}</name><styleUrl>#road</styleUrl><MultiGeometry>${body.map((r) => poly(r)).join('')}</MultiGeometry></Placemark>`);
   });
   const moduleItems = (d.modules || []).length
     ? [`<Placemark><name>${esc(N.modules)}</name><styleUrl>#pv</styleUrl><MultiGeometry>${d.modules.map((m) => poly(m, m[0].length === 3)).join('')}</MultiGeometry></Placemark>`]
