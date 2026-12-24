@@ -376,6 +376,18 @@ test('from the road tool: the points already drawn wait, a click takes a boundar
   assert.deepEqual([state.roads.length, Object.keys(state.roads[0])], [1, ['points', 'width', 'offset']], 'a plain road, as before');
 });
 
+test('deleting the plot closes the road that was to go around it; another plot leaves it open', (context) => {
+  const f = fixture(context), { app, state } = f;
+  state.origin = origin;
+  state.sites = [PLOT.map((p) => at(...p)), [[70, -40], [110, -40], [110, 40], [70, 40]].map((p) => at(...p))];
+  app.recompute();
+  app.beginAround(state.sites[1], { kind: 'site', ids: new Set([1]) });
+  app.boundaryDeleted(...state.sites.splice(0, 1));
+  assert.deepEqual([app.mode, app.drawing.length, app.roadAround.from], ['road', 4, null]);
+  app.boundaryDeleted(...state.sites.splice(0, 1));
+  assert.deepEqual([app.mode, app.drawing, app.roadAround], ['pan', null, null]);
+});
+
 test('values that give no road keep Finish off, and the map keeps the last good offset', (context) => {
   const f = fixture(context), { app, state } = f, finish = app.$('#ly-road-finish'), error = app.$('#ly-road-err');
   state.origin = origin;
