@@ -22,15 +22,16 @@ const SHADERS = (lit) => [`
     attribute vec4 style;
     attribute vec3 material;
     uniform vec3 horizontal, vertical, depth;
-    uniform float centreZ;
+    uniform vec3 target;
     uniform mediump float clearance;
     varying mediump vec3 rgb;
     varying mediump vec3 surface;
     varying mediump float haze;
     varying vec3 world;
     void main() {
-      vec3 p = position + vec3(0., 0., style.a * clearance - centreZ);
-      gl_Position = vec4(dot(p, horizontal), dot(p, vertical), dot(p, depth), 1.);
+      vec3 p = position + vec3(0., 0., style.a * clearance);
+      vec3 q = p - target;
+      gl_Position = vec4(dot(q, horizontal), dot(q, vertical), dot(q, depth), 1.);
       rgb = style.rgb;
       surface = vec3(material.xy / 255., material.z);
       haze = .30 * smoothstep(-.45, 1.15, gl_Position.z);
@@ -55,6 +56,9 @@ const SHADERS = (lit) => [`
     const vec3 ZENITH = vec3(.20, .36, .58);
     const vec3 HORIZON = vec3(.62, .69, .74);
 
+    // How much of the sun reaches this point: 0 in a cast shadow .. 1.
+    float sunlit = 1.;
+
     float grain(vec2 p) {
       vec2 q = fract(p * vec2(.1031, .0973));
       q += dot(q, q.yx + 19.19);
@@ -66,6 +70,11 @@ const SHADERS = (lit) => [`
       f = f * f * (3. - 2. * f);
       return mix(mix(grain(i), grain(i + vec2(1., 0.)), f.x),
                  mix(grain(i + vec2(0., 1.)), grain(i + vec2(1., 1.)), f.x), f.y);
+    }
+
+    // The sky seen in a direction (z up), for reflections.
+    vec3 skyAt(vec3 r) {
+      return mix(HORIZON, ZENITH, sqrt(clamp(r.z, 0., 1.)));
     }
 
     vec3 facing() {
@@ -93,9 +102,10 @@ ${PANEL_SURFACES}${EQUIPMENT_SURFACES}${ROAD_SURFACES}
       } else if (lineMode < .5) {
         vec3 n = facing();
         float direct = max(dot(n, sun), 0.);
-        vec3 light = mix(vec3(.30, .29, .26), vec3(.43, .49, .57), .5 + .5 * n.z) + SUNLIGHT * direct * .82;
+        vec3 light = mix(vec3(.30, .29, .26), vec3(.43, .49, .57), .5 + .5 * n.z) + SUNLIGHT * direct * sunlit * .82;
         if (surface.z > 19.5) shaded = roadSurface(surface.z, surface.xy, n, light);
         else if (surface.z > 9.5) shaded = equipmentSurface(surface.z, surface.xy, n, light);
+        ${PANEL_SURFACES.includes('rackSurface') ? 'else if (surface.z > 4.5) shaded = rackSurface(surface.z, surface.xy, n, light);' : ''}
         else if (surface.z > 1.5) shaded = glass(surface.xy, n, light);
         else shaded = (surface.z > .5 ? ground() : rgb) * light;
       }
@@ -123,7 +133,7 @@ export function terrainRenderer(canvas) {
   const position = gl.getAttribLocation(program, 'position'), style = gl.getAttribLocation(program, 'style');
   const material = gl.getAttribLocation(program, 'material');
   const horizontal = gl.getUniformLocation(program, 'horizontal'), vertical = gl.getUniformLocation(program, 'vertical');
-  const depth = gl.getUniformLocation(program, 'depth'), centreZ = gl.getUniformLocation(program, 'centreZ');
+  const depth = gl.getUniformLocation(program, 'depth'), target = gl.getUniformLocation(program, 'target');
   const clearanceUniform = gl.getUniformLocation(program, 'clearance');
   const pixelsPerMetre = gl.getUniformLocation(program, 'pixelsPerMetre');
   const lineMode = gl.getUniformLocation(program, 'lineMode');
@@ -148,7 +158,7 @@ export function terrainRenderer(canvas) {
     gl.bindBuffer(gl.ARRAY_BUFFER, edges);
     gl.bufferData(gl.ARRAY_BUFFER, lines, gl.STATIC_DRAW);
   }
-  function draw({ azimuth, pitch, zoom }, clearance) {
+  function draw({ azimuth, pitch, zoom, target: [tx, ty] = [0, 0] }, clearance) {
     if (!scene || gl.isContextLost()) return;
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     const w = Math.round(width * ratio), h = Math.round(height * ratio);
@@ -164,7 +174,7 @@ export function terrainRenderer(canvas) {
     gl.uniform3f(horizontal, c * sx, s * sx, 0);
     gl.uniform3f(vertical, -s * u * sy, c * u * sy, v * sy);
     gl.uniform3f(depth, -s * v / span, c * v / span, -u / span);
-    gl.uniform1f(centreZ, (scene.low + high) / 2);
+    gl.uniform3f(target, tx, ty, tx || ty ? scene.groundAt?.(tx, ty) ?? 0 : (scene.low + high) / 2);
     gl.uniform1f(clearanceUniform, clearance);
     gl.uniform1f(pixelsPerMetre, Math.min(width, height) * scale / 2);
     const [lx, ly, lz] = scene.sun || [0.46, -0.66, 0.6];

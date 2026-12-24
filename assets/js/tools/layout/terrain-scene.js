@@ -82,6 +82,7 @@ export function terrainScene(terrain, design) {
   return {
     triangles: kit.triangles.data(), lines: kit.lines.data(),
     width: e - w, height: n - s, ...kit.bounds(),
+    groundAt: (px, py) => terrain.height([x + px, y + py]) - z,
     relief: groundHigh - groundLow, sun: sunDirection(design.latitude, design.azimuth),
   };
 }
