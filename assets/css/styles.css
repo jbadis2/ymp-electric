@@ -1044,8 +1044,9 @@ html[data-tool="layout"] .footer { display: none; }
   border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
 }
 .ly-road-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.ly-road-fields label { display: grid; gap: 3px; align-content: end; min-width: 0; font-size: 11.5px; }
-.ly-road-fields input { min-width: 0; font-size: 13px; }
+.ly-road-place { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: end; gap: 6px; }
+:is(.ly-road-fields, .ly-road-place) label { display: grid; gap: 3px; align-content: end; min-width: 0; font-size: 11.5px; }
+:is(.ly-road-fields, .ly-road-place) input { min-width: 0; font-size: 13px; }
 .ly-road-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .ly-road-actions .btn { height: 32px; padding: 0 9px; font-size: 12px; }
 .ly-road-panel .err { margin: 0; }
@@ -1732,6 +1733,11 @@ html[data-tool="preview"] .layout { max-width: 1680px; }
 /* road, work area and the Site / Zone chooser */
 .ly-road-panel { bottom: 46px; padding: 12px; }
 .ly-road-panel label > span:first-child { color: var(--ink-2); }
+.ly-app .ly-road-panel .ly-seg { margin: 0; }
+.ly-app .ly-road-place .input-unit input { padding-left: 9px; padding-right: 22px; }
+.ly-road-place .input-unit i { right: 8px; }
+.ly-road-panel .ly-seg[hidden] { display: none; }
+.ly-app .ly-road-place .ly-seg button { height: auto; min-height: 30px; padding: 2px 1px; font-size: 11px; line-height: 1.15; white-space: normal; text-wrap: balance; }
 .ly-aoi-actions { bottom: 46px; padding: 5px; }
 .ly-ul-choose { padding: 5px; }
 .ly-app .ly-map .btn { height: 32px; padding: 0 12px; border-color: transparent; border-radius: 8px; font-size: 12.5px; }

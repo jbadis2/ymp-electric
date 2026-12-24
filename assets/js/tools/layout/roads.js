@@ -1,3 +1,5 @@
+import { roadLoop, shiftLine } from './road-loop.js?v=__BUILD__';
+
 const EPS = 1e-8;
 export const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
 export const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
@@ -11,11 +13,16 @@ export const unit = ([x, y]) => {
 export const EDGE_TOLERANCE = 0.025;
 const ringSide = (ring) => Math.sign(ring.reduce((area, a, i) => area + dot(normal(a), ring[(i + 1) % ring.length]), 0));
 
-/** Validate a saved road centerline in WGS84 and remove consecutive duplicate points. */
+export const MAX_SHIFT = 1000;      // metres
+
+/**
+ * Validate a saved road in WGS84 and remove consecutive duplicate points. `shift` moves the asphalt
+ * sideways from the drawn line, `closed` makes the points a loop; both keys are absent otherwise.
+ */
 export function parseRoad(value) {
-  const { points, width, offset = 0 } = value || {};
+  const { points, width, offset = 0, shift = 0, closed } = value || {};
   if (!Number.isFinite(width) || !(width > 0) || !Number.isFinite(offset) || offset < 0
-    || !Array.isArray(points)) return null;
+    || !Number.isFinite(shift) || Math.abs(shift) > MAX_SHIFT || !Array.isArray(points)) return null;
   const radius = width / 2 + offset;
   if (!Number.isFinite(radius) || !(radius > 0)) return null;
 
@@ -27,7 +34,33 @@ export function parseRoad(value) {
     const prev = line.at(-1);
     if (!prev || prev[0] !== lon || prev[1] !== lat) line.push([lon, lat]);
   }
-  return line.length >= 2 ? { points: line, width, offset } : null;
+  const loop = closed === true;
+  if (loop) {
+    while (line.length > 1 && line[0][0] === line.at(-1)[0] && line[0][1] === line.at(-1)[1]) line.pop();
+    if (!isLoop(line)) return null;
+  } else if (line.length < 2) return null;
+  return { points: line, width, offset, ...(shift && { shift }), ...(loop && { closed: true }) };
+}
+
+/** At least three points that are not on one line. */
+function isLoop(points) {
+  if (points.length < 3) return false;
+  const far = (a) => points.reduce((best, p) => (Math.hypot(...sub(p, a)) > Math.hypot(...sub(best, a)) ? p : best), a);
+  const a = far(points[0]), n = normal(sub(far(a), a));
+  return points.some((p) => Math.abs(dot(n, sub(p, a))) > 1e-14);
+}
+
+/**
+ * The line in the middle of the asphalt, before its bends are smoothed, in local metres (x east, y north).
+ * @returns {{ points: number[][], closed: boolean, partial?: true }}  a loop runs clockwise, has no points
+ *   when there is no room for it, and is partial when a part behind a neck too narrow for it (or past a crossing) is left out
+ */
+export function roadCentreline({ points, width = 0, shift = 0, closed = false }) {
+  if (closed) {
+    const loop = roadLoop({ points, width, shift });
+    return { points: loop?.line || [], closed: true, ...(loop?.partial && { partial: true }) };
+  }
+  return { points: shift ? shiftLine(points, shift) : points, closed: false };
 }
 
 /** Nearest point on any edge, within the given tolerance in the same units. */
@@ -69,10 +102,11 @@ export function smoothCentreline(points, width) {
   return result;
 }
 
-function adjoiningCut({ point, ring, index, edge }, n, dir) {
+/** The cut of the next side of the site, when the road ends within `reach` of the corner between them. */
+function adjoiningCut({ point, ring, index, edge }, n, dir, reach = EDGE_TOLERANCE, second = false) {
   const first = ring[index], last = ring[(index + 1) % ring.length];
-  const atFirst = Math.hypot(...sub(point, first)) <= EDGE_TOLERANCE;
-  const atLast = Math.hypot(...sub(point, last)) <= EDGE_TOLERANCE;
+  const atFirst = !second && Math.hypot(...sub(point, first)) <= reach;
+  const atLast = Math.hypot(...sub(point, last)) <= reach;
   if (!atFirst && !atLast) return null;
   const other = atFirst ? sub(first, ring[(index + ring.length - 1) % ring.length])
     : sub(ring[(index + 2) % ring.length], last);
@@ -84,17 +118,50 @@ function adjoiningCut({ point, ring, index, edge }, n, dir) {
   return turn * side > 0 && dot(dir, inward) > 0 ? { end: atFirst ? first : last, inward } : null;
 }
 
+/** The ends of a moved line, carried along the road to the site edge the drawn ends lie on. */
+function shiftToEdges(points, shift, boundaries) {
+  const line = shiftLine(points, shift);
+  if (line.length < 2) return line;
+  const carry = (drawn, i, j) => {
+    const snap = nearestRoadEdge(drawn, boundaries, EDGE_TOLERANCE);
+    if (!snap) return;
+    const end = line[i], back = sub(line.at(j), end), dir = unit(back), limit = 13 * Math.abs(shift);
+    let best = null;
+    snap.ring.forEach((a, k) => {
+      const ab = sub(snap.ring[(k + 1) % snap.ring.length], a), den = dot(normal(dir), ab);
+      if (Math.abs(den) < 0.08 * Math.hypot(...ab)) return;
+      const ea = sub(a, end), t = dot(normal(ea), ab) / den, u = dot(normal(ea), dir) / den;
+      if (u < -1e-9 || u > 1 + 1e-9 || t > Math.hypot(...back) - 0.01 || Math.abs(t) > limit) return;
+      const step = k === snap.index ? 0 : Math.abs(t) + 1;       // the same edge before the others
+      if (!best || step < best.step) best = { step, t };
+    });
+    if (best) line[i] = add(end, dir, best.t);
+  };
+  carry(points[0], 0, 1);
+  const last = line.length - 1;
+  carry(points.at(-1), last, last - 1);
+  return line;
+}
+
 /** Geometry shared by fill, drawing and exports. Site edges set oblique flush cuts. */
-export function prepareRoad(points, width, boundaries = []) {
+export function prepareRoad(points, width, boundaries = [], { shift = 0, closed = false } = {}) {
+  if (closed) return prepareLoop(points, width, shift);
+  if (shift) points = shiftToEdges(points, shift, boundaries);
   const axis = smoothCentreline(points, width);
-  if (axis.length < 2) return { axis, segments: [] };
+  if (axis.length < 2) return { axis, segments: [], line: points };
   const cap = (end, next) => {
     const dir = unit(sub(next, end));
     const snap = nearestRoadEdge(end, boundaries, EDGE_TOLERANCE);
     if (!snap) return { end, inward: dir, extension: 0 };
     const n = normal(unit(snap.edge));
     const toward = dot(dir, n);
-    const adjoining = adjoiningCut(snap, n, dir);
+    let adjoining = adjoiningCut(snap, n, dir);
+    if (shift && Math.abs(toward) > 0.08) {
+      // a moved strip may reach past either corner of the side
+      const reach = width / 2 / Math.abs(toward) + EDGE_TOLERANCE, one = adjoiningCut(snap, n, dir, reach);
+      const two = adjoiningCut(snap, n, dir, reach, true);
+      adjoining = one && two && one.end !== two.end ? { ...one, edge: two } : one || two;
+    }
     if (Math.abs(toward) < 0.08) {
       return { end, inward: dir, extension: 0,
         edge: { end: snap.point, inward: ringSide(snap.ring) >= 0 ? n : [-n[0], -n[1]], edge: adjoining } };
@@ -105,7 +172,13 @@ export function prepareRoad(points, width, boundaries = []) {
     };
   };
   const start = cap(axis[0], axis[1]), finish = cap(axis.at(-1), axis.at(-2));
-  return { axis, ...axisSegments(axis), start, finish };
+  return { axis, ...axisSegments(axis), start, finish, line: points };
+}
+
+/** A loop has no ends: its axis comes back to the first point. */
+function prepareLoop(points, width, shift) {
+  const loop = roadLoop({ points, width, shift }), axis = loop ? [...loop.line, loop.line[0]] : [];
+  return { axis, ...axisSegments(axis), closed: true, loop, start: {}, finish: {}, line: axis };
 }
 
 /** The straight pieces of an axis, with their stations. */
@@ -139,8 +212,9 @@ export const roadFootprints = (geometry, radius) => footprintParts(geometry, rad
 
 /** The same components with the stations of the axis each one covers. */
 export function footprintParts(geometry, radius) {
-  const { segments, start, finish, length } = geometry;
+  const { segments, start, finish, length, loop } = geometry;
   if (!segments.length || !Number.isFinite(radius) || !(radius > 0)) return [];
+  if (loop) return loop.pieces(radius).map((ring) => ({ ring, from: 0, to: length }));
   const rings = [];
   const clip = (ring, from, to) => {
     if (from <= radius) ring = clipAtCap(ring, start);

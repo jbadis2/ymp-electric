@@ -3,6 +3,7 @@ import { roadNetwork } from './road-junctions.js?v=__BUILD__';
 
 const EPS = 1e-7;
 const MAX_CROSSING_CHOICES = 3;
+const LOOP_CROSSING = 1.6;    // widths: a longer run on the asphalt of a loop goes along one of its sides
 const STATION_SEPARATION = 1; // metres; try different aisles instead of nearby grid lines
 
 // Each road footprint component is convex. A grid line intersects it in one interval.
@@ -55,11 +56,16 @@ function transverse(segments, along, station, { low, high }) {
 export function cableRoadShapes(roads, rings) {
   const drawn = roads.filter(({ points, width }) => width > 0 && points.length >= 2);
   // where roads meet, the rounded corners of the junction are pavement too
-  const network = drawn.length > 1 ? roadNetwork(drawn.map(({ points, width }) => ({ points, width, offset: 0 })), rings || []) : null;
-  return drawn.flatMap(({ points, width }, i) => {
-    const road = prepareRoad(points, width, rings || []);
+  const paved = drawn.map((road) => ({ ...road, offset: 0 }));
+  const network = drawn.length > 1 || drawn.some(({ shift, closed }) => shift || closed) ? roadNetwork(paved, rings || []) : null;
+  return drawn.flatMap(({ points, width, shift, closed }, i) => {
+    const road = prepareRoad(points, width, rings || [], { shift, closed });
     const footprints = network ? network.roads[i].body : roadFootprints(road, width / 2);
-    return footprints.length ? [{ segments: road.segments, footprints, radius: width / 2 }] : [];
+    if (!footprints.length) return [];
+    const shape = { segments: road.segments, footprints, radius: width / 2 };
+    // the two edges of a loop as drawn, the asphalt on their left: its corners are not those of its middle line
+    const edges = closed ? roadNetwork([paved[i]], rings || []).surfaces.flatMap(({ outlined, body }) => (outlined ? body : [])) : [];
+    return [closed ? { ...shape, closed, edges } : shape];
   });
 }
 
@@ -89,10 +95,13 @@ export function roadNearTable(roads, { u0, u1, v0, v1 }, clearance) {
 export function cableRoadCuts(shapes, us, vs) {
   if (!shapes.length) return null;
   const scans = [vs, us].map((stations, along) => stations.map((station) => scanRoads(shapes, along, station)
-    .map((span) => ({
-      ...span,
-      transverse: span.road >= 0 && transverse(shapes[span.road].segments, along, station, span),
-    }))));
+    .map((span) => {
+      const shape = shapes[span.road], loop = shape?.closed === true;
+      return {
+        ...span, loop, transverse: Boolean(shape) && transverse(shape.segments, along, station, span),
+        lengthwise: loop && span.high - span.low > 2 * shape.radius * LOOP_CROSSING,
+      };
+    })));
   return scans.some((lines) => lines.some((spans) => spans.length)) ? scans : null;
 }
 
@@ -131,12 +140,13 @@ export function restrictCableRoads(grid, scans, us, vs, forced) {
           return true;
         };
         const link = (a, b) => ({ a: idAt(a), b: idAt(b), length: values[b] - values[a] });
-        if (first === start && last === end && clear(first, last)) {
+        if (first === start && last === end && !span.lengthwise && clear(first, last)) {
           if (!crossings.has(span.road)) crossings.set(span.road, []);
           const point = [values[first], stations[line]];
           const other = [values[last], stations[line]];
           crossings.get(span.road).push({
             along,
+            loop: span.loop,
             station: stations[line],
             point: along === 0 ? point : point.reverse(),
             other: along === 0 ? other : other.reverse(),
@@ -167,15 +177,27 @@ export function restrictCableRoads(grid, scans, us, vs, forced) {
   return { ...grid, hOK, vOK, crossings, ingress, roadBlocksExit };
 }
 
-/** Try a bounded set of distinct crossing stations near each inverter. */
-export function roadBridgeOptions(grid, source, inverter) {
+/** The crossings of a loop by line: a straight run through it, in on one side and out on the other. */
+function throughLoop(crossings) {
+  const lines = new Map();
+  for (const crossing of crossings) {
+    const key = `${crossing.along}:${crossing.station}`, first = lines.get(key);
+    if (first) first.links = [...first.links, ...crossing.links];
+    else lines.set(key, { ...crossing });
+  }
+  return [...lines.values()].filter(({ links }) => links.length > 1);
+}
+
+/** Try a bounded set of distinct crossing stations near each inverter; with `through`, also straight through a loop. */
+export function roadBridgeOptions(grid, source, inverter, through = false) {
   if (!grid.crossings) return [null];
   const ingress = grid.ingress.get(source) || new Map();
   const choices = [...ingress.values()].map((links) => [{ links }]);
   const distance = (point) => Math.abs(point[0] - inverter[0]) + Math.abs(point[1] - inverter[1]);
   for (const [road, crossings] of grid.crossings) {
     if (ingress.has(road)) continue;
-    const ranked = crossings.map((crossing) => ({
+    const pairs = through && crossings[0].loop ? throughLoop(crossings) : [];
+    const ranked = (pairs.length ? pairs : crossings).map((crossing) => ({
       ...crossing, distance: Math.min(distance(crossing.point), distance(crossing.other)),
     })).sort((a, b) => a.distance - b.distance);
     const selected = [];

@@ -139,7 +139,7 @@ export function sheetStationRows(rows = [], { m1, int }) {
  * @param {object} d
  *   size 'A4'|'A3', orient 'landscape'|'portrait'
  *   viewport and workArea (optional Mercator bounds: west, south, east, north)
- *   sites, zones [[[lon, lat]]]; roads [{ points: [[lon, lat]], width, offset }]
+ *   sites, zones [[[lon, lat]]]; roads [{ points: [[lon, lat]], width, offset, shift?, closed? }]
  *   pv [Float64Array(8) Mercator module quads]
  *   pvGroups [{ color, modules: [Mercator module quads] }] (optional inverter colors)
  *   electrical visible inverters, AC outlet, trench centrelines, and DC/AC cable paths in WGS84; in the manual
@@ -172,9 +172,11 @@ export function renderSheet(d) {
 
   /* ── scale and the map window ───────────────────────────────────────── */
   // the plot, and the substations with their keep-out (buildings, always on the plan, often outside the fence);
-  // cables never change the scale
+  // cables never change the scale. A road around a plot may lie outside it, so it counts too.
+  const { roads, surfaces } = geographicRoads(d.roads, d.sites, d.origin);
   const extent = [
     ...d.sites,
+    ...roads.filter(({ body }, i) => (d.roads[i].shift || d.roads[i].closed) && body.length).map(({ body }) => body.flat()),
     ...(d.electrical?.substations || []).filter(({ point }) => point).map((station) => substationRing(station, station.reach ?? station.clearance ?? 0)),
     ...(d.storage || []).map(({ corners }) => corners),
   ];
@@ -288,7 +290,6 @@ export function renderSheet(d) {
   }
   if (under.length) o.push(`<path data-layer="underlay" d="${under.join('')}" fill="none" stroke="#a7aea7" stroke-width="0.12" stroke-linejoin="round"/>`);
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="rgba(200,240,60,0.10)" stroke="none"/>`);
-  const { roads, surfaces } = geographicRoads(d.roads, d.sites, d.origin);
   for (const { margin } of surfaces) {
     if (margin.length) o.push(`<path d="${margin.map(ringPath).join('')}" fill="${ROAD_MARGIN}"/>`);
   }

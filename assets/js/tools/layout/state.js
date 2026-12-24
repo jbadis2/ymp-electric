@@ -68,7 +68,7 @@ export function createStore(app) {
     basemap: 'esri',
     sites: [],               // boundaries (fields, roofs): [[[lon, lat]]]
     zones: [],               // [[[lon, lat]]]
-    roads: [],               // [{ points: [[lon, lat]], width, offset }]
+    roads: [],               // [{ points: [[lon, lat]], width, offset, shift?, closed? }] (roads.js)
     origin: null,            // [lon, lat] of the local plane (fixed while the boundary is edited)
     inputs: defaultInputs(),
     orient: DEFAULTS.orient, stack: DEFAULTS.stack, tableMode: DEFAULTS.tableMode, align: DEFAULTS.align,

@@ -758,9 +758,13 @@
                   <button type="button" class="ly-bar-btn" id="ly-sel-copy" data-i18n="ly.bar.copy" data-i18n-title="ly.bar.copy.title">Αντιγραφή</button>
                   <button type="button" class="ly-bar-btn" id="ly-sel-string" data-i18n="ly.bar.join" data-i18n-title="ly.bar.join.title">Ένωση σε string</button>
                 </div>
+                <div class="ly-bar-group" data-bar="site zone corner" hidden>
+                  <button type="button" class="ly-bar-btn" id="ly-bar-around" data-i18n="ly.road.around">Δρόμος γύρω-γύρω</button>
+                </div>
                 <div class="ly-bar-group" data-bar="road" hidden>
                   <label class="ly-bar-field" data-i18n-title="ly.road.width"><span data-i18n="ly.road.width.short">Πλάτος</span><input id="ly-bar-road-width" type="number" min="0.1" step="any" inputmode="decimal" data-i18n-aria="ly.road.width"><span>m</span></label>
                   <label class="ly-bar-field" data-i18n-title="ly.road.offset"><span data-i18n="ly.ss.clearance.short">Απόσταση</span><input id="ly-bar-road-offset" type="number" min="0" step="any" inputmode="decimal" data-i18n-aria="ly.road.offset"><span>m</span></label>
+                  <label class="ly-bar-field"><span data-i18n="ly.road.shift">Offset</span><input id="ly-bar-road-shift" type="text" maxlength="12" autocomplete="off" data-i18n-aria="ly.road.shift"><span>m</span></label>
                 </div>
                 <button type="button" class="ly-bar-btn ly-bar-del" id="ly-bar-delete" data-i18n="ly.del">Διαγραφή</button>
               </div>
@@ -770,9 +774,21 @@
               <button type="button" class="btn ly-aoi-ok" id="ly-aoi-confirm" data-i18n="ly.aoi.confirm" disabled>Κλείδωμα περιοχής</button>
             </div>
             <div class="ly-road-panel" id="ly-road-panel" role="group" data-i18n-aria="ly.roads" hidden>
+              <div class="ly-seg" id="ly-road-way" role="group" data-i18n-aria="ly.road.way">
+                <button type="button" id="ly-road-way-points" aria-pressed="true" data-i18n="ly.road.way.points">Με σημεία</button>
+                <button type="button" id="ly-road-way-around" aria-pressed="false" data-i18n="ly.road.way.around">Γύρω από όριο</button>
+              </div>
               <div class="ly-road-fields">
                 <label><span data-i18n="ly.road.width">Πλάτος δρόμου</span><span class="input-unit"><input id="ly-road-width" type="text" inputmode="decimal" autocomplete="off"><i>m</i></span></label>
                 <label><span data-i18n="ly.road.offset">Απόσταση ανά πλευρά</span><span class="input-unit"><input id="ly-road-offset" type="text" inputmode="decimal" autocomplete="off"><i>m</i></span></label>
+              </div>
+              <div class="ly-road-place">
+                <label><span data-i18n="ly.road.shift">Offset</span><span class="input-unit"><input id="ly-road-shift" type="text" maxlength="12" autocomplete="off"><i>m</i></span></label>
+                <div class="ly-seg" role="group" data-i18n-aria="ly.road.side">
+                  <button type="button" id="ly-road-side-0" aria-pressed="false">Αριστερή άκρη</button>
+                  <button type="button" id="ly-road-side-1" aria-pressed="true">Κέντρο</button>
+                  <button type="button" id="ly-road-side-2" aria-pressed="false">Δεξιά άκρη</button>
+                </div>
               </div>
               <span class="err" id="ly-road-err" aria-live="polite" hidden></span>
               <div class="ly-road-actions">

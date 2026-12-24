@@ -72,7 +72,7 @@ export function createInteraction(app) {
     const selected = app.selected();
     if (selected && !keeps(m, selected)) app.select(null);
     if (app.mode !== m || !['draw', 'zone', 'road'].includes(m)) app.drawing = null;
-    if (m !== 'road') app.roadEdit = -1;
+    if (m !== 'road') { app.roadEdit = -1; app.roadAround = null; }
     if (m !== 'electrical') electricalControls.reset();
     if (m !== 'storage') app.storageControls.reset();
     if (m !== 'measure') app.measure = null;
@@ -96,7 +96,7 @@ export function createInteraction(app) {
     app.aoiTool.disabled = !!state.aoi;
     app.aoiTool.title = t(state.aoi ? 'ly.aoi.locked' : 'ly.t.aoi');
     app.aoiTool.setAttribute('aria-label', app.aoiTool.title);
-    statusMsg.textContent = m === 'road' && app.roadEdit < 0 ? t('ly.st.road') : m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : m === 'aoi' ? t('ly.st.aoi') : '';
+    statusMsg.textContent = m === 'road' ? app.roadStatus() : m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : m === 'aoi' ? t('ly.st.aoi') : '';
     app.syncEditUi();
     electricalControls.refresh();
     map.redraw();

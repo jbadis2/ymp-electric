@@ -243,7 +243,11 @@ function parallelLine(points, by, closed = false) {
 /** The lanes at an angle to the rows: in the drawn trenches, beside the roads and inside the site edge. */
 function obliqueLanes({ trenchLines, roadShapes, rings }) {
   const lanes = trenchLines.map((points) => ({ points, cost: TRENCH_COST }));
-  for (const { segments, radius } of roadShapes) {
+  for (const { segments, radius, edges } of roadShapes) {
+    if (edges?.length) {
+      for (const edge of edges) for (const [verge, cost] of ROAD_VERGES) lanes.push({ points: parallelLine(edge, -verge, true), cost, loop: true });
+      continue;
+    }
     const runs = [];
     for (const { a, b } of segments) {
       const run = runs.at(-1), end = run?.at(-1);
@@ -310,15 +314,17 @@ function laneNetwork({ lanes, grid, us, vs, boxes, rings, footprints, weights })
     }
   };
   let dir = 0;                                              // below zero: 1 and nu are the directions of the grid
-  for (const { points: line, cost } of lanes) {
+  const gentle = ([pu, pv], [du, dv]) => Math.abs(pu * dv - pv * du) < BEND * Math.hypot(du, dv) * Math.hypot(pu, pv) && pu * du + pv * dv > 0;
+  for (const { points: line, cost, loop } of lanes) {
     let last = null;                                        // the node at the end of the run so far
+    let opening = null;                                     // of a loop: its first node and direction
     for (let k = 1; k < line.length; k++) {
       const a = line[k - 1], b = line[k], du = b[0] - a[0], dv = b[1] - a[1], length = Math.hypot(du, dv);
       if (length < 1e-6 || !oblique([a, b])) { last = null; continue; }
       dir--;
       if (last) {
-        const before = line[k - 2], pu = a[0] - before[0], pv = a[1] - before[1];
-        if (Math.abs(pu * dv - pv * du) < BEND * length * Math.hypot(pu, pv) && pu * du + pv * dv > 0) bends.set(dir, dir + 1);
+        const before = line[k - 2];
+        if (gentle([a[0] - before[0], a[1] - before[1]], [du, dv])) bends.set(dir, dir + 1);
       }
       const stops = [0, 1];
       for (let i = lowerBound(us, Math.min(a[0], b[0])); i < nu && us[i] <= Math.max(a[0], b[0]); i++) stops.push((us[i] - a[0]) / du);
@@ -334,6 +340,7 @@ function laneNetwork({ lanes, grid, us, vs, boxes, rings, footprints, weights })
         if (from && Math.hypot(p[0] - points[from - base][0], p[1] - points[from - base][1]) < 1e-6) continue;
         const id = base + points.length;
         points.push(p);
+        if (loop && k === 1 && !opening) opening = { id, dir, step: [du, dv] };
         if (from && clear(points[from - base], p, near)) {
           const run = Math.hypot(p[0] - points[from - base][0], p[1] - points[from - base][1]);
           link(from, id, run * cost, dir);
@@ -358,6 +365,10 @@ function laneNetwork({ lanes, grid, us, vs, boxes, rings, footprints, weights })
         from = id;
       }
       last = from;
+      if (opening && k === line.length - 1) {               // the loop comes back to its first point
+        link(from, opening.id, 0, dir);
+        if (gentle([du, dv], opening.step)) bends.set(opening.dir, dir);
+      }
     }
   }
   return points.length ? { points, links, bends } : null;
@@ -431,7 +442,7 @@ function chooseInverterPaths({ requests, grid, U, V, boxById, source, inverter, 
     return total + distance(u - inverter[0], v - inverter[1]) * context.cheapest + context.lift.least;
   }, 0), 0);
   let winner;
-  for (const bridges of roadBridgeOptions(grid, source, inverter)) {
+  for (const bridges of roadBridgeOptions(grid, source, inverter, grid.through)) {
     const { costs, prev, dirs } = shortestFrom(grid, U, V, source, new Set(targets), bridges, context.weights);
     const paths = new Map(), total = [0, 0, 0];
     for (const { string, entries } of group) {
@@ -552,7 +563,7 @@ function routingContext({ boxes, bands, U, V, trenchLines, inverterUV, tilt, mou
  * @param {object} o
  * @param {Array<{id:string, corners:number[][]}>} o.tables local frame
  * @param {number[][][]} [o.sites] site rings, local frame; cables stay inside them
- * @param {Array<{points:number[][], width:number}>} [o.roads] road axes and widths, local frame
+ * @param {Array<{points:number[][], width:number, shift?:number, closed?:boolean}>} [o.roads] road lines and widths, local frame
  * @param {Array<{key:string, inverter:number, positive:{tableId:string, point:number[]}, negative:{tableId:string, point:number[]}, sides?:string[]}>} o.strings
  * @param {Map<number, number[]>} o.inverters inverter points, local frame
  * @param {number[][][]} [o.trenches] drawn trench centrelines, local frame: preferred to the aisles
@@ -574,7 +585,7 @@ export function routeStringCables({ tables, sites = null, roads = [], strings, i
   });
   const boxById = new Map(boxes.map((b) => [b.id, b]));
   const rings = sites?.length ? sites.map((ring) => ring.map(toUV)) : null;
-  const roadShapes = cableRoadShapes(roads.map(({ points, width }) => ({ points: points.map(toUV), width })), rings);
+  const roadShapes = cableRoadShapes(roads.map((road) => ({ ...road, points: road.points.map(toUV) })), rings);
 
   // rows of tables: overlapping across the rows
   const bands = [];
@@ -686,6 +697,11 @@ export function routeStringCables({ tables, sites = null, roads = [], strings, i
       if (acrossSites.paths.size > paths.paths.size) paths = acrossSites;
     }
     let missing = record(group, paths);
+    if (missing.length && roadShapes.some(({ closed }) => closed)) {
+      // a loop between them with no way around: straight through it, one crossing on each side
+      missing = record(missing, solveOn(missing, { ...siteRoadGrid, through: true }, rings, footprints));
+      if (missing.length && rings) missing = record(missing, solveOn(missing, { ...outsideSites(true), through: true }, null, footprints));
+    }
     if (missing.length && roadCuts) {
       // Geometries with no feasible shared passage still use the ordinary aisle router.
       missing = record(missing, solveOn(missing, siteGrid, rings, []));

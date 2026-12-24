@@ -524,7 +524,7 @@ function infoOf(d) {
  * The layout as plain, editable model-space line work.
  * @param {object} d
  *   sites        [[[lon, lat]]]   site boundaries
- *   roads        [{ points: [[lon, lat]], width, offset }], origin [lon, lat]
+ *   roads        [{ points: [[lon, lat]], width, offset, shift?, closed? }], origin [lon, lat]
  *   modules      [[[lon, lat] × 4]] (front-left, front-right, back-right, back-left)
  *   moduleGroups [{ inverter, color, modules: [[[lon, lat] × 4]] }] (optional, replaces modules)
  *   electrical   { inverters, outlet, trenches, dc, ac, bundles, terminals, stringLabels } from electricalLayers()
@@ -919,7 +919,7 @@ export function buildLayoutKML(d) {
     if (margin.length) siteItems.push(`<Placemark><name>${esc(N.roadMargin(i + 1))}</name><styleUrl>#roadMargin</styleUrl><MultiGeometry>${margin.map((r) => poly(r)).join('')}</MultiGeometry></Placemark>`);
   });
   roads.forEach(({ body }, i) => {
-    siteItems.push(`<Placemark><name>${esc(N.road(i + 1))}</name><styleUrl>#road</styleUrl><MultiGeometry>${body.map((r) => poly(r)).join('')}</MultiGeometry></Placemark>`);
+    if (body.length) siteItems.push(`<Placemark><name>${esc(N.road(i + 1))}</name><styleUrl>#road</styleUrl><MultiGeometry>${body.map((r) => poly(r)).join('')}</MultiGeometry></Placemark>`);
   });
   const moduleItems = (d.modules || []).length
     ? [`<Placemark><name>${esc(N.modules)}</name><styleUrl>#pv</styleUrl><MultiGeometry>${d.modules.map((m) => poly(m, m[0].length === 3)).join('')}</MultiGeometry></Placemark>`]
