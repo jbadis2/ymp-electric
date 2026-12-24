@@ -69,40 +69,36 @@ test('names: the own one, else the type with its number; counts per type and siz
 const vertices = (bytes) => {
   const floats = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
   return Array.from({ length: bytes.length / TERRAIN_VERTEX_BYTES }, (_, i) => ({
-    p: [...floats.subarray(i * 5, i * 5 + 3)], rgb: [...bytes.subarray(i * 20 + 12, i * 20 + 15)].join(), lifted: bytes[i * 20 + 15],
+    p: [...floats.subarray(i * 5, i * 5 + 3)], rgb: [...bytes.subarray(i * 20 + 12, i * 20 + 15)].join(), lifted: bytes[i * 20 + 15], material: bytes[i * 20 + 18],
   }));
 };
 const designOf = (storage, extra = {}) => terrainDesign({ sites, roads: [], origin, removed: new Set(), storage }, null, { inverters: [], ...extra }, frame);
 
 test('3D: a box of the true size, turned about its centre, upright on the lowest ground under it', () => {
-  const design = designOf(items), terrain = terrainOver(design.bounds);
+  const design = { ...designOf(items), sites: [] }, terrain = terrainOver(design.bounds);
   const [w, s, e, n] = design.bounds, mid = [(w + e) / 2, (s + n) / 2];
   const colours = new Set();
   for (const [i, spec] of SPEC.entries()) {
     const only = { ...design, storage: [design.storage[i]] };
     const plain = vertices(terrainScene(terrain, { ...design, storage: [] }).triangles).length;
-    const scene = terrainScene(terrain, only), body = vertices(scene.triangles).slice(plain);
-    assert.equal(body.length, 30, 'a top and four walls');
-    colours.add(body[0].rgb);
+    const scene = terrainScene(terrain, only), added = vertices(scene.triangles).slice(plain);
+    const body = added.filter(({ material }) => material !== 13);   // without the slab on the ground around it
+    const roof = body.filter(({ p: [,, z] }) => Math.abs(z - (lowest(spec) - slope(mid)) - spec.height) < 1e-4).map(({ rgb }) => rgb);
+    colours.add(roof.sort((a, b) => roof.filter((v) => v === b).length - roof.filter((v) => v === a).length)[0]);
     assert.ok(body.every(({ lifted }) => lifted === 0), 'the mounting height of the panels does not lift it');
     const corners = turned(spec.at, spec.length, spec.width, spec.rotation), low = lowest(spec) - slope(mid);
     const seen = new Set();
-    for (const { p: [x, y, z] } of body) {
-      const k = corners.findIndex((c) => Math.hypot(c[0] - mid[0] - x, c[1] - mid[1] - y) < 2e-3);
-      assert.ok(k >= 0, `${spec.type} vertex ${x}, ${y}`);
-      const up = Math.abs(z - low - spec.height) < 1e-4;
-      if (!up) near(z, low, 1e-4, 'the base');
-      seen.add(`${k}${up}`);
-    }
-    assert.equal(seen.size, 8, 'all eight corners');
-    // the detail lines stay within a centimetre of the box
-    const lines = vertices(scene.lines).slice(vertices(terrainScene(terrain, { ...design, storage: [] }).lines).length);
     const c = Math.cos(spec.rotation * RAD), sn = Math.sin(spec.rotation * RAD);
-    for (const { p: [x, y, z] } of lines) {
+    for (const { p: [x, y, z] } of body) {
+      const k = corners.findIndex((corner) => Math.hypot(corner[0] - mid[0] - x, corner[1] - mid[1] - y) < 2e-3);
+      if (k >= 0 && Math.abs(z - low - spec.height) < 1e-4) seen.add(`${k} top`);
+      if (k >= 0 && Math.abs(z - low) < 1e-4) seen.add(`${k} base`);
+      // handles and hinges stand out of the walls by a few centimetres, nothing over or under it
       const dx = x + mid[0] - spec.at[0], dy = y + mid[1] - spec.at[1];
-      assert.ok(Math.abs(dx * c + dy * sn) < spec.length / 2 + 0.012 && Math.abs(dy * c - dx * sn) < spec.width / 2 + 0.012);
+      assert.ok(Math.abs(dx * c + dy * sn) < spec.length / 2 + 0.05 && Math.abs(dy * c - dx * sn) < spec.width / 2 + 0.05, `${spec.type} vertex ${dx}, ${dy}`);
       assert.ok(z > low - 1e-3 && z < low + spec.height + 1e-3);
     }
+    assert.equal(seen.size, 8, 'all eight corners');
   }
   assert.equal(colours.size, 3, 'a colour per type');
 });
@@ -120,7 +116,7 @@ test('3D: the bounds take in an item far from the plot, without any panels; none
 test('3D: a low substation is drawn at its own height', () => {
   for (const height of [1.5, 2.9]) {
     const station = { ...newSubstation(0, geo([0, 0]), { rotation: 20 }), height };
-    const design = designOf([], { substations: [{ ...station, ...substationGeometry(station) }] });
+    const design = { ...designOf([], { substations: [{ ...station, ...substationGeometry(station) }] }), sites: [] };   // without the fence
     const flat = createTerrain(design.bounds, 1, 1, [5, 5, 5, 5]);
     near(terrainScene(flat, design).high, height, 1e-6);
   }
