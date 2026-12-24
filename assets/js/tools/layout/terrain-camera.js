@@ -43,16 +43,40 @@ export function cameraFrame({ azimuth, pitch, zoom, target: [tx, ty] = [0, 0] },
   near = Math.max(near * 0.98 - 1, distance * 0.03);
   return {
     right: [c, s, 0], up: [-s * u, c * u, v], eye, camera, target, distance, span, scale, near, far, high,
+    width, height, limits: [scene.width / 2, scene.height / 2],
     sx: scale * Math.min(1, height / width), sy: scale * Math.min(1, width / height),
   };
 }
 
-/** Where the ray through a screen point (-1..1, y up) meets the level of the target, or null above the horizon. */
-export function pointOnGround({ right, up, eye, camera, target, distance, sx, sy }, [nx, ny]) {
+/** Where the ray through a point of the canvas (pixels) meets the level of the target, or null above the horizon. */
+export function pointOnGround({ right, up, eye, camera, target, distance, sx, sy, width, height }, [x, y]) {
+  const nx = 2 * x / width - 1, ny = 1 - 2 * y / height;
   const ray = eye.map((value, i) => -value + right[i] * nx / (sx * distance) + up[i] * ny / (sy * distance));
   if (ray[2] > -0.02) return null;
   const t = (target[2] - camera[2]) / ray[2];
   return [camera[0] + ray[0] * t, camera[1] + ray[1] * t];
+}
+
+// The target stays on the block, and nears its middle as the view zooms out.
+const held = ([x, y], zoom, [w, h]) => {
+  const part = Math.max(0, Math.min(1, 1.15 - 1.15 / zoom));
+  return [Math.max(-w * part, Math.min(w * part, x)), Math.max(-h * part, Math.min(h * part, y))];
+};
+
+/** The view after a zoom by a factor; the ground under `at` (pixels) stays under it. */
+export function zoomed(view, frame, by, at) {
+  const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, view.zoom * by));
+  const point = at && pointOnGround(frame, at), k = view.zoom / zoom;
+  const target = point ? view.target.map((value, i) => point[i] + (value - point[i]) * k) : view.target;
+  return { ...view, zoom, target: held(target, zoom, frame.limits) };
+}
+
+/** The view after the ground is dragged by some pixels. */
+export function panned(view, frame, dx, dy) {
+  const metres = 2 / (Math.min(frame.width, frame.height) * frame.scale);
+  const s = Math.sin(view.azimuth), c = Math.cos(view.azimuth);
+  const across = -dx * metres, along = dy * metres / Math.max(0.35, frame.eye[2]);
+  return { ...view, target: held([view.target[0] + c * across - s * along, view.target[1] + s * across + c * along], view.zoom, frame.limits) };
 }
 
 /**

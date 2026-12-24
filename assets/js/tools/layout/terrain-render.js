@@ -3,7 +3,7 @@
  * scene is drawn without them, over the background of the page.
  */
 import { TERRAIN_VERTEX_BYTES } from './scene-kit.js?v=__BUILD__';
-import { cameraFrame, pointOnGround, shadowFrame } from './terrain-camera.js?v=__BUILD__';
+import { cameraFrame, shadowFrame } from './terrain-camera.js?v=__BUILD__';
 import { PANEL_SURFACES } from './shader-panels.js?v=__BUILD__';
 import { EQUIPMENT_SURFACES } from './shader-equipment.js?v=__BUILD__';
 import { ROAD_SURFACES } from './shader-roads.js?v=__BUILD__';
@@ -126,10 +126,10 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
       float bare = smoothstep(.70, 1., broad + mid * .40 + tufts * .26 + fine * .10);
       vec3 colour = mix(rgb, vec3(.555, .535, .355), dry * .60);
       colour = mix(colour, vec3(.52, .455, .355), bare * .60);
-      colour *= 1. + mid * .10 + tufts * .20 + fine * .34;
+      colour *= 1. + mid * .10 + tufts * .13 + fine * .30;
       // Tufts lean the surface a little, so the sun models them.
       float relief = octave(q + sun.xy * .10, 1.7) - octave(q, 1.7) + octave(p + sun.xy * .04, 4.1) - octave(p, 4.1);
-      return colour * lighting(n) * (1. - relief * .55 * sunlit);
+      return colour * lighting(n) * (1. - relief * .28 * sunlit);
     }
 
     // The cut side of the block: topsoil, then layers of earth to the base.
@@ -246,7 +246,7 @@ const BACKDROP_SHADERS = [`#version 300 es
   `];
 
 const THEMES = {
-  dark: { low: [0.105, 0.122, 0.132], middle: [0.25, 0.292, 0.318], high: [0.10, 0.128, 0.150], glow: 1 },
+  dark: { low: [0.118, 0.137, 0.148], middle: [0.25, 0.292, 0.318], high: [0.10, 0.128, 0.150], glow: 1 },
   light: { low: [0.80, 0.825, 0.83], middle: [0.925, 0.94, 0.945], high: [0.66, 0.755, 0.83], glow: 0.12 },
 };
 
@@ -412,11 +412,8 @@ export function terrainRenderer(canvas) {
     gl.uniform1f(main.at('lineMode'), 1);
     render(edges, gl.LINES, scene.edgeCount);
   }
-  /** The ground (metres from the centre) under a point of the canvas in CSS pixels, or null. */
-  function groundUnder(view, clearance, x, y) {
-    if (!scene || !width || !height) return null;
-    return pointOnGround(cameraFrame(view, scene, clearance, width, height), [2 * x / width - 1, 1 - 2 * y / height]);
-  }
+  /** The camera of a view over the current scene, in CSS pixels; null before there is one. */
+  const frameOf = (view, clearance) => (scene && width && height ? cameraFrame(view, scene, clearance, width, height) : null);
   function setTheme(name) { theme = THEMES[name] || THEMES.dark; }
   function destroy() {
     dropShadow();
@@ -425,5 +422,5 @@ export function terrainRenderer(canvas) {
     gl.deleteProgram(main.program);
     if (back) gl.deleteProgram(back.program);
   }
-  return { setScene, setTheme, resize, draw, groundUnder, destroy };
+  return { setScene, setTheme, resize, draw, frameOf, destroy };
 }
