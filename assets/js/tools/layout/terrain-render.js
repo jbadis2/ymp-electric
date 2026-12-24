@@ -1,4 +1,7 @@
-import { TERRAIN_VERTEX_BYTES } from './terrain-scene.js?v=__BUILD__';
+import { TERRAIN_VERTEX_BYTES } from './scene-kit.js?v=__BUILD__';
+import { PANEL_SURFACES } from './shader-panels.js?v=__BUILD__';
+import { EQUIPMENT_SURFACES } from './shader-equipment.js?v=__BUILD__';
+import { ROAD_SURFACES } from './shader-roads.js?v=__BUILD__';
 
 function shader(gl, type, source) {
   const compiled = gl.createShader(type);
@@ -78,32 +81,11 @@ const SHADERS = (lit) => [`
       return rgb + vec3(.035, .055, .022) * patches + vec3(.022, .03, .015) * grass;
     }
 
-    // Dark glass over a faint cell grid in an aluminium frame, reflecting the sky.
-    vec3 glass(vec2 uv, vec3 n, vec3 light) {
-      vec2 edge = min(uv, 1. - uv);
-      float frame = 1. - smoothstep(.016, .025, min(edge.x, edge.y));
-      vec2 cells = surface.z > 2.5 ? vec2(12., 6.) : vec2(6., 12.);
-      vec2 local = fract(uv * cells);
-      vec2 gap = min(local, 1. - local);
-      float seams = smoothstep(13., 31., pixelsPerMetre);
-      float space = (1. - smoothstep(.012, .05, min(gap.x, gap.y))) * seams;
-      float variation = grain(floor(uv * cells));
-      vec3 cell = rgb * (.88 + .16 * uv.y) * (1. + seams * .12 * (variation - .5));
-      cell = mix(cell, vec3(.42, .47, .52), space * .55);
-      float spec = pow(max(dot(n, normalize(sun + eye)), 0.), 42.);
-      if (!gl_FrontFacing) return mix(rgb * .5, vec3(.44, .47, .49), frame) * light;
-      vec3 r = reflect(-eye, n);
-      float fresnel = pow(1. - max(dot(n, eye), 0.), 4.);
-      vec3 sky = mix(HORIZON, ZENITH, clamp(r.z, 0., 1.));
-      vec3 coated = cell * light * .78 + sky * (.07 + .5 * fresnel) + SUNLIGHT * spec * .42;
-      vec3 aluminium = vec3(.66, .70, .72) * light * (.86 + .14 * uv.y) + SUNLIGHT * spec * .3;
-      return mix(coated, aluminium, frame);
-    }
-
+${PANEL_SURFACES}${EQUIPMENT_SURFACES}${ROAD_SURFACES}
     void main() {
       vec3 shaded = rgb;
       float opacity = 1.;
-      if (surface.z > 3.5) {
+      if (surface.z > 3.5 && surface.z < 4.5) {
         vec2 edge = min(surface.xy, 1. - surface.xy);
         opacity = smoothstep(0., .12, edge.x) * smoothstep(0., .16, edge.y)
           * smoothstep(.06, .30, clearance) * .34 / (1. + clearance * .20);
@@ -112,7 +94,9 @@ const SHADERS = (lit) => [`
         vec3 n = facing();
         float direct = max(dot(n, sun), 0.);
         vec3 light = mix(vec3(.30, .29, .26), vec3(.43, .49, .57), .5 + .5 * n.z) + SUNLIGHT * direct * .82;
-        if (surface.z > 1.5) shaded = glass(surface.xy, n, light);
+        if (surface.z > 19.5) shaded = roadSurface(surface.z, surface.xy, n, light);
+        else if (surface.z > 9.5) shaded = equipmentSurface(surface.z, surface.xy, n, light);
+        else if (surface.z > 1.5) shaded = glass(surface.xy, n, light);
         else shaded = (surface.z > .5 ? ground() : rgb) * light;
       }
       gl_FragColor = vec4(mix(shaded, HAZE, haze), opacity);
