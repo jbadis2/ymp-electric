@@ -2,6 +2,8 @@
  * PV Layout — editing a placed road, without DOM or drawing: which road is under a point, which of
  * its handles fit on the screen, and its points while one of them is dragged.
  */
+import { parseNum } from '../../i18n.js?v=__BUILD__';
+
 const HANDLE_GAP = 18;      // px between two handles
 const MID_MIN = 40;         // px: a shorter piece has no handle in its middle, as on the plots
 const SAME = 1e-7;          // degrees: the rounding of shared links
@@ -30,14 +32,15 @@ function inRing([x, y], ring) {
 }
 
 /**
- * The road under a point, or -1. `roads`: { axis, half, body }, all in the units of the point, body
- * as rings; a thin road is taken within `slack` of its axis. Where roads meet, the one that goes on
- * through the spot wins over one that ends there, then the nearest axis.
+ * The road under a point, or -1. `roads`: { axis, half, body, closed }, all in the units of the point,
+ * body as rings; a thin road is taken within `slack` of its axis. Where roads meet, the one that goes
+ * on through the spot wins over one that ends there, then the nearest axis. A closed one never ends.
  */
 export function roadUnder(point, roads, slack = 0) {
   const hits = [];
-  roads.forEach(({ axis, half, body }, index) => {
+  roads.forEach(({ axis, half, body, closed }, index) => {
     const near = nearestOnLine(point, axis);
+    if (closed) near.toEnd = Infinity;
     if (near.distance <= slack || body.some((ring) => inRing(point, ring))) hits.push({ index, half, ...near });
   });
   const through = hits.filter((hit) => hits.every((other) => other === hit || hit.toEnd > other.half));
@@ -48,9 +51,9 @@ export function roadUnder(point, roads, slack = 0) {
 /**
  * The handles that fit without covering each other. `points` on the screen; the `active` one first,
  * then the two ends, then the rest. Returns the indices of the points and of the pieces with a
- * handle in their middle.
+ * handle in their middle; the last piece of a `closed` line goes back to the first point.
  */
-export function visibleHandles(points, active = -1) {
+export function visibleHandles(points, active = -1, closed = false) {
   const shown = new Set(), taken = [];
   const free = ([x, y]) => taken.every(([a, b]) => Math.hypot(a - x, b - y) >= HANDLE_GAP);
   for (const i of [active, 0, points.length - 1, ...points.keys()]) {
@@ -59,9 +62,9 @@ export function visibleHandles(points, active = -1) {
     taken.push(points[i]);
   }
   const mids = [];
-  for (let i = 0; i + 1 < points.length; i++) {
-    const [a, b] = [points[i], points[i + 1]], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    if (!shown.has(i) || !shown.has(i + 1) || Math.hypot(b[0] - a[0], b[1] - a[1]) < MID_MIN || !free(mid)) continue;
+  for (let i = 0; i + (closed ? 0 : 1) < points.length; i++) {
+    const next = (i + 1) % points.length, [a, b] = [points[i], points[next]], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    if (!shown.has(i) || !shown.has(next) || Math.hypot(b[0] - a[0], b[1] - a[1]) < MID_MIN || !free(mid)) continue;
     mids.push(i);
     taken.push(mid);
   }
@@ -77,7 +80,7 @@ export function grabPoint(line, { kind, index }, toNext = true) {
   const points = [...line];
   if (kind === 'vertex') return { points, at: index };
   const at = kind === 'mid' || toNext ? index + 1 : index;
-  const [a, b] = [line[index], kind === 'mid' ? line[index + 1] : line[index]];
+  const [a, b] = [line[index], kind === 'mid' ? line[index + 1] ?? line[0] : line[index]];
   points.splice(at, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
   return { points, at };
 }
@@ -85,6 +88,47 @@ export function grabPoint(line, { kind, index }, toNext = true) {
 /** Is the ring of a selected or dragged point a road ('r<i>'), not a plot ('s<i>') or a zone (index)? */
 export const isRoad = (ring) => typeof ring === 'string' && ring[0] === 'r';
 
+/** The points before and after one; a closed road goes on from the last to the first. */
+export const neighbours = (points, at, closed = false) => [points[at - 1] ?? (closed ? points.at(-1) : undefined),
+  points[at + 1] ?? (closed ? points[0] : undefined)];
+
 /** Would the point lie on one next to it on the road? */
-export const onNeighbour = (points, at, [lon, lat]) => [points[at - 1], points[at + 1]]
+export const onNeighbour = (points, at, [lon, lat], closed = false) => neighbours(points, at, closed)
   .some((p) => p && Math.abs(p[0] - lon) < SAME && Math.abs(p[1] - lat) < SAME);
+
+/** An offset as typed: "-2,5", "−2.5", "+1". */
+export const parseShift = (raw) => parseNum(String(raw ?? '').replace(/^\s*[–—]/, '-').replace(/^\s*\+/, ''));
+
+/**
+ * What of the road lies on the drawn line: -1 its left edge (the road is inside the boundary it goes
+ * around), 0 its middle, 1 its right edge (outside), null none of them.
+ */
+export function sideOf({ width, shift = 0 }) {
+  if (Math.abs(shift) < 1e-9) return 0;
+  return Math.abs(Math.abs(shift) - width / 2) < 1e-6 ? Math.sign(shift) : null;
+}
+
+/** The offset after a change of width: the edge that was on the line stays on it. */
+export function shiftFor(road, width) {
+  const side = sideOf(road);
+  return side ? side * width / 2 : road.shift ?? 0;
+}
+
+/**
+ * The boundary at a point: the one with the nearest edge within `reach`, else the smallest one around
+ * the point. `rings` in the units of the point. Returns its index, or -1.
+ */
+export function boundaryAt(point, rings, reach, edgeOnly = false) {
+  let best = -1, near = reach, least = Infinity;
+  rings.forEach((ring, index) => {
+    const { distance } = nearestOnLine(point, [...ring, ring[0]]);
+    if (distance < near) { near = distance; best = index; }
+  });
+  if (best >= 0 || edgeOnly) return best;
+  rings.forEach((ring, index) => {
+    if (!inRing(point, ring)) return;
+    const size = Math.abs(ring.reduce((sum, [x, y], i) => { const [a, b] = ring[(i + 1) % ring.length]; return sum + x * b - a * y; }, 0));
+    if (size < least) { least = size; best = index; }
+  });
+  return best;
+}

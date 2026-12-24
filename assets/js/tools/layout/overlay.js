@@ -89,6 +89,8 @@ export function createOverlay(app) {
   }
 
   /** The surfaces to draw: the saved roads, with the road being drawn or edited joined to them. */
+  /** The drawn line of a road: closed around a boundary. */
+  const drawnLine = ({ points, closed }) => (closed ? [...points, points[0]] : points);
   let draftKey = '', draftShapes = null;
   function roadShapes(draft, index) {
     if (!draft) return app.roadShapes;
@@ -98,7 +100,7 @@ export function createOverlay(app) {
     if (key !== draftKey) {
       draftShapes = geographicRoads(roads, state.sites, state.origin);
       // no valid width yet: the centre line alone
-      if (!(draft.width > 0)) draftShapes.surfaces.push({ body: [], pavement: [], margin: [], width: 0, lines: [{ points: draft.points }] });
+      if (!(draft.width > 0)) draftShapes.surfaces.push({ body: [], pavement: [], margin: [], width: 0, lines: [{ points: drawnLine(draft) }] });
       draftKey = key;
     }
     return draftShapes;
@@ -111,6 +113,17 @@ export function createOverlay(app) {
     ctx.lineJoin = 'round';
     ctx.lineWidth = 9; ctx.strokeStyle = C.halo; ctx.stroke();
     ctx.lineWidth = 6; ctx.strokeStyle = C.site; ctx.stroke();
+  }
+
+  /** The line an offset is measured from, over the road. */
+  function drawRoadLine(ctx, road) {
+    ctx.save();
+    ctx.beginPath();
+    drawnLine(road).forEach((p, i) => { const [x, y] = scr(...p); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3.5; ctx.strokeStyle = C.halo; ctx.stroke();
+    ctx.lineWidth = 1.6; ctx.strokeStyle = C.site; ctx.stroke();
+    ctx.restore();
   }
 
   const ramp = (x, a, b) => Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -388,19 +401,18 @@ export function createOverlay(app) {
       ctx.lineWidth = sel ? 3 : 2.2; ctx.strokeStyle = sel ? C.sel : C.site; ctx.stroke();
     });
     const roadDrag = !forExport && app.dragging?.points ? app.dragging : null;
-    const roadPt = roadDrag ? roadDrag.pt : app.mode === 'road' && app.roadEdit < 0 ? app.hoverPt : null;
+    const byPoints = app.mode === 'road' && app.roadEdit < 0 && !app.roadAround;
+    const roadPt = roadDrag ? roadDrag.pt : byPoints ? app.hoverPt : null;
     const roadHover = !forExport && roadPt ? snapPt(roadPt) : null;
     const roadSnap = roadHover && (!roadHover.snapped || roadHover.edge) ? snapRoadPoint(roadPt) : null;
     const roadTarget = roadSnap || (roadHover?.snapped ? [roadHover.lon, roadHover.lat] : null);
     const drafting = !forExport && app.mode === 'road' && app.drawing?.length > 0;
     let draftRoad = null;
     if (drafting) {
-      const target = roadTarget || (app.roadEdit < 0 && app.hoverPt && insideAoi(app.hoverPt.lon, app.hoverPt.lat)
+      const target = roadTarget || (byPoints && app.hoverPt && insideAoi(app.hoverPt.lon, app.hoverPt.lat)
         ? [app.hoverPt.lon, app.hoverPt.lat] : null);
       const points = target ? [...app.drawing, target] : app.drawing;
-      const { width, offset } = app.roadDimensions();
-      const size = width > 0 && offset >= 0 && Number.isFinite(width + 2 * offset) ? { width, offset } : { width: 0, offset: 0 };
-      if (points.length > 1) draftRoad = { points, ...size };
+      if (points.length > 1) draftRoad = app.roadDraft(points);
     }
     if (roadDrag) draftRoad = { ...roadDrag.road, points: roadDrag.points };
     const { roads, surfaces } = roadShapes(draftRoad, roadDrag ? app.pickedRoad() : app.roadEdit);
@@ -414,8 +426,17 @@ export function createOverlay(app) {
     const pickedRoad = forExport ? null : roads[app.pickedRoad()];
     if (pickedRoad) drawRoadEdge(ctx, pickedRoad);
     for (const surface of surfaces) drawRoads(ctx, m, surface);
+    const lined = draftRoad || (pickedRoad && state.roads[app.pickedRoad()]);
+    if (!forExport && (lined?.shift || lined?.closed)) drawRoadLine(ctx, lined);
+    const boundary = !forExport && app.mode === 'road' && app.boundaryUnder(app.hoverPt);
+    if (boundary) {
+      ctx.beginPath(); pathRing(ctx, boundary);
+      ctx.fillStyle = C.roadBand; ctx.fill();
+      ctx.lineWidth = 8; ctx.strokeStyle = C.halo; ctx.stroke();
+      ctx.lineWidth = 4.5; ctx.strokeStyle = C.site; ctx.stroke();
+    }
     if (roadHover?.snapped && !roadSnap) drawSnap(ctx, roadHover);
-    if (drafting) {
+    if (drafting && !draftRoad?.closed) {
       ctx.fillStyle = C.roadEdge;
       for (const [lon, lat] of app.drawing) {
         const [x, y] = m.lonLatToScreen(lon, lat);

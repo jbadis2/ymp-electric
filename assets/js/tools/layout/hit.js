@@ -17,13 +17,16 @@ export function createHitTest(app) {
   const pickedRoad = () => (isRoad(app.selectedVertex?.ring) ? Number(app.selectedVertex.ring.slice(1)) : app.selectedRoad);
   /** The handles of that road on the screen, also while one is dragged. */
   function roadHandles() {
-    const ring = `r${pickedRoad()}`, points = app.dragging?.points || ringRef(ring);
+    const road = pickedRoad(), ring = `r${road}`, points = app.dragging?.points || ringRef(ring);
     if (!points) return null;
     const active = app.selectedVertex?.ring === ring ? app.selectedVertex.index : -1;
-    const q = points.map((p) => scr(...p)), { points: shown, mids } = visibleHandles(q, active);
+    const q = points.map((p) => scr(...p)), { points: shown, mids } = visibleHandles(q, active, state.roads[road]?.closed);
     return {
       ring, active, vertices: shown.map((index) => ({ index, at: q[index] })),
-      mids: mids.map((index) => ({ index, at: [(q[index][0] + q[index + 1][0]) / 2, (q[index][1] + q[index + 1][1]) / 2] })),
+      mids: mids.map((index) => {
+        const [a, b] = [q[index], q[(index + 1) % q.length]];
+        return { index, at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
+      }),
     };
   }
   function hitRoadHandle(pt) {
@@ -40,8 +43,8 @@ export function createHitTest(app) {
   }
   function roadAt(pt) {
     const { roads } = app.roadShapes, mpp = map.metresPerPixel();
-    return roadUnder([pt.sx, pt.sy], roads.map(({ axis, width, body }) => ({
-      axis: axis.map((p) => scr(...p)), half: width / 2 / mpp, body: body.map((ring) => ring.map((p) => scr(...p))),
+    return roadUnder([pt.sx, pt.sy], roads.map(({ axis, width, body }, i) => ({
+      closed: state.roads[i]?.closed, axis: axis.map((p) => scr(...p)), half: width / 2 / mpp, body: body.map((ring) => ring.map((p) => scr(...p))),
     })), 6);
   }
   function hitHandle(pt) {
@@ -189,7 +192,8 @@ export function createHitTest(app) {
     const guides = app.mode === 'electrical' && app.electricalControls?.snapRoute() ? state.manualElectrical.trenches : [];
     // a road point being dragged does not catch on itself or on the ones beside it
     const { points: dragged, at, road: own } = app.dragging || {};
-    const roads = state.roads.map((road) => (dragged && road === own ? dragged.filter((_, i) => Math.abs(i - at) > 1) : road.points));
+    const beside = (i) => Math.abs(i - at) <= 1 || (own.closed && Math.abs(i - at) === dragged.length - 1);
+    const roads = state.roads.map((road) => (dragged && road === own ? dragged.filter((_, i) => !beside(i)) : road.points));
     const lines = [...state.sites, ...state.zones, ...roads, ...guides,
       ...(app.drawing?.length ? [app.drawing] : [])];
     for (const r of lines) for (const [lon, lat] of r) tryLL(lon, lat);

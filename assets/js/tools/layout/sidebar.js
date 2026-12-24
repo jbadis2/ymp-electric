@@ -93,7 +93,7 @@ export function createSidebar(app) {
     fill1($('#ly-sites'), state.sites, app.selectedSite, (n) => t('ly.site.n', { n }), (i) => app.select({ kind: 'site', ids: new Set([i]) }), deleteSite);
     fill1($('#ly-zones'), state.zones, app.selectedZone, (n) => t('ly.zone.n', { n }), (i) => app.select({ kind: 'zone', ids: new Set([i]) }), deleteZone);
     const roads = document.createDocumentFragment();
-    state.roads.forEach(({ width, offset }, i) => {
+    state.roads.forEach(({ width, offset, shift }, i) => {
       const li = document.createElement('li');
       li.className = i === app.pickedRoad() ? 'sel' : '';
       const edit = document.createElement('button');
@@ -102,7 +102,8 @@ export function createSidebar(app) {
       const name = document.createElement('b');
       name.textContent = t('ly.road.n', { n: i + 1 });
       const size = document.createElement('span');
-      size.textContent = t('ly.road.dimensions', { width: fmtLen(width), offset: fmtLen(offset) });
+      size.textContent = t('ly.road.dimensions', { width: fmtLen(width), offset: fmtLen(offset) })
+        + (shift ? ` · ${t('ly.road.shift')} ${fmtLen(shift)}` : '');
       edit.append(name, size);
       edit.addEventListener('click', () => pickRoad(i));
       const del = document.createElement('button');
