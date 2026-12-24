@@ -49,7 +49,7 @@ export function addTables(kit, terrain, design, overlay) {
           const grey = (tint[0] + tint[1] + tint[2]) / 3;
           // Coloured glass: deeper and a little more saturated than the colour of the inverter.
           inverterColors.set(inverter, panel.map((channel, i) => (
-            Math.round(Math.max(0, Math.min(255, channel * 0.5 + (grey + (tint[i] - grey) * 1.5) * 0.33))))));
+            Math.round(Math.max(0, Math.min(255, channel * 0.5 + (grey + (tint[i] - grey) * 1.5) * 0.40))))));
         }
         rgb = inverterColors.get(inverter);
         glass = rgb;
@@ -178,7 +178,7 @@ function addRack(kit, terrain, table, plane, detailed) {
     if (detailed && brace > 0.3) {
       const reach = Math.min(0.42, brace * 1.15 / depth);
       const foot = add(point(u, rear, postTop), [0, 0, -brace]);
-      const low = add(foot, side, -1), high = add(point(u, rear - reach, rafterTop + RAFTER.depth * 0.5), side, -1);
+      const low = add(foot, side), high = add(point(u, rear - reach, rafterTop + RAFTER.depth * 0.5), side);
       const direction = unit(add(high, low, -1));
       const across = unit([direction[1] * flatAlong[2] - direction[2] * flatAlong[1], direction[2] * flatAlong[0] - direction[0] * flatAlong[2], direction[0] * flatAlong[1] - direction[1] * flatAlong[0]]);
       beam(low, high, scaled(flatAlong, 0.022), scaled(across, 0.045), 110, false);
