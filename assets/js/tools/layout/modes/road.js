@@ -160,6 +160,13 @@ export function createRoadMode(app) {
     app.roadAround = { ring: null, kept: [], from };
     takeBoundary(ring);
   }
+  /** A plot or a zone was deleted: the road that was to go around it goes too. */
+  function boundaryDeleted(ring) {
+    const { roadAround: around } = app;
+    if (!around) return;
+    if (around.ring === ring || !boundaries().length) app.setMode('pan');
+    else around.from = null;                      // its number may be another plot's now
+  }
   /** From drawing points to going around a boundary, and back to the points there were. */
   function setWay(around) {
     if (app.roadEdit < 0 && around !== Boolean(app.roadAround)) {
@@ -327,5 +334,5 @@ export function createRoadMode(app) {
     },
   };
 
-  return { roadPanel, roadButton, roadDraft, roadStatus, boundaryUnder, syncRoadPanel, beginRoad, beginAround, updateRoad, dragRoadPoint, dropRoadPoint, cancelRoadPoint, deleteRoadPoint };
+  return { roadPanel, roadButton, roadDraft, roadStatus, boundaryUnder, syncRoadPanel, beginRoad, beginAround, boundaryDeleted, updateRoad, dragRoadPoint, dropRoadPoint, cancelRoadPoint, deleteRoadPoint };
 }

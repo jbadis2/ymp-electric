@@ -36,7 +36,7 @@ export function createSidebar(app) {
   /* ── sites / zones / roads lists ─────────────────────────────────── */
   function deleteSite(i) {
     pushHistory();
-    state.sites.splice(i, 1);
+    app.boundaryDeleted(...state.sites.splice(i, 1));
     if (!state.sites.length) { state.origin = null; app.layout = null; state.filled = false; state.removed.clear(); state.edits = emptyEdits(); }
     app.select(null);
     app.siteChanged();
@@ -44,7 +44,7 @@ export function createSidebar(app) {
   }
   function deleteZone(i) {
     pushHistory();
-    state.zones.splice(i, 1);
+    app.boundaryDeleted(...state.zones.splice(i, 1));
     app.select(null);
     renderZones();
     app.siteChanged();
