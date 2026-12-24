@@ -1,13 +1,12 @@
 import { clipGround, lerpPoint } from './terrain.js?v=__BUILD__';
 import { unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import { rgbBytes, UV } from './scene-kit.js?v=__BUILD__';
-import { SURFACE } from './scene-equipment.js?v=__BUILD__';
 
 /** Surface types of shader-roads.js. */
-const ROAD_KIND = { asphalt: 20, edge: 21, shoulder: 22, paint: 23, mesh: 28 };
-const ASPHALT = [0.315, 0.325, 0.33], PAINT = [0.84, 0.85, 0.82], GRAVEL = [0.60, 0.575, 0.52], CUT = [0.20, 0.205, 0.21];
+const ROAD_KIND = { asphalt: 20, edge: 21, shoulder: 22, paint: 23, boundary: 24, post: 27, mesh: 28 };
+const ASPHALT = [0.315, 0.325, 0.33], PAINT = [0.84, 0.85, 0.82], GRAVEL = [0.56, 0.53, 0.455], CUT = [0.235, 0.24, 0.24];
 const EDGE = [0.78, 0.94, 0.24], ZINC = [0.60, 0.635, 0.635];
-const THICKNESS = 0.05;                       // m, asphalt above its shoulder
+const THICKNESS = 0.03;                       // m, asphalt above its shoulder
 const PAINTED_WIDTH = 3.5, TWO_LANES = 5;     // m, road width from which there are edge lines and a centre line
 const DASH = 2.5, GAP = 1.8;                  // m, the centre line as on the map
 const FENCE_HEIGHT = 2, BAY = 2.8, MAX_POSTS = 3000;
@@ -20,7 +19,7 @@ const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
 /** Closed rings without repeated points, each edge with its unit direction and its normal off the asphalt (on the left). */
 function edgesOf(ring, closed = true) {
-  const points = ring.filter((p, i) => dist(p, ring[(i || (closed ? ring.length : 1)) - 1]) > 1e-4);
+  const points = ring.filter((p, i) => (!closed && !i) || dist(p, ring.at(i - 1)) > 1e-4);
   const count = closed ? points.length : points.length - 1;
   return Array.from({ length: Math.max(0, count) }, (_, i) => {
     const a = points[i], b = points[(i + 1) % points.length], length = dist(a, b);
@@ -42,17 +41,19 @@ function outline({ outlined, body }) {
   return rings.length && rings.every(({ closed }) => closed) ? rings.map(({ points }) => points) : null;
 }
 
+/** A convex ring laid on the ground: `lift` (metres above it) and `uv` may depend on the point. */
+const layer = ({ vertex, triangles }, terrain) => (ring, lift, rgb, kind, uv) => {
+  for (const triangle of terrain.trianglesUnder(ring)) {
+    const out = clipGround(triangle, ring).map((p) => ({ p: [p[0], p[1], p[2] + (typeof lift === 'function' ? lift(p) : lift)], uv: uv ? uv(p) : UV[0] }));
+    for (let k = 1; k < out.length - 1; k++) for (const q of [out[0], out[k], out[k + 1]]) vertex(triangles, q.p, rgb, false, q.uv, kind);
+  }
+};
+
 /** PV Layout 3D: asphalt with gravel shoulders, edge lines and a dashed centre line, all on the ground. */
-export function addRoads({ vertex, triangles }, terrain, design, overlay) {
+export function addRoads(kit, terrain, design, overlay) {
+  const { vertex, triangles } = kit;
   const piece = 4 * Math.min(terrain.dx, terrain.dy), top = overlay + THICKNESS, asphalt = rgbBytes(ASPHALT), cut = rgbBytes(CUT);
-  /** A convex ring laid on the ground: `lift` and `uv` per point, in metres above it. */
-  const lay = (ring, lift, rgb, kind, uv) => {
-    for (const triangle of terrain.trianglesUnder(ring)) {
-      const points = clipGround(triangle, ring);
-      const out = points.map((p) => ({ p: [p[0], p[1], p[2] + (typeof lift === 'function' ? lift(p) : lift)], uv: uv ? uv(p) : UV[0] }));
-      for (let k = 1; k < out.length - 1; k++) for (const q of [out[0], out[k], out[k + 1]]) vertex(triangles, q.p, rgb, false, q.uv, kind);
-    }
-  };
+  const lay = layer(kit, terrain);
   /** A strip between two distances from a line; its V runs 0..1 from the first distance to the second. */
   const strip = ({ a, b, dir, n, length }, from, to, [d0, d1], [h0, h1], rgb, kind) => {
     const count = Math.max(1, Math.ceil(length / piece)), share = (p) => clamp((dot(sub(p, a), n) - d0) / (d1 - d0), 0, 1);
@@ -99,7 +100,7 @@ export function addRoads({ vertex, triangles }, terrain, design, overlay) {
     let phase = -GAP / 2;                     // metres into the dash, below 0 in the gap before it
     for (const segment of segments) for (let at = 0; at < segment.length - 1e-6;) {
       const left = Math.min(segment.length - at, phase < 0 ? -phase : DASH - phase);
-      if (phase >= 0 && left > 0.01) {
+      if (phase >= 0 && left > 0.4) {
         const a = add(segment.a, segment.dir, at), b = add(segment.a, segment.dir, at + left);
         strip({ ...segment, a, b, length: left }, segment.n, segment.n, [-0.06, 0.06], [top + 0.006, top + 0.006], paint, ROAD_KIND.paint);
       }
@@ -111,18 +112,17 @@ export function addRoads({ vertex, triangles }, terrain, design, overlay) {
   }
 }
 
-/** PV Layout 3D: the edges of the plots. */
-export function addSites({ line }, terrain, design, overlay) {
-  const edge = rgbBytes(EDGE), lift = 2 * overlay + THICKNESS;
-  for (const ring of design.sites) for (let i = 0; i < ring.length; i++) {
-    const a = ring[i], b = ring[(i + 1) % ring.length];
-    const count = Math.ceil(2 * Math.hypot((b[0] - a[0]) / terrain.dx, (b[1] - a[1]) / terrain.dy));
-    const onGround = (point) => [...point, terrain.height(point) + lift];
-    let start = onGround(a);
-    for (let k = 1; k <= count; k++) {
-      const end = onGround(lerpPoint(a, b, k / count));
-      line(start, end, edge);
-      start = end;
+/** PV Layout 3D: the edges of the plots, as a band whose middle the shader draws as a line of steady width. */
+export function addSites(kit, terrain, design, overlay) {
+  const [w, s, e, n] = terrain.bounds, half = Math.min(12, Math.max(0.5, Math.max(e - w, n - s) / 320)), lift = 2 * overlay + THICKNESS;
+  const lay = layer(kit, terrain), rgb = rgbBytes(EDGE), onGround = (p) => [...p, terrain.height(p) + lift], piece = 4 * Math.min(terrain.dx, terrain.dy);
+  for (const ring of design.sites) for (const { a, b, dir, n: side, length } of edgesOf(ring)) {
+    const count = Math.ceil(length / piece);
+    for (let i = 0; i < count; i++) {
+      const p = add(a, dir, length * i / count), q = add(a, dir, length * (i + 1) / count);
+      lay([add(p, side, -half), add(q, side, -half), add(q, side, half), add(p, side, half)], lift, rgb, ROAD_KIND.boundary,
+        (point) => [Math.min(255, Math.round(half * 20)), Math.round((dot(sub(point, a), side) / half + 1) * 127.5)]);
+      kit.line(onGround(p), onGround(q), rgb);   // unbroken where the band runs thin in the distance
     }
   }
 }
@@ -173,10 +173,10 @@ export function addFence({ vertex, triangles }, terrain, design) {
       const p = lerpPoint(a, b, i / count), gate = (i === 0 && open[0]) || (i === count && open[1]);
       const half = gate ? 0.06 : 0.03, high = FENCE_HEIGHT + (gate ? 0.18 : 0.06);
       const ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => add(add(p, dir, u * half), n, v * half)), ground = terrain.height(p);
-      quad(ring.map((q) => [...q, ground + high]), SURFACE.metal, UV);
+      quad(ring.map((q) => [...q, ground + high]), ROAD_KIND.post, UV);
       for (let k = 0; k < 4; k++) {
         const q = ring[k], r = ring[(k + 1) % 4];
-        quad([[...q, ground - 0.2], [...r, ground - 0.2], [...r, ground + high], [...q, ground + high]], SURFACE.metal, UV);
+        quad([[...q, ground - 0.2], [...r, ground - 0.2], [...r, ground + high], [...q, ground + high]], ROAD_KIND.post, UV);
       }
       if (i) bays.push([lerpPoint(a, b, (i - 1) / count), p, length / count]);
     }

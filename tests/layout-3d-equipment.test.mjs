@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { localFrame } from '../assets/js/tools/layout/geo.js';
+import { createTerrain } from '../assets/js/tools/layout/terrain.js';
+import { terrainDesign, terrainScene, TERRAIN_VERTEX_BYTES } from '../assets/js/tools/layout/terrain-scene.js';
+import { fenceSpans } from '../assets/js/tools/layout/scene-roads.js';
+import { MAX_STORAGE, newStorageItem } from '../assets/js/tools/layout/storage.js';
+
+const origin = [22.42, 39.62], frame = localFrame(...origin);
+const geo = (p) => frame.toLonLat(...p);
+const near = (a, b, tolerance, note = '') => assert.ok(Math.abs(a - b) <= tolerance, `${note} ${a} vs ${b}`);
+const plot = [[-60, -40], [60, -40], [60, 40], [-60, 40]];
+const designOf = (state = {}) => terrainDesign({ sites: [plot.map(geo)], roads: [], origin, removed: new Set(), ...state }, null, { inverters: [] }, frame);
+const slope = ([x, y]) => 0.08 * x - 0.05 * y;
+const terrainOver = ([w, s, e, n], height = slope) => createTerrain([w, s, e, n], 1, 1, [[w, s], [e, s], [w, n], [e, n]].map(height));
+const vertices = (bytes) => {
+  const floats = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
+  return Array.from({ length: bytes.length / TERRAIN_VERTEX_BYTES }, (_, i) => ({ p: [...floats.subarray(i * 5, i * 5 + 3)], material: bytes[i * 20 + 18] }));
+};
+const road = (points, width = 5) => ({ points: points.map(geo), width, offset: 0 });
+
+test('fence: closed without roads, open where one crosses, standing where one only touches it', () => {
+  const a = [-60, -40], b = [60, -40], across = (y0, y1, x0 = -2, x1 = 3) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  assert.deepEqual(fenceSpans(a, b, []), [[0, 120]]);
+  const gate = fenceSpans(a, b, [across(-50, -30)]);
+  assert.equal(gate.length, 2);
+  near(gate[0][1], 57.75, 1e-9);
+  near(gate[1][0], 63.25, 1e-9);
+  // two pieces of one road next to each other leave no post between them
+  assert.equal(fenceSpans(a, b, [across(-50, -30, -2, 0.5), across(-50, -30, 0.5, 3)]).length, 2);
+  // inside or outside the plot with its edge on the boundary: the fence stands along it
+  for (const [low, high] of [[-40, -35], [-45, -40]]) assert.deepEqual(fenceSpans(a, b, [across(low, high, -80, 80)]), [[0, 120]]);
+  // centred on the boundary: covered all along
+  assert.deepEqual(fenceSpans(a, b, [across(-42.5, -37.5, -80, 80)]), []);
+  assert.deepEqual(fenceSpans(a, a, []), []);
+});
+
+test('3D: asphalt, shoulders and paint lie on the ground, the paint on top and inside the asphalt', () => {
+  const design = designOf({ roads: [road([[-60, 0], [60, 0]]), road([[0, -40], [0, 0]], 4)] }), terrain = terrainOver(design.bounds);
+  const [w, s, e, n] = design.bounds, mid = [(w + e) / 2, (s + n) / 2];
+  const all = vertices(terrainScene(terrain, design).triangles);
+  const over = (kind) => all.filter(({ material }) => material === kind).map(({ p: [x, y, z] }) => ({ x: x + mid[0], y: y + mid[1], h: z + slope(mid) - slope([x + mid[0], y + mid[1]]) }));
+  const asphalt = over(20), shoulder = over(22), paint = over(23);
+  assert.ok(asphalt.length && shoulder.length && paint.length);
+  const top = Math.max(...asphalt.map(({ h }) => h));
+  assert.ok(top > 0.05 && top < 0.2);
+  for (const { h } of shoulder) assert.ok(h > 0 && h < top);
+  for (const { x, y, h } of paint) {
+    assert.ok(h > top && h < top + 0.02);
+    assert.ok(Math.abs(y) < 2.5 || Math.abs(x) < 6, `paint at ${x}, ${y}`);
+  }
+  // a dashed centre line on the 5 m road, none on the 4 m one
+  assert.ok(paint.some(({ x, y }) => Math.abs(y) < 0.07 && Math.abs(x) > 20));
+  assert.ok(!paint.some(({ x, y }) => Math.abs(x) < 0.07 && y < -12));
+});
+
+test('3D: every size of storage item gives finite geometry; a thousand of them stay light', () => {
+  const sizes = [[0.3, 0.3, 0.3], [40, 15, 12], [0.3, 15, 0.3], [40, 0.3, 12], [6.06, 2.44, 2.9]];
+  for (const type of ['container', 'cabinet', 'pcs']) for (const [length, width, height] of sizes) {
+    const design = designOf({ storage: [newStorageItem(0, type, geo([0, 0]), { length, width, height })] });
+    const { triangles, high } = terrainScene(terrainOver(design.bounds, () => 7), design);
+    assert.ok(vertices(triangles).every(({ p }) => p.every(Number.isFinite)));
+    if (height > 2.2) near(high, height, 1e-4, `${type} ${length}`);
+  }
+  const many = Array.from({ length: MAX_STORAGE }, (_, i) => newStorageItem(i, ['container', 'cabinet', 'pcs'][i % 3], geo([(i % 40) * 8, Math.floor(i / 40) * 5])));
+  const design = designOf({ storage: many });
+  const bytes = (d) => terrainScene(terrainOver(d.bounds), d).triangles.length;
+  assert.ok(bytes(design) - bytes({ ...design, storage: [] }) < 8e6);
+});

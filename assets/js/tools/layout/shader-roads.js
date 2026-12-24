@@ -18,13 +18,24 @@ export const ROAD_SURFACES = `
       if (kind < 22.5) {
         // gravel that thins out into the grass
         float reach = uv.y + (field(p * 3.1) - .5) * .55 + (field(p * .7) - .5) * .35;
-        cover = (1. - smoothstep(.35, .95, reach)) * (1. - smoothstep(.85, 1., uv.y));
+        cover = (1. - smoothstep(.35, .95, reach)) * (1. - smoothstep(.85, 1., uv.y)) * mix(.55, 1., smoothstep(3., 12., pixelsPerMetre));
         return stones(rgb, world.xy) * light;
       }
       if (kind < 23.5) {
         // road paint, rubbed off a little
         cover = thin(.13) * (.90 - .35 * smoothstep(.45, .8, field(p * 5.)) * smoothstep(8., 24., pixelsPerMetre));
         return rgb * light;
+      }
+      if (kind < 24.5) {
+        // the edge of a plot: at least two pixels wide; uv.x is half the band in steps of 5 cm
+        float off = abs(uv.y * 2. - 1.) * uv.x * 12.75, line = max(.07, 1.1 / pixelsPerMetre);
+        cover = 1. - smoothstep(line - .5 / pixelsPerMetre, line + .5 / pixelsPerMetre, off);
+        if (cover < .02) discard;
+        return rgb * mix(vec3(1.), light, .35);
+      }
+      if (kind < 27.5) {
+        cover = clamp(pixelsPerMetre * .09, .3, 1.);
+        return painted(rgb, n, light, .25);
       }
       // welded mesh; from afar only a faint veil
       float side = sqrt(max(0., 1. - eye.z * eye.z));
@@ -35,6 +46,6 @@ export const ROAD_SURFACES = `
       float rail = step(.975, uv.y) * thin(.05);
       cover = max(mix(.10, mesh * .62, close), rail * .8);
       if (cover < .02) discard;
-      return rgb * light;
+      return rgb * mix(vec3(1.), light, .5);
     }
 `;

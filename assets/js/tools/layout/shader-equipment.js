@@ -66,8 +66,8 @@ export const EQUIPMENT_SURFACES = `
         // a warning triangle: yellow with a black edge and a bolt
         vec2 p = vec2(uv.x * 2. - 1., uv.y);
         float d = min(p.y - .06, (.94 - p.y - .88 * abs(p.x)) * .75);
-        float lean = p.x + (p.y - .40) * .5 - .22 * step(p.y, .40);
-        float bolt = step(abs(lean + .11), .085) * step(.17, p.y) * step(p.y, .64);
+        float lean = p.x + (p.y - .40) * .5 - .16 * step(p.y, .40);
+        float bolt = step(abs(lean + .08), .065) * step(.17, p.y) * step(p.y, .64);
         cover = smoothstep(0., .02, d) * smoothstep(8., 22., pixelsPerMetre);
         return mix(vec3(.07), vec3(.93, .84, .13), smoothstep(.05, .07, d) * (1. - bolt)) * light;
       }

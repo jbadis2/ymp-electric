@@ -8,7 +8,7 @@ export const SURFACE = {
 };
 /** The colour of each storage type, as on the map: roof and band of a container and a PCS, the whole of a cabinet. */
 const STORAGE = { container: [0.34, 0.60, 0.57], cabinet: [0.85, 0.88, 0.87], pcs: [0.42, 0.47, 0.70] };
-const WHITE = [0.84, 0.855, 0.85], PALE = [0.73, 0.75, 0.75], SEAM = [0.20, 0.22, 0.23], FRAME = [0.29, 0.315, 0.325];
+const WHITE = [0.89, 0.905, 0.90], PALE = [0.76, 0.78, 0.78], SEAM = [0.20, 0.22, 0.23], FRAME = [0.29, 0.315, 0.325];
 const GRILLE = [0.36, 0.385, 0.39], ZINC = [0.66, 0.69, 0.70], SLAB = [0.66, 0.655, 0.62], GRAVEL = [0.60, 0.585, 0.545];
 const CABLE = [0.09, 0.10, 0.10];
 const FULL_DETAIL = { storage: 120, inverters: 150, substations: 40 };   // with more items, fewer small parts on each
@@ -158,7 +158,7 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
     const { length, width, box, plate } = s;
     const CONCRETE = [0.81, 0.80, 0.76], BASEMENT = [0.56, 0.56, 0.53], ROOF = [0.68, 0.685, 0.665], METAL = [0.40, 0.455, 0.44];
     const top = height, plinth = 0.22, eave = top - 0.22;
-    s.border(0.12, 1.25, overlay, GRAVEL, SURFACE.gravel, 0.55);
+    s.border(0, 1.25, overlay, GRAVEL, SURFACE.gravel, 0.55);
     s.border(1.25, 1.40, overlay + 0.05, SLAB, SURFACE.concrete);
     box(0, [-0.12, length + 0.12], [-width - 0.12, 0.12], [-0.35, plinth], BASEMENT, { ...concrete, foot: 0.8 });   // plinth, partly buried
     box(0, [0, length], [-width, 0], [plinth, eave], CONCRETE, { ...concrete, foot: 0.9 });
@@ -225,7 +225,7 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
     const own = STORAGE.container, post = Math.min(0.15, L * 0.1, W * 0.1), base = Math.min(0.17, H * 0.1), band = Math.min(0.2, H * 0.09);
     const cast = Math.min(0.13, base), z0 = base + 0.04, z1 = H - band - 0.03, tall = z1 - z0;
     // roof: a ribbed sheet inside the top rails, with its pressure relief panels
-    const roof = rgbBytes(mix(own, WHITE, 0.12)), ribs = Math.min(127, Math.round(L / 0.28)) * 2;
+    const roof = rgbBytes(mix(own, WHITE, 0.22)), ribs = Math.min(127, Math.round(L / 0.28)) * 2;
     quad([at(post, post, H - 0.035), at(L - post, post, H - 0.035), at(L - post, W - post, H - 0.035), at(post, W - post, H - 0.035)],
       [roof, roof, roof, roof], SURFACE.ribs, [[0, 0], [ribs, 0], [ribs, 2], [0, 2]]);
     const reliefs = Math.min(12, Math.floor((L - 2 * post) / 1.35)), half = Math.min(0.32, W * 0.16);
@@ -263,7 +263,7 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
         box(side, [grip, grip + 0.035], [0, 0.035], [z0 + tall * 0.30, z0 + tall * 0.62], FRAME, metal);
         for (const z of [0.08, 0.36, 0.64, 0.9]) box(side, [hinge, hinge + 0.03], [0, 0.018], [z0 + tall * z, z0 + tall * z + 0.09], ZINC, metal);
         plate(side, [a + w * 0.2, b - w * 0.2], [z0 + 0.1, z0 + 0.1 + tall * 0.13], 0.004, GRILLE, SURFACE.louvre, [1, tall * 0.13 / 0.05]);
-        if (i % 4 === 1) plate(side, [(a + b) / 2 - 0.1, (a + b) / 2 + 0.1], [z0 + tall * 0.66, z0 + tall * 0.66 + 0.18], 0.005, WHITE, SURFACE.label);
+        if (i === 1) plate(side, [(a + b) / 2 - 0.1, (a + b) / 2 + 0.1], [z0 + tall * 0.66, z0 + tall * 0.66 + 0.18], 0.005, WHITE, SURFACE.label);
       }
       if (cool) {
         const a = side ? post : L - post - cool;
@@ -303,7 +303,7 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
       for (const z of [0.07, 0.48, 0.88]) box(side, [hinge, hinge + 0.025], [0, 0.014], [z0 + tall * z, z0 + tall * z + 0.07], ZINC, metal);
       plate(side, [a + 0.09, b - 0.09], [z0 + 0.09, z0 + 0.09 + tall * share], 0.004, GRILLE, SURFACE.louvre, [1, tall * share / 0.055]);
       if (pcs ? i === 0 : i % 3 === 0) plate(side, [mid - w * 0.2, mid + w * 0.2], [z0 + tall * 0.74, z0 + tall * 0.74 + Math.min(0.24, w * 0.3)], 0.004, FRAME, SURFACE.screen);
-      if (pcs || i % 3 === 0) plate(side, [mid - sign / 2, mid + sign / 2], [z0 + tall * 0.55, z0 + tall * 0.55 + sign * 0.9], 0.005, body, SURFACE.label);
+      if (i % 3 === 0) plate(side, [mid - sign / 2, mid + sign / 2], [z0 + tall * 0.55, z0 + tall * 0.55 + sign * 0.9], 0.005, body, SURFACE.label);
     }
     for (const side of [1, 3]) {
       const size = Math.min(W * 0.62, tall * 0.36);
