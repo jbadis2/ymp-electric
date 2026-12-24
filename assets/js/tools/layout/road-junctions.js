@@ -13,7 +13,7 @@ import { localFrame } from './geo.js?v=__BUILD__';
 import { triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import {
   EDGE_TOLERANCE, add, axisSegments, bendPoint, dot, footprintParts, nearestRoadEdge, normal, prepareRoad,
-  smoothCentreline, sub, unit,
+  roadCentreline, smoothCentreline, sub, unit,
 } from './roads.js?v=__BUILD__';
 
 const EDGE_LINE = 0.04;              // painted edge line, share of the road width on each side
@@ -66,7 +66,7 @@ function targetPieces(shape, key, target) {
 
 /** What each end meets: `onto` the middle of a road, or `ends` other road ends. */
 function findMeetings(shapes, boundaries) {
-  const ends = shapes.flatMap((shape) => ['start', 'finish'].map((key) => {
+  const ends = shapes.filter(({ closed }) => !closed).flatMap((shape) => ['start', 'finish'].map((key) => {
     const point = endPoint(shape, key);
     return { shape, key, point, links: [], fixed: nearestRoadEdge(point, boundaries, EDGE_TOLERANCE) !== null };
   }));
@@ -76,7 +76,7 @@ function findMeetings(shapes, boundaries) {
       const hit = nearestOn(targetPieces(end.shape, end.key, target), end.point);
       if (!hit || hit.distance > reach(end, target)) continue;
       const zone = 0.35 * Math.min(end.shape.width, target.width);
-      const near = hit.station < zone ? 'start' : hit.station > target.length - zone ? 'finish' : null;
+      const near = target.closed ? null : hit.station < zone ? 'start' : hit.station > target.length - zone ? 'finish' : null;
       if (near) end.links.push(ends.find(({ shape, key }) => shape === target && key === near));
       else if (!best || hit.distance < best.distance) best = { ...hit, target };
     }
@@ -305,7 +305,7 @@ function piecesMeet(p, q) {
 }
 const apart = (a, b) => Math.max(a.from, b.from) - Math.min(a.to, b.to);
 /** Pieces of two roads, or of one road that comes back to itself. */
-const foreign = (a, b) => a.shape !== b.shape || apart(a, b) > 2 * a.shape.width;
+const foreign = (a, b) => a.shape !== b.shape || (!a.shape.closed && apart(a, b) > 2 * a.shape.width);
 
 /** Roads that touch, together. */
 function groupRoads(shapes) {
@@ -349,6 +349,7 @@ function traceOutline(points, pieces) {
   return { edges, length };
 }
 function onDeadEnd(m, dir, { shape, from, to }) {
+  if (shape.closed) return false;
   for (const key of ['start', 'finish']) {
     if (key === 'start' ? from > shape.width : shape.length - to > shape.width) continue;
     for (let cap = shape[key]; cap; cap = cap.edge) {
@@ -635,7 +636,7 @@ function runsThrough(shape, other, lo, hi, shapes) {
 
 /* ── the network ─────────────────────────────────────────────────────── */
 /**
- * @param {{points:number[][],width:number,offset:number}[]} roads  local metres
+ * @param {{points:number[][],width:number,offset:number,shift?:number,closed?:boolean}[]} roads  local metres
  * @param {number[][][]} boundaries  site rings, for the flush end cuts
  * @returns {{ roads, surfaces }}
  *   roads: per road { axis, width, body, clear, margin }: convex rings (CCW) of the asphalt, of the
@@ -644,10 +645,10 @@ function runsThrough(shape, other, lo, hi, shapes) {
  *     rings to fill in one path (nonzero), and the centre lines [{ points, width }]
  */
 export function roadNetwork(roads, boundaries = []) {
-  const shapes = roads.map(({ points, width, offset = 0 }, index) => {
-    const shape = { index, width, offset, ...prepareRoad(points, width, boundaries) };
+  const shapes = roads.map(({ points, width, offset = 0, shift = 0, closed = false }, index) => {
+    const shape = { index, width, offset, ...prepareRoad(points, width, boundaries, { shift, closed }) };
     // the clicks without repeated points, as smoothCentreline() reads them
-    shape.line = smoothCentreline(points, 0);
+    shape.line = smoothCentreline(roadCentreline({ points, shift, closed }).points, 0);
     return shape;
   });
   const live = shapes.filter(({ width, segments }) => width > 0 && segments.length);
@@ -717,8 +718,8 @@ export function roadNetwork(roads, boundaries = []) {
 /** Convex rings (local metres) no panel may enter: each road with its clearance, and the junctions. */
 export function roadExclusions(roads, boundaries, junctions = true) {
   if (junctions) return roadNetwork(roads, boundaries).roads.flatMap(({ clear }) => clear);
-  return roads.flatMap(({ points, width, offset }) => {
-    const shape = prepareRoad(points, width, boundaries);
+  return roads.flatMap(({ points, width, offset, shift, closed }) => {
+    const shape = prepareRoad(points, width, boundaries, { shift, closed });
     return footprintParts(shape, width / 2 + offset).map(({ ring }) => ring);
   });
 }
