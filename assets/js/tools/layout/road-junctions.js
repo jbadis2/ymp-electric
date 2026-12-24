@@ -11,9 +11,10 @@
  */
 import { localFrame } from './geo.js?v=__BUILD__';
 import { triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
+import { keyhole } from './road-loop.js?v=__BUILD__';
 import {
   EDGE_TOLERANCE, add, axisSegments, bendPoint, dot, footprintParts, nearestRoadEdge, normal, prepareRoad,
-  roadCentreline, smoothCentreline, sub, unit,
+  smoothCentreline, sub, unit,
 } from './roads.js?v=__BUILD__';
 
 const EDGE_LINE = 0.04;              // painted edge line, share of the road width on each side
@@ -329,18 +330,30 @@ function groupRoads(shapes) {
   }));
 }
 
+/** Within a tenth of a millimetre of a long ring. */
+function onRing([x, y], ring) {
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[j], [bx, by] = ring[i];
+    if ((x < ax - 1e-4 && x < bx - 1e-4) || (x > ax + 1e-4 && x > bx + 1e-4)
+      || (y < ay - 1e-4 && y < by - 1e-4) || (y > ay + 1e-4 && y > by + 1e-4)) continue;
+    const ex = bx - ax, ey = by - ay, t = clamp(((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1), 0, 1);
+    if (Math.hypot(ax + ex * t - x, ay + ey * t - y) <= 1e-4) return true;
+  }
+  return false;
+}
+
 /* ── rounded corners ─────────────────────────────────────────────────── */
 /** An outline (asphalt on its left) with the road piece behind each edge. */
-function traceOutline(points, pieces) {
+function traceOutline(points, pieces, known = null) {
   let length = 0;
   const edges = points.map((a, i) => {
     const b = points[(i + 1) % points.length], len = dist(a, b), dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
     const m = [mean(a[0], b[0]), mean(a[1], b[1])];
-    let piece = null;
-    for (const candidate of pieces) {
+    let piece = known;
+    if (!known) for (const candidate of pieces) {
       const { box, ring } = candidate;
       if (m[0] < box[0] - 1e-3 || m[0] > box[2] + 1e-3 || m[1] < box[1] - 1e-3 || m[1] > box[3] + 1e-3) continue;
-      if (nearestRoadEdge(m, [ring], 1e-4)) { piece = candidate; if (piece.shape) break; }
+      if (candidate.shape?.closed ? onRing(m, ring) : nearestRoadEdge(m, [ring], 1e-4)) { piece = candidate; if (piece.shape) break; }
     }
     const edge = { a, b, dir, len, from: length, piece, dead: !piece?.shape || onDeadEnd(m, dir, piece) };
     length += len;
@@ -437,7 +450,9 @@ function roundCorners(outlines) {
     edges.forEach((e, i) => {
       const before = edges[(i + edges.length - 1) % edges.length];
       const turn = Math.atan2(cross(before.dir, e.dir), dot(before.dir, e.dir));
-      if (turn > -CORNER || before.dead || e.dead || !foreign(before.piece, e.piece)) return;
+      if (turn > -CORNER || before.dead || e.dead) return;
+      // a loop is rounded inside its turns too, but never where its edge follows the drawn boundary
+      if (!foreign(before.piece, e.piece) && (!e.piece.shape.closed || e.piece.shape.loop.onDrawn(e.a))) return;
       const shapes = [before.piece.shape, e.piece.shape];
       const joined = ['start', 'finish'].some((key) => shapes[0][key].joined === shapes[1]);
       if (joined && turn > -JOINED_CORNER) return;
@@ -507,7 +522,16 @@ function splice({ edges, length }, cuts) {
   });
 }
 
-const outlinesOf = (pieces) => {
+/** The outlines of roads that touch. A loop goes in as one ring: its own outline is known. */
+function outlinesOf(group, level, hubs) {
+  if (group.length === 1 && group[0].closed) {
+    const [shape] = group, piece = { ring: [], box: shape.box, from: 0, to: shape.length, shape };
+    return shape.loop.edges(level(shape)).map((ring) => traceOutline(ring, [piece], piece));
+  }
+  return unionOf(withBoxes([...group.flatMap((shape) => (shape.closed
+    ? [{ ring: keyhole(shape.loop.edges(level(shape))), from: 0, to: shape.length, shape }] : piecesOf(shape, level))), ...hubs]));
+}
+const unionOf = (pieces) => {
   // without the specks that rounding leaves between almost collinear edges
   const rings = unionOutline(pieces.map(({ ring }) => ring)).filter(({ points }) => {
     const [x0, y0, x1, y1] = boxOf(points);
@@ -527,8 +551,7 @@ function cornerRing(arc, sides, shrink, deep = 0) {
 }
 
 /** The painted surface inside the edge lines: the same arcs, wider by the line. */
-function paintedSurface(pieces, corners) {
-  const outlines = outlinesOf(pieces);
+function paintedSurface(outlines, corners) {
   if (!outlines) return null;
   const cuts = new Map(outlines.map((outline) => [outline, []]));
   const find = (p) => {
@@ -571,8 +594,21 @@ function insidePiece({ a, dir, from, to }, ring) {
   return hi - lo > 1e-6 ? [from + lo, from + hi] : null;
 }
 
+/** The centre line of a loop with its corners rounded, starting as far as it can from the other roads. */
+function loopPaint(shape, shapes) {
+  const ring = shape.axis.slice(0, -1), others = shapes.filter((other) => other !== shape).flatMap(({ segments }) => segments);
+  let seam = null;
+  for (const { a, b, from, to } of shape.segments) {
+    const m = [mean(a[0], b[0]), mean(a[1], b[1])], room = others.length ? Math.min(to - from, nearestOn(others, m).distance) : to - from;
+    if (!seam || room > seam.room) seam = { room, m, from };
+  }
+  const start = shape.segments.findIndex(({ from }) => from === seam.from), at = ring.indexOf(shape.segments[start].b);
+  return axisSegments(smoothCentreline([seam.m, ...ring.slice(at), ...ring.slice(0, at), seam.m], shape.width / 2));
+}
+
 /** The centre line of a road, without the stretches where another road has priority or crosses it. */
 function centreLines(shape, shapes, corners) {
+  const { segments: axis, length: total } = shape.closed ? loopPaint(shape, shapes) : shape;
   const gaps = [];
   /** The gap from lo to hi, up to the nearer end of the arcs on each side of it. */
   const widen = (lo, hi, others) => {
@@ -580,7 +616,7 @@ function centreLines(shape, shapes, corners) {
     for (const { arc, shapes: pair } of corners) {
       for (const [i, p] of [arc.from, arc.to].entries()) {
         if (pair[i] !== shape || !others.includes(pair[1 - i])) continue;
-        const { station, distance } = nearestOn(shape.segments, p);
+        const { station, distance } = nearestOn(axis, p);
         if (distance > shape.width || station < lo - 4 * shape.width || station > hi + 4 * shape.width) continue;
         (station > mid ? ahead : behind).push(station);
       }
@@ -588,8 +624,8 @@ function centreLines(shape, shapes, corners) {
     gaps.push([behind.length ? Math.min(lo, Math.max(...behind)) : lo, ahead.length ? Math.max(hi, Math.min(...ahead)) : hi]);
   };
   if (shape.start.star) widen(-1e-6, 0, shapes);
-  if (shape.finish.star) widen(shape.length, shape.length + 1e-6, shapes);
-  const segments = shape.segments.map((segment) => ({ ...segment, shape, box: boxOf([segment.a, segment.b]) }));
+  if (shape.finish.star) widen(total, total + 1e-6, shapes);
+  const segments = axis.map((segment) => ({ ...segment, shape, box: boxOf([segment.a, segment.b]) }));
   for (const other of shapes) {
     const spans = [];
     for (const segment of segments) for (const piece of boxesMeet(segment.box, other.box, 0) ? other.pieces : []) {
@@ -604,7 +640,7 @@ function centreLines(shape, shapes, corners) {
       if (last && lo <= last[1] + 0.05) last[1] = Math.max(last[1], hi); else merged.push([lo, hi]);
     }
     for (const [lo, hi] of merged) {
-      const touches = (key) => (key === 'start' ? lo < 0.1 : hi > shape.length - 0.1);
+      const touches = (key) => (key === 'start' ? lo < 0.1 : hi > total - 0.1);
       if (['start', 'finish'].some((key) => shape[key].joined === other && touches(key))) continue;
       if (runsThrough(shape, other, lo, hi, shapes)) continue;
       widen(lo, hi, [other]);
@@ -613,13 +649,15 @@ function centreLines(shape, shapes, corners) {
   gaps.sort((a, b) => a[0] - b[0]);
   const lines = [];
   let at = 0;
-  for (const [lo, hi] of [...gaps, [shape.length, shape.length]]) {
+  for (const [lo, hi] of [...gaps, [total, total]]) {
     if (lo - at > 0.5) {
-      const pieces = between(shape, at, lo);
+      const pieces = between({ segments: axis }, at, lo);
       lines.push([pieces[0].a, ...pieces.map(({ b }) => b)]);
     }
     at = Math.max(at, hi);
   }
+  // a loop without a gap at its seam goes on there
+  if (shape.closed && lines.length > 1 && dist(lines[0][0], lines.at(-1).at(-1)) < 1e-6) lines[0] = [...lines.pop(), ...lines[0].slice(1)];
   return lines;
 }
 
@@ -648,7 +686,7 @@ export function roadNetwork(roads, boundaries = []) {
   const shapes = roads.map(({ points, width, offset = 0, shift = 0, closed = false }, index) => {
     const shape = { index, width, offset, ...prepareRoad(points, width, boundaries, { shift, closed }) };
     // the clicks without repeated points, as smoothCentreline() reads them
-    shape.line = smoothCentreline(roadCentreline({ points, shift, closed }).points, 0);
+    shape.line = smoothCentreline(shape.line, 0);
     return shape;
   });
   const live = shapes.filter(({ width, segments }) => width > 0 && segments.length);
@@ -672,11 +710,12 @@ export function roadNetwork(roads, boundaries = []) {
     const plain = {
       width: Math.max(...group.map(({ width }) => width)), outlined: false,
       body: group.flatMap(({ index }) => out[index].body),
-      pavement: group.flatMap((shape) => piecesOf(shape, pavement).map(({ ring }) => ring)),
+      pavement: null,
       margin: group.flatMap(({ index }) => out[index].margin),
       lines: group.map(({ axis, width }) => ({ points: axis, width })),
     };
-    if (!joins) return plain;
+    const simple = () => ({ ...plain, pavement: group.flatMap((shape) => piecesOf(shape, pavement).map(({ ring }) => ring)) });
+    if (!joins && !group[0].closed) return simple();
 
     const stars = hubs.filter(({ ends }) => group.includes(ends[0].shape));
     const hubPieces = (level) => stars.map((hub) => ({ ring: hubRing(hub, level) }));
@@ -686,11 +725,10 @@ export function roadNetwork(roads, boundaries = []) {
       out[index].clear.push(ring);
       if (hub.ends.some(({ shape }) => shape.offset > 0)) { out[index].margin.push(ring); plain.margin.push(ring); }
     }
-    const outlines = outlinesOf(withBoxes([...group.flatMap(({ pieces }) => pieces), ...hubPieces(asphalt)]));
-    if (!outlines) return plain;
+    const outlines = outlinesOf(group, asphalt, hubPieces(asphalt));
+    if (!outlines) return simple();
     const corners = roundCorners(outlines);
-    const painted = paintedSurface(withBoxes([
-      ...group.flatMap((shape) => piecesOf(shape, pavement)), ...hubPieces(pavement)]), corners);
+    const painted = paintedSurface(outlinesOf(group, pavement, hubPieces(pavement)), corners);
     for (const { arc, sides, shapes: [a, b] } of corners) {
       // the asphalt between the arc and the corner, for the road that ends here
       const owner = ['start', 'finish'].some((key) => a[key].onto === b) ? a : ['start', 'finish'].some((key) => b[key].onto === a) ? b
@@ -708,7 +746,7 @@ export function roadNetwork(roads, boundaries = []) {
       return { from: s - arc.back, to: s + arc.ahead, arc: arcBetween(arc.c, arc.from, arc.to) };
     })));
     return {
-      ...plain, body, pavement: painted || plain.pavement, outlined: true,
+      ...plain, body, pavement: painted || simple().pavement, outlined: true,
       lines: group.flatMap((shape) => centreLines(shape, group, corners).map((points) => ({ points, width: shape.width }))),
     };
   });
