@@ -250,7 +250,7 @@ function underAsphalt(points, body) {
   const boxed = body.map((ring) => ({ ring, box: [0, 1].flatMap((k) => [Math.min(...ring.map((p) => p[k])), Math.max(...ring.map((p) => p[k]))]) }));
   const deep = (p) => boxed.some(({ ring, box: [w, e, s, n] }) => p[0] > w && p[0] < e && p[1] > s && p[1] < n && ring.every((a, i) => {
     const b = ring[(i + 1) % ring.length], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    return length < 1e-9 || ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / length > 0.01;
+    return length < 1e-9 || ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / length > -1e-6;
   }));
   let longest = 0, run = 0;
   for (let i = 1; i < points.length; i++) {
