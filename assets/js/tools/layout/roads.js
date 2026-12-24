@@ -1,4 +1,4 @@
-import { convexPieces, roadLoop, shiftLine } from './road-loop.js?v=__BUILD__';
+import { roadLoop, shiftLine } from './road-loop.js?v=__BUILD__';
 
 const EPS = 1e-8;
 export const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
@@ -53,7 +53,7 @@ function isLoop(points) {
 /**
  * The line in the middle of the asphalt, before its bends are smoothed, in local metres (x east, y north).
  * @returns {{ points: number[][], closed: boolean, partial?: true }}  a loop runs clockwise, has no points
- *   when there is no room for it, and is partial when a part behind a neck too narrow for it is left out
+ *   when there is no room for it, and is partial when a part behind a neck too narrow for it (or past a crossing) is left out
  */
 export function roadCentreline({ points, width = 0, shift = 0, closed = false }) {
   if (closed) {
@@ -214,7 +214,7 @@ export const roadFootprints = (geometry, radius) => footprintParts(geometry, rad
 export function footprintParts(geometry, radius) {
   const { segments, start, finish, length, loop } = geometry;
   if (!segments.length || !Number.isFinite(radius) || !(radius > 0)) return [];
-  if (loop) return convexPieces(loop.edges(radius)).map((ring) => ({ ring, from: 0, to: length }));
+  if (loop) return loop.pieces(radius).map((ring) => ({ ring, from: 0, to: length }));
   const rings = [];
   const clip = (ring, from, to) => {
     if (from <= radius) ring = clipAtCap(ring, start);
