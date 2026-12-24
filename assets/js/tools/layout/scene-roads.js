@@ -69,9 +69,9 @@ export function addRoads(kit, terrain, design, overlay) {
 
   const traced = (design.roadSurfaces || []).map((surface) => ({ ...surface, rings: outline(surface) }));
   const gravel = rgbBytes(GRAVEL), paint = rgbBytes(PAINT);
-  const loops = traced.flatMap(({ rings, width, lines }) => (rings || []).map((ring) => {
+  const loops = traced.flatMap(({ rings, width }) => (rings || []).map((ring) => {
     const edges = edgesOf(ring), corners = edges.map((edge, i) => mitre(edges[(i + edges.length - 1) % edges.length], edge));
-    return { edges, corners, width, ends: lines.flatMap(({ points }) => [points[0], points.at(-1)]) };
+    return { edges, corners, width };
   }));
   const each = (use) => {
     for (const loop of loops) loop.edges.forEach((edge, i) => use(edge, loop.corners[i], loop.corners[(i + 1) % loop.edges.length], loop));
@@ -80,18 +80,18 @@ export function addRoads(kit, terrain, design, overlay) {
   each((edge, from, to, { width }) => strip(edge, from, to, [-0.05, clamp(width * 0.22, 0.4, 1.1)], [overlay, overlay * 0.55], gravel, ROAD_KIND.shoulder));
   for (const ring of design.roads) lay(ring, top, asphalt, ROAD_KIND.asphalt);
   each(({ a, b, length }) => {
-    // the cut side of the asphalt
-    const count = Math.max(1, Math.ceil(length / piece));
+    // the cut side of the asphalt, in steps that follow the ground
+    const count = Math.max(1, Math.ceil(8 * length / piece));
     for (let i = 0; i < count; i++) {
       const p = lerpPoint(a, b, i / count), q = lerpPoint(a, b, (i + 1) / count), hp = terrain.height(p), hq = terrain.height(q);
       const ring = [[...p, hp], [...q, hq], [...q, hq + top], [...p, hp + top]];
       for (const k of [0, 1, 2, 0, 2, 3]) vertex(triangles, ring[k], cut, false, UV[0], ROAD_KIND.asphalt);
     }
   });
-  each((edge, from, to, { width, ends }) => {
+  each((edge, from, to, { width }) => {
     if (width < PAINTED_WIDTH) return;
     // no line across the end of a road
-    if (ends.some((p) => Math.abs(dot(sub(p, edge.a), edge.n)) < 0.05 && dot(sub(p, edge.a), edge.dir) > -0.05 && dot(sub(p, edge.b), edge.dir) < 0.05)) return;
+    if ((design.roadEnds || []).some((p) => Math.abs(dot(sub(p, edge.a), edge.n)) < 0.05 && dot(sub(p, edge.a), edge.dir) > -0.05 && dot(sub(p, edge.b), edge.dir) < 0.05)) return;
     strip(edge, from, to, [-0.10, -0.22], [top + 0.006, top + 0.006], paint, ROAD_KIND.paint);
   });
   for (const { lines } of traced) for (const { points, width } of lines) if (width >= TWO_LANES) dashes(edgesOf(points, false));
@@ -117,41 +117,51 @@ export function addSites(kit, terrain, design, overlay) {
   const [w, s, e, n] = terrain.bounds, half = Math.min(12, Math.max(0.5, Math.max(e - w, n - s) / 320)), lift = 2 * overlay + THICKNESS;
   const lay = layer(kit, terrain), rgb = rgbBytes(EDGE), onGround = (p) => [...p, terrain.height(p) + lift], piece = 4 * Math.min(terrain.dx, terrain.dy);
   for (const ring of design.sites) for (const { a, b, dir, n: side, length } of edgesOf(ring)) {
+    // a plain line as well, unbroken where the band runs thin in the distance
+    const steps = Math.ceil(8 * length / piece);
+    for (let i = 0; i < steps; i++) kit.line(onGround(lerpPoint(a, b, i / steps)), onGround(lerpPoint(a, b, (i + 1) / steps)), rgb);
     const count = Math.ceil(length / piece);
     for (let i = 0; i < count; i++) {
       const p = add(a, dir, length * i / count), q = add(a, dir, length * (i + 1) / count);
       lay([add(p, side, -half), add(q, side, -half), add(q, side, half), add(p, side, half)], lift, rgb, ROAD_KIND.boundary,
         (point) => [Math.min(255, Math.round(half * 20)), Math.round((dot(sub(point, a), side) / half + 1) * 127.5)]);
-      kit.line(onGround(p), onGround(q), rgb);   // unbroken where the band runs thin in the distance
     }
   }
 }
 
-/**
- * The stretches of a plot's edge from a to b that carry a fence, in metres from a: not where asphalt
- * covers it. A road that only touches it with its edge leaves the fence standing.
- */
-export function fenceSpans(a, b, roads) {
-  const length = dist(a, b), touch = 0.1, spans = [];
-  if (!(length > 0.01)) return [];
-  const dir = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+/** Stretches [from, to] of a line of this length that lie on asphalt (convex counter-clockwise rings), joined and in order. */
+function onAsphalt(a, dir, length, roads) {
+  const spans = [];
   for (const ring of roads) {
     let low = 0, high = length;
     for (let i = 0; i < ring.length && low < high; i++) {
-      const p = ring[i], q = ring[(i + 1) % ring.length], size = dist(p, q);
-      if (size < 1e-9) continue;
-      const n = [-(q[1] - p[1]) / size, (q[0] - p[0]) / size];   // into a counter-clockwise ring
-      const d = dot(sub(a, p), n), k = dot(dir, n);
-      if (Math.abs(k) < 1e-3) { if (Math.max(d, d + k * length) < touch) high = -1; } else if (k > 0) low = Math.max(low, -d / k); else high = Math.min(high, -d / k);
+      const p = ring[i], side = sub(ring[(i + 1) % ring.length], p), n = [-side[1], side[0]], d = dot(sub(a, p), n), k = dot(dir, n);
+      if (Math.abs(k) < 1e-9) { if (d < 0) high = -1; } else if (k > 0) low = Math.max(low, -d / k); else high = Math.min(high, -d / k);
     }
-    if (high - low > 0.01) spans.push([low - 0.25, high + 0.25]);
+    if (high - low > 1e-3) spans.push([low, high]);
   }
-  spans.sort((p, q) => p[0] - q[0]);
-  const free = [];
+  const joined = [];
+  for (const [low, high] of spans.sort((p, q) => p[0] - q[0])) {
+    const last = joined.at(-1);
+    if (last && low <= last[1] + 0.05) last[1] = Math.max(last[1], high); else joined.push([low, high]);
+  }
+  return joined;
+}
+
+/**
+ * The stretches of a plot's edge from a to b that carry a fence, in metres from a: not where there is
+ * asphalt on both sides of it. Along a road whose edge lies on it, the fence stands.
+ */
+export function fenceSpans(a, b, roads) {
+  const length = dist(a, b), touch = 0.1, free = [];
+  if (!(length > 0.01)) return free;
+  const dir = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], n = [-dir[1], dir[0]];
+  const [left, right] = [touch, -touch].map((d) => onAsphalt(add(a, n, d), dir, length, roads));
+  const covered = left.flatMap(([l0, l1]) => right.map(([r0, r1]) => [Math.max(l0, r0), Math.min(l1, r1)])).filter(([low, high]) => high - low > 0.01);
   let at = 0;
-  for (const [low, high] of [...spans, [length, length]]) {
-    if (low - at > 0.6) free.push([at, Math.min(low, length)]);
-    at = Math.max(at, high);
+  for (const [low, high] of [...covered.sort((p, q) => p[0] - q[0]), [length + 0.25, length + 0.25]]) {
+    if (low - 0.25 - at > 0.6) free.push([at, low - 0.25]);
+    at = Math.max(at, high + 0.25);
   }
   return free;
 }

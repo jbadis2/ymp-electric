@@ -11,7 +11,7 @@ const STORAGE = { container: [0.34, 0.60, 0.57], cabinet: [0.85, 0.88, 0.87], pc
 const WHITE = [0.89, 0.905, 0.90], PALE = [0.76, 0.78, 0.78], SEAM = [0.20, 0.22, 0.23], FRAME = [0.29, 0.315, 0.325];
 const GRILLE = [0.36, 0.385, 0.39], ZINC = [0.66, 0.69, 0.70], SLAB = [0.66, 0.655, 0.62], GRAVEL = [0.60, 0.585, 0.545];
 const CABLE = [0.09, 0.10, 0.10];
-const FULL_DETAIL = { storage: 120, inverters: 150, substations: 40 };   // with more items, fewer small parts on each
+const FULL_DETAIL = { storage: 200, inverters: 150, substations: 40 };   // with more items, fewer small parts on each
 
 const tint = (rgb, k) => rgb.map((value) => value * k);
 const mix = (a, b, t) => a.map((value, i) => value + (b[i] - value) * t);
@@ -218,7 +218,15 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
     box(0, [0, L], [-W, 0], [H - band, H], STORAGE[type], { topKind: type === 'container' ? SURFACE.ribs : SURFACE.paint, topCount: [L / 0.3, 1] });
     box(0, [0, L], [-W, 0], [base, H - band], type === 'pcs' ? PALE : WHITE, { kind: SURFACE.doors, count: [L / 0.85, 1], foot: 0.86 });
     box(0, [0, L], [-W, 0], [0, base], FRAME, { foot: 0.7 });
-    if (type === 'pcs') for (const side of [0, 2]) plate(side, [L * 0.12, L * 0.88], [H * 0.12, H * 0.5], 0.004, GRILLE, SURFACE.louvre, [1, H * 0.38 / 0.07]);
+    const grille = (side, s, z) => plate(side, s, z, 0.004, GRILLE, SURFACE.louvre, [1, (z[1] - z[0]) / 0.07]);
+    if (type === 'pcs') for (const side of [0, 1, 2, 3]) grille(side, (side % 2 ? [W * 0.14, W * 0.86] : [L * 0.1, L * 0.9]), [H * 0.12, H * (side % 2 ? 0.84 : 0.48)]);
+    if (type === 'cabinet') for (const side of [0, 2]) grille(side, [L * 0.1, L * 0.9], [H * 0.09, H * (side ? 0.84 : 0.26)]);
+    if (type !== 'container') return;
+    const cool = Math.min(0.9, L * 0.18), size = Math.min(W * 0.4, H * 0.36);
+    grille(0, [L - cool - 0.2, L - 0.2], [base + 0.12, H - band - 0.1]);
+    grille(2, [0.2, cool + 0.2], [base + 0.12, H - band - 0.1]);
+    grille(1, [W * 0.12, W * 0.88], [base + 0.12, H - band - 0.25 - size]);
+    for (const mid of [0.27, 0.73]) plate(1, [W * mid - size / 2, W * mid + size / 2], [H - band - 0.1 - size, H - band - 0.1], 0.004, WHITE, SURFACE.fan);
   }
 
   function container({ at, quad, length: L, width: W, box, plate }, H) {
