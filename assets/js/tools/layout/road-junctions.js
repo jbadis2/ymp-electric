@@ -51,8 +51,8 @@ const endPoint = (shape, key) => (key === 'start' ? shape.axis[0] : shape.axis.a
 /** From the end into the road. */
 const inwards = ({ axis }, key) => unit(key === 'start' ? sub(axis[1], axis[0]) : sub(axis.at(-2), axis.at(-1)));
 const setAxis = (shape, axis) => Object.assign(shape, { axis }, axisSegments(axis));
-/** A road end just short of another road, or just past it, still meets it. One at a site edge stays there. */
-const reach = ({ shape, fixed }, target) => target.width / 2 + (fixed ? 0 : Math.min(1.5, shape.width / 3));
+/** A road end just short of another road, or just past it, still meets it. One at a site edge stays there, unless a road goes round it. */
+const reach = ({ shape, fixed }, target) => target.width / 2 + (fixed && !target.closed ? 0 : Math.min(1.5, shape.width / 3));
 const cutAt = (end, inward, into) => {
   const toward = dot(into, inward);
   return { end, inward, extension: Math.min(10, Math.abs(cross(into, inward) / toward)) };

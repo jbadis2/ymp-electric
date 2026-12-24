@@ -53,8 +53,9 @@ function crossing(a, b, c, d) {
   return t > 0 && t < 1 && u > 0 && u < 1 ? add(a, r, t) : null;
 }
 
-/** A ring that crosses itself falls apart there; the largest part stays. */
+/** A ring that crosses itself falls apart there; the largest part stays, `lost` is the largest area left out. */
 function largestPart(ring) {
+  let lost = 0;
   for (let guard = 0; guard < 200; guard++) {
     let found = null;
     const n = ring.length;
@@ -68,24 +69,26 @@ function largestPart(ring) {
         if (at) { found = [[...ring.slice(0, i + 1), at, ...ring.slice(j + 1)], [at, ...ring.slice(i + 1, j + 1)]]; break; }
       }
     }
-    if (!found) return ring;
-    const [p, q] = found;
-    ring = Math.abs(ringArea(p)) >= Math.abs(ringArea(q)) ? p : q;
+    if (!found) break;
+    const [p, q] = found, a = Math.abs(ringArea(p)), b = Math.abs(ringArea(q));
+    ring = a >= b ? p : q;
+    lost = Math.max(lost, Math.min(a, b));
   }
-  return ring;
+  return { ring, lost };
 }
 
-/** The drawn ring counter-clockwise, or null if it is no ring. */
+/** The drawn ring counter-clockwise as { ring, partial }, or null if it is no ring. */
 function tidyRing(points) {
   let ring = points.filter((p, i) => dist(p, points[(i + 1) % points.length]) > 1e-6);
   if (ring.length < 3) return null;
   // start at the point farthest from the first: surely a corner
   const far = ring.reduce((best, p, i) => (dist(p, ring[0]) > dist(ring[best], ring[0]) ? i : best), 0);
   ring = [...ring.slice(far), ...ring.slice(0, far + 1)];
-  ring = largestPart(thin(ring).slice(0, -1));
+  const part = largestPart(thin(ring).slice(0, -1));
+  ring = part.ring;
   const area = ring.length > 2 ? ringArea(ring) : 0;
   if (Math.abs(area) < SPECK) return null;
-  return area > 0 ? ring : reversed(ring);
+  return { ring: area > 0 ? ring : reversed(ring), partial: part.lost > SPECK };
 }
 
 /* ── the ring at a distance ──────────────────────────────────────────── */
@@ -335,11 +338,24 @@ function follow(ring, r, rounds = 0) {
  *   line           the middle of the road, clockwise
  *   edges(h)       the rings h from the middle on both sides, asphalt on their left
  *   onDrawn(p)     a corner of an edge lies on the drawn ring
- *   partial        a part of the ring behind a narrow neck is left out
+ *   pieces(h)      the same as convex pieces
+ *   partial        a part of the ring behind a narrow neck, or past a crossing of it, is left out
+ * The map asks for the same loops again and again while another road changes: the last ones are kept.
  */
 export function roadLoop({ points, width, shift = 0 }) {
-  const drawn = points.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])) ? tidyRing(points) : null;
-  if (!drawn) return null;
+  const key = `${width};${shift};${points.join()}`;
+  if (!recent.has(key)) {
+    recent.set(key, makeLoop(points, width, shift));
+    if (recent.size > 12) recent.delete(recent.keys().next().value);
+  }
+  return recent.get(key);
+}
+const recent = new Map();
+
+function makeLoop(points, width, shift) {
+  const tidy = points.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])) ? tidyRing(points) : null;
+  if (!tidy) return null;
+  const drawn = tidy.ring;
   const outside = shift > 0;
   // the side of the ring the road is on, on the left
   const kept = Math.abs(shift) < 1e-6 ? { line: drawn, ring: outside ? reversed(drawn) : drawn }
@@ -356,12 +372,17 @@ export function roadLoop({ points, width, shift = 0 }) {
     return cache.get(key);
   };
   if (!level(shift - width / 2).length) return null;
+  const pieces = new Map();
   return {
-    line: ringArea(kept.line) > 0 ? reversed(kept.line) : kept.line, partial: !!kept.partial,
+    line: ringArea(kept.line) > 0 ? reversed(kept.line) : kept.line, partial: tidy.partial || !!kept.partial,
     edges(h) {
       const outer = level(shift + h), inner = level(shift - h);
       return outer.length ? [...(shift + h > 0 ? outer : outer.slice(0, 1)),
         ...(shift - h < 0 ? inner : inner.slice(0, 1)).map(reversed)] : [];
+    },
+    pieces(h) {
+      if (!pieces.has(h)) pieces.set(h, convexPieces(this.edges(h)));
+      return pieces.get(h);
     },
     onDrawn: (p) => ring.some((a, i) => {
       const ab = sub(ring[(i + 1) % ring.length], a);
