@@ -3,8 +3,8 @@ import { unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import { rgbBytes, UV } from './scene-kit.js?v=__BUILD__';
 
 /** Surface types of shader-roads.js. */
-const ROAD_KIND = { asphalt: 20, edge: 21, shoulder: 22, paint: 23, boundary: 24, post: 27, mesh: 28 };
-const ASPHALT = [0.315, 0.325, 0.33], PAINT = [0.84, 0.85, 0.82], GRAVEL = [0.56, 0.53, 0.455], CUT = [0.235, 0.24, 0.24];
+const ROAD_KIND = { asphalt: 20, cut: 21, shoulder: 22, paint: 23, boundary: 24, post: 27, mesh: 28 };
+const ASPHALT = [0.315, 0.325, 0.33], PAINT = [0.84, 0.85, 0.82], CUT = [0.235, 0.24, 0.24];
 const EDGE = [0.78, 0.94, 0.24], ZINC = [0.60, 0.635, 0.635];
 const THICKNESS = 0.03;                       // m, asphalt above its shoulder
 const PAINTED_WIDTH = 3.5, TWO_LANES = 5;     // m, road width from which there are edge lines and a centre line
@@ -41,11 +41,18 @@ function outline({ outlined, body }) {
   return rings.length && rings.every(({ closed }) => closed) ? rings.map(({ points }) => points) : null;
 }
 
-/** A convex ring laid on the ground: `lift` (metres above it) and `uv` may depend on the point. */
-const layer = ({ vertex, triangles }, terrain) => (ring, lift, rgb, kind, uv) => {
+/** The slope of the ground in two bytes, as the ground itself carries it: roads are lit as one soft surface too. */
+function slopeAt({ dx, dy, height }, [x, y]) {
+  return [(height([x - dx, y]) - height([x + dx, y])) / (2 * dx), (height([x, y - dy]) - height([x, y + dy])) / (2 * dy)]
+    .map((value) => Math.round(127.5 + 127.5 * clamp(value, -1, 1)));
+}
+
+/** A convex ring laid on the ground: `lift` (metres above it), `rgb` and `uv` may depend on the point. */
+const layer = ({ vertex, triangles }, terrain) => (ring, lift, rgb, kind, uv = () => UV[0]) => {
+  const at = (value, p) => (typeof value === 'function' ? value(p) : value);
   for (const triangle of terrain.trianglesUnder(ring)) {
-    const out = clipGround(triangle, ring).map((p) => ({ p: [p[0], p[1], p[2] + (typeof lift === 'function' ? lift(p) : lift)], uv: uv ? uv(p) : UV[0] }));
-    for (let k = 1; k < out.length - 1; k++) for (const q of [out[0], out[k], out[k + 1]]) vertex(triangles, q.p, rgb, false, q.uv, kind);
+    const out = clipGround(triangle, ring).map((p) => ({ p: [p[0], p[1], p[2] + at(lift, p)], rgb: at(rgb, p), uv: uv(p) }));
+    for (let k = 1; k < out.length - 1; k++) for (const q of [out[0], out[k], out[k + 1]]) vertex(triangles, q.p, q.rgb, false, q.uv, kind);
   }
 };
 
@@ -54,8 +61,8 @@ export function addRoads(kit, terrain, design, overlay) {
   const { vertex, triangles } = kit;
   const piece = 4 * Math.min(terrain.dx, terrain.dy), top = overlay + THICKNESS, asphalt = rgbBytes(ASPHALT), cut = rgbBytes(CUT);
   const lay = layer(kit, terrain);
-  /** A strip between two distances from a line; its V runs 0..1 from the first distance to the second. */
-  const strip = ({ a, b, dir, n, length }, from, to, [d0, d1], [h0, h1], rgb, kind) => {
+  /** A strip between two distances from a line; its V runs 0..1 from the first distance to the second, if `uv` says nothing else. */
+  const strip = ({ a, b, dir, n, length }, from, to, [d0, d1], [h0, h1], rgb, kind, uv = (v) => [0, Math.round(v * 255)]) => {
     const count = Math.max(1, Math.ceil(length / piece)), share = (p) => clamp((dot(sub(p, a), n) - d0) / (d1 - d0), 0, 1);
     let ends = [add(a, from, d1), add(b, to, d1)];
     if (dot(sub(ends[1], ends[0]), dir) <= 0) ends = [lerpPoint(...ends, 0.5), lerpPoint(...ends, 0.5)];   // a tight inner arc
@@ -63,12 +70,12 @@ export function addRoads(kit, terrain, design, overlay) {
     for (let i = 0; i < count; i++) {
       const [t0, t1] = [i / count, (i + 1) / count];
       const ring = [lerpPoint(...near, t0), lerpPoint(...near, t1), lerpPoint(...ends, t1), lerpPoint(...ends, t0)];
-      lay(ring, (p) => h0 + (h1 - h0) * share(p), rgb, kind, (p) => [0, Math.round(share(p) * 255)]);
+      lay(ring, (p) => h0 + (h1 - h0) * share(p), rgb, kind, (p) => uv(share(p), p));
     }
   };
 
   const traced = (design.roadSurfaces || []).map((surface) => ({ ...surface, rings: outline(surface) }));
-  const gravel = rgbBytes(GRAVEL), paint = rgbBytes(PAINT);
+  const paint = rgbBytes(PAINT), slope = (p) => slopeAt(terrain, p), slopeUv = (_, p) => slope(p);
   const loops = traced.flatMap(({ rings, width }) => (rings || []).map((ring) => {
     const edges = edgesOf(ring), corners = edges.map((edge, i) => mitre(edges[(i + edges.length - 1) % edges.length], edge));
     return { edges, corners, width };
@@ -77,22 +84,22 @@ export function addRoads(kit, terrain, design, overlay) {
     for (const loop of loops) loop.edges.forEach((edge, i) => use(edge, loop.corners[i], loop.corners[(i + 1) % loop.edges.length], loop));
   };
   // the shoulders first: they melt into the grass, the asphalt goes over them
-  each((edge, from, to, { width }) => strip(edge, from, to, [-0.05, clamp(width * 0.22, 0.4, 1.1)], [overlay, overlay * 0.55], gravel, ROAD_KIND.shoulder));
-  for (const ring of design.roads) lay(ring, top, asphalt, ROAD_KIND.asphalt);
+  each((edge, from, to, { width }) => strip(edge, from, to, [-0.05, clamp(width * 0.22, 0.4, 1.1)], [overlay, overlay * 0.55], (p) => [...slope(p), 0], ROAD_KIND.shoulder));
+  for (const ring of design.roads) lay(ring, top, asphalt, ROAD_KIND.asphalt, slope);
   each(({ a, b, length }) => {
     // the cut side of the asphalt, in steps that follow the ground
     const count = Math.max(1, Math.ceil(8 * length / piece));
     for (let i = 0; i < count; i++) {
       const p = lerpPoint(a, b, i / count), q = lerpPoint(a, b, (i + 1) / count), hp = terrain.height(p), hq = terrain.height(q);
       const ring = [[...p, hp], [...q, hq], [...q, hq + top], [...p, hp + top]];
-      for (const k of [0, 1, 2, 0, 2, 3]) vertex(triangles, ring[k], cut, false, UV[0], ROAD_KIND.asphalt);
+      for (const k of [0, 1, 2, 0, 2, 3]) vertex(triangles, ring[k], cut, false, UV[0], ROAD_KIND.cut);
     }
   });
   each((edge, from, to, { width }) => {
     if (width < PAINTED_WIDTH) return;
     // no line across the end of a road
     if ((design.roadEnds || []).some((p) => Math.abs(dot(sub(p, edge.a), edge.n)) < 0.05 && dot(sub(p, edge.a), edge.dir) > -0.05 && dot(sub(p, edge.b), edge.dir) < 0.05)) return;
-    strip(edge, from, to, [-0.10, -0.22], [top + 0.006, top + 0.006], paint, ROAD_KIND.paint);
+    strip(edge, from, to, [-0.10, -0.22], [top + 0.006, top + 0.006], paint, ROAD_KIND.paint, slopeUv);
   });
   for (const { lines } of traced) for (const { points, width } of lines) if (width >= TWO_LANES) dashes(edgesOf(points, false));
 
@@ -102,7 +109,7 @@ export function addRoads(kit, terrain, design, overlay) {
       const left = Math.min(segment.length - at, phase < 0 ? -phase : DASH - phase);
       if (phase >= 0 && left > 0.4) {
         const a = add(segment.a, segment.dir, at), b = add(segment.a, segment.dir, at + left);
-        strip({ ...segment, a, b, length: left }, segment.n, segment.n, [-0.06, 0.06], [top + 0.006, top + 0.006], paint, ROAD_KIND.paint);
+        strip({ ...segment, a, b, length: left }, segment.n, segment.n, [-0.06, 0.06], [top + 0.006, top + 0.006], paint, ROAD_KIND.paint, slopeUv);
       }
       at += left;
       phase += left;
