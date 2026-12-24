@@ -1,4 +1,4 @@
-import { loopLine, shiftLine } from './road-loop.js?v=__BUILD__';
+import { convexPieces, roadLoop, shiftLine } from './road-loop.js?v=__BUILD__';
 
 const EPS = 1e-8;
 export const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
@@ -55,8 +55,8 @@ function isLoop(points) {
  * @returns {{ points: number[][], closed: boolean }}  a loop runs clockwise and has no points when
  *   there is no room for it
  */
-export function roadCentreline({ points, shift = 0, closed = false }) {
-  if (closed) return { points: loopLine(points, shift), closed: true };
+export function roadCentreline({ points, width = 0, shift = 0, closed = false }) {
+  if (closed) return { points: roadLoop({ points, width, shift })?.line || [], closed: true };
   return { points: shift ? shiftLine(points, shift) : points, closed: false };
 }
 
@@ -114,12 +114,37 @@ function adjoiningCut({ point, ring, index, edge }, n, dir) {
   return turn * side > 0 && dot(dir, inward) > 0 ? { end: atFirst ? first : last, inward } : null;
 }
 
+/** The ends of a moved line, carried along the road to the site edge the drawn ends lie on. */
+function shiftToEdges(points, shift, boundaries) {
+  const line = shiftLine(points, shift);
+  if (line.length < 2) return line;
+  const carry = (drawn, i, j) => {
+    const snap = nearestRoadEdge(drawn, boundaries, EDGE_TOLERANCE);
+    if (!snap) return;
+    const end = line[i], back = sub(line.at(j), end), dir = unit(back), limit = 13 * Math.abs(shift);
+    let best = null;
+    snap.ring.forEach((a, k) => {
+      const ab = sub(snap.ring[(k + 1) % snap.ring.length], a), den = dot(normal(dir), ab);
+      if (Math.abs(den) < 0.08 * Math.hypot(...ab)) return;
+      const ea = sub(a, end), t = dot(normal(ea), ab) / den, u = dot(normal(ea), dir) / den;
+      if (u < -1e-9 || u > 1 + 1e-9 || t > Math.hypot(...back) - 0.01 || Math.abs(t) > limit) return;
+      const step = k === snap.index ? 0 : Math.abs(t) + 1;       // the same edge before the others
+      if (!best || step < best.step) best = { step, t };
+    });
+    if (best) line[i] = add(end, dir, best.t);
+  };
+  carry(points[0], 0, 1);
+  const last = line.length - 1;
+  carry(points.at(-1), last, last - 1);
+  return line;
+}
+
 /** Geometry shared by fill, drawing and exports. Site edges set oblique flush cuts. */
 export function prepareRoad(points, width, boundaries = [], { shift = 0, closed = false } = {}) {
-  if (closed) return prepareLoop(points, shift);
-  if (shift) points = shiftLine(points, shift);
+  if (closed) return prepareLoop(points, width, shift);
+  if (shift) points = shiftToEdges(points, shift, boundaries);
   const axis = smoothCentreline(points, width);
-  if (axis.length < 2) return { axis, segments: [] };
+  if (axis.length < 2) return { axis, segments: [], line: points };
   const cap = (end, next) => {
     const dir = unit(sub(next, end));
     const snap = nearestRoadEdge(end, boundaries, EDGE_TOLERANCE);
@@ -137,13 +162,13 @@ export function prepareRoad(points, width, boundaries = [], { shift = 0, closed 
     };
   };
   const start = cap(axis[0], axis[1]), finish = cap(axis.at(-1), axis.at(-2));
-  return { axis, ...axisSegments(axis), start, finish };
+  return { axis, ...axisSegments(axis), start, finish, line: points };
 }
 
 /** A loop has no ends: its axis comes back to the first point. */
-function prepareLoop(points, shift) {
-  const ring = loopLine(points, shift), axis = ring.length ? [...ring, ring[0]] : [];
-  return { axis, ...axisSegments(axis), closed: true, start: {}, finish: {} };
+function prepareLoop(points, width, shift) {
+  const loop = roadLoop({ points, width, shift }), axis = loop ? [...loop.line, loop.line[0]] : [];
+  return { axis, ...axisSegments(axis), closed: true, loop, start: {}, finish: {}, line: axis };
 }
 
 /** The straight pieces of an axis, with their stations. */
@@ -177,11 +202,11 @@ export const roadFootprints = (geometry, radius) => footprintParts(geometry, rad
 
 /** The same components with the stations of the axis each one covers. */
 export function footprintParts(geometry, radius) {
-  const { segments, start, finish, length, closed } = geometry;
+  const { segments, start, finish, length, loop } = geometry;
   if (!segments.length || !Number.isFinite(radius) || !(radius > 0)) return [];
+  if (loop) return convexPieces(loop.edges(radius)).map((ring) => ({ ring, from: 0, to: length }));
   const rings = [];
   const clip = (ring, from, to) => {
-    if (closed) { rings.push({ ring, from, to }); return; }
     if (from <= radius) ring = clipAtCap(ring, start);
     if (length - to <= radius) ring = clipAtCap(ring, finish);
     if (ring.length >= 3) rings.push({ ring, from, to });
@@ -189,11 +214,11 @@ export function footprintParts(geometry, radius) {
   for (let i = 0; i < segments.length; i++) {
     const { a, b, dir, from, to } = segments[i];
     const n = normal(dir);
-    const left = i === 0 && !closed ? add(a, dir, -radius * start.extension) : a;
-    const right = i === segments.length - 1 && !closed ? add(b, dir, radius * finish.extension) : b;
+    const left = i === 0 ? add(a, dir, -radius * start.extension) : a;
+    const right = i === segments.length - 1 ? add(b, dir, radius * finish.extension) : b;
     clip([add(left, n, -radius), add(right, n, -radius), add(right, n, radius), add(left, n, radius)], from, to);
-    if (i === segments.length - 1 && !closed) continue;
-    const next = segments[(i + 1) % segments.length].dir;
+    if (i === segments.length - 1) continue;
+    const next = segments[i + 1].dir;
     const turn = Math.atan2(dot(n, next), dot(dir, next));
     if (Math.abs(turn) < EPS) continue;
     const angle = Math.atan2(n[1], n[0]) + (turn > 0 ? Math.PI : 0);
