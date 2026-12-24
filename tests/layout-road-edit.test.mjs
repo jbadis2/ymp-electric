@@ -413,6 +413,19 @@ test('values that give no road keep Finish off, and the map keeps the last good 
   assert.deepEqual([app.mode, state.roads], ['pan', []]);
 });
 
+test('a road that does not fit behind a neck can be placed, and the status line says so', (context) => {
+  const f = fixture(context), { app, state } = f;
+  state.origin = origin;
+  state.sites = [[[-60, -40], [0, -40], [0, -3], [20, -3], [20, -20], [60, -20], [60, 20], [20, 20], [20, 3], [0, 3], [0, 40], [-60, 40]].map((p) => at(...p))];
+  app.recompute();
+  app.beginAround(state.sites[0], null);
+  const before = app.statusMsg.textContent;
+  f.press('#ly-road-side-0');
+  f.type('#ly-road-width', '10');            // the neck is 6 m
+  assert.notEqual(app.statusMsg.textContent, before);
+  assert.equal(app.$('#ly-road-finish').disabled, false);
+});
+
 test('the corners of a loop: a new one in its last side, down to three, and its offset in the panel', (context) => {
   const f = fixture(context), { app, state } = f;
   state.roads = [{ ...f.road([[-40, -30], [40, -30], [40, 30], [-40, 30]]), shift: -2, closed: true }];

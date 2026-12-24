@@ -12,11 +12,12 @@ import { parseNum, t } from '../../../i18n.js?v=__BUILD__';
 const DEFAULT_ROAD = { width: 4, offset: 0 };
 const SIDES = [-1, 0, 1];
 
-/** Is anything left of the road with this offset? */
-function roadFits({ points, ...road }) {
-  if (!road.shift && !road.closed) return true;
+/** Does the road have room with this offset: 'all', 'part' of it or 'none'? */
+function roadRoom({ points, ...road }) {
+  if (!road.shift && !road.closed) return 'all';
   const frame = localFrame(...points[0]);
-  return roadCentreline({ ...road, points: points.map((p) => frame.toLocal(...p)) }).points.length >= 2;
+  const line = roadCentreline({ ...road, points: points.map((p) => frame.toLocal(...p)) });
+  return line.points.length < 2 ? 'none' : line.partial ? 'part' : 'all';
 }
 
 export function createRoadMode(app) {
@@ -38,6 +39,7 @@ export function createRoadMode(app) {
   app.roadAround = null;     // a new road around a boundary: { ring (null: still to be clicked), kept, from }
   let shift = 0, side = 0;   // the offset, and what of the road it puts on the line (road-edit.js)
   let shown = 0;             // the last good offset: the map keeps it while another is typed
+  let room = 'all';
   const roadClosed = () => (app.roadEdit < 0 ? Boolean(app.roadAround) : state.roads[app.roadEdit]?.closed === true);
   const roadSize = () => ({ width: parseNum(roadWidth.value), offset: parseNum(roadOffset.value) });
   const sizeOk = ({ width, offset }) => width > 0 && offset >= 0 && Number.isFinite(width + 2 * offset);
@@ -62,8 +64,9 @@ export function createRoadMode(app) {
   }
   function syncRoadPanel() {
     const closed = roadClosed(), enough = (app.drawing?.length || 0) >= (closed ? 3 : 2);
-    const bad = !sizeOk(roadSize()) ? 'ly.road.invalid' : !shiftOk() ? 'ly.road.shift.invalid'
-      : enough && !roadFits(roadOfPanel(app.drawing, shift)) ? 'ly.road.gone' : '';
+    const wrong = !sizeOk(roadSize()) ? 'ly.road.invalid' : !shiftOk() ? 'ly.road.shift.invalid' : '';
+    room = enough && !wrong ? roadRoom(roadOfPanel(app.drawing, shift)) : 'all';
+    const bad = wrong || (room === 'none' ? 'ly.road.gone' : '');
     const typing = bad === 'ly.road.shift.invalid' && /^\s*[-−–]\s*$/.test(roadShift.value);      // a sign, the number comes
     roadErr.hidden = !bad || typing;
     roadErr.textContent = roadErr.hidden ? '' : t(bad);
@@ -84,6 +87,7 @@ export function createRoadMode(app) {
   }
   /** The hint of the status line for this step. */
   function roadStatus() {
+    if (room === 'part') return t('ly.st.road.part');
     if (app.roadEdit >= 0) return '';
     if (!app.roadAround) return t(shown ? 'ly.st.road.line' : 'ly.st.road');
     return t(!app.roadAround.ring ? 'ly.st.road.pick' : boundaries().length > 1 ? 'ly.st.road.other' : 'ly.st.road.loop');
@@ -207,7 +211,7 @@ export function createRoadMode(app) {
   function updateRoad(index, change) {
     const previous = state.roads[index], road = previous && parseRoad({ ...previous, ...change });
     if (!road || JSON.stringify(road) === JSON.stringify(parseRoad(previous))) return false;
-    if (!roadFits(road)) { app.toast(t('ly.road.gone')); return false; }
+    if (roadRoom(road) === 'none') { app.toast(t('ly.road.gone')); return false; }
     pushHistory();
     state.roads[index] = road;
     app.siteChanged();
