@@ -167,6 +167,13 @@ export function createSelectionBar(app) {
       typeof vertex.ring === 'string' ? t('ly.site.n', { n: Number(vertex.ring.slice(1)) + 1 }) : t('ly.zone.n', { n: vertex.ring + 1 })],
   };
 
+  /** The plot or the zone that is selected, or whose corner is: a click on a dense boundary takes a corner. */
+  function boundaryOf(now) {
+    const [id] = now?.ids || [];
+    if (now?.kind === 'corner') return isRoad(now.vertex.ring) ? null : app.ringRef(now.vertex.ring);
+    return now?.kind === 'site' ? state.sites[id] : now?.kind === 'zone' ? state.zones[id] : null;
+  }
+
   /** Copying: what goes, how many tables and strings it makes, and its options. */
   function syncCopy() {
     const { from, tables, strings, part: chosen, only, mirror } = controls.copyInfo();
@@ -190,6 +197,7 @@ export function createSelectionBar(app) {
     for (const section of sections) section.hidden = !section.dataset.bar.split(' ').includes(mode);
     remove.hidden = !now;
     if (mode === 'copy') syncCopy();
+    show('#ly-bar-around', Boolean(boundaryOf(now)));
     show('#ly-el-copy-to', drafting && controls.autoWiring() && controls.canCopy());   // the string just made
     bar.classList.toggle('ly-bar-warn', mode === 'substation' && controls.loads().some(({ id, over }) => over && now.ids.has(id)));
     const text = now ? kinds[mode](mode === 'outlet' || mode === 'trench' || mode === 'zone' || mode === 'site' ? [...now.ids] : now.ids, now).filter(Boolean).join(' · ') : '';
@@ -279,10 +287,7 @@ export function createSelectionBar(app) {
       mapEl.focus();
     });
   }
-  on('#ly-bar-around', () => {
-    const from = app.selected(), rings = from?.kind === 'site' ? state.sites : from?.kind === 'zone' ? state.zones : [];
-    app.beginAround(rings[[...(from?.ids || [])][0]], from);
-  });
+  on('#ly-bar-around', () => { const from = app.selected(); app.beginAround(boundaryOf(from), from); });
   on('#ly-ss-rotate', () => controls.rotateSubstation(90));
   on('#ly-ss-move', controls.startMoveSubstation);
   nameField.addEventListener('keydown', (e) => {
