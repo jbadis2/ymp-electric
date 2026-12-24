@@ -52,11 +52,14 @@ function isLoop(points) {
 
 /**
  * The line in the middle of the asphalt, before its bends are smoothed, in local metres (x east, y north).
- * @returns {{ points: number[][], closed: boolean }}  a loop runs clockwise and has no points when
- *   there is no room for it
+ * @returns {{ points: number[][], closed: boolean, partial?: true }}  a loop runs clockwise, has no points
+ *   when there is no room for it, and is partial when a part behind a neck too narrow for it is left out
  */
 export function roadCentreline({ points, width = 0, shift = 0, closed = false }) {
-  if (closed) return { points: roadLoop({ points, width, shift })?.line || [], closed: true };
+  if (closed) {
+    const loop = roadLoop({ points, width, shift });
+    return { points: loop?.line || [], closed: true, ...(loop?.partial && { partial: true }) };
+  }
   return { points: shift ? shiftLine(points, shift) : points, closed: false };
 }
 
@@ -99,10 +102,11 @@ export function smoothCentreline(points, width) {
   return result;
 }
 
-function adjoiningCut({ point, ring, index, edge }, n, dir) {
+/** The cut of the next side of the site, when the road ends within `reach` of the corner between them. */
+function adjoiningCut({ point, ring, index, edge }, n, dir, reach = EDGE_TOLERANCE, second = false) {
   const first = ring[index], last = ring[(index + 1) % ring.length];
-  const atFirst = Math.hypot(...sub(point, first)) <= EDGE_TOLERANCE;
-  const atLast = Math.hypot(...sub(point, last)) <= EDGE_TOLERANCE;
+  const atFirst = !second && Math.hypot(...sub(point, first)) <= reach;
+  const atLast = Math.hypot(...sub(point, last)) <= reach;
   if (!atFirst && !atLast) return null;
   const other = atFirst ? sub(first, ring[(index + ring.length - 1) % ring.length])
     : sub(ring[(index + 2) % ring.length], last);
@@ -151,7 +155,13 @@ export function prepareRoad(points, width, boundaries = [], { shift = 0, closed 
     if (!snap) return { end, inward: dir, extension: 0 };
     const n = normal(unit(snap.edge));
     const toward = dot(dir, n);
-    const adjoining = adjoiningCut(snap, n, dir);
+    let adjoining = adjoiningCut(snap, n, dir);
+    if (shift && Math.abs(toward) > 0.08) {
+      // a moved strip may reach past either corner of the side
+      const reach = width / 2 / Math.abs(toward) + EDGE_TOLERANCE, one = adjoiningCut(snap, n, dir, reach);
+      const two = adjoiningCut(snap, n, dir, reach, true);
+      adjoining = one && two && one.end !== two.end ? { ...one, edge: two } : one || two;
+    }
     if (Math.abs(toward) < 0.08) {
       return { end, inward: dir, extension: 0,
         edge: { end: snap.point, inward: ringSide(snap.ring) >= 0 ? n : [-n[0], -n[1]], edge: adjoining } };
