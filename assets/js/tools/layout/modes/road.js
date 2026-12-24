@@ -107,7 +107,8 @@ export function createRoadMode(app) {
     app.hoverPt = null;
     syncRoadPanel();
     mapEl.focus();
-    if (points.length) map.fitLonLat(points, 100, 20);
+    if (roadClosed()) showBeside(points);
+    else if (points.length) map.fitLonLat(points, 100, 20);
   }
   function leaveRoad() {
     app.setMode('pan');
@@ -139,10 +140,10 @@ export function createRoadMode(app) {
   function showBeside(ring) {
     const pts = ring.map((p) => scr(...p)), xs = pts.map(([x]) => x), ys = pts.map(([, y]) => y);
     const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], [w, h] = [box[2] - box[0], box[3] - box[1]];
-    const top = 60, right = map.width - 60;                    // the tools and the zoom buttons
+    const tools = $('.ly-tools'), top = tools.offsetTop + tools.offsetHeight, right = map.width - 60;      // clear of the zoom buttons
     const free = [[0, top, right, roadPanel.offsetTop], [roadPanel.offsetLeft + roadPanel.offsetWidth, top, right, map.height]];
     if (free.some(([x0, y0, x1, y1]) => box[0] > x0 && box[1] > y0 && box[2] < x1 && box[3] < y1)) return;
-    const PAD = 20, within = (at, low, high, size) => Math.max(low + PAD, Math.min(at, high - PAD - size));
+    const PAD = 14, within = (at, low, high, size) => Math.max(low + PAD, Math.min(at, high - PAD - size));
     const views = free.map(([x0, y0, x1, y1]) => {
       const scale = Math.min(1, Math.max(PAD, x1 - x0 - 2 * PAD) / w, Math.max(PAD, y1 - y0 - 2 * PAD) / h);
       return { scale, x: within(box[0], x0, x1, w * scale), y: within(box[1], y0, y1, h * scale) };
