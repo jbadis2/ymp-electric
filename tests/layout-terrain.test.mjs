@@ -71,6 +71,33 @@ test('packed mesh keeps the panel footprint and lifts rails and post tops togeth
   assert.ok(rack.some(({ z, lifted }) => z < 0 && lifted === 255));
 });
 
+test('racks: removed modules leave a hole, everything hangs under the glass and stands on the ground', () => {
+  const p = { ...DEFAULTS, cols: 10, stack: 2, pitch: 8 };
+  const { tables: [table] } = fill([[-18, -18], [18, -18], [18, 18], [-18, 18]], [], p);
+  const terrain = createTerrain([-18, -18, 18, 18], 2, 2, [0, 0.6, 1.2, 0, 0.6, 1.2, 0, 0.6, 1.2]);
+  const mesh = (removed) => {
+    const { triangles } = terrainScene(terrain, { roads: [], sites: [], equipment: [], tilt: p.tilt, removed: new Set(removed), tables: [table] });
+    const floats = new Float32Array(triangles.buffer, triangles.byteOffset, triangles.length / 4);
+    const origin = terrain.height([0, 0]);
+    return Array.from({ length: triangles.length / TERRAIN_VERTEX_BYTES }, (_, i) => ({
+      x: floats[i * 5], y: floats[i * 5 + 1], z: floats[i * 5 + 2] + origin,
+      lifted: triangles[i * 20 + 15] === 255, material: triangles[i * 20 + 18],
+    }));
+  };
+  const of = (vertices, ...kinds) => vertices.filter(({ material }) => kinds.includes(material));
+  const whole = mesh([]), holed = mesh([table.modules[3].key, table.modules[4].key]);
+  assert.equal(of(whole, 2, 3).length, 20 * 6);
+  assert.equal(of(holed, 2, 3).length, 18 * 6);
+  assert.equal(of(whole, RACK_MATERIAL.backing).length, 6);
+  assert.equal(of(holed, RACK_MATERIAL.backing).length, 0, 'nothing closes the hole');
+  assert.equal(of(holed, RACK_MATERIAL.steel).length, of(whole, RACK_MATERIAL.steel).length, 'the rack stays');
+  const top = tableSurface(table.corners, p.tilt, 0, terrain);
+  for (const { x, y, z, lifted } of of(whole, RACK_MATERIAL.steel, RACK_MATERIAL.frame, RACK_MATERIAL.backing)) {
+    if (lifted) assert.ok(z <= top([x, y]) + 1e-3, 'under the glass');
+    else assert.ok(Math.abs(z - terrain.height([x, y])) < 1e-3, 'on the ground');
+  }
+});
+
 test('the renderer changes clearance without uploading either mesh buffer again', (context) => {
   const events = [];
   const gl = new Proxy({

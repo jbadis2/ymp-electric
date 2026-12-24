@@ -4,8 +4,6 @@ import { rgbBytes, rise } from './scene-kit.js?v=__BUILD__';
 
 const PANEL = [0.035, 0.058, 0.105];
 const STEEL = rgbBytes([0.56, 0.59, 0.60]);
-const FRAME = rgbBytes([0.66, 0.68, 0.70]);
-const BACKING = rgbBytes([0.10, 0.12, 0.15]);
 
 const GLASS_PORTRAIT = 2, GLASS_LANDSCAPE = 3, SHADOW = 4;
 /** Surfaces of rackSurface() in shader-panels.js. */
@@ -41,7 +39,7 @@ export function addTables(kit, terrain, design, overlay) {
     const up = unit([east[1] * north[2] - east[2] * north[1], east[2] * north[0] - east[0] * north[2], east[0] * north[1] - east[1] * north[0]]);
     plane.up = up[2] < 0 ? scaled(up, -1) : up;
 
-    let backing = BACKING;
+    let glass = panel;
     active.forEach(({ key, corners }, index) => {
       const inverter = design.assignments?.get(key)?.inverter;
       let rgb = panel;
@@ -51,27 +49,27 @@ export function addTables(kit, terrain, design, overlay) {
           const grey = (tint[0] + tint[1] + tint[2]) / 3;
           // Coloured glass: deeper and a little more saturated than the colour of the inverter.
           inverterColors.set(inverter, panel.map((channel, i) => (
-            Math.round(Math.max(0, Math.min(255, channel * 0.5 + (grey + (tint[i] - grey) * 1.45) * 0.36))))));
+            Math.round(Math.max(0, Math.min(255, channel * 0.5 + (grey + (tint[i] - grey) * 1.5) * 0.40))))));
         }
         rgb = inverterColors.get(inverter);
-        backing = rgb.map((channel) => Math.round(channel * 0.7));
+        glass = rgb;
       }
       // A touch more or less blue per module; the shader tells them apart by it.
-      rgb = [rgb[0], rgb[1], Math.max(3, Math.min(252, rgb[2])) + (tableIndex * 7919 + index * 104729) % 7 - 3];
+      rgb = [rgb[0], rgb[1], Math.max(3, Math.min(252, rgb[2])) + (tableIndex * 7919 + index * 104729) % 5 - 2];
       const surface = corners.map(onTable);
       const length = (p) => Math.hypot(...add(p, surface[0], -1));
       face(surface, rgb, true, length(surface[1]) <= length(surface[3]) ? GLASS_PORTRAIT : GLASS_LANDSCAPE);
-      if (detailed) skirt(kit, surface, plane.up);
+      if (detailed) skirt(kit, surface, plane.up, rgb);
     });
 
     const complete = active.length === table.modules.length;
     if (complete) {
       const outline = table.corners.map(onTable);
-      if (!detailed) skirt(kit, outline, plane.up);
+      if (!detailed) skirt(kit, outline, plane.up, glass);
       // Closes the thin gaps between modules when they are finer than a pixel.
       const inset = 0.006, u = inset / width, v = inset / depth;
       face([plane.point(u, v, 0.02), plane.point(1 - u, v, 0.02), plane.point(1 - u, 1 - v, 0.02), plane.point(u, 1 - v, 0.02)],
-        backing, true, RACK_MATERIAL.backing);
+        glass, true, RACK_MATERIAL.backing);
       contactShadow(kit, terrain, at, width, depth, overlay);
     }
     addRack(kit, terrain, table, plane, detailed);
@@ -79,11 +77,11 @@ export function addTables(kit, terrain, design, overlay) {
 }
 
 // The four sides of a frame, from the glass down.
-function skirt({ face }, ring, up) {
+function skirt({ face }, ring, up, rgb) {
   const low = ring.map((p) => add(p, up, -FRAME_DEPTH));
   for (let i = 0; i < 4; i++) {
     const j = (i + 1) % 4;
-    face([low[i], low[j], ring[j], ring[i]], FRAME, true, RACK_MATERIAL.frame);
+    face([low[i], low[j], ring[j], ring[i]], rgb, true, RACK_MATERIAL.frame);
   }
 }
 
@@ -180,7 +178,7 @@ function addRack(kit, terrain, table, plane, detailed) {
     if (detailed && brace > 0.3) {
       const reach = Math.min(0.42, brace * 1.15 / depth);
       const foot = add(point(u, rear, postTop), [0, 0, -brace]);
-      const low = add(foot, side, -1), high = add(point(u, rear - reach, rafterTop + RAFTER.depth * 0.5), side, -1);
+      const low = add(foot, side), high = add(point(u, rear - reach, rafterTop + RAFTER.depth * 0.5), side);
       const direction = unit(add(high, low, -1));
       const across = unit([direction[1] * flatAlong[2] - direction[2] * flatAlong[1], direction[2] * flatAlong[0] - direction[0] * flatAlong[2], direction[0] * flatAlong[1] - direction[1] * flatAlong[0]]);
       beam(low, high, scaled(flatAlong, 0.022), scaled(across, 0.045), 110, false);

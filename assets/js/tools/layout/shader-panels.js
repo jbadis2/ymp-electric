@@ -32,6 +32,11 @@ export const PANEL_SURFACES = `
       return base * light + SUNLIGHT * spec * shine * sunlit;
     }
 
+    // The bright backsheets light each other, so they stay near neutral in the shade.
+    vec3 underside(vec3 light) {
+      return mix(light, vec3(dot(light, vec3(.34))), .7) * 1.2;
+    }
+
     // Half-cut monocrystalline module of 6 x 24 cells under coated glass, in a slim anodised frame.
     vec3 glass(vec2 uv, vec3 n, vec3 light) {
       const vec2 SIZE = vec2(1.134, 2.278);
@@ -49,10 +54,10 @@ export const PANEL_SURFACES = `
         float junction = line(box.x, .045, px.x) * line(box.y, .032, px.y);
         float cable = line(abs(p.y - SIZE.y * .5 - .055), .004, px.y) * step(.16, border.x);
         sheet = mix(sheet, vec3(.07), max(junction, cable * .8));
-        return mix(sheet, vec3(.58, .60, .62), flange) * light * 1.35;
+        return mix(sheet, vec3(.52, .54, .56), flange) * underside(light);
       }
       float id = grain(floor(rgb.xy * 255. + .5) + floor(rgb.z * 255. + .5) * 17.);
-      vec3 cell = rgb * (.94 + .12 * id) + .012 * (id - .5);
+      vec3 cell = rgb * (.95 + .10 * id) + .012 * (id - .5);
       float frame = max(line(border.x, .011, px.x), line(border.y, .011, px.y));
       vec2 column = floor(q / CELL);
       float close = smoothstep(18., 45., pixelsPerMetre);
@@ -71,30 +76,32 @@ export const PANEL_SURFACES = `
       // Every module sits a hair off the plane of its table, so the sky breaks at the joints.
       vec3 m = normalize(n + .010 * vec3(id - .5, fract(id * 7.3) - .5, 0.));
       float towards = max(dot(m, eye), 0.);
-      float fresnel = .045 + .955 * pow(1. - towards, 5.);
+      float fresnel = .045 + .955 * pow(1. - towards, 4.);
       vec3 r = reflect(-eye, m);
       // Thin high cloud mirrored across the rows.
       vec2 drift = world.xy * .016 + r.xy * 5.;
-      float cloud = smoothstep(.35, .95, field(drift) * .65 + field(drift * 2.3 + 7.) * .35);
-      vec3 mirrored = mix(skyAt(r), vec3(.86, .90, .94), cloud * .55);
+      float cloud = smoothstep(.30, .95, field(drift));
+      vec3 mirrored = mix(skyAt(r), vec3(.86, .90, .94), cloud * .5);
       vec3 h = normalize(sun + eye);
       float glint = pow(max(dot(m, h), 0.), 900.) * 2.2 + pow(max(dot(m, h), 0.), 60.) * .16;
-      vec3 coated = cell * light * .92 + mirrored * (.08 + fresnel) + SUNLIGHT * glint * sunlit;
-      vec3 aluminium = rackMetal(vec3(.60, .63, .66), n, light, 40., .25);
+      vec3 coated = cell * light * .92 + mirrored * (.10 + fresnel) + SUNLIGHT * glint * sunlit;
+      vec3 aluminium = rackMetal(vec3(.45, .48, .51), n, light, 40., .25);
       return mix(coated, aluminium, frame);
     }
 
-    // kind 5 galvanised steel, 6 the sides of the module frames, 7 what shows in gaps finer than a pixel.
+    // kind 5 galvanised steel; 6 the sides of the module frames and 7 the gaps between them, which
+    // take the colour of the glass (rgb) where they are finer than a pixel.
     vec3 rackSurface(float kind, vec2 uv, vec3 n, vec3 light) {
       if (kind > 6.5) {
         if (pixelsPerMetre > 32.) discard;
-        return rgb * light;
+        if (gl_FrontFacing) return rgb * (light + SUNLIGHT * max(dot(n, sun), 0.) * (1. - sunlit) * .8) + .10 * skyAt(reflect(-eye, n));
+        return vec3(.66, .68, .69) * underside(light);
       }
       if (kind > 5.5) {
         float size = .035 * pixelsPerMetre;
         float groove = 1. - .22 * smoothstep(3., 6., size) * step(.14, uv.y) * step(uv.y, .86);
-        vec3 metal = rackMetal(rgb, n, light, 40., .25) * groove;
-        return mix(vec3(.07, .09, .12) * light, metal, smoothstep(.1, 1.1, size));
+        vec3 metal = rackMetal(vec3(.62, .65, .67), n, light, 40., .25) * groove;
+        return mix(rgb + .05, metal, smoothstep(.1, 1.1, size));
       }
       // uv.y: how far up under the panels, out of the light of the sky.
       float spangle = field(vec2(world.x + world.y, world.z) * 22.) - .5;

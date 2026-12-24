@@ -3,7 +3,7 @@
  * scene is drawn without them, over the background of the page.
  */
 import { TERRAIN_VERTEX_BYTES } from './scene-kit.js?v=__BUILD__';
-import { cameraFrame, pointOnGround, shadowFrame } from './terrain-camera.js?v=__BUILD__';
+import { cameraFrame, shadowFrame } from './terrain-camera.js?v=__BUILD__';
 import { PANEL_SURFACES } from './shader-panels.js?v=__BUILD__';
 import { EQUIPMENT_SURFACES } from './shader-equipment.js?v=__BUILD__';
 import { ROAD_SURFACES } from './shader-roads.js?v=__BUILD__';
@@ -69,8 +69,8 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
     varying mediump vec3 surface;
     varying vec3 world;
     const vec3 SUNLIGHT = vec3(1., .955, .87);
-    const vec3 ZENITH = vec3(.20, .36, .58);
-    const vec3 HORIZON = vec3(.62, .69, .74);
+    const vec3 ZENITH = vec3(.23, .41, .66);
+    const vec3 HORIZON = vec3(.68, .76, .82);
     // Of this pixel: direction to the camera, scale, and how much of the sun reaches it (0 in a cast shadow .. 1).
     vec3 eye;
     float pixelsPerMetre;
@@ -93,7 +93,8 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
 
     // The sky seen in a direction (z up), for reflections.
     vec3 skyAt(vec3 r) {
-      return mix(HORIZON, ZENITH, sqrt(clamp(r.z, 0., 1.)));
+      float glow = max(dot(r, sun), 0.);
+      return mix(HORIZON, ZENITH, sqrt(clamp(r.z, 0., 1.))) + SUNLIGHT * (.16 * glow * glow + .55 * pow(glow, 14.)) * sunlit;
     }
 
     vec3 facing() {
@@ -104,12 +105,12 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
     // Light on a face: warm sun, cool sky from above, a little green-brown bounce from below.
     vec3 lighting(vec3 n) {
       return mix(vec3(.45, .43, .37), vec3(.44, .50, .58), .5 + .5 * n.z)
-        + SUNLIGHT * max(dot(n, sun), 0.) * sunlit * .92;
+        + SUNLIGHT * max(dot(n, sun), 0.) * sunlit * .98;
     }
 
     // One octave of ground texture, gone before it is finer than the pixels.
     float octave(vec2 p, float perMetre) {
-      return (field(p * perMetre) - .5) * smoothstep(1.6, 5., pixelsPerMetre / perMetre);
+      return (field(p * perMetre) - .5) * smoothstep(1.3, 3.4, pixelsPerMetre / perMetre);
     }
 
     // Dry grass: broad patches of green, straw and bare soil, tufts and blades up close.
@@ -120,16 +121,19 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
       float mid = octave(p, .21) + .6 * octave(q, .67);
       float tufts = octave(q, 1.7) + .8 * octave(p, 4.1);
       float fine = octave(q, 9.5) + .9 * octave(p, 23.);
-      vec2 blade = vec2(q.x * 46., q.y * 15.);
-      fine += (field(blade) - .5) * smoothstep(38., 90., pixelsPerMetre);
+      vec2 blade = vec2(q.x * 34., q.y * 12.);
+      fine += (field(blade) - .5) * smoothstep(42., 100., pixelsPerMetre);
       float dry = smoothstep(.34, .80, broad + mid * .20 + tufts * .10 + fine * .05);
       float bare = smoothstep(.70, 1., broad + mid * .40 + tufts * .26 + fine * .10);
       vec3 colour = mix(rgb, vec3(.555, .535, .355), dry * .60);
       colour = mix(colour, vec3(.52, .455, .355), bare * .60);
-      colour *= 1. + mid * .10 + tufts * .20 + fine * .34;
+      colour *= 1. + mid * .10 + tufts * .12 + fine * .36;
+      // Scattered clumps of darker weeds.
+      float clump = smoothstep(.62, .98, field(q * .83 + 40.) + tufts * .30) * smoothstep(1.5, 6., pixelsPerMetre);
+      colour = mix(colour, vec3(.27, .335, .185), clump * .42);
       // Tufts lean the surface a little, so the sun models them.
       float relief = octave(q + sun.xy * .10, 1.7) - octave(q, 1.7) + octave(p + sun.xy * .04, 4.1) - octave(p, 4.1);
-      return colour * lighting(n) * (1. - relief * .55 * sunlit);
+      return colour * lighting(n) * (1. - relief * .28 * sunlit);
     }
 
     // The cut side of the block: topsoil, then layers of earth to the base.
@@ -182,7 +186,7 @@ ${PANEL_SURFACES}${EQUIPMENT_SURFACES}${ROAD_SURFACES}
         if (surface.z > 29.5) shaded = section(n);
         else if (surface.z > 19.5) shaded = roadSurface(surface.z, surface.xy, n, light);
         else if (surface.z > 9.5) shaded = equipmentSurface(surface.z, surface.xy, n, light);
-        ${PANEL_SURFACES.includes('rackSurface') ? 'else if (surface.z > 4.5) shaded = rackSurface(surface.z, surface.xy, n, light);' : ''}
+        else if (surface.z > 4.5) shaded = rackSurface(surface.z, surface.xy, n, light);
         else if (surface.z > 1.5) shaded = glass(surface.xy, n, light);
         else if (surface.z > .5) shaded = ground(normalize(vec3(surface.xy * 2. - 1., 1.)));
         else shaded = rgb * light;
@@ -241,12 +245,13 @@ const BACKDROP_SHADERS = [`#version 300 es
         colour *= 1. - .34 * exp(-near * 34.) - .26 * exp(-thrown * 7.);
       }
       float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5;
-      pixel = vec4(colour + dither / 255., 1.);
+      pixel = vec4(colour + dither / 255., .84);   // the stage and its mark show through a little
     }
   `];
 
+const MAX_PIXELS = 2.6e6;
 const THEMES = {
-  dark: { low: [0.105, 0.122, 0.132], middle: [0.25, 0.292, 0.318], high: [0.10, 0.128, 0.150], glow: 1 },
+  dark: { low: [0.128, 0.150, 0.163], middle: [0.275, 0.322, 0.350], high: [0.10, 0.128, 0.150], glow: 1 },
   light: { low: [0.80, 0.825, 0.83], middle: [0.925, 0.94, 0.945], high: [0.66, 0.755, 0.83], glow: 0.12 },
 };
 
@@ -374,7 +379,8 @@ export function terrainRenderer(canvas) {
     gl.depthMask(true);
   }
   const pixels = () => {
-    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    // Sharp on dense screens, within what integrated graphics can fill.
+    const ratio = Math.min(2, window.devicePixelRatio || 1, Math.max(1, Math.sqrt(MAX_PIXELS / (width * height))));
     return [Math.round(width * ratio), Math.round(height * ratio)];
   };
   function draw(view, clearance) {
@@ -412,11 +418,8 @@ export function terrainRenderer(canvas) {
     gl.uniform1f(main.at('lineMode'), 1);
     render(edges, gl.LINES, scene.edgeCount);
   }
-  /** The ground (metres from the centre) under a point of the canvas in CSS pixels, or null. */
-  function groundUnder(view, clearance, x, y) {
-    if (!scene || !width || !height) return null;
-    return pointOnGround(cameraFrame(view, scene, clearance, width, height), [2 * x / width - 1, 1 - 2 * y / height]);
-  }
+  /** The camera of a view over the current scene, in CSS pixels; null before there is one. */
+  const frameOf = (view, clearance) => (scene && width && height ? cameraFrame(view, scene, clearance, width, height) : null);
   function setTheme(name) { theme = THEMES[name] || THEMES.dark; }
   function destroy() {
     dropShadow();
@@ -425,5 +428,5 @@ export function terrainRenderer(canvas) {
     gl.deleteProgram(main.program);
     if (back) gl.deleteProgram(back.program);
   }
-  return { setScene, setTheme, resize, draw, groundUnder, destroy };
+  return { setScene, setTheme, resize, draw, frameOf, destroy };
 }
