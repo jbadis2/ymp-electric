@@ -2,7 +2,7 @@
  * PV Layout 3D: the camera. It turns around a target on the ground with a gentle perspective: at
  * the target the scale is that of the zoom, nearer things are a little larger and farther smaller.
  */
-const HALF_ANGLE = 0.235;        // tangent of half the field of view, on the shorter side
+const HALF_ANGLE = 0.21;        // tangent of half the field of view, on the shorter side
 export const MIN_PITCH = 0.08, MAX_PITCH = 1.52, MIN_ZOOM = 0.55, MAX_ZOOM = 18;
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

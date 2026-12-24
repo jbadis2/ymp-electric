@@ -37,13 +37,13 @@ const SECTION = 30;      // surface type: the cut side of the block
 
 /**
  * Direction toward the sun in the local frame (x east, y north, z up): a
- * mid-morning sun at the equinox, slightly east of the way the tables face
- * (azimuth 0° south, +90° west), so the rows show light and shaded sides.
+ * mid-afternoon sun at the equinox, west of the way the tables face (azimuth 0°
+ * south, +90° west): from the opening view its shadows fall across the picture.
  */
 export function sunDirection(latitude = 38, azimuth = 0) {
-  const toward = (azimuth - 35) * Math.PI / 180;
+  const toward = (azimuth + 42) * Math.PI / 180;
   const lat = Math.abs(latitude) * Math.PI / 180;
-  const elevation = Math.asin(Math.max(Math.sin(0.35), Math.min(Math.sin(1.13), Math.cos(lat) * Math.cos(0.61))));
+  const elevation = Math.asin(Math.max(Math.sin(0.35), Math.min(Math.sin(1.13), Math.cos(lat) * Math.cos(0.73))));
   const flat = Math.cos(elevation);
   return [-Math.sin(toward) * flat, -Math.cos(toward) * flat, Math.sin(elevation)];
 }
@@ -69,7 +69,7 @@ export function terrainScene(terrain, design) {
     face(upper, grass, false, 1, [a, c, d]);
   }
   const { low: groundLow, high: groundHigh } = kit.bounds();
-  const base = groundLow + z - Math.max(2, (groundHigh - groundLow) * 0.07, Math.max(e - w, n - s) * 0.02);
+  const base = groundLow + z - Math.max(2, (groundHigh - groundLow) * 0.07, Math.max(e - w, n - s) * 0.016);
   const soil = rgbBytes(SOIL);
   const side = (a, b) => face([a, b, [b[0], b[1], base], [a[0], a[1], base]], soil, false, SECTION);
   for (let i = 0; i < terrain.columns; i++) {
