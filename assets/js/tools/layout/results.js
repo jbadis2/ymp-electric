@@ -9,6 +9,7 @@ import {
 } from './fill.js?v=__BUILD__';
 import { assignIds, fitChecker, applyEdits, hasEdits, findConflicts, emptyEdits } from './edit.js?v=__BUILD__';
 import { geographicRoads } from './road-junctions.js?v=__BUILD__';
+import { parseRoad } from './roads.js?v=__BUILD__';
 import { designOfFill } from './design-inputs.js?v=__BUILD__';
 import { manualElectricalLayers, manualModuleKey, solveManualElectrical } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
@@ -91,6 +92,8 @@ export function createResults(app) {
     return t(`err.${e.code}`);
   };
   const fillGeometry = ({ origin, sites, zones, roads }) => ({ origin, sites, zones, roads });
+  // the same roads whatever the order of their keys
+  const geometryKey = (source) => JSON.stringify({ ...fillGeometry(source), roads: source.roads.map(parseRoad) });
   const sameSizes = (a, b) => Object.is(a, b)
     || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((size, i) => size === b[i]));
   const paramsChanged = (p, previous) => Object.keys(p).some((key) => key === 'tableSizes'
@@ -187,7 +190,7 @@ export function createResults(app) {
         ? [2, 1].map((grid) => ({ ...saved, grid })).reduce((a, b) => (savedWorkOn(b) > savedWorkOn(a) ? b : a)) : saved;
       placeTables(source, localSites(source), saved.junctions === true);
       app.stale = !!app.layout && (saved.stale || paramsChanged(p, saved.params)
-        || JSON.stringify(fillGeometry(saved)) !== JSON.stringify(fillGeometry(state)));
+        || geometryKey(saved) !== geometryKey(state));
     } else if (doFill && lastParams && siteLocal && !lastError) {
       // the substations as keep-out zones, as they stand at this fill
       const keep = fillKeepouts(state.manualElectrical.substations, p.keepout);
@@ -201,7 +204,7 @@ export function createResults(app) {
     } else if (app.layout) {
       // out of date only while something differs from the fill: putting a value back is enough
       app.stale = paramsChanged(p, app.layout.params) || !state.fill
-        || JSON.stringify(fillGeometry(state.fill)) !== JSON.stringify(fillGeometry(state));
+        || geometryKey(state.fill) !== geometryKey(state);
     }
     if (restoring && awaitsGround) loadGround().then((ok) => {
       if (ok) recompute(true);
