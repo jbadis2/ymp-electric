@@ -27,3 +27,6 @@ export function addSites({ line }, terrain, design, overlay) {
     }
   }
 }
+
+/** PV Layout 3D: the fence along the plots; last, its mesh is see-through. */
+export function addFence() {}

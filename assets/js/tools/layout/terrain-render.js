@@ -75,6 +75,8 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
     vec3 eye;
     float pixelsPerMetre;
     float sunlit = 1.;
+    // Opacity a surface may lower: soft edges, paint and mesh that fade from afar.
+    float cover = 1.;
 
     float grain(vec2 p) {
       vec2 q = fract(p * vec2(.1031, .0973));
@@ -101,8 +103,8 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
 
     // Light on a face: warm sun, cool sky from above, a little green-brown bounce from below.
     vec3 lighting(vec3 n) {
-      return mix(vec3(.33, .31, .26), vec3(.42, .48, .56), .5 + .5 * n.z)
-        + SUNLIGHT * max(dot(n, sun), 0.) * sunlit * .84;
+      return mix(vec3(.45, .43, .37), vec3(.44, .50, .58), .5 + .5 * n.z)
+        + SUNLIGHT * max(dot(n, sun), 0.) * sunlit * .92;
     }
 
     // One octave of ground texture, gone before it is finer than the pixels.
@@ -114,18 +116,19 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
     vec3 ground(vec3 n) {
       vec2 p = mod(world.xy + 1024., 2048.);
       vec2 q = mat2(.8, .6, -.6, .8) * p;
-      float broad = field(q * .021) * .6 + field(p * .057) * .4;
-      float mid = octave(p, .24) + .6 * octave(q, .71);
-      float tufts = octave(q, 1.9) + .7 * octave(p, 4.3);
-      vec2 blade = vec2(q.x * 21., q.y * 8.);
-      float fine = octave(p, 11.) + (field(blade) - .5) * smoothstep(34., 90., pixelsPerMetre);
-      float dry = smoothstep(.36, .74, broad + mid * .22 + tufts * .10);
-      float bare = smoothstep(.66, .92, broad + mid * .42 + tufts * .30);
-      vec3 colour = mix(rgb, vec3(.56, .535, .345), dry * .62);
-      colour = mix(colour, vec3(.53, .455, .345), bare * .55);
-      colour *= 1. + mid * .16 + tufts * .30 + fine * .34;
+      float broad = field(q * .016) * .65 + field(p * .047) * .35;
+      float mid = octave(p, .21) + .6 * octave(q, .67);
+      float tufts = octave(q, 1.7) + .8 * octave(p, 4.1);
+      float fine = octave(q, 9.5) + .9 * octave(p, 23.);
+      vec2 blade = vec2(q.x * 46., q.y * 15.);
+      fine += (field(blade) - .5) * smoothstep(38., 90., pixelsPerMetre);
+      float dry = smoothstep(.34, .80, broad + mid * .20 + tufts * .10 + fine * .05);
+      float bare = smoothstep(.70, 1., broad + mid * .40 + tufts * .26 + fine * .10);
+      vec3 colour = mix(rgb, vec3(.555, .535, .355), dry * .60);
+      colour = mix(colour, vec3(.52, .455, .355), bare * .60);
+      colour *= 1. + mid * .10 + tufts * .20 + fine * .34;
       // Tufts lean the surface a little, so the sun models them.
-      float relief = octave(q + sun.xy * .12, 1.9) - octave(q, 1.9);
+      float relief = octave(q + sun.xy * .10, 1.7) - octave(q, 1.7) + octave(p + sun.xy * .04, 4.1) - octave(p, 4.1);
       return colour * lighting(n) * (1. - relief * .55 * sunlit);
     }
 
@@ -137,7 +140,8 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
       vec3 colour = mix(vec3(.33, .275, .205), vec3(.47, .405, .31), smoothstep(.13, .20, layer));
       colour = mix(colour, vec3(.415, .365, .295), smoothstep(.44, .49, layer));
       colour = mix(colour, vec3(.505, .465, .39), smoothstep(.70, .76, layer));
-      colour *= 1. + .20 * octave(vec2(along * .7, world.z), 1.3) + .16 * octave(vec2(along, world.z), 4.7);
+      colour *= 1. + .16 * octave(vec2(along * .12, world.z), 2.3) + .14 * octave(vec2(along * .5, world.z), 6.1)
+        + .12 * octave(vec2(along, world.z * 1.3), 19.);
       return colour * lighting(n) * (1. - .28 * smoothstep(.55, 1., deep));
     }
 
@@ -186,7 +190,7 @@ ${PANEL_SURFACES}${EQUIPMENT_SURFACES}${ROAD_SURFACES}
       // Highlights roll off instead of clipping; the far side fades a little into the backdrop.
       shaded = mix(shaded, 1. - .4 * exp(1.5 - shaded * 2.5), step(.6, shaded));
       shaded = mix(shaded, backdrop, .34 * smoothstep(fog.x, fog.y, 1. / gl_FragCoord.w));
-      pixel = vec4(shaded, opacity);
+      pixel = vec4(shaded, opacity * cover);
     }
   `];
 
@@ -220,6 +224,7 @@ const BACKDROP_SHADERS = [`#version 300 es
     precision highp float;
     uniform vec3 camera, sun, low, middle, high;
     uniform vec4 block;
+    uniform float glow;
     in vec3 ray;
     out vec4 pixel;
     void main() {
@@ -228,9 +233,9 @@ const BACKDROP_SHADERS = [`#version 300 es
       if (r.z < 0.) {
         vec2 p = camera.xy + r.xy * (block.z - camera.z) / min(r.z, -.0001);
         float reach = length(p) / block.w;
-        colour = mix(low, middle, smoothstep(1.2, 9., reach));
+        colour = mix(middle, low, 1. - exp(r.z * 5.5));
         // Pool of light around the block, and its shadow: tight at the foot, wide around it.
-        colour *= 1. + .16 * exp(-reach * reach * .32);
+        colour *= 1. + .55 * glow * exp(-reach * reach * .55);
         vec2 q = abs(p) - block.xy, s = abs(p + sun.xy * block.w * .035) - block.xy;
         float near = length(max(q, 0.)) / block.w, thrown = length(max(s, 0.)) / block.w;
         colour *= 1. - .34 * exp(-near * 34.) - .26 * exp(-thrown * 7.);
@@ -241,8 +246,8 @@ const BACKDROP_SHADERS = [`#version 300 es
   `];
 
 const THEMES = {
-  dark: { low: [0.098, 0.118, 0.125], middle: [0.205, 0.245, 0.262], high: [0.075, 0.098, 0.115] },
-  light: { low: [0.80, 0.825, 0.83], middle: [0.925, 0.94, 0.945], high: [0.66, 0.755, 0.83] },
+  dark: { low: [0.105, 0.122, 0.132], middle: [0.25, 0.292, 0.318], high: [0.10, 0.128, 0.150], glow: 1 },
+  light: { low: [0.80, 0.825, 0.83], middle: [0.925, 0.94, 0.945], high: [0.66, 0.755, 0.83], glow: 0.12 },
 };
 
 function build(gl, [vertexSource, fragmentSource]) {
@@ -363,6 +368,7 @@ export function terrainRenderer(canvas) {
     gl.uniform3fv(back.at('camera'), camera);
     gl.uniform3fv(back.at('sun'), scene.sun);
     for (const name of ['low', 'middle', 'high']) gl.uniform3fv(back.at(name), theme[name]);
+    gl.uniform1f(back.at('glow'), theme.glow);
     gl.uniform4f(back.at('block'), scene.width / 2, scene.height / 2, scene.low, Math.hypot(scene.width, scene.height) / 2);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, 1);
     gl.depthMask(true);

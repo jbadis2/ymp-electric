@@ -4,14 +4,18 @@ import { storageCorners } from './storage.js?v=__BUILD__';
 import { rgbBytes, sceneKit } from './scene-kit.js?v=__BUILD__';
 import { addTables } from './scene-tables.js?v=__BUILD__';
 import { addEquipment } from './scene-equipment.js?v=__BUILD__';
-import { addRoads, addSites } from './scene-roads.js?v=__BUILD__';
+import { addFence, addRoads, addSites } from './scene-roads.js?v=__BUILD__';
 
 export { TERRAIN_VERTEX_BYTES } from './scene-kit.js?v=__BUILD__';
 
 export function terrainDesign(state, layout, electrical, frame) {
   const local = (ring) => ring.map((point) => frame.toLocal(...point));
   const sites = state.sites.map(local);
-  const roads = geographicRoads(state.roads, state.sites, state.origin).roads.flatMap(({ body }) => body.map(local));
+  const network = geographicRoads(state.roads, state.sites, state.origin);
+  const roads = network.roads.flatMap(({ body }) => body.map(local));
+  const roadSurfaces = network.surfaces.map(({ width, outlined, body, lines }) => ({
+    width, outlined, body: body.map(local), lines: lines.map((line) => ({ ...line, points: local(line.points) })),
+  }));
   const inverters = (electrical?.inverters || []).filter(({ point }) => point)
     .map(({ inverter, point, color }) => ({ point: frame.toLocal(...point), color, inverter }));
   const tables = layout?.result.tables || [];
@@ -24,7 +28,7 @@ export function terrainDesign(state, layout, electrical, frame) {
     ...substations.map(({ corners }) => corners), ...storage.map(({ corners }) => corners)]);
   const pad = Math.max(5, Math.max(e - w, n - s) * 0.10);
   return {
-    sites, roads, equipment, tables, substations, storage, bounds: [w - pad, s - pad, e + pad, n + pad],
+    sites, roads, roadSurfaces, equipment, tables, substations, storage, bounds: [w - pad, s - pad, e + pad, n + pad],
     projectBounds: [w, s, e, n], tilt: layout?.params.tilt ?? 0,
     latitude: frame.toLonLat(0, 0)[1], azimuth: layout?.params.azimuth ?? 0,
     removed: state.removed, assignments: layout?.manualAssignments,
@@ -37,13 +41,13 @@ const SECTION = 30;      // surface type: the cut side of the block
 
 /**
  * Direction toward the sun in the local frame (x east, y north, z up): a
- * mid-morning sun at the equinox, slightly east of the way the tables face
- * (azimuth 0° south, +90° west), so the rows show light and shaded sides.
+ * mid-afternoon sun at the equinox, west of the way the tables face (azimuth 0°
+ * south, +90° west): from the opening view its shadows fall across the picture.
  */
 export function sunDirection(latitude = 38, azimuth = 0) {
-  const toward = (azimuth - 35) * Math.PI / 180;
+  const toward = (azimuth + 42) * Math.PI / 180;
   const lat = Math.abs(latitude) * Math.PI / 180;
-  const elevation = Math.asin(Math.max(Math.sin(0.35), Math.min(Math.sin(1.13), Math.cos(lat) * Math.cos(0.61))));
+  const elevation = Math.asin(Math.max(Math.sin(0.35), Math.min(Math.sin(1.13), Math.cos(lat) * Math.cos(0.73))));
   const flat = Math.cos(elevation);
   return [-Math.sin(toward) * flat, -Math.cos(toward) * flat, Math.sin(elevation)];
 }
@@ -69,7 +73,7 @@ export function terrainScene(terrain, design) {
     face(upper, grass, false, 1, [a, c, d]);
   }
   const { low: groundLow, high: groundHigh } = kit.bounds();
-  const base = groundLow + z - Math.max(2, (groundHigh - groundLow) * 0.07, Math.max(e - w, n - s) * 0.02);
+  const base = groundLow + z - Math.max(2, (groundHigh - groundLow) * 0.07, Math.max(e - w, n - s) * 0.016);
   const soil = rgbBytes(SOIL);
   const side = (a, b) => face([a, b, [b[0], b[1], base], [a[0], a[1], base]], soil, false, SECTION);
   for (let i = 0; i < terrain.columns; i++) {
@@ -85,6 +89,7 @@ export function terrainScene(terrain, design) {
   addSites(kit, terrain, design, overlay);
   addTables(kit, terrain, design, overlay);
   addEquipment(kit, terrain, design, overlay);
+  addFence(kit, terrain, design, overlay);
   return {
     triangles: kit.triangles.data(), lines: kit.lines.data(),
     width: e - w, height: n - s, ...kit.bounds(),
