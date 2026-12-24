@@ -22,16 +22,18 @@ export function createShare(app) {
     const r = String(s || '').split(';').map((p) => p.split(',').map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
     return r.length >= 3 ? r : null;
   };
-  const roadStr = ({ points, width, offset }) => `${width},${offset}~${ringStr(points)}`;
+  // a road: "width,clearance~points", and "width,clearance,shift[,1]~points" when shifted or closed (1).
+  // An app from before those cannot read the longer form: it leaves the road out and does not fill.
+  const roadStr = ({ points, width, offset, shift = 0, closed }) => `${width},${offset}${closed ? `,${shift},1` : shift ? `,${shift}` : ''}~${ringStr(points)}`;
   const parseSharedRoad = (s) => {
     const [size, line, extra] = s.split('~');
     const dims = size.split(',');
-    if (dims.length !== 2 || dims.some((v) => !v.trim()) || !line || extra !== undefined) return null;
-    const [width, offset] = dims.map(Number);
+    if (dims.length < 2 || dims.length > 4 || (dims.length === 4 && dims[3] !== '1') || dims.some((v) => !v.trim()) || !line || extra !== undefined) return null;
+    const [width, offset, shift] = dims.map(Number);
     const coords = line.split(';').map((p) => p.split(','));
     if (coords.some((p) => p.length !== 2 || p.some((v) => !v.trim()))) return null;
     const points = coords.map((p) => p.map(Number));
-    return parseRoad({ points, width, offset });
+    return parseRoad({ points, width, offset, ...(shift !== undefined && { shift }), ...(dims.length === 4 && { closed: true }) });
   };
   // a substation: "lon,lat,length,width,rotation,kva,clearance[,height]" (they keep panels off, so the link carries them)
   const stationStr = ({ point, length, width, rotation, kva, clearance, height }) =>

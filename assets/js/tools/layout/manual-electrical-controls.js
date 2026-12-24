@@ -145,7 +145,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     const runs = routeStringCables({
       tables: app.layout.result.tables,
       sites: state.sites.map((ring) => ring.map(local)),
-      roads: state.roads?.map(({ points, width }) => ({ points: points.map(local), width })),
+      roads: state.roads?.map((road) => ({ ...road, points: road.points.map(local) })),
       strings: targets.map((string) => ({
         key: String(string.id), inverter: string.inverter, sides: string.sides,
         positive: terminal(string.id, 'positive'), negative: terminal(string.id, 'negative'),

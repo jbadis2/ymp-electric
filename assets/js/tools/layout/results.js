@@ -257,7 +257,7 @@ export function createResults(app) {
   function tablesOf({ params: p, ...source }, { f, sites }, junctions) {
     const local = (ring) => ring.map(([lon, lat]) => f.toLocal(lon, lat));
     const zones = [...source.zones, ...(source.keep || [])].map(local);
-    const roads = source.roads.map(({ points, width, offset }) => ({ points: local(points), width, offset }));
+    const roads = source.roads.map((road) => ({ ...road, points: local(road.points) }));
     const heights = source.ground ? { terrain: unpackGround(source.ground), latitude: source.ground.latitude } : null;
     const candidates = [];
     let geom = null;

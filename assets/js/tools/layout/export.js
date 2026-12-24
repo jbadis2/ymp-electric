@@ -524,7 +524,7 @@ function infoOf(d) {
  * The layout as plain, editable model-space line work.
  * @param {object} d
  *   sites        [[[lon, lat]]]   site boundaries
- *   roads        [{ points: [[lon, lat]], width, offset }], origin [lon, lat]
+ *   roads        [{ points: [[lon, lat]], width, offset, shift?, closed? }], origin [lon, lat]
  *   modules      [[[lon, lat] × 4]] (front-left, front-right, back-right, back-left)
  *   moduleGroups [{ inverter, color, modules: [[[lon, lat] × 4]] }] (optional, replaces modules)
  *   electrical   { inverters, outlet, trenches, dc, ac, bundles, terminals, stringLabels } from electricalLayers()
