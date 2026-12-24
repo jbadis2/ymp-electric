@@ -123,10 +123,12 @@ export function createTerrainView(app) {
     input.disabled = retry.hidden = flat.hidden = true;
     pending.hidden = !app.stale || !app.layout;
     dialog.showModal();
+    const theme = document.documentElement.dataset.theme;
+    const day = theme ? theme === 'light' : !matchMedia('(prefers-color-scheme: dark)').matches;
+    canvas.parentElement.classList.toggle('is-day', day);
     try {
       renderer = terrainRenderer(canvas);
-      const theme = document.documentElement.dataset.theme;
-      renderer.setTheme(theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+      renderer.setTheme(day ? 'light' : 'dark');
     } catch {
       status.textContent = t('ly.3d.no3d');
       return;

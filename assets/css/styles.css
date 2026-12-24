@@ -1147,13 +1147,15 @@ html[data-tool="layout"] .footer { display: none; }
     linear-gradient(180deg, #151a16 0%, #1b211c 50%, #121613 100%);
   box-shadow: inset 0 1px rgba(255,255,255,.06), inset 0 -1px rgba(0,0,0,.28);
 }
-/* The YMP mark, faint over the backdrop the canvas paints. */
+.ly-3d-stage.is-day { background: linear-gradient(180deg, #d3dde4 0%, #edf1f2 55%, #dfe4e5 100%); box-shadow: none; }
+/* The YMP mark, behind the plant: the canvas paints a backdrop that lets it show faintly. */
 .ly-3d-stage::before {
   content: "";
   position: absolute;
   inset: 0;
+  z-index: -1;
   background: url("../img/icon.svg") right 7% top 8% / clamp(84px, 13%, 150px) no-repeat;
-  opacity: .16;
+  opacity: .9;
   filter: drop-shadow(0 0 28px rgba(200, 240, 60, .55));
   pointer-events: none;
 }

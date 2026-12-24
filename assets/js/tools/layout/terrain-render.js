@@ -241,12 +241,12 @@ const BACKDROP_SHADERS = [`#version 300 es
         colour *= 1. - .34 * exp(-near * 34.) - .26 * exp(-thrown * 7.);
       }
       float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5;
-      pixel = vec4(colour + dither / 255., 1.);
+      pixel = vec4(colour + dither / 255., .84);   // the stage and its mark show through a little
     }
   `];
 
 const THEMES = {
-  dark: { low: [0.118, 0.137, 0.148], middle: [0.25, 0.292, 0.318], high: [0.10, 0.128, 0.150], glow: 1 },
+  dark: { low: [0.128, 0.150, 0.163], middle: [0.275, 0.322, 0.350], high: [0.10, 0.128, 0.150], glow: 1 },
   light: { low: [0.80, 0.825, 0.83], middle: [0.925, 0.94, 0.945], high: [0.66, 0.755, 0.83], glow: 0.12 },
 };
 
