@@ -84,7 +84,7 @@ export const PANEL_SURFACES = `
       vec3 mirrored = mix(skyAt(r), vec3(.86, .90, .94), cloud * .5);
       vec3 h = normalize(sun + eye);
       float glint = pow(max(dot(m, h), 0.), 900.) * 2.2 + pow(max(dot(m, h), 0.), 60.) * .16;
-      vec3 coated = cell * light * .92 + mirrored * (.10 + fresnel) + SUNLIGHT * glint * sunlit;
+      vec3 coated = cell * light * .92 + mirrored * (.15 + fresnel) + SUNLIGHT * glint * sunlit;
       vec3 aluminium = rackMetal(vec3(.45, .48, .51), n, light, 40., .25);
       return mix(coated, aluminium, frame);
     }
@@ -94,7 +94,7 @@ export const PANEL_SURFACES = `
     vec3 rackSurface(float kind, vec2 uv, vec3 n, vec3 light) {
       if (kind > 6.5) {
         if (pixelsPerMetre > 32.) discard;
-        if (gl_FrontFacing) return rgb * (light + SUNLIGHT * max(dot(n, sun), 0.) * (1. - sunlit) * .8) + .10 * skyAt(reflect(-eye, n));
+        if (gl_FrontFacing) return rgb * (light + SUNLIGHT * max(dot(n, sun), 0.) * (1. - sunlit) * .8) + .15 * skyAt(reflect(-eye, n));
         return vec3(.66, .68, .69) * underside(light);
       }
       if (kind > 5.5) {

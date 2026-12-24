@@ -1154,8 +1154,8 @@ html[data-tool="layout"] .footer { display: none; }
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: url("../img/icon.svg") right 7% top 8% / clamp(84px, 13%, 150px) no-repeat;
-  opacity: .9;
+  background: url("../img/icon.svg") right 4% top 7% / clamp(64px, 9%, 112px) no-repeat;
+  opacity: .7;
   filter: drop-shadow(0 0 28px rgba(200, 240, 60, .55));
   pointer-events: none;
 }

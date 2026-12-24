@@ -3,7 +3,7 @@
  * scene is drawn without them, over the background of the page.
  */
 import { TERRAIN_VERTEX_BYTES } from './scene-kit.js?v=__BUILD__';
-import { cameraFrame, shadowFrame } from './terrain-camera.js?v=__BUILD__';
+import { cameraFrame, fitted, shadowFrame } from './terrain-camera.js?v=__BUILD__';
 import { PANEL_SURFACES } from './shader-panels.js?v=__BUILD__';
 import { EQUIPMENT_SURFACES } from './shader-equipment.js?v=__BUILD__';
 import { ROAD_SURFACES } from './shader-roads.js?v=__BUILD__';
@@ -68,7 +68,7 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
     varying mediump vec3 rgb;
     varying mediump vec3 surface;
     varying vec3 world;
-    const vec3 SUNLIGHT = vec3(1., .955, .87);
+    const vec3 SUNLIGHT = vec3(1., .945, .835);
     const vec3 ZENITH = vec3(.23, .41, .66);
     const vec3 HORIZON = vec3(.68, .76, .82);
     // Of this pixel: direction to the camera, scale, and how much of the sun reaches it (0 in a cast shadow .. 1).
@@ -105,7 +105,7 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
     // Light on a face: warm sun, cool sky from above, a little green-brown bounce from below.
     vec3 lighting(vec3 n) {
       return mix(vec3(.45, .43, .37), vec3(.44, .50, .58), .5 + .5 * n.z)
-        + SUNLIGHT * max(dot(n, sun), 0.) * sunlit * .98;
+        + SUNLIGHT * max(dot(n, sun), 0.) * sunlit * 1.10;
     }
 
     // One octave of ground texture, gone before it is finer than the pixels.
@@ -238,7 +238,7 @@ const BACKDROP_SHADERS = [`#version 300 es
       if (r.z < 0.) {
         vec2 p = camera.xy + r.xy * (block.z - camera.z) / min(r.z, -.0001);
         float reach = length(p) / block.w;
-        colour = mix(middle, low, 1. - exp(r.z * 5.5));
+        colour = mix(middle, low, 1. - exp(r.z * 3.6));
         // Pool of light around the block, and its shadow: tight at the foot, wide around it.
         colour *= 1. + .55 * glow * exp(-reach * reach * .55);
         vec2 q = abs(p) - block.xy, s = abs(p + sun.xy * block.w * .035) - block.xy;
@@ -252,7 +252,7 @@ const BACKDROP_SHADERS = [`#version 300 es
 
 const MAX_PIXELS = 2.6e6;
 const THEMES = {
-  dark: { low: [0.128, 0.150, 0.163], middle: [0.275, 0.322, 0.350], high: [0.10, 0.128, 0.150], glow: 1 },
+  dark: { low: [0.118, 0.140, 0.154], middle: [0.365, 0.410, 0.430], high: [0.10, 0.128, 0.150], glow: 1 },
   light: { low: [0.80, 0.825, 0.83], middle: [0.925, 0.94, 0.945], high: [0.66, 0.755, 0.83], glow: 0.12 },
 };
 
@@ -419,6 +419,8 @@ export function terrainRenderer(canvas) {
     gl.uniform1f(main.at('lineMode'), 1);
     render(edges, gl.LINES, scene.edgeCount);
   }
+  /** The view that frames the plots of the current scene. */
+  const fit = (view, clearance) => (scene ? fitted(view, scene, clearance, width, height, scene.plot) : view);
   /** The camera of a view over the current scene, in CSS pixels; null before there is one. */
   const frameOf = (view, clearance) => (scene && width && height ? cameraFrame(view, scene, clearance, width, height) : null);
   function setTheme(name) { theme = THEMES[name] || THEMES.dark; }
@@ -429,5 +431,5 @@ export function terrainRenderer(canvas) {
     gl.deleteProgram(main.program);
     if (back) gl.deleteProgram(back.program);
   }
-  return { setScene, setTheme, resize, draw, frameOf, destroy };
+  return { setScene, setTheme, resize, draw, fit, frameOf, destroy };
 }

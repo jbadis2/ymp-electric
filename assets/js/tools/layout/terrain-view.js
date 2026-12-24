@@ -5,6 +5,7 @@ import { terrainRenderer } from './terrain-render.js?v=__BUILD__';
 import { MAX_PITCH, MIN_PITCH, panned, zoomed } from './terrain-camera.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
+// The opening view looks this way; its zoom then frames the plots.
 const initialView = { azimuth: 0.54, pitch: 0.6, zoom: 1.36, target: [0, 0] };
 const EASE_MS = 420;
 
@@ -18,6 +19,7 @@ export function createTerrainView(app) {
   let renderer = null, design = null, terrain = null, request = null, cache = null, paint = 0, glide = 0;
   const pointers = new Map();
   let panning = false, goal = null;
+  let opening = true;      // still the opening view: it follows the window and the ground
   let frame = null;
   const draw = () => {
     if (!paint) paint = requestAnimationFrame(() => {
@@ -28,7 +30,9 @@ export function createTerrainView(app) {
     });
   };
   const settle = () => { cancelAnimationFrame(glide); glide = 0; };
-  const show = (view) => { settle(); Object.assign(camera, view); draw(); };
+  const show = (view) => { opening = false; settle(); Object.assign(camera, view); draw(); };
+  const openingView = () => renderer?.fit(initialView, state.mountHeight) ?? initialView;
+  const frameOpening = () => { if (opening && !glide) Object.assign(camera, openingView()); };
   // Buttons ease to their view; a drag or the wheel takes over at once.
   function easeTo(view) {
     settle();
@@ -51,11 +55,13 @@ export function createTerrainView(app) {
   const observer = new ResizeObserver(([entry]) => {
     const { width, height } = entry.contentRect;
     renderer?.resize(width, height);
+    frameOpening();
     draw();
   });
   const updateScene = (ground) => {
     const scene = terrainScene(ground, design);
     renderer.setScene(scene);
+    frameOpening();
     terrain = ground;
     draw();
     return scene;
@@ -118,6 +124,7 @@ export function createTerrainView(app) {
     frame = app.layout?.frame || localFrame(...(state.origin || state.sites[0][0]));
     design = terrainDesign(state, app.layout, app.electricalSolution, frame);
     Object.assign(camera, initialView);
+    opening = true;
     input.value = state.mountHeight;
     input.max = MAX_MOUNT_HEIGHT;
     input.disabled = retry.hidden = flat.hidden = true;
@@ -171,11 +178,12 @@ export function createTerrainView(app) {
   const pan = (dx, dy) => { const now = cameraNow(); if (now) show(panned(camera, now, dx, dy)); };
   const zoomStep = (by) => {
     const now = cameraNow();
+    opening = false;
     if (now) easeTo(goal = zoomed(goal && glide ? goal : { ...camera }, now, by));
   };
   $('#ly-3d-plus').addEventListener('click', () => zoomStep(1.5));
   $('#ly-3d-minus').addEventListener('click', () => zoomStep(1 / 1.5));
-  $('#ly-3d-reset').addEventListener('click', () => { goal = null; easeTo(initialView); });
+  $('#ly-3d-reset').addEventListener('click', () => { goal = null; easeTo(openingView()); opening = true; });
   canvas.addEventListener('keydown', (event) => {
     const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key];
     const closer = { '+': 1.24, '=': 1.24, '-': 1 / 1.24 }[event.key];

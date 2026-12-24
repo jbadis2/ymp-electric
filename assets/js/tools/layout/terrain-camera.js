@@ -57,6 +57,30 @@ export function pointOnGround({ right, up, eye, camera, target, distance, sx, sy
   return [camera[0] + ray[0] * t, camera[1] + ray[1] * t];
 }
 
+/** A point (metres) on the canvas (pixels). */
+export function pointOnCanvas({ right, up, eye, target, distance, sx, sy, width, height }, point) {
+  const q = point.map((value, i) => value - target[i]), w = 1 - dot(q, eye) / distance;
+  return [(dot(q, right) * sx / w + 1) * width / 2, (1 - dot(q, up) * sy / w) * height / 2];
+}
+
+/** The view turned like `view` in which the points fill this part of the width or the height, in the middle. */
+export function fitted(view, scene, clearance, width, height, points, part = 0.85) {
+  let next = { ...view };
+  if (!points?.length || !width || !height) return next;
+  for (let i = 0; i < 16; i++) {
+    const frame = cameraFrame(next, scene, clearance, width, height);
+    const seen = points.map((point) => pointOnCanvas(frame, point));
+    const [xs, ys] = [seen.map(([x]) => x), seen.map(([, y]) => y)];
+    const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const by = part / Math.max((right - left) / width, (bottom - top) / height);
+    if (!Number.isFinite(by)) return { ...view };
+    const middle = pointOnGround(frame, [(left + right) / 2, (top + bottom) / 2]);
+    const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next.zoom * Math.max(0.5, Math.min(2, by))));
+    next = { ...next, zoom, target: held(middle || next.target, zoom, frame.limits) };
+  }
+  return next;
+}
+
 // The target stays on the block, and nears its middle as the view zooms out.
 const held = ([x, y], zoom, [w, h]) => {
   const part = Math.max(0, Math.min(1, 1.15 - 1.15 / zoom));

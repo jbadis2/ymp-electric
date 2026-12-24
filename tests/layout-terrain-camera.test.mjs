@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cameraFrame, panned, pointOnGround, shadowFrame, zoomed, MAX_ZOOM } from '../assets/js/tools/layout/terrain-camera.js';
+import { cameraFrame, fitted, panned, pointOnCanvas, pointOnGround, shadowFrame, zoomed, MAX_ZOOM } from '../assets/js/tools/layout/terrain-camera.js';
 
 const scene = { width: 200, height: 160, low: -6, high: 4, raisedHigh: 5, sun: [-0.5, -0.5, Math.SQRT1_2] };
 const view = { azimuth: 0.54, pitch: 0.62, zoom: 3, target: [12, -7] };
@@ -66,5 +66,17 @@ test('the shadow map covers the scene at any mounting height', () => {
         assert.ok(value > 0 && value < 1, `${value}`);
       }
     }
+  }
+});
+
+test('the opening view frames the plot in wide, tall and narrow windows', () => {
+  const plot = [[-60, -40, -2], [70, -45, 1], [75, 30, 3], [-55, 42, 0]];
+  for (const [width, height] of [[1218, 520], [900, 900], [351, 447], [500, 1100]]) {
+    const opening = fitted({ azimuth: 0.54, pitch: 0.6, zoom: 1.3, target: [0, 0] }, scene, 0.8, width, height, plot);
+    const seen = plot.map((point) => pointOnCanvas(cameraFrame(opening, scene, 0.8, width, height), point));
+    const [xs, ys] = [0, 1].map((i) => seen.map((point) => point[i]));
+    const [across, down] = [(Math.max(...xs) - Math.min(...xs)) / width, (Math.max(...ys) - Math.min(...ys)) / height];
+    near(Math.max(across, down), 0.85, 0.01);
+    assert.ok(Math.min(...xs) > 0 && Math.max(...xs) < width && Math.min(...ys) > 0 && Math.max(...ys) < height);
   }
 });
