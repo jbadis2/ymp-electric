@@ -1,7 +1,7 @@
 import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { boundsOf } from './terrain.js?v=__BUILD__';
 import { storageCorners } from './storage.js?v=__BUILD__';
-import { rgbBytes, rise, sceneKit } from './scene-kit.js?v=__BUILD__';
+import { rgbBytes, sceneKit } from './scene-kit.js?v=__BUILD__';
 import { addTables } from './scene-tables.js?v=__BUILD__';
 import { addEquipment } from './scene-equipment.js?v=__BUILD__';
 import { addFence, addRoads, addSites } from './scene-roads.js?v=__BUILD__';
@@ -35,19 +35,19 @@ export function terrainDesign(state, layout, electrical, frame) {
   };
 }
 
-const GRASS = [0.36, 0.50, 0.27];
-const SOIL = [0.31, 0.29, 0.23];
-const BASE = [0.21, 0.23, 0.20];
+const GRASS = [0.405, 0.465, 0.265];
+const SOIL = [0.42, 0.36, 0.28];
+const SECTION = 30;      // surface type: the cut side of the block
 
 /**
  * Direction toward the sun in the local frame (x east, y north, z up): a
- * mid-morning sun at the equinox, slightly east of the way the tables face
- * (azimuth 0° south, +90° west), so the rows show light and shaded sides.
+ * mid-afternoon sun at the equinox, west of the way the tables face (azimuth 0°
+ * south, +90° west): from the opening view its shadows fall across the picture.
  */
 export function sunDirection(latitude = 38, azimuth = 0) {
-  const toward = (azimuth - 35) * Math.PI / 180;
+  const toward = (azimuth + 42) * Math.PI / 180;
   const lat = Math.abs(latitude) * Math.PI / 180;
-  const elevation = Math.asin(Math.max(Math.sin(0.35), Math.min(Math.sin(1.13), Math.cos(lat) * Math.cos(0.61))));
+  const elevation = Math.asin(Math.max(Math.sin(0.35), Math.min(Math.sin(1.13), Math.cos(lat) * Math.cos(0.73))));
   const flat = Math.cos(elevation);
   return [-Math.sin(toward) * flat, -Math.cos(toward) * flat, Math.sin(elevation)];
 }
@@ -58,18 +58,24 @@ export function terrainScene(terrain, design) {
   const kit = sceneKit([x, y, z]);
   const { face } = kit;
   const grass = rgbBytes(GRASS);
+  // The slope at each grid point goes in the UV, so the ground is lit as one soft surface.
+  const slope = [];
+  for (let j = 0; j <= terrain.rows; j++) for (let i = 0; i <= terrain.columns; i++) {
+    const [west, east] = [terrain.point(Math.max(0, i - 1), j), terrain.point(Math.min(terrain.columns, i + 1), j)];
+    const [south, north] = [terrain.point(i, Math.max(0, j - 1)), terrain.point(i, Math.min(terrain.rows, j + 1))];
+    slope.push([(west[2] - east[2]) / (east[0] - west[0]), (south[2] - north[2]) / (north[1] - south[1])]
+      .map((value) => Math.round(127.5 + 127.5 * Math.max(-1, Math.min(1, value)))));
+  }
   for (let j = 0; j < terrain.rows; j++) for (let i = 0; i < terrain.columns; i++) {
-    for (const triangle of terrain.cell(i, j)) face(triangle, grass, false, 1);
+    const [a, b, c, d] = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([k, l]) => slope[l * (terrain.columns + 1) + k]);
+    const [lower, upper] = terrain.cell(i, j);
+    face(lower, grass, false, 1, [a, b, c]);
+    face(upper, grass, false, 1, [a, c, d]);
   }
   const { low: groundLow, high: groundHigh } = kit.bounds();
-  const base = groundLow + z - Math.max(2, (groundHigh - groundLow) * 0.07);
-  const soil = rgbBytes(SOIL), bedrock = rgbBytes(BASE);
-  const side = (a, b) => {
-    const toe = ([px, py]) => [px, py, base];
-    const lip = (point) => rise(point, -0.48);
-    face([a, b, lip(b), lip(a)], soil);
-    face([lip(a), lip(b), toe(b), toe(a)], bedrock);
-  };
+  const base = groundLow + z - Math.max(2, (groundHigh - groundLow) * 0.07, Math.max(e - w, n - s) * 0.016);
+  const soil = rgbBytes(SOIL);
+  const side = (a, b) => face([a, b, [b[0], b[1], base], [a[0], a[1], base]], soil, false, SECTION);
   for (let i = 0; i < terrain.columns; i++) {
     side(terrain.point(i, 0), terrain.point(i + 1, 0));
     side(terrain.point(i, terrain.rows), terrain.point(i + 1, terrain.rows));

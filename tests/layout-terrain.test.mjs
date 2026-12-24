@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createTerrain, tableSurface, heightFromProject } from '../assets/js/tools/layout/terrain.js';
 import { DEFAULTS, fill } from '../assets/js/tools/layout/fill.js';
 import { terrainScene, TERRAIN_VERTEX_BYTES } from '../assets/js/tools/layout/terrain-scene.js';
+import { RACK_MATERIAL } from '../assets/js/tools/layout/scene-tables.js';
 import { terrainRenderer } from '../assets/js/tools/layout/terrain-render.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} vs ${b}`);
@@ -65,7 +66,7 @@ test('packed mesh keeps the panel footprint and lifts rails and post tops togeth
   const pane = vertices.filter(({ material }) => material === 2 || material === 3);
   assert.deepEqual(pane.map(({ x, y }) => [x + 1, y + 1]), [0, 1, 2, 0, 2, 3].map((i) => corners[i]));
   assert.ok(pane.every(({ z, lifted }) => z === 0 && lifted === 255));
-  const rack = vertices.filter(({ x, y, material }) => material === 0 && Math.abs(x) < 1 && Math.abs(y) < 1);
+  const rack = vertices.filter(({ x, y, material }) => material === RACK_MATERIAL.steel && Math.abs(x) < 1 && Math.abs(y) < 1);
   assert.ok(rack.some(({ z, lifted }) => z === 0 && lifted === 0));
   assert.ok(rack.some(({ z, lifted }) => z < 0 && lifted === 255));
 });
