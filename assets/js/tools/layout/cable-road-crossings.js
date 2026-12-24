@@ -3,6 +3,7 @@ import { roadNetwork } from './road-junctions.js?v=__BUILD__';
 
 const EPS = 1e-7;
 const MAX_CROSSING_CHOICES = 3;
+const LOOP_CROSSING = 1.6;    // widths: a longer run on the asphalt of a loop goes along one of its sides
 const STATION_SEPARATION = 1; // metres; try different aisles instead of nearby grid lines
 
 // Each road footprint component is convex. A grid line intersects it in one interval.
@@ -94,11 +95,13 @@ export function roadNearTable(roads, { u0, u1, v0, v1 }, clearance) {
 export function cableRoadCuts(shapes, us, vs) {
   if (!shapes.length) return null;
   const scans = [vs, us].map((stations, along) => stations.map((station) => scanRoads(shapes, along, station)
-    .map((span) => ({
-      ...span,
-      transverse: span.road >= 0 && transverse(shapes[span.road].segments, along, station, span),
-      loop: shapes[span.road]?.closed === true,
-    }))));
+    .map((span) => {
+      const shape = shapes[span.road], loop = shape?.closed === true;
+      return {
+        ...span, loop, transverse: Boolean(shape) && transverse(shape.segments, along, station, span),
+        lengthwise: loop && span.high - span.low > 2 * shape.radius * LOOP_CROSSING,
+      };
+    })));
   return scans.some((lines) => lines.some((spans) => spans.length)) ? scans : null;
 }
 
@@ -137,7 +140,7 @@ export function restrictCableRoads(grid, scans, us, vs, forced) {
           return true;
         };
         const link = (a, b) => ({ a: idAt(a), b: idAt(b), length: values[b] - values[a] });
-        if (first === start && last === end && clear(first, last)) {
+        if (first === start && last === end && !span.lengthwise && clear(first, last)) {
           if (!crossings.has(span.road)) crossings.set(span.road, []);
           const point = [values[first], stations[line]];
           const other = [values[last], stations[line]];
