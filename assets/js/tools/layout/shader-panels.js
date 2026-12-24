@@ -1,30 +1,104 @@
 /**
  * PV Layout 3D: the GLSL of each family of surfaces, joined into the fragment shader of
  * terrain-render.js. They read its shared names: rgb, surface, world, sun, eye, pixelsPerMetre,
- * SUNLIGHT, HORIZON, ZENITH, grain(), field().
+ * sunlit, SUNLIGHT, HORIZON, ZENITH, grain(), field(), skyAt().
  */
 
-/** Panels: `vec3 glass(uv, n, light)`. */
+/** Panels: `vec3 glass(uv, n, light)`; frames and racks: `vec3 rackSurface(kind, uv, n, light)`. */
 export const PANEL_SURFACES = `
-    // Dark glass over a faint cell grid in an aluminium frame, reflecting the sky.
+    // Size of a pixel in the units of p.
+    vec2 pixelOf(vec2 p) {
+      #if __VERSION__ >= 300 || defined(GL_OES_standard_derivatives)
+        return max(fwidth(p), vec2(1e-5));
+      #else
+        return vec2(1.4 / pixelsPerMetre);
+      #endif
+    }
+
+    // Share of a pixel of size px covered by a line of half width w at distance d.
+    float line(float d, float w, float px) {
+      return clamp((w - d) / px + .5, 0., 1.) - clamp((-w - d) / px + .5, 0., 1.);
+    }
+
+    // The same for lines repeated every step: their mean once a pixel spans the pattern.
+    float lines(float at, float period, float w, float px) {
+      float d = abs(fract(at / period + .5) - .5) * period;
+      return mix(line(d, w, px), 2. * w / period, smoothstep(.35, .8, px / period));
+    }
+
+    // Matt metal with a soft highlight.
+    vec3 rackMetal(vec3 base, vec3 n, vec3 light, float polish, float shine) {
+      float spec = pow(max(dot(n, normalize(sun + eye)), 0.), polish);
+      return base * light + SUNLIGHT * spec * shine * sunlit;
+    }
+
+    // Half-cut monocrystalline module of 6 x 24 cells under coated glass, in a slim anodised frame.
     vec3 glass(vec2 uv, vec3 n, vec3 light) {
-      vec2 edge = min(uv, 1. - uv);
-      float frame = 1. - smoothstep(.016, .025, min(edge.x, edge.y));
-      vec2 cells = surface.z > 2.5 ? vec2(12., 6.) : vec2(6., 12.);
-      vec2 local = fract(uv * cells);
-      vec2 gap = min(local, 1. - local);
-      float seams = smoothstep(13., 31., pixelsPerMetre);
-      float space = (1. - smoothstep(.012, .05, min(gap.x, gap.y))) * seams;
-      float variation = grain(floor(uv * cells));
-      vec3 cell = rgb * (.88 + .16 * uv.y) * (1. + seams * .12 * (variation - .5));
-      cell = mix(cell, vec3(.42, .47, .52), space * .55);
-      float spec = pow(max(dot(n, normalize(sun + eye)), 0.), 42.);
-      if (!gl_FrontFacing) return mix(rgb * .5, vec3(.44, .47, .49), frame) * light;
-      vec3 r = reflect(-eye, n);
-      float fresnel = pow(1. - max(dot(n, eye), 0.), 4.);
-      vec3 sky = mix(HORIZON, ZENITH, clamp(r.z, 0., 1.));
-      vec3 coated = cell * light * .78 + sky * (.07 + .5 * fresnel) + SUNLIGHT * spec * .42;
-      vec3 aluminium = vec3(.66, .70, .72) * light * (.86 + .14 * uv.y) + SUNLIGHT * spec * .3;
+      const vec2 SIZE = vec2(1.134, 2.278);
+      const vec2 CELL = vec2(.182, .0915);
+      vec2 p = (surface.z > 2.5 ? uv.yx : uv) * SIZE, px = pixelOf(p);
+      vec2 border = min(p, SIZE - p);
+      float mid = abs(p.y - SIZE.y * .5);
+      vec2 q = vec2(p.x - .021, mid - .010);
+      if (!gl_FrontFacing) {
+        // White backsheet with the cells showing faintly, three junction boxes and the frame's lower flange.
+        float flange = max(line(border.x, .030, px.x), line(border.y, .030, px.y));
+        float gaps = max(lines(q.x, CELL.x, .003, px.x), lines(q.y, CELL.y, .003, px.y));
+        vec3 sheet = vec3(.70, .72, .73) + .06 * gaps;
+        vec2 box = vec2(abs(abs(p.x - SIZE.x * .5) - .36 * step(.2, abs(p.x - SIZE.x * .5))), mid);
+        float junction = line(box.x, .045, px.x) * line(box.y, .032, px.y);
+        float cable = line(abs(p.y - SIZE.y * .5 - .055), .004, px.y) * step(.16, border.x);
+        sheet = mix(sheet, vec3(.07), max(junction, cable * .8));
+        return mix(sheet, vec3(.58, .60, .62), flange) * light * 1.35;
+      }
+      float id = grain(floor(rgb.xy * 255. + .5) + floor(rgb.z * 255. + .5) * 17.);
+      vec3 cell = rgb * (.94 + .12 * id) + .012 * (id - .5);
+      float frame = max(line(border.x, .011, px.x), line(border.y, .011, px.y));
+      vec2 column = floor(q / CELL);
+      float close = smoothstep(18., 45., pixelsPerMetre);
+      cell *= 1. + .10 * close * (grain(column + step(p.y, SIZE.y * .5) * 31. + id * 57.) - .5);
+      float inside = step(0., q.y);
+      float gap = max(lines(q.x, CELL.x, .0014, px.x), lines(q.y, CELL.y, .0011, px.y) * inside);
+      gap = max(gap, line(mid, .010, px.y));
+      gap = max(gap, max(line(border.x, .021, px.x), line(border.y, .030, px.y)));
+      // The cut corners of the wafers leave small diamonds, and fine wires cross every cell.
+      vec2 corner = abs(fract(q / vec2(CELL.x, CELL.y * 2.) + .5) - .5) * vec2(CELL.x, CELL.y * 2.);
+      gap = max(gap, clamp((.007 - corner.x - corner.y) / (px.x + px.y) + .5, 0., 1.) * (1. - smoothstep(.003, .008, px.x + px.y)));
+      float wires = lines(q.x + .0091, .0182, .0005, px.x);
+      cell += vec3(.10, .115, .13) * wires;
+      cell = mix(cell, vec3(.27, .31, .37) + rgb * .3, gap * .62);
+
+      // Every module sits a hair off the plane of its table, so the sky breaks at the joints.
+      vec3 m = normalize(n + .010 * vec3(id - .5, fract(id * 7.3) - .5, 0.));
+      float towards = max(dot(m, eye), 0.);
+      float fresnel = .045 + .955 * pow(1. - towards, 5.);
+      vec3 r = reflect(-eye, m);
+      // Thin high cloud mirrored across the rows.
+      vec2 drift = world.xy * .016 + r.xy * 5.;
+      float cloud = smoothstep(.35, .95, field(drift) * .65 + field(drift * 2.3 + 7.) * .35);
+      vec3 mirrored = mix(skyAt(r), vec3(.86, .90, .94), cloud * .55);
+      vec3 h = normalize(sun + eye);
+      float glint = pow(max(dot(m, h), 0.), 900.) * 2.2 + pow(max(dot(m, h), 0.), 60.) * .16;
+      vec3 coated = cell * light * .92 + mirrored * (.08 + fresnel) + SUNLIGHT * glint * sunlit;
+      vec3 aluminium = rackMetal(vec3(.60, .63, .66), n, light, 40., .25);
       return mix(coated, aluminium, frame);
+    }
+
+    // kind 5 galvanised steel, 6 the sides of the module frames, 7 what shows in gaps finer than a pixel.
+    vec3 rackSurface(float kind, vec2 uv, vec3 n, vec3 light) {
+      if (kind > 6.5) {
+        if (pixelsPerMetre > 32.) discard;
+        return rgb * light;
+      }
+      if (kind > 5.5) {
+        float size = .035 * pixelsPerMetre;
+        float groove = 1. - .22 * smoothstep(3., 6., size) * step(.14, uv.y) * step(uv.y, .86);
+        vec3 metal = rackMetal(rgb, n, light, 40., .25) * groove;
+        return mix(vec3(.07, .09, .12) * light, metal, smoothstep(.1, 1.1, size));
+      }
+      // uv.y: how far up under the panels, out of the light of the sky.
+      float spangle = field(vec2(world.x + world.y, world.z) * 22.) - .5;
+      vec3 zinc = rgb * (1. + .14 * spangle * smoothstep(25., 70., pixelsPerMetre));
+      return rackMetal(zinc, n, light, 18., .16) * (1. - .42 * uv.y * uv.y);
     }
 `;
