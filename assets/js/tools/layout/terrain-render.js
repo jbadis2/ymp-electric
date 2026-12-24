@@ -110,7 +110,8 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
 
     // One octave of ground texture, gone before it is finer than the pixels.
     float octave(vec2 p, float perMetre) {
-      return (field(p * perMetre) - .5) * smoothstep(1.3, 3.4, pixelsPerMetre / perMetre);
+      float seen = smoothstep(1.3, 3.4, pixelsPerMetre / perMetre);
+      return seen > 0. ? (field(p * perMetre) - .5) * seen : 0.;
     }
 
     // Dry grass: broad patches of green, straw and bare soil, tufts and blades up close.
@@ -119,10 +120,10 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
       vec2 q = mat2(.8, .6, -.6, .8) * p;
       float broad = field(q * .016) * .65 + field(p * .047) * .35;
       float mid = octave(p, .21) + .6 * octave(q, .67);
-      float tufts = octave(q, 1.7) + .8 * octave(p, 4.1);
+      float broadTuft = octave(q, 1.7), smallTuft = octave(p, 4.1), tufts = broadTuft + .8 * smallTuft;
       float fine = octave(q, 9.5) + .9 * octave(p, 23.);
       vec2 blade = vec2(q.x * 34., q.y * 12.);
-      fine += (field(blade) - .5) * smoothstep(42., 100., pixelsPerMetre);
+      if (pixelsPerMetre > 42.) fine += (field(blade) - .5) * smoothstep(42., 100., pixelsPerMetre);
       float dry = smoothstep(.34, .80, broad + mid * .20 + tufts * .10 + fine * .05);
       float bare = smoothstep(.70, 1., broad + mid * .40 + tufts * .26 + fine * .10);
       vec3 colour = mix(rgb, vec3(.555, .535, .355), dry * .60);
@@ -132,7 +133,7 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
       float clump = smoothstep(.62, .98, field(q * .83 + 40.) + tufts * .30) * smoothstep(1.5, 6., pixelsPerMetre);
       colour = mix(colour, vec3(.27, .335, .185), clump * .42);
       // Tufts lean the surface a little, so the sun models them.
-      float relief = octave(q + sun.xy * .10, 1.7) - octave(q, 1.7) + octave(p + sun.xy * .04, 4.1) - octave(p, 4.1);
+      float relief = octave(q + sun.xy * .10, 1.7) - broadTuft + octave(p + sun.xy * .04, 4.1) - smallTuft;
       return colour * lighting(n) * (1. - relief * .28 * sunlit);
     }
 
