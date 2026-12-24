@@ -75,6 +75,8 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
     vec3 eye;
     float pixelsPerMetre;
     float sunlit = 1.;
+    // Opacity a surface may lower: soft edges, paint and mesh that fade from afar.
+    float cover = 1.;
 
     float grain(vec2 p) {
       vec2 q = fract(p * vec2(.1031, .0973));
@@ -101,8 +103,8 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
 
     // Light on a face: warm sun, cool sky from above, a little green-brown bounce from below.
     vec3 lighting(vec3 n) {
-      return mix(vec3(.33, .31, .26), vec3(.42, .48, .56), .5 + .5 * n.z)
-        + SUNLIGHT * max(dot(n, sun), 0.) * sunlit * .84;
+      return mix(vec3(.45, .43, .37), vec3(.44, .50, .58), .5 + .5 * n.z)
+        + SUNLIGHT * max(dot(n, sun), 0.) * sunlit * .92;
     }
 
     // One octave of ground texture, gone before it is finer than the pixels.
@@ -188,7 +190,7 @@ ${PANEL_SURFACES}${EQUIPMENT_SURFACES}${ROAD_SURFACES}
       // Highlights roll off instead of clipping; the far side fades a little into the backdrop.
       shaded = mix(shaded, 1. - .4 * exp(1.5 - shaded * 2.5), step(.6, shaded));
       shaded = mix(shaded, backdrop, .34 * smoothstep(fog.x, fog.y, 1. / gl_FragCoord.w));
-      pixel = vec4(shaded, opacity);
+      pixel = vec4(shaded, opacity * cover);
     }
   `];
 
@@ -244,7 +246,7 @@ const BACKDROP_SHADERS = [`#version 300 es
   `];
 
 const THEMES = {
-  dark: { low: [0.098, 0.115, 0.122], middle: [0.215, 0.252, 0.268], high: [0.085, 0.108, 0.125], glow: 1 },
+  dark: { low: [0.105, 0.122, 0.132], middle: [0.25, 0.292, 0.318], high: [0.10, 0.128, 0.150], glow: 1 },
   light: { low: [0.80, 0.825, 0.83], middle: [0.925, 0.94, 0.945], high: [0.66, 0.755, 0.83], glow: 0.12 },
 };
 
