@@ -5,7 +5,7 @@ import { terrainRenderer } from './terrain-render.js?v=__BUILD__';
 import { MAX_PITCH, MIN_PITCH, panned, zoomed } from './terrain-camera.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
-const initialView = { azimuth: 0.54, pitch: 0.62, zoom: 1.3, target: [0, 0] };
+const initialView = { azimuth: 0.54, pitch: 0.6, zoom: 1.36, target: [0, 0] };
 const EASE_MS = 420;
 
 export function createTerrainView(app) {

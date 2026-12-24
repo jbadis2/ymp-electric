@@ -35,7 +35,7 @@ export function terrainDesign(state, layout, electrical, frame) {
   };
 }
 
-const GRASS = [0.405, 0.465, 0.265];
+const GRASS = [0.425, 0.468, 0.278];
 const SOIL = [0.42, 0.36, 0.28];
 const SECTION = 30;      // surface type: the cut side of the block
 
