@@ -8,7 +8,7 @@ import { createSelection } from '../assets/js/tools/layout/selection.js';
 import { createPanMode } from '../assets/js/tools/layout/modes/pan.js';
 import { createRoadMode } from '../assets/js/tools/layout/modes/road.js';
 import { localFrame, lonLatToMerc, mercToLonLat } from '../assets/js/tools/layout/geo.js';
-import { grabPoint, onNeighbour, roadUnder, visibleHandles } from '../assets/js/tools/layout/road-edit.js';
+import { boundaryAt, grabPoint, neighbours, onNeighbour, parseShift, roadUnder, shiftFor, sideOf, visibleHandles } from '../assets/js/tools/layout/road-edit.js';
 
 const origin = [23.9, 38.4];
 const frame = localFrame(...origin);
@@ -61,12 +61,47 @@ test('grabbing a handle: the point itself, a new one in a piece, or one out of a
   assert.equal(onNeighbour(line, 1, [10, 0]), false);
 });
 
+test('a road around a boundary has no ends: its handles, its neighbours and the click at its first point', () => {
+  const ring = [[0, 0], [100, 0], [100, 100], [0, 100]];
+  assert.deepEqual(visibleHandles(ring, -1, true), { points: [0, 1, 2, 3], mids: [0, 1, 2, 3] });
+  assert.deepEqual(grabPoint(ring, { kind: 'mid', index: 3 }), { points: [...ring, [0, 50]], at: 4 });
+  assert.deepEqual([neighbours(ring, 0, true), neighbours(ring, 3, true)], [[[0, 100], [100, 0]], [[100, 100], [0, 0]]]);
+  assert.deepEqual(neighbours(ring, 0), [undefined, [100, 0]]);
+  assert.deepEqual([onNeighbour(ring, 3, [0, 0], true), onNeighbour(ring, 3, [0, 0])], [true, false]);
+  const loop = { axis: [...ring, ring[0]], half: 5, closed: true, body: [bar(-5, -5, 105, 5), bar(-5, -5, 5, 105)] };
+  const side = straight([[0, 0], [0, -60]], 5);
+  assert.equal(roadUnder([0, -2], [side, loop]), 1, 'at its first point the loop goes on, the other road ends');
+  assert.equal(roadUnder([50, 50], [loop]), -1, 'not inside it');
+});
+
+test('the offset: what it puts on the line, the width it follows, and how it is typed', () => {
+  assert.deepEqual([{ width: 5 }, { width: 5, shift: -2.5 }, { width: 5, shift: 2.5 }, { width: 5, shift: -2 }].map(sideOf), [0, -1, 1, null]);
+  assert.deepEqual([{ width: 5 }, { width: 5, shift: -2.5 }, { width: 5, shift: 2.5 }, { width: 5, shift: -2 }].map((r) => shiftFor(r, 8)), [0, -4, 4, -2]);
+  for (const text of ['-2,5', '-2.5', '−2,5', '–2.5', ' - 2,5 ']) assert.equal(parseShift(text), -2.5, text);
+  assert.deepEqual(['+1', '0', '1000'].map(parseShift), [1, 0, 1000]);
+  for (const text of ['', '-', 'x', '--1', '1-', null]) assert.ok(Number.isNaN(parseShift(text)), String(text));
+});
+
+test('the boundary at a point: the nearest line, else the smallest one around it', () => {
+  const site = bar(0, 0, 100, 100), zone = bar(40, 40, 60, 60);
+  assert.equal(boundaryAt([2, 50], [site, zone], 5), 0);
+  assert.equal(boundaryAt([-4, 50], [site, zone], 5), 0, 'from outside too');
+  assert.equal(boundaryAt([50, 50], [site, zone], 5), 1);
+  assert.equal(boundaryAt([20, 50], [site, zone], 5), 0);
+  assert.equal(boundaryAt([20, 50], [site, zone], 5, true), -1);
+  assert.equal(boundaryAt([41, 50], [site, zone], 5, true), 1);
+  assert.equal(boundaryAt([200, 50], [site, zone], 5), -1);
+});
+
 /** The Select tool on a flat map of 4 px per metre, with the real store, hit test, selection and results. */
 function fixture(context) {
   const nodes = new Map();
   const $ = (selector) => {
     if (!nodes.has(selector)) {
-      nodes.set(selector, { dataset: {}, classList: { toggle() {} }, querySelector: $, focus() {}, addEventListener() {}, value: '' });
+      nodes.set(selector, {
+        dataset: {}, classList: { toggle() {} }, querySelector: $, focus() {}, value: '', on: {}, offsetTop: 0, offsetLeft: 0, offsetWidth: 0, offsetHeight: 0,
+        addEventListener(type, run) { (this.on[type] ||= []).push(run); }, setAttribute(name, value) { this[name] = value; },
+      });
     }
     return nodes.get(selector);
   };
@@ -77,7 +112,7 @@ function fixture(context) {
   const mercToScreen = (x, y) => [500 + (x - cx) * scale, 500 - (y - cy) * scale];
   const screenToMerc = (x, y) => [cx + (x - 500) / scale, cy - (y - 500) / scale];
   const map = {
-    redraw() {}, setBasemap() {}, setClip() {}, setView() {}, fitLonLat() {}, metresPerPixel: () => 0.25, mercToScreen, screenToMerc,
+    width: 1000, height: 1000, zoom: 19, redraw() {}, setBasemap() {}, setClip() {}, setView() {}, fitLonLat() {}, metresPerPixel: () => 0.25, mercToScreen, screenToMerc,
     lonLatToScreen: (lon, lat) => mercToScreen(...lonLatToMerc(lon, lat)), screenToLonLat: (x, y) => mercToLonLat(...screenToMerc(x, y)),
   };
   const format = new Intl.NumberFormat('en', { maximumFractionDigits: 4, useGrouping: false });
@@ -86,9 +121,15 @@ function fixture(context) {
   const app = {
     $, map, modes: {}, mode: 'pan', changed() {}, toast: (text) => toasts.push(text), root: { querySelector: $ },
     form: { querySelectorAll: () => [] }, F: { plain: format, m0: format, m2: format, kwp: format, int: format, pct: format },
-    fmtLen: String, fmtArea: String, syncControls() {}, syncEditUi() {}, renderZones() {}, mapEl: $('#map'),
+    fmtLen: String, fmtArea: String, syncControls() {}, syncEditUi() {}, renderZones() {}, mapEl: $('#map'), statusMsg: $('#status'),
     drawing: null, dragging: null, roadEdit: -1, stale: false, layout: null, selection: new Set(),
-    selectedZone: -1, selectedSite: -1, selectedRoad: -1, selectedVertex: null, setMode(m) { app.mode = m; },
+    selectedZone: -1, selectedSite: -1, selectedRoad: -1, selectedVertex: null, 
+    setMode(m) {
+      if (app.mode !== m) app.drawing = null;
+      if (m !== 'road') { app.roadEdit = -1; app.roadAround = null; }
+      app.mode = m;
+      if (m === 'road') app.syncRoadPanel();
+    },
     underlay: { snapCorner: () => null, snapEdge: () => null },
     electricalControls: {
       refresh() {}, setSelection() {}, selected: () => null, equipmentAt: () => null, lineAt: () => null, startDrag: () => false,
@@ -107,6 +148,8 @@ function fixture(context) {
   return {
     app, state: app.state, pan, pt, toasts, saves: () => saves,
     click: (x, y, e) => pan.click(pt(x, y, e)),
+    press: (id) => $(id).on.click.forEach((run) => run({ detail: 1 })),
+    type(id, value) { $(id).value = value; $(id).on.input.forEach((run) => run()); },
     drag(from, to, e, end = 'up') {
       const taken = pan.down(pt(...from, e)) === true;
       if (!taken) return false;
@@ -273,4 +316,117 @@ test('a battery beside or on a road is picked before it; undo of either leaves t
   app.undo();
   assert.equal(state.roads[0].width, 6);
   assert.deepEqual([state.storage.length, points()], [1, [[-50, 0], [50, 0]]]);
+});
+
+const PLOT = [[-60, -40], [60, -40], [60, 40], [-60, 40]];
+
+test('a road around the selected plot: placed inside it as one undo step, and selected', (context) => {
+  const f = fixture(context), { app, state } = f, $ = app.$;
+  state.origin = origin;
+  state.sites = [PLOT.map((p) => at(...p))];
+  app.recompute();
+  app.beginAround(state.sites[0], { kind: 'site', ids: new Set([0]) });
+  assert.deepEqual([app.mode, app.drawing, $('#ly-road-finish').disabled, $('#ly-road-side-1')['aria-pressed']], ['road', state.sites[0], false, 'true']);
+  f.press('#ly-road-side-0');
+  assert.equal($('#ly-road-shift').value, '-2');
+  f.type('#ly-road-width', '6');
+  assert.deepEqual([$('#ly-road-shift').value, $('#ly-road-side-0')['aria-pressed']], ['-3', 'true'], 'the edge stays on the boundary');
+  app.modes.road.dblclick();
+  app.modes.road.context(f.pt(0, 0));
+  app.modes.road.key({ key: 'Backspace' });
+  assert.deepEqual([app.mode, app.drawing.length], ['road', 4], 'only Finish places it, and no corner is lost');
+  app.modes.road.key({ key: 'Enter' });
+  assert.deepEqual(state.roads, [{ points: state.sites[0], width: 6, offset: 0, shift: -3, closed: true }]);
+  assert.notEqual(state.roads[0].points[0], state.sites[0][0], 'a copy of the boundary');
+  assert.deepEqual([app.mode, app.selected()], ['pan', { kind: 'road', ids: new Set([0]) }]);
+  app.undo();
+  assert.deepEqual([state.roads, $('#ly-undo').disabled], [[], true]);
+  app.redo();
+  assert.equal(state.roads[0].closed, true);
+
+  app.select({ kind: 'site', ids: new Set([0]) });
+  app.beginAround(state.sites[0], app.selected());
+  app.modes.road.key({ key: 'Escape' });
+  assert.deepEqual([app.mode, state.roads.length, app.selected().kind], ['pan', 1, 'site'], 'Esc goes back to the plot');
+});
+
+test('from the road tool: the points already drawn wait, a click takes a boundary, a click on another changes it', (context) => {
+  const f = fixture(context), { app, state } = f, road = app.modes.road;
+  state.origin = origin;
+  state.sites = [PLOT.map((p) => at(...p)), [[70, -40], [110, -40], [110, 40], [70, 40]].map((p) => at(...p))];
+  state.zones = [bar(-10, -10, 10, 10).map((p) => at(...p))];
+  app.recompute();
+  app.beginRoad();
+  road.click(f.pt(-30, 20)); road.click(f.pt(30, 20));
+  assert.equal(app.drawing.length, 2);
+  f.press('#ly-road-way-around');
+  assert.deepEqual([app.drawing, app.$('#ly-road-finish').disabled], [[], true]);
+  assert.equal(app.boundaryUnder(f.pt(30, 30)), state.sites[0]);
+  assert.equal(app.boundaryUnder(f.pt(0, 0)), state.zones[0]);
+  assert.equal(app.boundaryUnder(f.pt(0, 60)), null);
+  road.click(f.pt(90, 0));
+  assert.deepEqual(app.drawing, state.sites[1]);
+  road.click(f.pt(30, 30));
+  assert.deepEqual(app.drawing, state.sites[1], 'inside another one: nothing');
+  road.click(f.pt(10, 0));
+  assert.deepEqual(app.drawing, state.zones[0]);
+  f.press('#ly-road-way-points');
+  assert.equal(app.drawing.length, 2, 'the points come back');
+  road.key({ key: 'Enter' });
+  assert.deepEqual([state.roads.length, Object.keys(state.roads[0])], [1, ['points', 'width', 'offset']], 'a plain road, as before');
+});
+
+test('values that give no road keep Finish off, and the map keeps the last good offset', (context) => {
+  const f = fixture(context), { app, state } = f, finish = app.$('#ly-road-finish'), error = app.$('#ly-road-err');
+  state.origin = origin;
+  state.sites = [PLOT.map((p) => at(...p))];
+  app.recompute();
+  app.beginRoad();
+  f.press('#ly-road-way-around');
+  assert.equal(finish.disabled, false, 'the only plot is taken at once');
+  f.type('#ly-road-shift', '−2,5');
+  assert.deepEqual([finish.disabled, app.roadDraft(app.drawing).shift], [false, -2.5]);
+  for (const [text, shows] of [['-', false], ['', true], ['x', true], ['1001', true], ['-45', true]]) {
+    f.type('#ly-road-shift', text);
+    assert.deepEqual([finish.disabled, !error.hidden], [true, shows], text);
+  }
+  f.type('#ly-road-shift', '');
+  assert.ok(Number.isFinite(app.roadDraft(app.drawing).shift));
+  f.type('#ly-road-shift', '-2');
+  f.type('#ly-road-width', '');
+  assert.deepEqual([finish.disabled, app.roadDraft(app.drawing).width], [true, 0]);
+  f.type('#ly-road-width', '8');
+  assert.deepEqual([finish.disabled, app.$('#ly-road-shift').value], [false, '-4']);
+  app.modes.road.key({ key: 'Escape' });
+  assert.deepEqual([app.mode, state.roads], ['pan', []]);
+});
+
+test('the corners of a loop: a new one in its last side, down to three, and its offset in the panel', (context) => {
+  const f = fixture(context), { app, state } = f;
+  state.roads = [{ ...f.road([[-40, -30], [40, -30], [40, 30], [-40, 30]]), shift: -2, closed: true }];
+  app.recompute();
+  const first = structuredClone(state.roads);
+  f.click(0, -28);
+  assert.equal(app.selected().kind, 'road');
+  f.drag([-40, 0], [-60, 0]);
+  assert.deepEqual(f.points(), [[-40, -30], [40, -30], [40, 30], [-40, 30], [-60, 0]]);
+  app.deleteSelected();
+  f.click(-40, -30);
+  app.deleteSelected();
+  assert.deepEqual(f.points(), [[40, -30], [40, 30], [-40, 30]]);
+  f.click(40, 30);
+  app.deleteSelected();
+  assert.deepEqual([f.points().length, f.toasts.length], [3, 1], 'three corners stay');
+  for (let i = 0; i < 3; i++) app.undo();
+  assert.deepEqual([state.roads, app.$('#ly-undo').disabled], [first, true]);
+
+  app.beginRoad(0);
+  assert.deepEqual([app.$('#ly-road-shift').value, app.$('#ly-road-side-0')['aria-pressed'], app.$('#ly-road-way').hidden], ['-2', 'true', true]);
+  f.press('#ly-road-side-1');
+  app.modes.road.key({ key: 'Enter' });
+  assert.deepEqual([state.roads[0].closed, 'shift' in state.roads[0]], [true, false]);
+  app.undo();
+  assert.deepEqual(state.roads, first);
+  assert.equal(app.updateRoad(0, { shift: -200 }), false);
+  assert.deepEqual([state.roads, f.toasts.length], [first, 2], 'no room for the road: nothing changes');
 });
