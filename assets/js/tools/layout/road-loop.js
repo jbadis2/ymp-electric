@@ -183,15 +183,32 @@ function stretchesAt(ring, r) {
     return { a, ab, len2: dot(ab, ab), dir: unit(ab),
       x0: Math.min(a[0], b[0]) - r, x1: Math.max(a[0], b[0]) + r, y0: Math.min(a[1], b[1]) - r, y1: Math.max(a[1], b[1]) + r };
   });
+  // sides that follow each other lie together: whole blocks of them are far away at once
+  const blocks = [];
+  for (let from = 0; from < n; from += 12) {
+    const list = sides.slice(from, from + 12);
+    blocks.push({ from, to: from + list.length, x0: Math.min(...list.map(({ x0 }) => x0)), x1: Math.max(...list.map(({ x1 }) => x1)),
+      y0: Math.min(...list.map(({ y0 }) => y0)), y1: Math.max(...list.map(({ y1 }) => y1)) });
+  }
+  const apart = (box, x0, y0, x1, y1) => box.x0 >= x1 || box.x1 <= x0 || box.y0 >= y1 || box.y1 <= y0;
+  const around = (x0, y0, x1, y1, use) => {
+    for (const block of blocks) {
+      if (apart(block, x0, y0, x1, y1)) continue;
+      for (let j = block.from; j < block.to; j++) if (!apart(sides[j], x0, y0, x1, y1)) use(sides[j], j);
+    }
+  };
   sides.forEach((side, i) => {
     const m = normal(side.dir), a = add(side.a, m, r), d = side.ab, taken = [];
     const x0 = Math.min(a[0], a[0] + d[0]), x1 = Math.max(a[0], a[0] + d[0]), y0 = Math.min(a[1], a[1] + d[1]), y1 = Math.max(a[1], a[1] + d[1]);
-    for (let j = 0; j < n; j++) {
-      const other = sides[j];
-      if (j === i || other.x0 >= x1 || other.x1 <= x0 || other.y0 >= y1 || other.y1 <= y0) continue;
-      const near = nearSide(a, d, other, limit);
+    /** All of it behind a line through p: at least r away from what lies r in front of it. */
+    const behind = (other, p, v) => {
+      const s = (other.a[0] - p[0]) * v[0] + (other.a[1] - p[1]) * v[1];
+      return s <= 0 && s + other.ab[0] * v[0] + other.ab[1] * v[1] <= 0;
+    };
+    around(x0, y0, x1, y1, (other, j) => {
+      const near = j === i || behind(other, side.a, m) ? null : nearSide(a, d, other, limit);
       if (near) taken.push(near);
-    }
+    });
     free(taken, (from, to) => {
       const points = [add(a, d, from), add(a, d, to)];
       if (dist(...points) > 1e-9) parts.push({ points, at: { side: i } });
@@ -201,12 +218,11 @@ function stretchesAt(ring, r) {
     const next = sides[(i + 1) % n], corner = next.a, turn = Math.atan2(cross(side.dir, next.dir), dot(side.dir, next.dir));
     if (turn > -1e-9 && turn < Math.PI - 1e-9) return;
     const sweep = turn < 0 ? -turn : Math.PI, start = Math.atan2(m[1], m[0]), blocked = [];
-    for (let j = 0; j < n; j++) {
-      const other = sides[j];
-      if (j === i || other === next || corner[0] + r <= other.x0 || corner[0] - r >= other.x1
-        || corner[1] + r <= other.y0 || corner[1] - r >= other.y1) continue;
-      for (const [lo, hi] of nearArc({ centre: corner, radius: r, from: start - sweep, sweep }, other, limit)) blocked.push([1 - hi, 1 - lo]);
-    }
+    const arc = { centre: corner, radius: r, from: start - sweep, sweep }, m2 = normal(next.dir);
+    around(corner[0] - r, corner[1] - r, corner[0] + r, corner[1] + r, (other, j) => {
+      if (j === i || other === next || (sweep < 3 && behind(other, corner, m) && behind(other, corner, m2))) return;
+      for (const [lo, hi] of nearArc(arc, other, limit)) blocked.push([1 - hi, 1 - lo]);
+    });
     free(blocked, (from, to) => {
       const angle = sweep * (to - from), steps = arcSteps(angle, r);
       if (angle * r < 1e-9) return;
@@ -250,6 +266,17 @@ const joinChain = (chain) => {
   const out = [];
   for (const { points } of chain) for (const p of points) if (!out.length || dist(p, out.at(-1)) > 1e-4) out.push(p);
   while (out.length > 1 && dist(out[0], out.at(-1)) <= 1e-4) out.pop();
+  // without the places where it goes out and straight back
+  for (let i = 0, still = 0; out.length > 3 && still < out.length;) {
+    const n = out.length, k = i % n, a = out[(k + n - 1) % n], p = out[k], b = out[(k + 1) % n];
+    const pa = sub(a, p), pb = sub(b, p), la = Math.hypot(...pa), lb = Math.hypot(...pb);
+    if (dot(pa, pb) > 0 && Math.abs(cross(pa, pb)) < 1e-3 * Math.max(la, lb)) {
+      out.splice(k, 1);
+      if (dist(a, b) <= 1e-4) out.splice(k % out.length, 1);
+      still = 0;
+      i = Math.max(0, k - 2);
+    } else { i = k + 1; still++; }
+  }
   return out;
 };
 
@@ -261,9 +288,9 @@ const ringsAt = (ring, r) => chainsOf(stretchesAt(ring, r), 0.02 + 0.01 * r)
 
 /**
  * The line of the road at distance r on the left of a ring, and the ring as far as that road follows
- * it: a part behind a neck too narrow for the road is cut off with an arc about the turn of the line.
+ * it: a part behind a neck too narrow for the road is cut off straight across the neck.
  */
-function follow(ring, r) {
+function follow(ring, r, rounds = 0) {
   const [main, ...others] = ringsAt(ring, r), n = ring.length;
   if (!main || main.area * ringArea(ring) <= 0) return null;
   const place = ({ side, corner }, p) => {
@@ -287,21 +314,18 @@ function follow(ring, r) {
     const half = Math.acos(Math.max(-1, Math.min(1, dot(u, v) / (Math.hypot(...u) * Math.hypot(...v) || 1)))) / 2;
     const tip = r / Math.max(0.02, Math.cos(half)), far = Math.max(...skipped.map((p) => dist(p, c)));
     const behind = others.some(({ chain }) => chain.some(({ at, points }) => (place(at, points[0]) - from + n) % n < skip));
-    if (!behind && far <= Math.max(1.5 * r, 1.3 * tip)) return;
-    const start = Math.atan2(u[1], u[0]), sweep = turnTo(Math.atan2(v[1], v[0]) - start), steps = arcSteps(sweep, r);
-    cuts.push({ from, to: (from + skip) % n, arc: Array.from({ length: steps + 1 }, (_, k) => {
-      const t = start + sweep * k / steps;
-      return add(c, [Math.cos(t), Math.sin(t)], r);
-    }) });
+    if (!behind && far <= Math.max(2 * r, 1.3 * tip)) return;
+    cuts.push({ from, to: (from + skip) % n });
   });
-  if (!cuts.length) return { line: main.line, ring };
+  if (!cuts.length || rounds > 20) return { line: main.line, ring, partial: rounds > 0 };
   const left = [];
-  cuts.sort((a, b) => a.from - b.from).forEach(({ to, arc }, i) => {
-    left.push(...arc);
+  cuts.sort((a, b) => a.from - b.from).forEach(({ from, to }, i) => {
+    left.push(point(from), point(to));
     const until = cuts[(i + 1) % cuts.length].from, span = (until - to + n) % n;
     for (let k = Math.floor(to) + 1; k < to + span - 1e-9; k++) left.push(ring[k % n]);
   });
-  return { line: main.line, ring: left.filter((p, i) => dist(p, left[(i + 1) % left.length]) > 1e-6) };
+  const rest = left.filter((p, i) => dist(p, left[(i + 1) % left.length]) > 1e-6);
+  return rest.length > 2 ? follow(rest, r, rounds + 1) : null;
 }
 
 /* ── the loop ────────────────────────────────────────────────────────── */
@@ -311,6 +335,7 @@ function follow(ring, r) {
  *   line           the middle of the road, clockwise
  *   edges(h)       the rings h from the middle on both sides, asphalt on their left
  *   onDrawn(p)     a corner of an edge lies on the drawn ring
+ *   partial        a part of the ring behind a narrow neck is left out
  */
 export function roadLoop({ points, width, shift = 0 }) {
   const drawn = points.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])) ? tidyRing(points) : null;
@@ -332,7 +357,7 @@ export function roadLoop({ points, width, shift = 0 }) {
   };
   if (!level(shift - width / 2).length) return null;
   return {
-    line: ringArea(kept.line) > 0 ? reversed(kept.line) : kept.line,
+    line: ringArea(kept.line) > 0 ? reversed(kept.line) : kept.line, partial: !!kept.partial,
     edges(h) {
       const outer = level(shift + h), inner = level(shift - h);
       return outer.length ? [...(shift + h > 0 ? outer : outer.slice(0, 1)),
@@ -347,7 +372,7 @@ export function roadLoop({ points, width, shift = 0 }) {
 
 /* ── convex pieces ───────────────────────────────────────────────────── */
 /** An outline and its holes as one ring, joined by cuts there and back. */
-export function keyhole([outer, ...holes]) {
+function keyhole([outer, ...holes]) {
   let ring = outer;
   const right = (hole) => hole.reduce((best, p, i) => (p[0] > hole[best][0] ? i : best), 0);
   for (const { hole, i } of holes.map((hole) => ({ hole, i: right(hole) })).sort((a, b) => b.hole[b.i][0] - a.hole[a.i][0])) {
@@ -377,16 +402,54 @@ export function keyhole([outer, ...holes]) {
   return ring;
 }
 
-/** Convex counter-clockwise pieces of an outline with holes: ears, then put together where they stay convex. */
-export function convexPieces(rings) {
-  if (!rings.length) return [];
+const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+
+/** Triangles across a road from edge to edge, both going the same way, or null where that does not work out. */
+function across(outer, hole) {
+  const n = outer.length, m = hole.length, at = [...outer, ...hole];
+  // the hole runs clockwise: walk it backwards
+  const p = (i) => i % n, q = (j) => n + ((m - (j % m)) % m);
+  let first = 0;
+  for (let i = 1; i < n; i++) if (dist(outer[i], hole[0]) < dist(outer[first], hole[0])) first = i;
+  const tris = [], steps = [];
+  let area = 0;
+  for (let i = 0, j = 0; i < n || j < m;) {
+    steps.push([i, j]);
+    const a = p(first + i), b = q(j), a2 = p(first + i + 1), b2 = q(j + 1);
+    const one = i < n ? side(at[a], at[a2], at[b]) : -1, two = j < m ? side(at[a], at[b2], at[b]) : -1;
+    if (one <= 1e-9 && two <= 1e-9) return null;
+    const step = one > 1e-9 && (two <= 1e-9 || dist(at[a2], at[b]) <= dist(at[a], at[b2]));
+    tris.push(step ? [a, a2, b] : [a, b2, b]);
+    area += (step ? one : two) / 2;
+    if (step) i++; else j++;
+  }
+  // every triangle turns the right way and together they are the area between the edges: nothing twice, nothing left out
+  const want = ringArea(outer) + ringArea(hole);
+  if (Math.abs(area - want) > 1e-6 * (1 + want)) return null;
+  /** Lengths of the road of some triangles each, as simple rings. */
+  const lengths = (count) => Array.from({ length: Math.ceil(steps.length / count) }, (_, k) => {
+    const [i0, j0] = steps[k * count], [i1, j1] = steps[(k + 1) * count] || [n, m], ring = [];
+    for (let i = i0; i <= i1; i++) ring.push(at[p(first + i)]);
+    for (let j = j1; j >= j0; j--) ring.push(at[q(j)]);
+    return ring;
+  });
+  return { at, tris, lengths };
+}
+
+/** An outline with holes as simple rings side by side. */
+export function simpleParts(rings) {
+  const strip = rings.length === 2 ? across(...rings) : null;
+  return strip ? strip.lengths(24) : [keyhole(rings)];
+}
+
+/** Triangles of any outline with holes, ear by ear. */
+function ears(rings) {
   const points = keyhole(rings), n = points.length, ids = new Map(), at = [];
   const id = points.map((p) => {
     const key = `${p[0]},${p[1]}`;
     if (!ids.has(key)) { ids.set(key, at.length); at.push(p); }
     return ids.get(key);
   });
-  const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
   const next = points.map((_, i) => (i + 1) % n), prev = points.map((_, i) => (i + n - 1) % n);
   const isEar = (i) => {
     const a = points[prev[i]], b = points[i], c = points[next[i]];
@@ -414,7 +477,13 @@ export function convexPieces(rings) {
       i = next[c];
     } else { i = c; tries++; }
   }
+  return { at, tris };
+}
 
+/** Convex counter-clockwise pieces of an outline with holes; pieces side by side share whole sides. */
+export function convexPieces(rings) {
+  if (!rings.length) return [];
+  const { at, tris } = (rings.length === 2 && across(...rings)) || ears(rings);
   // two pieces with a common side become one where neither end of it turns inwards
   const key = (a, b) => a * at.length + b, owner = new Map(), pieces = tris.map((ring) => ({ ring }));
   const find = (piece) => { while (piece.into) piece = piece.into; return piece; };
