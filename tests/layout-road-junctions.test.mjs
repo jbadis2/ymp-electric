@@ -246,10 +246,30 @@ test('two roads that end just past each other make one bend, with its outer corn
   assert.ok(inOutline([-2.6, 2.6], moved.body), 'and between two roads with an offset');
 });
 
-test('a road drawn on over the end of another one keeps its full width', () => {
-  const roads = [road([[-73.72, -28.42], [18.14, 17.79]]), road([[8.9, 13.14], [39.6, 34.82]])];
-  assert.ok(lost(roads, [-10, 0, 30, 30]) < 0.5);
-  assert.ok(lost([...roads].reverse(), [-10, 0, 30, 30]) < 0.5);
+test('a road drawn on over the end of another one goes on as one road, at full width', () => {
+  const on = (over, aside, degrees) => {
+    const a = degrees * Math.PI / 180;
+    return [road([[-40, 0], [0, 0]]), road([[-over, aside], [-over + 40 * Math.cos(a), aside + 40 * Math.sin(a)]])];
+  };
+  for (const pair of [on(6, 0, 8), on(6, 1.5, -8), on(12, 1, 5), on(6, 0, 25),
+    [road([[-73.72, -28.42], [18.14, 17.79]]), road([[8.9, 13.14], [39.6, 34.82]])]]) {
+    for (const roads of [pair, [...pair].reverse()]) {
+      const { roads: joined, surfaces } = roadNetwork(roads);
+      assert.equal(surfaces.length, 1);
+      const half = roads[0].width / 2 - 0.1;
+      let paved = 0;
+      for (const { axis } of joined) for (let i = 1; i < axis.length; i++) {
+        const [a, b] = [axis[i - 1], axis[i]], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        for (const side of [-half, half]) {
+          const p = [(a[0] + b[0]) / 2 - (b[1] - a[1]) / length * side, (a[1] + b[1]) / 2 + (b[0] - a[0]) / length * side];
+          assert.ok(inOutline(p, surfaces[0].body), `no asphalt at ${p}`);
+        }
+        paved += length * roads[0].width;
+      }
+      const all = surfaces[0].body.reduce((sum, ring) => sum + area(ring), 0);
+      assert.ok(Math.abs(all - paved) < 1, `one strip, nothing sticks out: ${all} m², ${paved} m²`);
+    }
+  }
 });
 
 test('a road that ends at a sharp bend, or beside another road, does not lose a strip of its length', () => {

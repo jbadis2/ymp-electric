@@ -109,12 +109,21 @@ function findMeetings(shapes, boundaries) {
   return { ends, nodes };
 }
 
-/** Where two ends point at each other, or null when that is too far from them or they are nearly parallel. */
+/** Where two ends point at each other, or null when that is too far from them or they are side by side. */
 function cornerPoint(p, q) {
   const u = inwards(p.shape, p.key), v = inwards(q.shape, q.key), den = cross(u, v);
-  if (Math.abs(den) < 0.3) return null;
-  const x = add(p.point, u, cross(sub(q.point, p.point), v) / den);
-  return [p, q].every(({ point, shape }) => dist(point, x) <= shape.width) ? x : null;
+  const t = den && cross(sub(q.point, p.point), v) / den, x = add(p.point, u, t);
+  if (Math.abs(den) >= 0.3 && [p, q].every(({ point, shape }) => dist(point, x) <= shape.width)) return x;
+  return dot(u, v) < -STRAIGHT ? throughPoint(p, q, x, t) : null;
+}
+
+/** Two roads that go on in each other's direction and overlap: where their axes cross (`t` along the first), or halfway. */
+function throughPoint(p, q, crossing, t) {
+  const gap = dist(p.point, q.point);
+  if (gap > 1.5 * (p.shape.width + q.shape.width)) return null;
+  const x = t >= 0 && [p, q].every(({ point }) => dist(point, crossing) <= gap) ? crossing : [0, 1].map((k) => mean(p.point[k], q.point[k]));
+  const room = ({ shape, key, point }) => dist(point, key === 'start' ? shape.line[1] : shape.line.at(-2)) > dist(point, x) + shape.width;
+  return room(p) && room(q) ? x : null;
 }
 
 /** Where the ends of a node come together: where two of them point, or their mean. */
