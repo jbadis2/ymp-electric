@@ -4,7 +4,7 @@ import { terrainDesign, terrainScene } from './terrain-scene.js?v=__BUILD__';
 import { terrainRenderer } from './terrain-render.js?v=__BUILD__';
 import { approached, dragged, gripped, landed, settled, shifted, turned, walked } from './terrain-moves.js?v=__BUILD__';
 import { createHeights } from './terrain-heights.js?v=__BUILD__';
-import { t } from '../../i18n.js?v=__BUILD__';
+import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 
 // The opening view looks this way; its zoom then frames the plots.
 const initialView = { azimuth: 0.54, pitch: 0.5, zoom: 1.36, target: [0, 0] };
@@ -158,7 +158,7 @@ export function createTerrainView(app) {
     design.inverterColors = !colors.disabled && colors.getAttribute('aria-pressed') === 'true';
     Object.assign(camera, initialView);
     opening = true;
-    input.value = state.mountHeight;
+    input.value = app.F.plain.format(state.mountHeight);
     input.max = MAX_MOUNT_HEIGHT;
     input.disabled = retry.hidden = flat.hidden = true;
     pending.hidden = !app.stale || !app.layout;
@@ -208,15 +208,15 @@ export function createTerrainView(app) {
     retry.hidden = false;
     status.textContent = t('ly.3d.flatNotice');
   });
-  const validHeight = () => input.validity.valid && Number.isFinite(input.valueAsNumber);
+  const typedHeight = () => parseNum(input.value), validHeight = () => typedHeight() >= 0 && typedHeight() <= 20;
   input.addEventListener('input', () => {
     if (!validHeight()) return;
-    state.mountHeight = input.valueAsNumber;
+    state.mountHeight = typedHeight();
     app.save();
     app.changed();
     draw();
   });
-  input.addEventListener('blur', () => { if (!validHeight()) input.value = state.mountHeight; });
+  input.addEventListener('blur', () => { if (!validHeight()) input.value = app.F.plain.format(state.mountHeight); });
   // A move of the camera (terrain-moves.js) from where it is now.
   const move = (by, ...how) => { const now = cameraNow(); if (now && world) show(by(world, camera, now, ...how)); };
   const zoomStep = (by) => {

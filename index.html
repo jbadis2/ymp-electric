@@ -765,8 +765,8 @@
                   <button type="button" class="ly-bar-btn" id="ly-bar-around" data-i18n="ly.road.around">Δρόμος γύρω-γύρω</button>
                 </div>
                 <div class="ly-bar-group" data-bar="road" hidden>
-                  <label class="ly-bar-field" data-i18n-title="ly.road.width"><span data-i18n="ly.road.width.short">Πλάτος</span><input id="ly-bar-road-width" type="number" min="0.1" step="any" inputmode="decimal" data-i18n-aria="ly.road.width"><span>m</span></label>
-                  <label class="ly-bar-field" data-i18n-title="ly.road.offset"><span data-i18n="ly.ss.clearance.short">Απόσταση</span><input id="ly-bar-road-offset" type="number" min="0" step="any" inputmode="decimal" data-i18n-aria="ly.road.offset"><span>m</span></label>
+                  <label class="ly-bar-field" data-i18n-title="ly.road.width"><span data-i18n="ly.road.width.short">Πλάτος</span><input id="ly-bar-road-width" type="text" inputmode="decimal" maxlength="12" autocomplete="off" data-i18n-aria="ly.road.width"><span>m</span></label>
+                  <label class="ly-bar-field" data-i18n-title="ly.road.offset"><span data-i18n="ly.ss.clearance.short">Απόσταση</span><input id="ly-bar-road-offset" type="text" inputmode="decimal" maxlength="12" autocomplete="off" data-i18n-aria="ly.road.offset"><span>m</span></label>
                   <label class="ly-bar-field"><span data-i18n="ly.road.shift">Offset</span><input id="ly-bar-road-shift" type="text" maxlength="12" autocomplete="off" data-i18n-aria="ly.road.shift"><span>m</span></label>
                 </div>
                 <button type="button" class="ly-bar-btn ly-bar-del" id="ly-bar-delete" data-i18n="ly.del">Διαγραφή</button>
@@ -945,7 +945,7 @@
           <h3 id="ly-3d-title" data-i18n="ly.3d.title">Προβολή 3D</h3>
           <label class="ly-3d-height">
             <span data-i18n="ly.3d.height">Ελάχιστο διάκενο πάνελ</span>
-            <span class="input-unit"><input id="ly-3d-height" type="number" inputmode="decimal" min="0" max="20" step="0.01"><i>m</i></span>
+            <span class="input-unit"><input id="ly-3d-height" type="text" inputmode="decimal" maxlength="8" autocomplete="off"><i>m</i></span>
           </label>
           <button type="button" class="btn" id="ly-3d-close" data-i18n="ly.p.close">Κλείσιμο</button>
         </div>
@@ -984,7 +984,7 @@
         <form method="dialog" class="ly-dlg-body">
           <h3 id="ly-link-title" data-i18n="ly.link.other">Ο σύνδεσμος έχει άλλη διάταξη για το ίδιο οικόπεδο</h3>
           <div class="ly-dlg-actions">
-            <button type="submit" class="btn" value="mine" data-i18n="ly.link.mine" autofocus>Κράτα τη δική μου</button>
+            <button type="submit" class="btn" value="mine" data-i18n="ly.link.mine" autofocus>Κράτα το έργο μου</button>
             <button type="submit" class="btn ly-aoi-ok" value="link" data-i18n="ly.link.open">Άνοιξε του συνδέσμου</button>
           </div>
         </form>

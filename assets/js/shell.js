@@ -33,12 +33,12 @@ const $ = (sel) => document.querySelector(sel);
 
 /* ── toast ────────────────────────────────────────────────────────────── */
 let toastTimer;
-function toast(msg) {
+function toast(msg, shown = 2400) {
   const el = $('#toast');
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+  toastTimer = setTimeout(() => el.classList.remove('show'), shown);
 }
 
 /* ── language ─────────────────────────────────────────────────────────── */
@@ -82,11 +82,14 @@ function shareUrl() {
   return `${location.origin}${location.pathname}#${p.toString()}`;
 }
 
+// Marks the history steps of this app: Back and Forward to one change the tool, never the work in it,
+// while an address typed or pasted is a link to open.
+const OWN = { ymp: true };
 let hashTimer;
 function changed({ immediate = false } = {}) {
   clearTimeout(hashTimer);
   const updateHash = () => {
-    try { history.replaceState(null, '', shareUrl()); } catch { /* ignore */ }
+    try { history.replaceState(OWN, '', shareUrl()); } catch { /* ignore */ }
   };
   if (immediate) updateHash();
   else hashTimer = setTimeout(updateHash, 250);
@@ -102,7 +105,10 @@ const pageTitle = (id) => (id === HOME ? 'YMP Electric' : `${t(`tool.${id}`)} ·
 
 function showTool(id, { fromUser = false } = {}) {
   if (id !== HOME && !(id in tools)) id = HOME;
-  if (active !== id) tools[active]?.onHide?.();
+  if (active !== id) {
+    tools[active]?.onHide?.();
+    if (active) for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  }
   active = id;
   for (const sec of sections) sec.hidden = sec.dataset.tool !== id;
   for (const b of toolBtns) {
@@ -122,7 +128,7 @@ function showTool(id, { fromUser = false } = {}) {
 function goTo(id) {
   if (id === active) return;
   showTool(id);
-  try { history.pushState(null, '', shareUrl()); } catch { /* ignore */ }
+  try { history.pushState(OWN, '', shareUrl()); } catch { /* ignore */ }
   window.scrollTo(0, 0);
 }
 const homeCards = [...document.querySelectorAll('[data-home-tool]')];
@@ -139,7 +145,11 @@ document.addEventListener('keydown', (e) => {
 document.querySelector('.brand').addEventListener('click', () => goTo(HOME));
 // "Main menu" (tools only): back to the home page, without the brand intro.
 $('#btn-home').addEventListener('click', () => goTo(HOME));
-window.addEventListener('popstate', () => showTool(applyHash() || HOME));
+window.addEventListener('popstate', (e) => {
+  if (!e.state?.ymp) return;            // hashchange opens it
+  showTool(new URLSearchParams(location.hash.slice(1)).get('tool') || HOME);
+  changed({ immediate: true });
+});
 window.addEventListener('pagehide', () => tools[active]?.onHide?.());
 window.addEventListener('pageshow', (e) => { if (e.persisted) tools[active]?.onShow?.(); });
 
@@ -181,7 +191,8 @@ $('#btn-share').addEventListener('click', async () => {
   const url = shareUrl();
   try {
     await navigator.clipboard.writeText(url);
-    toast([t('toast.copied'), tools[active]?.shareNote?.()].filter(Boolean).join(' '));
+    const note = tools[active]?.shareNote?.();
+    toast([t('toast.copied'), note].filter(Boolean).join(' '), note ? 7000 : undefined);
   } catch {
     window.prompt(t('prompt.copy'), url);
   }
@@ -243,3 +254,4 @@ $('#year').textContent = String(new Date().getFullYear());
 for (const tool of Object.values(tools)) tool.onLangChange?.();   // initial language formatting
 syncLang();
 showTool(applyHash() || HOME);
+try { history.replaceState(OWN, '', location.href); } catch { /* ignore */ }

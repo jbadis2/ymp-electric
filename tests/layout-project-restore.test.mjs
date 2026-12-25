@@ -262,7 +262,7 @@ test('a shared link opens the panels on the plane they were made on, and an old 
     state.fill = structuredClone(fill);
     app.restoreLayout();
     const sent = angle(), link = share.hashParams();
-    state.sites = [ring(-9, -9, 9, 9)];
+    Object.assign(state, app.projectDefaults());        // another browser, with no project
     share.applyHash(link);
     assert.ok(Math.abs(angle() - sent) < 1e-6);
     assert.equal(!!state.fill.grid, !!fill.grid);
@@ -307,6 +307,19 @@ test('a link with another design of the plot that is open asks which one to keep
   share.applyHash(link);
   await turn();
   assert.equal(shown, 0, 'the link that was opened is now the project');
+
+  // a link to another plot would replace the project: it asks too
+  const mine = state.sites, other = new URLSearchParams(link);
+  other.set('sites', ring(-9, -9, 9, 9).map((p) => p.map((v) => v.toFixed(10)).join(',')).join(';'));
+  for (const answer of ['mine', 'link']) {
+    shown = 0;
+    share.applyHash(other);
+    await turn();
+    assert.deepEqual([shown, state.sites === mine], [1, true], 'nothing changes before the answer');
+    dialog.returnValue = answer;
+    dialog.fire('close');
+    assert.equal(state.sites === mine, answer === 'mine');
+  }
 });
 
 test('a link carries moved, deleted and erased panels to another browser', (context) => {
@@ -323,8 +336,11 @@ test('a link carries moved, deleted and erased panels to another browser', (cont
   const seen = () => app.layout.mods.filter(({ key }) => !state.removed.has(key)).map(({ m }) => [...m]);
   const sent = seen(), link = new URLSearchParams(share.hashParams().toString());
   assert.equal(share.shareNote(), '');
+  app.stale = true;                       // inputs changed after the fill: the link would show another layout
+  assert.notEqual(share.shareNote(), '');
+  app.stale = false;
 
-  Object.assign(state, app.projectDefaults(), { sites: [ring(-9, -9, 9, 9)] });
+  Object.assign(state, app.projectDefaults());
   share.applyHash(link);
   const got = seen();
   assert.equal(got.length, sent.length);

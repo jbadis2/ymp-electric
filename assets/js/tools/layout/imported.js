@@ -3,9 +3,9 @@
  * the system they were read in, which can be changed; and what was taken from a drawing, when that goes to another
  * system. What is laid out on the plots goes with them; the panels have to be filled again.
  */
-import { landArea, lonLatToMerc } from './geo.js?v=__BUILD__';
+import { landArea, localFrame, lonLatToMerc } from './geo.js?v=__BUILD__';
 import { emptyEdits } from './edit.js?v=__BUILD__';
-import { pointInPolygon } from './fill.js?v=__BUILD__';
+import { pointInPolygon, selfIntersects } from './fill.js?v=__BUILD__';
 import { r11 } from './dxf-import.js?v=__BUILD__';
 import { CHOICES, GRIDS, permits } from './systems.js?v=__BUILD__';
 import { plotsUnderlay, replacePlots } from './plots-file.js?v=__BUILD__';
@@ -13,6 +13,12 @@ import { alsoNote, renderSource, systemRead } from './source-notes.js?v=__BUILD_
 import { t } from '../../i18n.js?v=__BUILD__';
 
 const MANY = 60;                        // more polygons than that are a map to choose from, not the plots of a project
+
+/** Does a boundary in lon/lat cross itself? */
+export function boundaryCrosses(ring) {
+  const { toLocal } = localFrame(...ring[0]);
+  return selfIntersects(ring.map((p) => toLocal(...p)));
+}
 
 export function createImported(app) {
   const { $, state, map, toast, underlay, pushHistory, siteCentre, insideAoi, fmtSurvey } = app;
@@ -43,14 +49,16 @@ export function createImported(app) {
     app.siteChanged();
     app.select({ kind: 'site', ids: new Set(sites.map((_, i) => first + i)) });
     map.fitLonLat(sites.flat());
+    const crossed = sites.findIndex(boundaryCrosses);
     const area = fmtSurvey(sites.reduce((sum, ring) => sum + landArea(ring), 0));
     const set = sites.length + zones.length === 1 ? t('ly.toast.site', { a: area })
       : t(zones.length ? 'ly.toast.plots.zones' : 'ly.toast.plots', { n: sites.length, z: zones.length, a: area });
     const notes = [
+      ...(crossed < 0 ? [] : [t('ly.err.self', { n: first + crossed + 1 })]),
       ...(turned ? [t('ly.src.turned')] : []), ...(broken ? [t('ly.src.polygons', { n: broken })] : []),
       ...(open ? [t('ly.src.open', { n: open })] : []), ...alsoNote(also),
     ];
-    toast([set, systemRead({ crs: sys, by }), ...notes].join(' · '));
+    toast([set, systemRead({ crs: sys, by }), ...notes].join(' · '), notes.length ? 6000 : undefined);
     source = notes.length || sys !== 'wgs' ? { crs: sys, by, notes, rings: [...sites, ...zones].map((r) => JSON.stringify(r)) } : null;
     renderPlotSource();
     return '';

@@ -66,7 +66,7 @@ export function createLayoutTool({ root, toast, changed }) {
    * electrical controls, the session state below (app.mode, app.layout, …), app.modes (one
    * pointer / keyboard handler per mode, see interaction.js) and the functions each module returns.
    */
-  const app = { root, toast: (text) => { app.hideUndo?.(); toast(text); }, changed, $, modes: {} };
+  const app = { root, toast: (text, shown) => { app.hideUndo?.(); toast(text, shown); }, changed, $, modes: {} };
 
   /* ── formatting ──────────────────────────────────────────────────── */
   const F = {};             // rebuilt in place on a language change

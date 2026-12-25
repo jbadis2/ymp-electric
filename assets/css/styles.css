@@ -871,6 +871,7 @@ html[data-tool="sld"] .footer { display: none; }
   .sld-insp { display: none; }
 }
 @media (max-width: 680px) {
+  .sld-bar .btn { width: auto; padding-inline: 10px; }
   .sld-bar .btn span { display: inline; }
   .sld-body { grid-template-columns: minmax(0, 1fr); }
   .sld-lib { display: none; }

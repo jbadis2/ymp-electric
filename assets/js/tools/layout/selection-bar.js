@@ -158,7 +158,7 @@ export function createSelectionBar(app) {
       const { points, ...size } = state.roads[i], f = planFrame(...points[0]);
       const axis = roadCentreline({ ...size, points: points.map((p) => f.toLocal(...p)) });
       const line = axis.closed ? [...axis.points, ...axis.points.slice(0, 1)] : axis.points;
-      for (const key of ['width', 'offset']) if (document.activeElement !== road[key]) road[key].value = Math.round(size[key] * 1e4) / 1e4;
+      for (const key of ['width', 'offset']) if (document.activeElement !== road[key]) road[key].value = F.plain.format(size[key]);
       if (document.activeElement !== road.shift) road.shift.value = F.plain.format(size.shift ?? 0);
       road.shift.title = t(`ly.road.shift.${size.closed ? 'loop' : 'open'}`);
       return [t('ly.road.n', { n: i + 1 }), lengthOf(line)];
@@ -284,7 +284,7 @@ export function createSelectionBar(app) {
     });
     field.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' && e.key !== 'Escape') return;
-      if (e.key === 'Escape') { const v = state.roads[first('road')]?.[key]; field.value = key === 'shift' ? F.plain.format(v ?? 0) : v ?? ''; }
+      if (e.key === 'Escape') { const v = state.roads[first('road')]?.[key]; field.value = F.plain.format(v ?? 0); }
       field.blur();
       mapEl.focus();
     });

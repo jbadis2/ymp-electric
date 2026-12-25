@@ -869,6 +869,7 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
    * p.roadAlign with one pitch: the start of the rows with the most panels, and in each part of the site
    * that lies along a road the start that puts a row at the road. Across a road narrower than the
    * space between two rows the pitch counts, not the road, so no row stands in the shade of another.
+   * Parts whose rows would come closer than the pitch, out of line, take one start: rows are never broken.
    */
   function alongRoads() {
     const rowsAt = (v0, u0, exact, only = () => true) => {
@@ -894,7 +895,8 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
     const touchingAt = touchingStarts(edges, g.a, p.pitch);
     if (!touchingAt.length) return build(base.rows);
     const parts = siteParts(freeAt, vMin, vMax - g.a, least), perMetre = p.stack / (g.mw + p.gapMod);
-    const byRow = new Map(), taken = [];
+    const group = Array.from({ length: Math.max(1, parts.count) }, (_, i) => i);
+    let byRow, taken;
     const outOfShade = ({ v, items }) => {
       const near = [];
       for (const row of byRow.values()) if (Math.abs(row.v - v) > 1e-6 && Math.abs(row.v - v) < p.pitch - 1e-6) near.push(...row.items);
@@ -903,8 +905,8 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
         return !near.some((other) => other.u < end && other.u + widthOf(g, p.gapMod, other.c) - 0.01 > u);
       }) : items };
     };
-    for (let part = 0; part < Math.max(1, parts.count); part++) {
-      const only = (v, stretch) => parts.partOf(v, stretch) === part;
+    const place = (part) => {
+      const only = (v, stretch) => group[parts.partOf(v, stretch)] === part;
       let best = null;
       const inLine = taken.length, candidates = [base.v0, ...taken, ...touchingAt];
       for (const [i, v0] of candidates.entries()) {
@@ -915,12 +917,24 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
       }
       if (!taken.includes(best.v0)) taken.push(best.v0);
       for (const { v, items } of best.rows) {
-        const key = Math.round(v * 1e4), row = byRow.get(key) || { v, items: [] };
+        const key = Math.round(v * 1e4), row = byRow.get(key) || { v, items: [], parts: new Set() };
         row.items.push(...items);
+        row.parts.add(part);
         byRow.set(key, row);
       }
-    }
-    const rows = [...byRow.values()].sort((x, y) => x.v - y.v);
+    };
+    let rows, broken;
+    do {
+      byRow = new Map();
+      taken = [];
+      for (const part of new Set(group)) place(part);
+      rows = [...byRow.values()].sort((x, y) => x.v - y.v);
+      broken = rows.findIndex(({ v }, i) => i && v - rows[i - 1].v < p.pitch - 1e-3);
+      if (broken > 0) {
+        const [first, ...others] = new Set([...rows[broken - 1].parts, ...rows[broken].parts]);
+        group.forEach((part, i) => { if (others.includes(part)) group[i] = first; });
+      }
+    } while (broken > 0);
     for (const { items } of rows) items.sort((x, y) => x.u - y.u);
     return build(rows);
   }
@@ -984,22 +998,35 @@ export function tableBreakdown(sizes, fmt = String) {
 /** Totals for a filled layout, skipping removed modules. */
 export function summary(result, p, removed = new Set(), boundary = null) {
   let modules = 0, tables = 0;
-  const rows = new Set();
+  const lines = new Map();       // plot → where its rows stand, also of tables moved or copied by hand
   const bySize = new Map();
+  const [from, to] = result.tables[0]?.corners || [[0, 0], [1, 0]], along = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  const lineOf = ([x, y]) => (y * (to[0] - from[0]) - x * (to[1] - from[1])) / along;
   for (const t of result.tables) {
     let n = 0;
     for (const m of t.modules) if (!removed.has(m.key)) n++;
-    if (n) { tables++; rows.add(t.row); bySize.set(n, (bySize.get(n) || 0) + 1); }
+    if (n) {
+      tables++;
+      bySize.set(n, (bySize.get(n) || 0) + 1);
+      const plot = /^(.*):/.exec(t.row)?.[1] ?? '';      // results.js names a row "plot:row"
+      if (!lines.has(plot)) lines.set(plot, []);
+      lines.get(plot).push(lineOf(t.corners[0]));
+    }
     modules += n;
   }
   const g = result.geom;
+  let rows = 0;
+  for (const list of lines.values()) {
+    let at = -Infinity;
+    for (const v of list.sort((x, y) => x - y)) if (v - at > g.a / 2) { rows++; at = v; }
+  }
   const site = boundary && boundary.length >= 3 ? area(boundary) : 0;
   return {
     modules,
     tables,
     // [[modules per table, tables]], largest tables first (live modules only)
     tableSizes: [...bySize].sort((x, y) => y[0] - x[0]),
-    rows: rows.size,
+    rows,
     kwp: (modules * p.wp) / 1000,
     siteArea: site,
     gcr: p.pitch > 0 ? g.D / p.pitch : NaN,

@@ -5,7 +5,7 @@
 import { landArea } from './geo.js?v=__BUILD__';
 import { parsePoint, parsePointList } from './coord-text.js?v=__BUILD__';
 import { parsePlots } from './plots-file.js?v=__BUILD__';
-import { createImported } from './imported.js?v=__BUILD__';
+import { boundaryCrosses, createImported } from './imported.js?v=__BUILD__';
 import { systemRead } from './source-notes.js?v=__BUILD__';
 import { emptyEdits } from './edit.js?v=__BUILD__';
 import { hasSavedView } from './state.js?v=__BUILD__';
@@ -24,7 +24,8 @@ export function createProject(app) {
     if (!state.origin) state.origin = siteCentre(r);
     app.siteChanged();
     app.select({ kind: 'site', ids: new Set([state.sites.length - 1]) });
-    toast(t('ly.toast.site', { a: fmtSurvey(landArea(r)) }));
+    if (boundaryCrosses(r)) toast(t('ly.err.self', { n: state.sites.length }), 5000);
+    else toast(t('ly.toast.site', { a: fmtSurvey(landArea(r)) }));
   }
 
   /* ── search ──────────────────────────────────────────────────────── */
@@ -89,6 +90,8 @@ export function createProject(app) {
     let data;
     try { data = JSON.parse(text); } catch { /* may be KML */ }
     if (data?.ymp === 'layout') {
+      if (app.hasWork() && !window.confirm(t('ly.open.replace'))) return;
+      $('#ly-ul-err').textContent = '';
       clearProjectSession();
       Object.assign(state, projectDefaults());
       loadState(data);
@@ -132,6 +135,10 @@ export function createProject(app) {
     mapEl.focus();
   });
 
+  /** Is there a project that another one would replace? */
+  const hasWork = () => Boolean(state.sites.length || state.zones.length || state.roads.length || state.storage.length
+    || state.manualElectrical.inverters.length || state.manualElectrical.substations.length);
+
   function afterLoad() {
     const { lon, lat, z } = state.view;
     map.setBasemap(state.basemap);
@@ -163,5 +170,5 @@ export function createProject(app) {
     app.closeTerrain();
   }
 
-  return { addSite, moveOnto, refreshSource, afterLoad, clearProjectSession };
+  return { addSite, moveOnto, refreshSource, afterLoad, hasWork, clearProjectSession };
 }

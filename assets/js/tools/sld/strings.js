@@ -51,6 +51,7 @@ registerStrings({
     'sld.route.note': 'Η όδευση γίνεται αυτόματα, με ορθές γωνίες και χωρίς να περνά από σύμβολα.',
     'sld.eg': 'π.χ. {v}',
     // status
+    'sld.linknote': 'Το σχέδιο δεν περιέχεται στον σύνδεσμο. Στείλε το αρχείο από την «Αποθήκευση».',
     'sld.st.saved': 'Αποθηκεύτηκε στον browser',
     'sld.st.nosave': 'Η αυτόματη αποθήκευση δεν είναι διαθέσιμη — κράτα αντίγραφο με «Αποθήκευση»',
     'sld.st.added': 'Προστέθηκε: {name}',
@@ -123,6 +124,7 @@ registerStrings({
     'sld.ticks': 'Oblique strokes for the number of conductors', 'sld.labelpos': 'Label position',
     'sld.route.note': 'Routing is automatic, with right angles and never through symbols.',
     'sld.eg': 'e.g. {v}',
+    'sld.linknote': 'The drawing is not in the link. Send the file from “Save”.',
     'sld.st.saved': 'Saved in the browser',
     'sld.st.nosave': 'Autosave is not available — keep a copy with “Save”',
     'sld.st.added': 'Added: {name}',

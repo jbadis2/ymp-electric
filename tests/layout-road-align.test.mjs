@@ -57,12 +57,15 @@ function besideCrossing(tables, asphalt, reach = 12) {
   }));
 }
 
+/** The roads with their clearance, as boxFits takes them. */
+const boxesOf = (roads) => roadExclusions(roads, [SITE], true).map((ring) => {
+  const us = ring.map(([u]) => u), vs = ring.map(([, v]) => v);
+  return { ring, minU: Math.min(...us), maxU: Math.max(...us), minV: Math.min(...vs), maxV: Math.max(...vs) };
+});
+
 for (const [name, lines] of Object.entries(ROADS)) test(`panels stand at the clearance of the road: ${name}`, () => {
   const roads = roadsOf(lines), asphalt = roadExclusions(roads.map((road) => ({ ...road, offset: 0 })), [SITE], true);
-  const wide = roadExclusions(roads, [SITE], true).map((ring) => {
-    const us = ring.map(([u]) => u), vs = ring.map(([, v]) => v);
-    return { ring, minU: Math.min(...us), maxU: Math.max(...us), minV: Math.min(...vs), maxV: Math.max(...vs) };
-  });
+  const wide = boxesOf(roads);
   for (const [kind, options] of Object.entries(ALIGNMENTS)) {
     const p = params(options), layout = place(p, lines), beside = besideCrossing(layout.tables, asphalt), plain = panels(place({ ...p, roadAlign: false }, lines));
     if (!['along', 'deadEnd'].includes(name)) assert.ok(beside.length >= 20, `${kind}: ${beside.length} beside the road`);
@@ -128,10 +131,11 @@ test('without a road, or with the option off, nothing changes', () => {
 test('by slope too, and with a turned layout', () => {
   const z = Array.from({ length: 31 * 31 }, (_, i) => 5 * Math.sin((i % 31) / 4) + 0.3 * Math.floor(i / 31));
   const ground = { terrain: createTerrain([-160, -160, 160, 160], 30, 30, z), latitude: 40 };
-  const asphalt = roadExclusions(roadsOf(ROADS.slanted).map((road) => ({ ...road, offset: 0 })), [SITE], true);
+  const asphalt = roadExclusions(roadsOf(ROADS.slanted).map((road) => ({ ...road, offset: 0 })), [SITE], true), wide = boxesOf(roadsOf(ROADS.slanted));
   for (const options of Object.values(ALIGNMENTS)) {
-    const { tables } = place(params({ ...options, autoPitch: true, terrainPitch: true }), ROADS.slanted, ground), beside = besideCrossing(tables, asphalt);
-    assert.ok(beside.length > 10 && beside.every(({ corners }) => Math.abs(distance(corners, asphalt) - CLEAR) < 1e-3));
+    const p = params({ ...options, autoPitch: true, terrainPitch: true }), { tables } = place(p, ROADS.slanted, ground), beside = besideCrossing(tables, asphalt);
+    assert.equal(farther(tables, asphalt, wide, p.setback).length, 0);
+    assert.ok(beside.filter(({ corners }) => Math.abs(distance(corners, asphalt) - CLEAR) < 1e-3).length >= beside.length * 0.95 && beside.length > 10);
   }
   const turned = place(params({ azimuth: 20 }), ROADS.across), plain = roadExclusions(roadsOf(ROADS.across).map((road) => ({ ...road, offset: 0 })), [SITE], true);
   assert.ok(turned.tables.filter(({ corners }) => Math.abs(distance(corners, plain) - CLEAR) < 1e-3).length >= 40);

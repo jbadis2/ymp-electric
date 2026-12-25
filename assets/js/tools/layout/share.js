@@ -10,6 +10,7 @@ import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD_
 import { parseManualElectrical } from './manual-electrical.js?v=__BUILD__';
 import { parseStorage } from './storage.js?v=__BUILD__';
 import { hasEdits, parseEdits } from './edit.js?v=__BUILD__';
+import { fillKeepouts } from './substation.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
 const ADDRESS_KEY = 'ymp:layout-address';
@@ -70,7 +71,10 @@ export function createShare(app) {
       [strings, inverters, trenches].some((list) => list?.length) && t('ly.link.electrical'),
       state.underlay && t('ly.link.dxf'),
     ].filter(Boolean);
-    return out.length ? t('ly.link.without', { list: out.join(', ') }) : '';
+    // whoever opens the link fills with the inputs and substations as they are now
+    const { fill } = state, keep = fill && fillKeepouts(state.manualElectrical.substations, fill.params.keepout);
+    const outdated = state.filled && fill && (app.stale || JSON.stringify(keep) !== JSON.stringify(fill.keep || []));
+    return [out.length && t('ly.link.without', { list: out.join(', ') }), outdated && t('ly.link.stale')].filter(Boolean).join(' ');
   }
   function hashParams() {
     const p = new URLSearchParams();
@@ -117,8 +121,11 @@ export function createShare(app) {
     if (p && linkDialog.returnValue === 'link') openLink(p);
     app.changed?.({ immediate: true });
   });
-  function ask(p) {
+  function ask(p, title) {
     linked = p;
+    const heading = $('#ly-link-title');
+    heading.dataset.i18n = title;
+    heading.textContent = t(title);
     linkDialog.returnValue = 'mine';
     // the shell shows the tool after applyHash
     setTimeout(() => { if (!linkDialog.open) linkDialog.showModal(); });
@@ -135,7 +142,7 @@ export function createShare(app) {
     const sites = linkSites(p);
     const v = (p.get('v') || '').split(',').map(Number);
     // The address bar repeats this browser's own state, or carries no layout: then the saved work
-    // is kept as it is. A link with other sites replaces it; one with another design of the same sites asks.
+    // is kept as it is. A link with other sites, or with another design of the same sites, asks first.
     if (!sites.length || sameSites(sites, state.sites)) {
       if (!state.sites.length && !state.aoi && v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
       if (!sites.length && !state.sites.length && !state.zones.length && !state.roads.length && !state.storage.length) {
@@ -145,10 +152,11 @@ export function createShare(app) {
       app.afterLoad();
       const own = known && known === address();
       known = '';
-      if (linkDialog && sites.length && !own && design(p) !== design(hashParams())) ask(p);
+      if (linkDialog && sites.length && !own && design(p) !== design(hashParams())) ask(p, 'ly.link.other');
       return;
     }
-    openLink(p);
+    known = '';
+    if (linkDialog && app.hasWork?.()) { app.afterLoad(); ask(p, 'ly.link.replace'); } else openLink(p);
   }
   function openLink(p) {
     const sites = linkSites(p), v = (p.get('v') || '').split(',').map(Number);

@@ -378,7 +378,7 @@ export function createResults(app) {
   }
   function runFill() {
     // one undo step brings back the panels on the map, the manual edits and the values they were made with
-    const before = app.geomState(designOfFill(state, F.plain.format)), { edits, fill: previous } = state;
+    const before = app.geomState(designOfFill(state, F.plain.format)), { edits, fill: previous, removed } = state;
     // a new fill starts from scratch: manual table edits are lost (after asking)
     if (hasEdits(edits)) {
       if (!window.confirm(t('ly.edit.discard'))) return;
@@ -391,7 +391,9 @@ export function createResults(app) {
     app.syncEditUi();
     if (lastError) { toast(lastError); return; }
     const lost = app.electricalSolution.strings.filter(({ pending }) => pending).length;
-    if (lost) app.toastUndo(t('ly.refill.lost', { n: F.int.format(lost) }));
+    const back = removed.size - state.removed.size;
+    const notes = [lost && t('ly.refill.lost', { n: F.int.format(lost) }), back > 0 && t('ly.refill.back', { n: F.int.format(back) })].filter(Boolean);
+    if (notes.length) app.toastUndo(notes.join(' · '));
   }
   $('#ly-fill').addEventListener('click', async () => {
     cancelCalc();                                 // a value just typed is read now, not after the fill

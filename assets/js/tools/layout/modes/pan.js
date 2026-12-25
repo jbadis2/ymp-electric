@@ -96,7 +96,7 @@ export function createPanMode(app) {
       if (isRoad(drag.ring)) { app.dragRoadPoint(pt); return; }
       const ring = ringRef(drag.ring), snap = snapCorner(pt, ring), to = [snap.lon, snap.lat];
       if (!insideAoi(...to)) return;
-      if (!drag.pushed) { app.select(null); pushHistory(); drag.pushed = true; }
+      if (!drag.pushed) { app.select(null); pushHistory(); drag.pushed = true; drag.before = [...ring]; }
       if (drag.kind === 'mid') {
         drag.index++;
         ring.splice(drag.index, 0, to);
@@ -140,8 +140,15 @@ export function createPanMode(app) {
       app.tableDrag = null;
       app.electricalBox = null;
       if (isRoad(app.dragging?.ring)) app.cancelRoadPoint();
-      if (app.dragging?.pushed) app.siteChanged();
+      const drag = app.dragging;
       app.dragging = null;
+      if (!drag?.pushed) return;
+      const ring = ringRef(drag.ring);         // the corner goes back to where it was
+      ring?.splice(0, ring.length, ...drag.before);
+      app.selectedVertex = null;
+      app.dropHistory();
+      app.siteChanged();
+      app.syncEditUi();
     },
     click(pt) { if (insideAoi(pt.lon, pt.lat)) app.pickAt(pt, true); },
     dblclick(pt) {

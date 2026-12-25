@@ -13,6 +13,7 @@ import { TITLE_FIELDS, tbCaption, FRAME_STYLES, frameStyle } from './sheet.js?v=
 import { exampleDoc, emptyDoc } from './example.js?v=__BUILD__';
 import { symName, symLabel } from './strings.js?v=__BUILD__';
 import { t as tr, getLang } from '../../i18n.js?v=__BUILD__';
+import { letterOf } from '../../keys.js?v=__BUILD__';
 
 const STORE_KEY = 'ymp:sld:v1';
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -37,7 +38,8 @@ const hist = { past: [], future: [], key: null, t: 0 };
 
 
 function validDoc(d) {
-  return d && typeof d === 'object' && d.sheet && Array.isArray(d.elements) && Array.isArray(d.wires);
+  return d && typeof d === 'object' && d.sheet && Array.isArray(d.elements) && Array.isArray(d.wires)
+    && d.elements.every((e) => e && (['box', 'text', 'inverter2'].includes(e.type) || SYMBOLS[e.type]));
 }
 
 // Brings drawings saved by older versions up to date:
@@ -97,17 +99,23 @@ function loadInitial() {
 }
 
 let saveTimer = null;
+function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(state.doc));
+    setStatus(tr('sld.st.saved'), 'ok');
+  } catch {
+    setStatus(tr('sld.st.nosave'), 'warn');
+  }
+}
 function autosave() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(state.doc));
-      setStatus(tr('sld.st.saved'), 'ok');
-    } catch {
-      setStatus(tr('sld.st.nosave'), 'warn');
-    }
-  }, 400);
+  saveTimer = setTimeout(saveNow, 400);
 }
+window.addEventListener('pagehide', () => { if (saveTimer) saveNow(); });
+// The browser's own print command prints the sheet as it is now, like the button.
+window.addEventListener('beforeprint', () => { if (document.documentElement.dataset.tool === 'sld') openPreview(); });
 
 // Commit a change with undo history. Changes with the same key within 1.5 s
 // (e.g. typing in one field) merge into one undo step.
@@ -553,7 +561,7 @@ function guessKind(a, b) {
 window.addEventListener('keydown', (e) => {
   if (root.hidden) return;
   if (e.target.closest?.('input, textarea, select')) return;
-  const k = e.key.toLowerCase();
+  const k = letterOf(e);
   const mod = e.ctrlKey || e.metaKey;
   if (!preview.hidden) {                       // sheet preview open: only Esc / Ctrl+P
     if (k === 'escape') closePreview();
@@ -950,6 +958,7 @@ return {
   // #tool=sld&view=sheet opens the sheet preview (the drawing itself stays in the browser).
   hashParams() { const p = new URLSearchParams(); if (!preview.hidden) p.set('view', 'sheet'); return p; },
   applyHash(p) { if (p.get('view') === 'sheet') sheetFromLink = true; else if (!preview.hidden) closePreview(); },
+  shareNote: () => tr('sld.linknote'),
   // The shell's "Print / PDF" button prints the sheet.
   print() { openPreview(); window.print(); },
 };

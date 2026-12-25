@@ -7,7 +7,7 @@ import { createHitTest } from '../assets/js/tools/layout/hit.js';
 import { createSelection } from '../assets/js/tools/layout/selection.js';
 import { createPanMode } from '../assets/js/tools/layout/modes/pan.js';
 import { createRoadMode } from '../assets/js/tools/layout/modes/road.js';
-import { localFrame, lonLatToMerc, mercToLonLat } from '../assets/js/tools/layout/geo.js';
+import { localFrame, lonLatToMerc, mercToLonLat, planFrame } from '../assets/js/tools/layout/geo.js';
 import { boundaryAt, grabPoint, neighbours, onNeighbour, parseShift, roadUnder, shiftFor, sideOf, visibleHandles, withJoinedEnds } from '../assets/js/tools/layout/road-edit.js';
 
 const origin = [23.9, 38.4];
@@ -242,7 +242,10 @@ test('a dragged point snaps like a drawn one, to the others but not to its own r
   app.recompute();
   f.click(0, 25);
   f.drag([0, 10], [1, 0.8]);
-  assert.deepEqual(f.points(1), [[0, 0], [0, 30]], 'the axis of the other road, straight on to it');
+  // straight on as the rows of the first fill will run: on the grid, 0.06° from true north here
+  const north = planFrame(...origin), [x0, y0] = north.toLocal(...at(0, 0)), [x1, y1] = north.toLocal(...at(0, 30));
+  assert.deepEqual(f.points(1), [[Math.round((x1 - x0) * 100) / 100, 0], [0, 30]], 'the axis of the other road, straight on to it');
+  assert.ok(Math.abs(f.points(1)[0][0]) < 0.05 && y1 > y0);
   f.drag([0, 0], [4, 0.8]);
   assert.deepEqual(f.points(1), [[4, 0], [0, 30]], 'away from its line, the nearest point of the axis');
   f.drag([4, 0], [59, 39]);
@@ -614,4 +617,33 @@ test('a double or a right click deletes a corner only on its handle, and offers 
   assert.deepEqual([state.sites[0].length, f.undos.length], [3, 2]);
   pan.context(f.pt(-40, -20));
   assert.deepEqual([state.sites[0].length, f.undos.length, f.toasts.length], [3, 2, 1], 'three corners remain');
+});
+
+test('undo while a plot is drawn takes back its last point; a corner drag given up leaves the plot as it was', (context) => {
+  const f = fixture(context), { app, state } = f;
+  state.origin = origin;
+  state.sites = [[at(-60, -40), at(60, -40), at(60, 40), at(-60, 40)]];
+  for (const mode of ['draw', 'zone']) {
+    app.mode = mode;
+    app.drawing = [at(0, 0), at(10, 0), at(10, 10)];
+    app.redo();
+    app.undo();
+    assert.deepEqual([app.drawing.length, state.sites.length], [2, 1], mode);
+  }
+  app.mode = 'pan';
+  app.drawing = null;
+  const before = structuredClone(state.sites);
+  for (const giveUp of [() => app.undo(), () => f.pan.cancel()]) {
+    app.pushHistory();
+    app.selectedSite = 0;
+    app.dragging = { ring: 's0', kind: 'vertex', index: 2, from: f.pt(60, 40), sx: f.pt(60, 40).sx, sy: f.pt(60, 40).sy };
+    f.pan.drag(f.pt(80, 55));
+    assert.notDeepEqual(state.sites, before);
+    giveUp();
+    f.pan.up(f.pt(80, 55), true);
+    assert.deepEqual([app.dragging, state.sites], [null, before]);
+    app.undo();
+    assert.deepEqual(state.sites, before, 'the step before it, not the drag');
+    assert.equal(app.$('#ly-undo').disabled, true);
+  }
 });

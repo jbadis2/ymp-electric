@@ -106,7 +106,7 @@ export function terrainSpacing({ terrain, latitude }, p, g, toXY) {
       }
       return joined.map(([a, b]) => edge(a, b - a, v, false));
     };
-    // an exact search starts just before the place that quick heights find
+    // quick heights only find the place roughly, sometimes too far: the exact search starts over
     // v = from + cm / 100: whole centimetres from the row in front, as with a single pitch
     let from = v0, cm = 0, least = 0, quick = true, previous = null;
     for (let v = v0; v + g.a <= vMax + 1e-9; v = from + cm / 100) {
@@ -127,7 +127,7 @@ export function terrainSpacing({ terrain, latitude }, p, g, toXY) {
         }
       }
       if (shade > TOLERANCE) { cm += advance(shade); continue; }
-      if (quick && exact) { quick = false; cm = Math.max(least, cm - 5); continue; }
+      if (quick && exact) { quick = false; cm = least; continue; }
       const pitch = previous === null ? undefined : v - previous;
       const highest = Math.max(...line.map((t) => Math.max(t.z0, t.z1)));
       placed.push({ v, line, top: highest, items: pitch ? items.map((item) => ({ ...item, pitch })) : items });

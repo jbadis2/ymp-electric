@@ -14,6 +14,7 @@
  */
 import { wgsToEgsa } from './geo.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
+import { letterOf } from '../../keys.js?v=__BUILD__';
 
 export function createInteraction(app) {
   const {
@@ -117,7 +118,7 @@ export function createInteraction(app) {
 
   /* ── keyboard: shortcuts, then the mode's keys, then the common keys ── */
   function undoKey(e) {
-    const k = (e.ctrlKey || e.metaKey) && !e.altKey ? e.key.toLowerCase() : '';
+    const k = (e.ctrlKey || e.metaKey) && !e.altKey ? letterOf(e) : '';
     if (k !== 'z' && k !== 'y') return false;
     if (k === 'y' || e.shiftKey) redo(); else undo();
     return true;
@@ -125,7 +126,7 @@ export function createInteraction(app) {
   function mapKey(e) {
     const k = e.key;
     if (undoKey(e)) { /* undo or redo */ }
-    else if ((e.ctrlKey || e.metaKey) && (k === 'a' || k === 'A')) {
+    else if ((e.ctrlKey || e.metaKey) && letterOf(e) === 'a') {
       if (!app.layout) return;
       if (app.mode === 'electrical' && electricalControls.copying()) { e.preventDefault(); electricalControls.allTargets(); return; }
       if (app.mode !== 'select') setMode('select');

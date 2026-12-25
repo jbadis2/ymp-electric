@@ -7,7 +7,7 @@
 import { MAX_SHIFT, nearestRoadEdge, parseRoad, roadCentreline } from '../roads.js?v=__BUILD__';
 import { boundaryAt, grabPoint, neighbours, onNeighbour, parseShift, sideOf, withJoinedEnds } from '../road-edit.js?v=__BUILD__';
 import { draggedPointLines, layoutAxes, nextPointLines, trackPoint } from '../guides.js?v=__BUILD__';
-import { localFrame } from '../geo.js?v=__BUILD__';
+import { localFrame, planFrame } from '../geo.js?v=__BUILD__';
 import { parseNum, t } from '../../../i18n.js?v=__BUILD__';
 
 const DEFAULT_ROAD = { width: 4, offset: 0 };
@@ -227,8 +227,10 @@ export function createRoadMode(app) {
   const pickPoint = (ring, index) => app.select({ kind: 'corner', ids: new Set([0]), vertex: { ring, index } });
   /** The directions a road can keep to with nothing before it: the rows of the panels, then the map. */
   function axesAt(frame, anchor) {
-    const { frame: plan, params } = app.layout || {}, o = plan?.toLocal(...anchor);
-    const rows = plan ? layoutAxes(params.azimuth).map(([x, y]) => {
+    // before the first fill, the rows as the inputs will place them
+    const plan = app.layout?.frame || (state.origin && planFrame(...state.origin)), o = plan?.toLocal(...anchor);
+    const azimuth = app.layout ? app.layout.params.azimuth : parseNum(state.inputs?.azimuth) || 0;
+    const rows = plan ? layoutAxes(azimuth).map(([x, y]) => {
       const [dx, dy] = frame.toLocal(...plan.toLonLat(o[0] + 100 * x, o[1] + 100 * y)), length = Math.hypot(dx, dy);
       return [dx / length, dy / length];
     }) : [];

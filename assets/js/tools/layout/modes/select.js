@@ -7,6 +7,7 @@ import { isAdd } from '../selection-rules.js?v=__BUILD__';
 import { moveTables, followRemoved, copyTables, deleteTables } from '../edit.js?v=__BUILD__';
 import { boxOf, boxesOf, layoutAxes, toRows, trackTable } from '../guides.js?v=__BUILD__';
 import { t } from '../../../i18n.js?v=__BUILD__';
+import { letterOf } from '../../../keys.js?v=__BUILD__';
 
 export function createSelectMode(app) {
   const { $, F, state, mapEl, statusMsg, map, pushHistory, scr, liveTable, tableAt, tablesInBox, localDelta, snapPt } = app;
@@ -173,7 +174,7 @@ export function createSelectMode(app) {
 
   /** Keys of the select mode (AutoCAD-like); true when the key was used. */
   function selectKey(e) {
-    const k = e.key, ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key, letter = letterOf(e), ctrl = e.ctrlKey || e.metaKey;
     if (k === 'Escape') {
       if (app.tableDrag || app.selBox) { app.tableDrag = null; app.selBox = null; map.redraw(); }
       else if (app.cmd) endCmd();
@@ -182,17 +183,17 @@ export function createSelectMode(app) {
       return true;
     }
     if (k === 'Enter' && app.cmd) { endCmd(); return true; }
-    if (ctrl && (k === 'c' || k === 'C')) { copyToClipboard(); return true; }
-    if (ctrl && (k === 'v' || k === 'V')) { startCmd('paste'); return true; }
+    if (ctrl && letter === 'c') { copyToClipboard(); return true; }
+    if (ctrl && letter === 'v') { startCmd('paste'); return true; }
     if (ctrl || e.altKey) return false;
-    if (k === 'm' || k === 'M') { startCmd('move'); return true; }
-    if (k === 'c' || k === 'C') { startCmd('copy'); return true; }
+    if (letter === 'm') { startCmd('move'); return true; }
+    if (letter === 'c') { startCmd('copy'); return true; }
     if (k.startsWith('Arrow') && app.selection.size && !app.cmd && !app.tableDrag) { nudge(k, e.shiftKey); return true; }
     return false;
   }
   /** The table keys while the default tool or the hand has tables selected (or copied ones to paste). */
   function selectionKey(e) {
-    const paste = (e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V');
+    const paste = (e.ctrlKey || e.metaKey) && letterOf(e) === 'v';
     return (app.selection.size > 0 || (paste && Boolean(app.clipboard))) && selectKey(e);
   }
   for (const [id, fn] of [['#ly-sel-move', () => startCmd('move')], ['#ly-sel-copy', () => startCmd('copy')], ['#ly-cmd-end', endCmd]]) {

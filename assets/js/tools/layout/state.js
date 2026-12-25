@@ -11,6 +11,7 @@ import { manualElectricalFromProject, parseManualElectrical } from './manual-ele
 import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD__';
 import { parseStorage } from './storage.js?v=__BUILD__';
 import { designOf } from './design-inputs.js?v=__BUILD__';
+import { t } from '../../i18n.js?v=__BUILD__';
 import { parseGround } from './terrain-pitch.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:layout:v1';
@@ -141,11 +142,17 @@ export function createStore(app) {
     project: state.project, sheet: state.sheet, aoi: state.aoi, underlay: state.underlay,
   });
   try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { /* defaults */ }
-  let saveTimer = null;
+  let saveTimer = null, unsaved = false;      // unsaved: the browser has no room for this project (or blocks storage)
   const writeSnapshot = () => {
     clearTimeout(saveTimer);
     saveTimer = null;
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* full or blocked */ }
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot()));
+      unsaved = false;
+    } catch {
+      if (!unsaved) app.toast?.(t('ly.err.nosave'), 9000);
+      unsaved = true;
+    }
   };
   const save = (immediate = false) => {
     if (immediate) writeSnapshot();
@@ -155,6 +162,10 @@ export function createStore(app) {
     }
   };
   window.addEventListener('pagehide', () => { if (saveTimer !== null) writeSnapshot(); });
+  window.addEventListener('beforeunload', (e) => {
+    if (saveTimer !== null) writeSnapshot();
+    if (unsaved && state.sites.length) e.preventDefault();       // the browser asks before the work is lost
+  });
 
   function siteCentre(ring) {
     const lon0 = ring.reduce((s, p) => s + p[0], 0) / ring.length, lat0 = ring.reduce((s, p) => s + p[1], 0) / ring.length;
@@ -213,8 +224,20 @@ export function createStore(app) {
     app.onHistory?.();
   }
   // while a road is drawn, undo takes back its last point: the road is not lost, nor the work before it
-  const undo = () => { if (app.drawingRoad?.()) app.popPoint(); else restoreGeom(undoStack, redoStack); };
-  const redo = () => { if (!app.drawingRoad?.()) restoreGeom(redoStack, undoStack); };
+  // a plot or zone being drawn likewise; and a corner still being dragged goes back to where it was
+  const drawing = () => (app.mode === 'draw' || app.mode === 'zone') && app.drawing?.length > 0;
+  const undo = () => {
+    if (app.drawingRoad?.()) app.popPoint();
+    else if (drawing()) { app.drawing.pop(); app.map.redraw(); }
+    else if (app.dragging?.pushed) { app.modes.pan.cancel(); app.map.redraw(); }
+    else restoreGeom(undoStack, redoStack);
+  };
+  const redo = () => { if (!app.drawingRoad?.() && !drawing() && !app.dragging?.pushed) restoreGeom(redoStack, undoStack); };
+  /** Takes back the last pushHistory() of a change that was given up. */
+  function dropHistory() {
+    undoStack.pop();
+    syncHistory();
+  }
   function syncHistory() {
     $('#ly-undo').disabled = !undoStack.length;
     $('#ly-redo').disabled = !redoStack.length;
@@ -227,7 +250,7 @@ export function createStore(app) {
   $('#ly-redo').addEventListener('click', redo);
 
   return {
-    projectDefaults, state, loadState, snapshot, save, siteCentre, geomState, pushHistory, undo, redo, syncHistory,
+    projectDefaults, state, loadState, snapshot, save, siteCentre, geomState, pushHistory, dropHistory, undo, redo, syncHistory,
     clearHistory,
   };
 }
