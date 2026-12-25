@@ -114,7 +114,7 @@ export const MEADOW = `
       vec4 a = NOISE_AT(p / 263.), b = NOISE_AT(p.yx / 71. + .31), c = NOISE_AT(p / 19.);
       float lush = a.x * .46 + b.x * .36 + c.x * .18;
       bare = smoothstep(.60, .80, b.y * .50 + c.y * .36 + a.y * .14);
-      vec3 tint = mix(vec3(1.30, 1.06, 1.05), vec3(.78, .94, .96), smoothstep(.28, .64, lush));
+      vec3 tint = mix(vec3(1.14, 1.02, 1.05), vec3(.76, .92, .92), smoothstep(.28, .64, lush));
       return tint * (.84 + .32 * c.z) * mix(vec3(1.), vec3(.74, .84, .80), smoothstep(.60, .8, c.w));
     }
     #endif

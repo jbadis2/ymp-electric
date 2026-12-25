@@ -59,7 +59,7 @@ export const PANEL_SURFACES = `
       }
       float id = grain(floor(rgb.xy * 255. + .5) + floor(rgb.z * 255. + .5) * 17.);
       vec3 cell = tint * (.88 + .24 * id);
-      float frame = max(line(border.x, .010, px.x), line(border.y, .010, px.y));
+      float frame = max(line(border.x, .008, px.x), line(border.y, .008, px.y));
       vec2 column = floor(q / CELL);
       float close = smoothstep(18., 45., pixelsPerMetre);
       cell *= 1. + .16 * close * (grain(column + step(p.y, SIZE.y * .5) * 31. + id * 57.) - .5);
@@ -72,7 +72,7 @@ export const PANEL_SURFACES = `
       gap = max(gap, clamp((.007 - corner.x - corner.y) / (px.x + px.y) + .5, 0., 1.) * (1. - smoothstep(.003, .008, px.x + px.y)));
       float wires = lines(q.x + .0091, .0182, .00045, px.x);
       cell += vec3(.052, .060, .070) * wires;
-      cell = mix(cell, vec3(.120, .142, .178) + tint * .5, gap * .72);
+      cell = mix(cell, vec3(.085, .104, .138) + tint * .5, gap * .66);
 
       // Every module sits a hair off the plane of its table, so the sky breaks at the joints.
       vec3 m = normalize(n + .011 * vec3(id - .5, fract(id * 7.3) - .5, 0.));
@@ -86,7 +86,7 @@ export const PANEL_SURFACES = `
       vec3 light = lighting(n);
       vec3 coated = (cell + vec3(.0010, .0032, .0100) + dust * .7 * vec3(.44, .46, .48)) * light
         + mirrored * (fresnel + vec3(.012, .021, .042)) + sunlight * sunlit * (pow(gleam, 1400.) * 26. + pow(gleam, 90.) * .10);
-      return frame > .001 ? mix(coated, metal(vec3(.36, .38, .40), n, .45, .5), frame) : coated;
+      return frame > .001 ? mix(coated, metal(vec3(.27, .29, .31), n, .45, .5), frame) : coated;
     }
 
     // kind 5 galvanised steel; 6 the sides of the module frames and 7 the gaps between them, which

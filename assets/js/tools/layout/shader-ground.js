@@ -53,9 +53,9 @@ export const GROUND_SURFACES = `
       vec2 p = vec2(along, world.z);
       float wave = (field(vec2(along * .045, 3.)) - .5) * .16 + (field(vec2(along * .21, 9.)) - .5) * .05 + (field(p * vec2(1.3, 2.1)) - .5) * .03 * smoothstep(3., 9., pixelsPerMetre);
       float layer = deep + wave;
-      vec3 colour = mix(vec3(.050, .036, .024), vec3(.135, .098, .064), smoothstep(.10, .20, layer));
-      colour = mix(colour, vec3(.175, .138, .098), smoothstep(.36, .42, layer));
-      colour = mix(colour, vec3(.120, .108, .092), smoothstep(.58, .62, layer));
+      vec3 colour = mix(vec3(.050, .036, .024), vec3(.098, .082, .062), smoothstep(.10, .20, layer));
+      colour = mix(colour, vec3(.124, .109, .087), smoothstep(.36, .42, layer));
+      colour = mix(colour, vec3(.112, .106, .095), smoothstep(.58, .62, layer));
       colour = mix(colour, vec3(.155, .150, .140), smoothstep(.78, .84, layer));
       float beds = field(vec2(along * .06 + 7., layer * 34.)) - .5;
       colour *= 1. + .34 * beds;
@@ -69,7 +69,7 @@ export const GROUND_SURFACES = `
       // turf: its blades reach unevenly over the edge
       float hang = max(.16, thick * .018) * (.45 + .75 * field(vec2(along * 1.9, 1.)) + .55 * (field(vec2(along * 13., 5.)) - .5) * smoothstep(8., 26., pixelsPerMetre));
       float turf = 1. - smoothstep(hang - pixel_, hang + pixel_, down);
-      colour = mix(colour, vec3(.075, .098, .030) * (.7 + .5 * field(vec2(along * 7., down * 5.))), turf);
+      colour = mix(colour, vec3(.052, .080, .026) * (.6 + .5 * field(vec2(along * 7., down * 5.))), turf);
       colour *= 1. - .55 * (1. - turf) * smoothstep(hang * 3.2, hang, down);
       return colour * lighting(n) * (.72 + .28 * smoothstep(0., .3, 1. - deep));
     }

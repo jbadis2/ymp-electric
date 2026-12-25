@@ -8,6 +8,7 @@
  */
 import { pointInPolygon } from './fill.js?v=__BUILD__';
 import { pointOnCanvas, rayThrough } from './terrain-camera.js?v=__BUILD__';
+import { groundHit, inSight } from './terrain-ray.js?v=__BUILD__';
 import { boundsOf } from './terrain.js?v=__BUILD__';
 
 const svgEl = (name, attributes, parent) => {
@@ -21,47 +22,6 @@ const MOST_LINES = 14;
 
 /** Metres between contour lines: a round step that gives about 6 to 14 lines. */
 export const contourStep = (relief) => STEPS.find((step) => relief / step <= MOST_LINES) ?? STEPS.at(-1);
-
-/** The part [t0, t1] of a ray inside the block of the scene, or null when it passes by. */
-function across({ width, height, low, high }, from, ray) {
-  let t0 = 0, t1 = Infinity;
-  [[-width / 2, width / 2], [-height / 2, height / 2], [low, high]].forEach(([least, most], i) => {
-    const [a, b] = [(least - from[i]) / ray[i], (most - from[i]) / ray[i]].sort((p, q) => p - q);
-    if (ray[i]) { t0 = Math.max(t0, a); t1 = Math.min(t1, b); } else if (from[i] < least || from[i] > most) t1 = -1;
-  });
-  return t1 > t0 ? [t0, t1] : null;
-}
-
-/** Where a ray first meets the ground, or null: off the block, or on its cut side. */
-export function groundHit(scene, from, ray, steps = 360) {
-  const part = across(scene, from, ray);
-  if (!part) return null;
-  const at = (t) => from.map((value, i) => value + ray[i] * t);
-  const over = (t) => { const [x, y, z] = at(t); return z - scene.groundAt(x, y); };
-  let [above, end] = part;
-  const stride = (end - above) / steps;
-  if (over(above) < 0) return null;
-  for (let i = 1; i <= steps; i++) {
-    let below = i < steps ? above + stride : end;
-    if (over(below) > 0) { above = below; continue; }
-    for (let k = 0; k < 24; k++) { const t = (above + below) / 2; if (over(t) > 0) above = t; else below = t; }
-    const [x, y] = at(below);
-    return [x, y, scene.groundAt(x, y)];
-  }
-  return null;
-}
-
-/** Whether no ground stands between a point on the ground and the camera. */
-export function inSight(scene, point, camera, steps = 140) {
-  const ray = camera.map((value, i) => value - point[i]);
-  const end = Math.min(1, across(scene, point, ray)?.[1] ?? 0);
-  const slack = Math.max(scene.width, scene.height) * 0.002;
-  for (let i = 1; i <= steps; i++) {
-    const t = end * i / steps;
-    if (scene.groundAt(point[0] + ray[0] * t, point[1] + ray[1] * t) > point[2] + ray[2] * t + slack) return false;
-  }
-  return true;
-}
 
 /**
  * The points worth a mark, best first: the highest and the lowest of the plots, then points each

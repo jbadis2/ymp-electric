@@ -1,38 +1,47 @@
 /**
- * PV Layout 3D: the camera. It turns around a target on the ground with a gentle perspective: at
- * the target the scale is that of the zoom, nearer things are a little larger and farther smaller.
+ * PV Layout 3D: the camera. It looks at a target from a distance that its zoom gives: at the target
+ * the scale is that of the zoom, nearer things are larger and farther ones smaller. How it moves is in
+ * terrain-moves.js.
  */
-const HALF_ANGLE = 0.27;        // tangent of half the field of view, on the shorter side
-export const MIN_PITCH = 0.08, MAX_PITCH = 1.52, MIN_ZOOM = 0.55, MAX_ZOOM = 18;
+const HALF_ANGLE = 0.25;        // tangent of half the field of view, on the shorter side
+export const MAX_PITCH = 1.52, MIN_ZOOM = 0.55, MAX_ZOOM = 18;      // the zooms of a view that is fitted to the plots
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const mix = (a, b, t) => a + (b - a) * t;
 
+/** The axes of a camera that looks this way: to its right, up its picture and back from what it sees. */
+export function basis(azimuth, pitch) {
+  const s = Math.sin(azimuth), c = Math.cos(azimuth), u = Math.sin(pitch), v = Math.cos(pitch);
+  return { right: [c, s, 0], up: [-s * u, c * u, v], eye: [s * v, -c * v, u] };
+}
+
+/** The zoom at which the target is this far away, over a block of this half diagonal. */
+export const zoomAt = (distance, span) => span * 1.05 / (distance * HALF_ANGLE);
+
 /**
  * The camera over a scene (metres from the terrain centre, x east, y north, z up). `eye` points
- * from the target to the camera, `sx`/`sy` are screen halves per metre at the target.
+ * from the target to the camera, `sx`/`sy` are screen halves per metre at the target. A target
+ * without a height lies on the ground, and the camera then rises over what would hide it.
  */
-export function cameraFrame({ azimuth, pitch, zoom, target: [tx, ty] = [0, 0] }, scene, clearance, width, height) {
+export function cameraFrame({ azimuth, pitch, zoom, target: [tx, ty, tz] = [0, 0] }, scene, clearance, width, height) {
   const high = Math.max(scene.high, scene.raisedHigh + clearance);
   const span = Math.hypot(scene.width, scene.height, high - scene.low) / 2;
   const scale = zoom / (span * 1.05);
   const distance = 1 / (scale * HALF_ANGLE);
   const groundAt = (x, y) => scene.groundAt?.(x, y) ?? 0;
   // From afar the middle of the block, up close the ground at the target.
-  const target = [tx, ty, mix((scene.low + high) / 2, groundAt(tx, ty), smooth(1.3, 4, zoom))];
-  const s = Math.sin(azimuth), c = Math.cos(azimuth);
+  const target = [tx, ty, tz ?? mix((scene.low + high) / 2, groundAt(tx, ty), smooth(1.3, 4, zoom))];
   const at = (angle) => {
-    const eye = [s * Math.cos(angle), -c * Math.cos(angle), Math.sin(angle)];
-    return { angle, eye, camera: target.map((value, i) => value + eye[i] * distance) };
+    const axes = basis(azimuth, angle);
+    return { angle, ...axes, camera: target.map((value, i) => value + axes.eye[i] * distance) };
   };
   // On sloping ground the camera stays above the hill and the panels behind it.
   let view = at(pitch);
   const buried = ({ camera: [x, y, z] }) => Math.abs(x) < scene.width / 2 && Math.abs(y) < scene.height / 2
     && z < groundAt(x, y) + clearance + 2.5;
-  while (view.angle < MAX_PITCH && buried(view)) view = at(Math.min(MAX_PITCH, view.angle + 0.02));
-  const { eye, camera } = view;
-  const u = Math.sin(view.angle), v = Math.cos(view.angle);
+  while (tz === undefined && view.angle < MAX_PITCH && buried(view)) view = at(Math.min(MAX_PITCH, view.angle + 0.02));
+  const { right, up, eye, camera } = view;
   let near = Infinity, far = 0;
   for (const x of [-0.5, 0.5]) for (const y of [-0.5, 0.5]) for (const z of [scene.low, high]) {
     const d = dot(camera, eye) - dot([x * scene.width, y * scene.height, z], eye);
@@ -40,9 +49,11 @@ export function cameraFrame({ azimuth, pitch, zoom, target: [tx, ty] = [0, 0] },
     far = Math.max(far, d);
   }
   far = Math.max(far, distance) * 1.02 + 1;
-  near = Math.max(near * 0.98 - 1, distance * 0.03);
+  // Near things may be cut only where the camera is not among them.
+  const over = camera[2] - (Math.abs(camera[0]) < scene.width / 2 && Math.abs(camera[1]) < scene.height / 2 ? groundAt(camera[0], camera[1]) : scene.low);
+  near = Math.max(near * 0.98 - 1, Math.min(distance * 0.03, over * 0.2), 0.15);
   return {
-    right: [c, s, 0], up: [-s * u, c * u, v], eye, camera, target, distance, span, scale, near, far, high,
+    right, up, eye, camera, target, distance, span, scale, near, far, high,
     width, height, limits: [scene.width / 2, scene.height / 2],
     sx: scale * Math.min(1, height / width), sy: scale * Math.min(1, width / height),
   };
@@ -91,22 +102,6 @@ const held = ([x, y], zoom, [w, h]) => {
   const part = Math.max(0, Math.min(1, 1.15 - 1.15 / zoom));
   return [Math.max(-w * part, Math.min(w * part, x)), Math.max(-h * part, Math.min(h * part, y))];
 };
-
-/** The view after a zoom by a factor; the ground under `at` (pixels) stays under it. */
-export function zoomed(view, frame, by, at) {
-  const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, view.zoom * by));
-  const point = at && pointOnGround(frame, at), k = view.zoom / zoom;
-  const target = point ? view.target.map((value, i) => point[i] + (value - point[i]) * k) : view.target;
-  return { ...view, zoom, target: held(target, zoom, frame.limits) };
-}
-
-/** The view after the ground is dragged by some pixels. */
-export function panned(view, frame, dx, dy) {
-  const metres = 2 / (Math.min(frame.width, frame.height) * frame.scale);
-  const s = Math.sin(view.azimuth), c = Math.cos(view.azimuth);
-  const across = -dx * metres, along = dy * metres / Math.max(0.35, frame.eye[2]);
-  return { ...view, target: held([view.target[0] + c * across - s * along, view.target[1] + s * across + c * along], view.zoom, frame.limits) };
-}
 
 /**
  * The view from the sun over the whole scene: a matrix from metres to 0..1 (column by column) and

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cameraFrame, fitted, panned, pointOnCanvas, pointOnGround, shadowFrame, zoomed, MAX_ZOOM } from '../assets/js/tools/layout/terrain-camera.js';
+import { cameraFrame, fitted, pointOnCanvas, pointOnGround, seenBlock, shadowFrame } from '../assets/js/tools/layout/terrain-camera.js';
 
 const scene = { width: 200, height: 160, low: -6, high: 4, raisedHigh: 5, sun: [-0.5, -0.5, Math.SQRT1_2] };
 const view = { azimuth: 0.54, pitch: 0.62, zoom: 3, target: [12, -7] };
@@ -28,25 +28,6 @@ test('a point of the canvas and the ground under it agree', () => {
   const [x, y] = project(f, [...ground, f.target[2]]);
   near(x, 900, 1e-4); near(y, 520, 1e-4);
   assert.equal(pointOnGround(cameraFrame({ ...view, pitch: 0.08 }, scene, 0.8, 1280, 800), [640, 0]), null);
-});
-
-test('zoom keeps the ground under the pointer and stays within its limits', () => {
-  const close = { ...view, zoom: 6 };
-  const f = cameraFrame(close, scene, 0.8, 1280, 800), at = [760, 460];
-  const point = pointOnGround(f, at);
-  const after = cameraFrame(zoomed(close, f, 1.5, at), scene, 0.8, 1280, 800);
-  const [x, y] = project(after, [...point, after.target[2]]);
-  near(x, at[0], 1e-3); near(y, at[1], 1e-3);
-  assert.equal(zoomed(close, f, 100, at).zoom, MAX_ZOOM);
-  assert.deepEqual(zoomed(close, f, 1e-3, at).target.map(Math.abs), [0, 0]);   // the whole block is in the middle again
-});
-
-test('dragging moves the ground with the hand and never leaves the block', () => {
-  const f = cameraFrame(view, scene, 0.8, 1280, 800);
-  const moved = cameraFrame(panned(view, f, 50, 0), scene, 0.8, 1280, 800);
-  near(project(moved, f.target)[0], 690, 1e-3);
-  const [x, y] = panned(view, f, -1e6, 1e6).target;
-  assert.ok(Math.abs(x) <= 100 && Math.abs(y) <= 80);
 });
 
 test('a camera close to a hill stays above it', () => {
@@ -79,4 +60,15 @@ test('the opening view frames the plot in wide, tall and narrow windows', () => 
     near(Math.max(across, down), 0.85, 0.01);
     assert.ok(Math.min(...xs) > 0 && Math.max(...xs) < width && Math.min(...ys) > 0 && Math.max(...ys) < height);
   }
+});
+
+test('a refined shadow covers what the camera sees, and all of the block under an open horizon', () => {
+  const close = cameraFrame({ azimuth: 0.4, pitch: 0.8, zoom: 9, target: [20, 10] }, scene, 0.8, 1280, 800);
+  const { matrix: m, texel } = shadowFrame(scene, 0.8, 2048, seenBlock(close, scene, 0.8));
+  assert.ok(texel < shadowFrame(scene, 0.8, 2048).texel / 2);
+  for (const at of [[0, 0], [1280, 0], [0, 800], [1280, 800]]) {
+    const p = [...pointOnGround(close, at), close.target[2]];
+    for (let row = 0; row < 3; row++) assert.ok(Math.abs(m[row] * p[0] + m[4 + row] * p[1] + m[8 + row] * p[2] + m[12 + row] - 0.5) < 0.5);
+  }
+  assert.equal(seenBlock(cameraFrame({ azimuth: 0.4, pitch: 0.05, zoom: 2, target: [0, 0] }, scene, 0.8, 1280, 800), scene, 0.8), null);
 });

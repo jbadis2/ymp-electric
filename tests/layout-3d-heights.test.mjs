@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { besidePoint, comparison, contourStep, groundHit, heightMarks, inSight, thinned } from '../assets/js/tools/layout/terrain-heights.js';
+import { besidePoint, comparison, contourStep, heightMarks, thinned } from '../assets/js/tools/layout/terrain-heights.js';
+import { groundHit, inSight } from '../assets/js/tools/layout/terrain-ray.js';
 import { cameraFrame, pointOnCanvas, rayThrough } from '../assets/js/tools/layout/terrain-camera.js';
 import { createTerrain } from '../assets/js/tools/layout/terrain.js';
 import { terrainScene } from '../assets/js/tools/layout/terrain-scene.js';

@@ -194,7 +194,7 @@ export function terrainRenderer(canvas) {
   const faces = gl.createBuffer(), edges = gl.createBuffer();
   let meadow = null;              // heights and the map of where grass grows, of this scene
   let shadow = null, scene = null, mood = MOODS.dark, painted = null, contours = null;
-  let last = null, part = BASE_PART;
+  let last = null, part = BASE_PART, busy = null;      // busy: the pass the graphics card still works on
   let { width, height } = canvas.getBoundingClientRect();
   function resize(w, h) { width = w; height = h; }
   gl.clearColor(0, 0, 0, 0);
@@ -377,10 +377,9 @@ export function terrainRenderer(canvas) {
     if (!shadow) return;
     bind('shadowMap', shadow.sun.texture);
     gl.uniformMatrix4fv(pass.at('shadowMatrix'), false, shadow.sun.matrix);
-    if (skyward) {
-      bind('skyMap', shadow.sky.texture);
-      gl.uniformMatrix4fv(pass.at('skyMatrix'), false, shadow.sky.matrix);
-    }
+    // Bound for every view: a shadow sampler may not find another kind of texture in its place.
+    if (shadow.sky) bind('skyMap', shadow.sky.texture);
+    if (skyward) gl.uniformMatrix4fv(pass.at('skyMatrix'), false, shadow.sky.matrix);
   }
 
   function drawStudio(frame, jitter, skyward) {
@@ -405,12 +404,16 @@ export function terrainRenderer(canvas) {
   }
   // Blades of grass stand around the target once they are a few pixels tall.
   function drawTufts(frame, jitter, skyward, dense) {
-    const pixelsPerMetre = dense * frame.scale / 2, tall = Math.max(0, Math.min(1, (pixelsPerMetre - 16) / 24));
+    const [x, y, z] = frame.camera, over = z - (Math.abs(x) < scene.width / 2 && Math.abs(y) < scene.height / 2 ? scene.groundAt?.(x, y) ?? 0 : scene.low);
+    // a low camera has its meadow at its feet, however far it looks
+    const low = over * 2.2 < frame.distance, pixelsPerMetre = dense * frame.scale / 2 * (low ? frame.distance / (over * 2.2) : 1);
+    const tall = Math.max(0, Math.min(1, (pixelsPerMetre - 16) / 24));
     if (!tall) return;
     const { grid } = meadow, pass = nature.tufts, cell = Math.max(0.16, Math.min(0.34, 13 / pixelsPerMetre));
     // the patch reaches a little farther behind the target than in front of it
     const ahead = GRASS_CELLS * cell * 0.10, flat = Math.hypot(frame.eye[0], frame.eye[1]) || 1;
-    const middle = [frame.target[0] - frame.eye[0] / flat * ahead, frame.target[1] - frame.eye[1] / flat * ahead];
+    const from = low ? frame.camera : frame.target, by = low ? Math.min(frame.distance, GRASS_CELLS * cell * 0.42) : ahead;
+    const middle = [from[0] - frame.eye[0] / flat * by, from[1] - frame.eye[1] / flat * by];
     gl.useProgram(pass.program);
     cameraOf(pass, frame, jitter);
     shadowsOf(pass, skyward);
@@ -487,6 +490,9 @@ export function terrainRenderer(canvas) {
     if (!last || !film || !shadow?.sky || gl.isContextLost()) return false;
     const { view, clearance, w, h } = last, i = film.count;
     if (i >= PASSES) return false;
+    // One pass at a time, so that a move of the user never waits behind several.
+    if (busy && gl.clientWaitSync(busy, 0, 0) === gl.TIMEOUT_EXPIRED) return true;
+    gl.deleteSync(busy);
     const [u, v] = spread(i), [ju, jv] = spread(i + 17), [su, sv] = spread(i + 5);
     const high = 0.03 + 0.97 * u, flat = Math.sqrt(1 - high * high), turn = v * 2 * Math.PI;
     const skyward = [Math.cos(turn) * flat, Math.sin(turn) * flat, high];
@@ -501,6 +507,8 @@ export function terrainRenderer(canvas) {
     film.closeStill();
     scene.sunNow = null;
     film.show(w, h, mood.exposure, Math.min(1, film.count / 14) ** 1.5);
+    busy = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
     return film.count < PASSES;
   }
   /** A moving view that is slow to draw gives up some sharpness, which the rest brings back. */

@@ -2,13 +2,14 @@ import { localFrame } from './geo.js?v=__BUILD__';
 import { createTerrain, fetchTerrain, MAX_MOUNT_HEIGHT } from './terrain.js?v=__BUILD__';
 import { terrainDesign, terrainScene } from './terrain-scene.js?v=__BUILD__';
 import { terrainRenderer } from './terrain-render.js?v=__BUILD__';
-import { MAX_PITCH, MIN_PITCH, panned, zoomed } from './terrain-camera.js?v=__BUILD__';
+import { approached, dragged, gripped, landed, settled, shifted, turned, walked } from './terrain-moves.js?v=__BUILD__';
 import { createHeights } from './terrain-heights.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
 // The opening view looks this way; its zoom then frames the plots.
-const initialView = { azimuth: 0.54, pitch: 0.6, zoom: 1.36, target: [0, 0] };
-const EASE_MS = 420;
+const initialView = { azimuth: 0.54, pitch: 0.5, zoom: 1.36, target: [0, 0] };
+const EASE_MS = 420, REST_MS = 120;   // REST_MS: a view this long still is made finer
+const TURN = 0.0065, LOOK = 0.0032;   // radians per pixel: around a point, and from where the camera stands
 
 export function createTerrainView(app) {
   const { $, state } = app;
@@ -17,15 +18,22 @@ export function createTerrainView(app) {
   const pending = $('#ly-3d-pending');
   const compass = $('#ly-3d-compass');
   const camera = { ...initialView };
-  let renderer = null, design = null, terrain = null, request = null, cache = null, paint = 0, glide = 0;
+  let renderer = null, design = null, terrain = null, world = null, request = null, cache = null, paint = 0, glide = 0;
   const pointers = new Map();
-  let panning = false, goal = null;
+  let hold = null, goal = null, wheel = null;     // hold: what the hand has taken; wheel: the way it still has to go
   let opening = true;      // still the opening view: it follows the window and the ground
   let frame = null;
+  let drawnAt = 0, finer = 0, rest = 0;
+  const calm = () => { clearTimeout(rest); cancelAnimationFrame(finer); rest = finer = 0; };
+  const refine = () => { finer = renderer?.refine() ? requestAnimationFrame(refine) : 0; };
   const draw = () => {
-    if (!paint) paint = requestAnimationFrame(() => {
+    if (!paint) paint = requestAnimationFrame((now) => {
       paint = 0;
+      calm();
+      if (now - drawnAt < REST_MS) renderer?.pace(now - drawnAt);
+      drawnAt = now;
       renderer?.draw(camera, state.mountHeight);
+      rest = setTimeout(refine, REST_MS);
       if (heights.isOn()) heights.update(cameraNow());
       const bearing = Math.atan2(Math.sin(camera.azimuth), Math.cos(camera.azimuth) * Math.sin(camera.pitch));
       compass?.style.setProperty('--ly-north', `${bearing}rad`);
@@ -41,23 +49,27 @@ export function createTerrainView(app) {
       draw();
     },
   });
-  const settle = () => { cancelAnimationFrame(glide); glide = 0; };
+  const settle = () => { cancelAnimationFrame(glide); glide = 0; goal = wheel = null; };
   const show = (view) => { opening = false; settle(); Object.assign(camera, view); draw(); };
   const openingView = () => renderer?.fit(initialView, state.mountHeight) ?? initialView;
   const frameOpening = () => { if (opening && !glide) Object.assign(camera, openingView()); };
+  const cameraNow = (view = camera) => renderer?.frameOf(view, state.mountHeight);
+  // A view whose target has a height, as those of the free moves.
+  const inSpace = (view) => (view.target.length > 2 ? view : { ...view, target: cameraNow(view)?.target ?? [...view.target, 0] });
   // Buttons ease to their view; a drag or the wheel takes over at once.
   function easeTo(view) {
     settle();
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { show(view); return; }
-    const from = { ...camera }, start = performance.now();
+    const from = inSpace(camera), to = inSpace(view), start = performance.now();
     const turn = Math.atan2(Math.sin(view.azimuth - from.azimuth), Math.cos(view.azimuth - from.azimuth));
     const step = (now) => {
       const part = Math.max(0, Math.min(1, (now - start) / EASE_MS)), k = 1 - (1 - part) ** 3;
       const mix = (a, b) => a + (b - a) * k;
       Object.assign(camera, {
-        azimuth: from.azimuth + turn * k, pitch: mix(from.pitch, view.pitch), zoom: from.zoom * (view.zoom / from.zoom) ** k,
-        target: [mix(from.target[0], view.target[0]), mix(from.target[1], view.target[1])],
+        azimuth: from.azimuth + turn * k, pitch: mix(from.pitch, to.pitch), zoom: from.zoom * (to.zoom / from.zoom) ** k,
+        target: from.target.map((value, i) => mix(value, to.target[i])),
       });
+      if (part >= 1) Object.assign(camera, view);
       draw();
       glide = part < 1 ? requestAnimationFrame(step) : 0;
       if (!glide) goal = null;
@@ -73,7 +85,10 @@ export function createTerrainView(app) {
   const updateScene = (ground) => {
     const scene = terrainScene(ground, design);
     renderer.setScene(scene);
+    world = scene;
     frameOpening();
+    const now = cameraNow();
+    if (now) Object.assign(camera, settled(scene, camera, now));
     terrain = ground;
     draw();
     return scene;
@@ -121,7 +136,8 @@ export function createTerrainView(app) {
     request = null;
     observer.disconnect();
     renderer?.destroy();
-    renderer = terrain = design = frame = null;
+    calm();
+    renderer = terrain = world = design = frame = hold = null;
     relief = '';
     heights.setGround(null);
     pointers.clear();
@@ -193,57 +209,100 @@ export function createTerrainView(app) {
     draw();
   });
   input.addEventListener('blur', () => { if (!validHeight()) input.value = state.mountHeight; });
-  const orbit = (x, y) => show({ azimuth: camera.azimuth + x, pitch: Math.max(MIN_PITCH, Math.min(MAX_PITCH, camera.pitch + y)) });
-  const cameraNow = () => renderer?.frameOf(camera, state.mountHeight);
-  const zoom = (by, at) => { const now = cameraNow(); if (now) show(zoomed(camera, now, by, at)); };
-  const pan = (dx, dy) => { const now = cameraNow(); if (now) show(panned(camera, now, dx, dy)); };
+  // A move of the camera (terrain-moves.js) from where it is now.
+  const move = (by, ...how) => { const now = cameraNow(); if (now && world) show(by(world, camera, now, ...how)); };
   const zoomStep = (by) => {
-    const now = cameraNow();
+    const from = goal && glide ? goal : { ...camera }, now = cameraNow(from);
+    if (!now || !world) return;
     opening = false;
-    if (now) easeTo(goal = zoomed(goal && glide ? goal : { ...camera }, now, by));
+    const next = approached(world, from, now, by);
+    easeTo(next);
+    goal = next;
   };
   $('#ly-3d-plus').addEventListener('click', () => zoomStep(1.5));
   $('#ly-3d-minus').addEventListener('click', () => zoomStep(1 / 1.5));
-  $('#ly-3d-reset').addEventListener('click', () => { goal = null; easeTo(openingView()); opening = true; });
+  $('#ly-3d-reset').addEventListener('click', () => { easeTo(openingView()); opening = true; });
+  // Arrows or W A S D go over the ground, Q and E down and up; with Shift the arrows turn.
+  const STEPS = {
+    ArrowLeft: [-1, 0, 0], ArrowRight: [1, 0, 0], ArrowUp: [0, 1, 0], ArrowDown: [0, -1, 0], KeyA: [-1, 0, 0], KeyD: [1, 0, 0],
+    KeyW: [0, 1, 0], KeyS: [0, -1, 0], KeyE: [0, 0, 1], KeyQ: [0, 0, -1], PageUp: [0, 0, 1], PageDown: [0, 0, -1],
+  };
   canvas.addEventListener('keydown', (event) => {
-    const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key];
-    const closer = { '+': 1.24, '=': 1.24, '-': 1 / 1.24 }[event.key];
-    if ((!direction && !closer) || event.ctrlKey || event.metaKey || event.altKey) return;
+    const step = STEPS[event.code], closer = { '+': 1.24, '=': 1.24, '-': 1 / 1.24 }[event.key];
+    if ((!step && !closer) || event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
     event.stopPropagation();
-    if (closer) zoom(closer);
-    else if (event.shiftKey) pan(direction[0] * -60, direction[1] * 60);
-    else orbit(direction[0] * 0.12, direction[1] * 0.09);
+    if (closer) move(approached, closer);
+    else if (event.shiftKey && event.code.startsWith('Arrow')) move(turned, null, step[0] * -0.08, step[1] * -0.06);
+    else move(walked, step.map((value) => value * 0.07));
   });
-  // One pointer turns the view (with the right button or Shift it moves it); two fingers move and zoom.
+  // The left button takes the ground along, the right one turns the view around what it is on, the
+  // wheel button (or Shift) moves it up, down and sideways. One finger is the left button; two turn and zoom.
   const onCanvas = ([x, y]) => { const box = canvas.getBoundingClientRect(); return [x - box.left, y - box.top]; };
   const grip = () => {
     const [a, b = a] = pointers.values();
-    return { at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], reach: Math.hypot(a[0] - b[0], a[1] - b[1]) };
+    return { at: onCanvas([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), reach: Math.hypot(a[0] - b[0], a[1] - b[1]) };
   };
+  const take = (way) => {
+    const now = cameraNow(), { at } = grip();
+    settle();
+    hold = now && world ? { way, last: at, ...gripped(world, now, at) } : null;
+    canvas.dataset.move = way;
+  };
+  const wayOf = ({ button, shiftKey, ctrlKey, metaKey }) => (button === 2 || ctrlKey || metaKey ? 'turn' : button === 1 || shiftKey ? 'lift' : 'drag');
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+  canvas.addEventListener('mousedown', (event) => { if (event.button === 1) event.preventDefault(); });
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button > 2 || pointers.size > 1) return;
-    if (event.button === 1) event.preventDefault();
     canvas.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, [event.clientX, event.clientY]);
-    panning = event.button > 0 || event.shiftKey;
+    take(pointers.size > 1 ? 'turn' : wayOf(event));
   });
   canvas.addEventListener('pointermove', (event) => {
-    if (!pointers.has(event.pointerId)) return;
+    if (!pointers.has(event.pointerId) || !hold) return;
     const before = grip();
     pointers.set(event.pointerId, [event.clientX, event.clientY]);
-    const now = grip(), dx = now.at[0] - before.at[0], dy = now.at[1] - before.at[1];
-    if (pointers.size > 1) {
-      pan(dx, dy);
-      if (before.reach > 10 && now.reach > 10) zoom(now.reach / before.reach, onCanvas(now.at));
-    } else if (panning) pan(dx, dy);
-    else orbit(dx * -0.009, dy * 0.009);
+    const { at, reach } = grip();
+    if (at[0] === hold.last[0] && at[1] === hold.last[1] && reach === before.reach) return;
+    if (hold.way === 'drag') show(dragged(world, camera, hold, at));
+    else if (hold.way === 'lift') show(shifted(world, camera, hold, at));
+    else {
+      const by = hold.point ? TURN : LOOK;
+      move(turned, hold.point, (at[0] - hold.last[0]) * -by, (at[1] - hold.last[1]) * by);
+      if (pointers.size > 1 && before.reach > 10 && reach > 10) move(approached, reach / before.reach, at);
+    }
+    if (hold) hold.last = at;
   });
-  for (const type of ['lostpointercapture', 'pointerup', 'pointercancel']) canvas.addEventListener(type, (event) => { pointers.delete(event.pointerId); });
+  for (const type of ['lostpointercapture', 'pointerup', 'pointercancel']) canvas.addEventListener(type, (event) => {
+    if (!pointers.delete(event.pointerId)) return;
+    if (pointers.size) take('drag');
+    else { hold = null; delete canvas.dataset.move; }
+  });
+  canvas.addEventListener('dblclick', (event) => {
+    const now = cameraNow(), point = now && world && !heights.isOn() && gripped(world, now, onCanvas([event.clientX, event.clientY])).point;
+    if (!point) return;
+    opening = false;
+    easeTo(landed(world, camera, now, point));
+  });
+  // The wheel goes towards what is under the pointer; its steps run into one another.
+  const roll = () => {
+    const by = Math.abs(wheel.left) < 0.004 ? wheel.left : wheel.left * 0.28, { at, left } = wheel, now = cameraNow();
+    if (!now || !world) { settle(); return; }
+    Object.assign(camera, approached(world, camera, now, Math.exp(by), at));
+    draw();
+    wheel = left === by ? null : { at, left: left - by };
+    glide = wheel ? requestAnimationFrame(roll) : 0;
+  };
   canvas.addEventListener('wheel', (event) => {
     event.preventDefault();
-    zoom(Math.exp(-Math.max(-200, Math.min(200, event.deltaY)) * 0.0025), onCanvas([event.clientX, event.clientY]));
+    const by = -Math.max(-200, Math.min(200, event.deltaY * (event.deltaMode === 1 ? 33 : 1))) * 0.0025, at = onCanvas([event.clientX, event.clientY]);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { move(approached, Math.exp(by), at); return; }
+    const left = (wheel?.left ?? 0) + by;
+    if (!wheel) settle();
+    opening = false;
+    wheel = { at, left };
+    hold = null;
+    if (!glide) glide = requestAnimationFrame(roll);
   }, { passive: false });
   return { closeTerrain, loadProjectTerrain };
 }

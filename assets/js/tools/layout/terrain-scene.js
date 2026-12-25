@@ -59,6 +59,16 @@ function groundGrid({ bounds: [w, s], columns, rows, dx, dy, point }, [x, y, z])
   return { west: w - x, south: s - y, dx, dy, columns, rows, heights };
 }
 
+/** The equipment one cannot walk through, as upright blocks from the middle of the scene. */
+function thingsOf({ storage = [], substations = [] }, terrain, [x, y, z]) {
+  return [...storage, ...substations].map(({ corners, height }) => {
+    const ground = corners.map((corner) => terrain.height(corner) - z);
+    const turn = corners.reduce((sum, [a, b], i) => { const [u, v] = corners[(i + 1) % corners.length]; return sum + a * v - u * b; }, 0);
+    const outline = corners.map(([a, b]) => [a - x, b - y]);
+    return { corners: turn < 0 ? outline.reverse() : outline, low: Math.min(...ground), high: Math.max(...ground) + height };
+  });
+}
+
 export function terrainScene(terrain, design) {
   const [w, s, e, n] = terrain.bounds;
   const x = (w + e) / 2, y = (s + n) / 2, z = terrain.height([x, y]);
@@ -103,7 +113,7 @@ export function terrainScene(terrain, design) {
     plot: (design.sites || []).flat().map((point) => [point[0] - x, point[1] - y, terrain.height(point) - z]),
     origin: [x, y, z],
     groundAt: (px, py) => terrain.height([x + px, y + py]) - z,
-    grid: groundGrid(terrain, [x, y, z]),
+    grid: groundGrid(terrain, [x, y, z]), things: thingsOf(design, terrain, [x, y, z]),
     relief: groundHigh - groundLow, sun: sunDirection(design.latitude, design.azimuth),
   };
 }
