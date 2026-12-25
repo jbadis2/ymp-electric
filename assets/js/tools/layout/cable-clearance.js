@@ -10,7 +10,7 @@
  */
 import { CABLE_CONSTANTS, insideFrame, routeRuns, spatialIndex, tableFrames } from './cable-quantities.js?v=__BUILD__';
 import { laneShape } from './cable-graphics.js?v=__BUILD__';
-import { routeStringCables } from './cable-router.js?v=__BUILD__';
+import { continuousRows, routeStringCables } from './cable-router.js?v=__BUILD__';
 
 const ALONG = 0.15;       // sine of the largest angle to the rows that still runs along them, from purlin to purlin
 const TOUCHING = 0.1;     // m: modules of a continuous row this close stand on one structure
@@ -25,17 +25,9 @@ const segmentDistance = (p, a, b) => {
 
 /** The tables of a layout, ready to be asked for by place; `continuous`: modules side by side in a row are one table. */
 export function tableIndex(tables = [], { continuous = false } = {}) {
-  const frames = tableFrames(tables), near = spatialIndex(frames), rows = new Map();
-  if (continuous) {
-    const ends = [];
-    for (const f of [...frames].sort((a, b) => a.v0 - b.v0 || a.u0 - b.u0)) {
-      const row = ends.find((r) => Math.abs(r.v0 - f.v0) < TOUCHING && Math.abs(r.v1 - f.v1) < TOUCHING && f.u0 - r.u1 < TOUCHING && f.u0 > r.u0);
-      if (row) row.u1 = Math.max(row.u1, f.u1);
-      else ends.push({ id: f.id, u0: f.u0, u1: f.u1, v0: f.v0, v1: f.v1 });
-      rows.set(f.id, (row || ends.at(-1)).id);
-    }
-  }
-  return { near, at: (p) => near(p, p).find((f) => insideFrame(p, f)) || null, structure: (id) => rows.get(id) ?? id };
+  const frames = tableFrames(tables), near = spatialIndex(frames);
+  const rows = continuous ? continuousRows(frames.map(({ id, u0, u1, v0, v1 }) => ({ id, u0, u1, v0, v1 }))).of : new Map();
+  return { near, at: (p) => near(p, p).find((f) => insideFrame(p, f)) || null, structure: (id) => rows.get(id)?.id ?? id };
 }
 
 const alongRow = ({ pieces }, { n }) => pieces.every(({ a, b }) => {

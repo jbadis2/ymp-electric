@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { aroundTables, conductorShape, foreignMetres, laneRoom, tableIndex } from '../assets/js/tools/layout/cable-clearance.js';
 import { routeStringCables } from '../assets/js/tools/layout/cable-router.js';
+import { DEFAULTS, fill } from '../assets/js/tools/layout/fill.js';
 
 const box = (id, x, y, w, h) => ({ id, corners: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] });
 // rows of three tables, 0.5 m between them; the aisle is 3 m
@@ -96,4 +97,15 @@ test('+ and − of a U string each go back along their own line of modules and m
   for (const [kind, y] of [['positive', 1], ['negative', 3]]) assert.ok(run[kind][0][0] > 10 && Math.abs(run[kind][0][1] - y) < 1e-6);
   assert.deepEqual(run.positive.at(-1), run.negative.at(-1));
   assert.ok(run.positive[0][0] <= 12 + 1e-6, 'they meet within 2 m of the end');
+});
+
+test('a continuous row stays one structure at every azimuth', () => {
+  for (const azimuth of [0, 1, 22, 37, 89]) {
+    const modules = fill([[0, 0], [80, 0], [80, 60], [0, 60]], [], { ...DEFAULTS, autoPitch: false, tableMode: 'row', align: 'grid', azimuth }, [], []).tables.map((table, i) => ({ ...table, id: `T${i}` }));
+   
+    const { structure } = tableIndex(modules, { continuous: true }), [a, b] = modules[0].corners, l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const across = ([x, y]) => (y * (b[0] - a[0]) - x * (b[1] - a[1])) / l;
+    const rows = new Set(modules.map(({ corners }) => Math.round(across(corners[0]))));
+    assert.equal(new Set(modules.map(({ id }) => structure(id))).size, rows.size, `azimuth ${azimuth}`);
+  }
 });

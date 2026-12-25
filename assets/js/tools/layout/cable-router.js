@@ -29,7 +29,7 @@ const EDGE_EXIT = 3;       // metres an exit by a long edge costs more than one 
 const TRENCH_COST = 0.7;   // a run in a drawn trench costs less
 const NEAR = 0.5;          // metres: closer than this to a table a lane is one for want of room (or a gap between two tables)
 const NEAR_COST = 1.5;     // and a metre on it costs more: the middle of the aisles and the row ends come first
-const LINE_COST = 2;       // and on along the line of its own modules in the open: the strings of a table share an aisle instead
+const LINE_COST = 1.5;     // and on along the line of its own modules in the open: the strings of a table share an aisle instead
 const TABLE_END = 2.5;     // metres: up to here it only leaves the end of the table
 const EDGE_LANE = 1.7;     // and on an oblique lane beside the site edge: where the square way is much longer
 const ONE_EXIT = 12;       // metres (as cost, per conductor) the strings of a table go further to leave it by the same end
@@ -670,6 +670,28 @@ function gridLines({ boxes, blocks, inSite, roadShapes, trenchLines, ends, inver
 const freeOf = (blocks, points) => blocks.filter((ring) => !points.some((p) => insideRing(ring, p)));
 
 /**
+ * Modules side by side without gaps stand on one structure: the row of every box ({ id, u0, u1, v0, v1 }), and the rows.
+ * Taken along the row, so that rounding across it (turned rows) never breaks one.
+ */
+export function continuousRows(boxes) {
+  const rows = [], lines = new Map(), of = new Map();
+  for (const box of [...boxes].sort((a, b) => a.u0 - b.u0)) {
+    const at = Math.round(box.v0 / TOUCHING);
+    let row = null;
+    for (const key of [at, at - 1, at + 1]) row ??= lines.get(key)?.find((r) => Math.abs(r.v0 - box.v0) < TOUCHING && Math.abs(r.v1 - box.v1) < TOUCHING && box.u0 - r.u1 < TOUCHING && box.u0 > r.u0) || null;
+    if (row) row.u1 = Math.max(row.u1, box.u1);
+    else {
+      row = { ...box };
+      rows.push(row);
+      if (!lines.has(at)) lines.set(at, []);
+      lines.get(at).unshift(row);
+    }
+    of.set(box.id, row);
+  }
+  return { rows, of };
+}
+
+/**
  * @param {object} o
  * @param {Array<{id:string, corners:number[][]}>} o.tables local frame
  * @param {boolean} [o.continuous] rows of modules without gaps: every row is one structure
@@ -699,12 +721,8 @@ export function routeStringCables({
   });
   const boxById = new Map(boxes.map((b) => [b.id, b]));
   if (continuous) {
-    const rows = [];
-    for (const box of [...boxes].sort((a, b) => a.v0 - b.v0 || a.u0 - b.u0)) {
-      const row = rows.find((r) => Math.abs(r.v0 - box.v0) < TOUCHING && Math.abs(r.v1 - box.v1) < TOUCHING && box.u0 - r.u1 < TOUCHING && box.u0 > r.u0);
-      if (row) { row.u1 = Math.max(row.u1, box.u1); boxById.set(box.id, row); }
-      else { rows.push({ ...box }); boxById.set(box.id, rows.at(-1)); }
-    }
+    const { rows, of } = continuousRows(boxes);
+    for (const [id, row] of of) boxById.set(id, row);
     boxes = rows;
   }
   const rings = sites?.length ? sites.map((ring) => ring.map(toUV)) : null;

@@ -335,6 +335,6 @@ test('roads without shift and closed give the same output as before those existe
   const digests = Object.fromEntries(Object.entries(plainOutputs(app)).map(([key, text]) => [key, createHash('sha1').update(text).digest('hex').slice(0, 12)]));
   // taken with the code of 292bed8; the KML since it leaves out zones and clearances, the DXF since it is of AutoCAD 2000 and its fills overlap; both since a road is drawn in the plane of the layout (3 mm); the cables since they keep off the tables of others and run in the middle of the aisles
   assert.deepEqual(digests, {
-    link: 'fa294132bff4', file: '5711aa86202d', panels: '19a4e6ff0f51', cables: '36b5e96ddb2f', dxf: '5ee8715e72fb', kml: 'ddab9b80983c',
+    link: 'fa294132bff4', file: '5711aa86202d', panels: '19a4e6ff0f51', cables: '2e30857aab1d', dxf: '5ee8715e72fb', kml: 'ddab9b80983c',
   });
 });
