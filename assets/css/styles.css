@@ -1814,6 +1814,40 @@ html[data-tool="layout"] .toast {
 #tool-layout .ly-3d-controls .btn:focus-visible { box-shadow: none; outline: 2px solid var(--brand-lime); outline-offset: -1px; }
 #ly-3d-reset { position: relative; margin-left: 9px; }
 #ly-3d-reset::before { content: ''; position: absolute; inset: 7px auto 7px -6px; width: 1px; background: var(--ly-plate-line); }
+#tool-layout .ly-3d-controls .btn[aria-pressed="true"] { background: var(--brand-lime); color: var(--brand-black); }
+#tool-layout .ly-3d-controls .btn[aria-pressed="true"]:focus-visible { outline-color: #fff; }
+#tool-layout .ly-3d-controls .btn:disabled { opacity: .4; background: none; cursor: default; }
+#ly-3d-heights { position: relative; margin-right: 9px; }
+#ly-3d-heights::before { content: ''; position: absolute; inset: 7px -6px 7px auto; width: 1px; background: var(--ly-plate-line); }
+
+/* 3D elevations: small plates and thin lines over the canvas, the same on a bright and on a dark ground */
+.ly-3d-stage.is-heights canvas { cursor: crosshair; }
+.ly-3d-stage.is-heights canvas.is-on-pin { cursor: pointer; }
+.ly-3d-stage.is-heights canvas:active { cursor: grabbing; }
+.ly-3d-heights { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.ly-3d-heights svg { position: absolute; inset: 0; }
+.ly-3d-heights path { fill: none; stroke: var(--brand-lime); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.ly-3d-heights path:first-child { stroke: rgba(12, 16, 12, .6); stroke-width: 4; }
+.ly-3d-stems path { stroke: #fff; stroke-width: 1.2; }
+.ly-3d-stems path:first-child { stroke-width: 3; }
+.ly-3d-stems path:last-child { fill: #fff; }
+.ly-3d-link path { stroke-dasharray: 6 5; }
+.ly-3d-link path:first-child { stroke-dasharray: none; stroke-width: 3.6; stroke: rgba(12, 16, 12, .5); }
+.ly-3d-plate {
+  position: absolute; inset: 0 auto auto 0; display: grid; justify-items: center; gap: 2px; padding: 5px 8px;
+  border-radius: 7px; background: rgba(15, 18, 15, .8); color: #fff; opacity: 0; transition: opacity .14s;
+  font: 600 12px/1 var(--font-num); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ly-3d-plate.is-on { opacity: 1; }
+.ly-3d-plate b { font-weight: 700; }
+.ly-3d-plate span { color: #b9c1b4; font-size: 10.5px; }
+.ly-3d-plate:is(.is-high, .is-low) b { color: var(--brand-lime); }
+.ly-3d-plate.is-behind.is-on, .ly-3d-pin.is-behind { opacity: .5; }
+.ly-3d-plate:is(.is-pin, .is-probe) { background: rgba(15, 18, 15, .94); box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 6px 18px -8px rgba(0, 0, 0, .7); transition: none; }
+.ly-3d-plate.is-pin { box-shadow: 0 0 0 1px var(--brand-lime); }
+.ly-3d-plate.is-probe { justify-items: start; gap: 5px; padding: 7px 10px; font-size: 14px; }
+.ly-3d-plate.is-probe span { font-size: 11.5px; }
+.ly-3d-plate.is-probe span:nth-child(2) { color: var(--brand-lime); font-size: 14px; font-weight: 700; }
 #tool-layout .ly-3d-footer { padding: 10px 18px; border-top: 1px solid var(--line); }
 .ly-3d-footer .ly-3d-feedback { color: var(--ink); }
 @media (min-width: 700px) { .ly-3d-feedback:has(> #ly-3d-status:not(:empty)) { padding-right: 14px; border-right: 1px solid var(--line-strong); } }

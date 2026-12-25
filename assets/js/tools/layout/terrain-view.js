@@ -3,6 +3,7 @@ import { createTerrain, fetchTerrain, MAX_MOUNT_HEIGHT } from './terrain.js?v=__
 import { terrainDesign, terrainScene } from './terrain-scene.js?v=__BUILD__';
 import { terrainRenderer } from './terrain-render.js?v=__BUILD__';
 import { MAX_PITCH, MIN_PITCH, panned, zoomed } from './terrain-camera.js?v=__BUILD__';
+import { createHeights } from './terrain-heights.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
 // The opening view looks this way; its zoom then frames the plots.
@@ -25,10 +26,21 @@ export function createTerrainView(app) {
     if (!paint) paint = requestAnimationFrame(() => {
       paint = 0;
       renderer?.draw(camera, state.mountHeight);
+      if (heights.isOn()) heights.update(cameraNow());
       const bearing = Math.atan2(Math.sin(camera.azimuth), Math.cos(camera.azimuth) * Math.sin(camera.pitch));
       compass?.style.setProperty('--ly-north', `${bearing}rad`);
     });
   };
+  let relief = '';
+  const heights = createHeights(app, {
+    canvas, button: $('#ly-3d-heights'),
+    changed(contours) {
+      if (!renderer) return;
+      renderer.setContours?.(contours);
+      if (relief) status.textContent = contours && renderer.setContours ? `${relief} · ${t('ly.3d.contours', { m: app.F.plain.format(contours.step) })}` : relief;
+      draw();
+    },
+  });
   const settle = () => { cancelAnimationFrame(glide); glide = 0; };
   const show = (view) => { opening = false; settle(); Object.assign(camera, view); draw(); };
   const openingView = () => renderer?.fit(initialView, state.mountHeight) ?? initialView;
@@ -75,7 +87,8 @@ export function createTerrainView(app) {
   }
   function showRelief(ground) {
     const scene = updateScene(ground);
-    status.textContent = t('ly.3d.relief', { m: app.F.m1.format(scene.relief) });
+    status.textContent = relief = t('ly.3d.relief', { m: app.F.m1.format(scene.relief) });
+    heights.setGround(scene, design.sites);
   }
   async function load() {
     request?.abort();
@@ -109,6 +122,8 @@ export function createTerrainView(app) {
     observer.disconnect();
     renderer?.destroy();
     renderer = terrain = design = frame = null;
+    relief = '';
+    heights.setGround(null);
     pointers.clear();
     settle();
     if (paint) cancelAnimationFrame(paint);
@@ -154,6 +169,12 @@ export function createTerrainView(app) {
     input.disabled = true;
     status.textContent = t('ly.3d.no3d');
   });
+  // Escape first takes the pin away, then closes the dialog.
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !dialog.open || !heights.unpin()) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
   retry.addEventListener('click', load);
   flat.addEventListener('click', () => {
     const active = request;
