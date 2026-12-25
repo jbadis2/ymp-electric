@@ -178,7 +178,7 @@ export function gapOf(p) {
   return gap <= JOIN || (gap <= NEAR && gap <= NEAR_SHARE * lengthOf(p)) ? gap : null;
 }
 
-/** True when two sides of a ring [x, y, …] cross or lie on each other. */
+/** True when two sides of a ring [x, y, …] that are not next to each other cross or touch. */
 export function crossesItself(p) {
   const n = p.length / 2;
   const side = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
@@ -190,9 +190,10 @@ export function crossesItself(p) {
     const s = sides[i];
     for (let j = i + 1; j < n && sides[j].x0 <= s.x1; j++) {
       const t = sides[j], apart = Math.abs(s.i - t.i);
-      if (apart === 1 || apart === n - 1 || t.y0 > s.y1 || t.y1 < s.y0) continue;
+      if (apart === 1 || apart === n - 1 || t.y0 > s.y1 + 1e-5 || t.y1 < s.y0 - 1e-5) continue;
       const d1 = side(...s.a, ...s.b, ...t.a), d2 = side(...s.a, ...s.b, ...t.b), d3 = side(...t.a, ...t.b, ...s.a), d4 = side(...t.a, ...t.b, ...s.b);
       if (d1 * d2 < 0 && d3 * d4 < 0) return true;
+      if ([[t.a, s], [t.b, s], [s.a, t], [s.b, t]].some(([q, e]) => toSegment(...q, ...e.a, ...e.b)[0] < 1e-5)) return true;
     }
   }
   return false;

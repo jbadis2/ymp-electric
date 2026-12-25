@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   egsaToWgs, wgsToEgsa, tmForward, tmInverse, GRS80, EGSA87, localFrame, landArea,
-  lonLatToMerc, mercToLonLat, parsePoint, parsePointList, parseKml, parseGeoJson, parseAngle,
+  lonLatToMerc, mercToLonLat,
 } from '../assets/js/tools/layout/geo.js';
+import { parseAngle, parsePoint, parsePointList } from '../assets/js/tools/layout/coord-text.js';
+import { parsePlots } from '../assets/js/tools/layout/plots-file.js';
 import { fill, summary, tableGeom, autoPitch, area, selfIntersects, validate, DEFAULTS } from '../assets/js/tools/layout/fill.js';
 import { renderSheet } from '../assets/js/tools/layout/sheet.js';
 
@@ -88,9 +90,10 @@ test('coordinate text', () => {
 
 test('KML and GeoJSON polygons', () => {
   const kml = '<kml><Placemark><Polygon><outerBoundaryIs><LinearRing><coordinates>22.1,39.1,0 22.2,39.1,0 22.2,39.2,0 22.1,39.1,0</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></kml>';
-  assert.deepEqual(parseKml(kml), [[22.1, 39.1], [22.2, 39.1], [22.2, 39.2]]);
+  const ring = [[22.1, 39.1], [22.2, 39.1], [22.2, 39.2]], [plot] = parsePlots(kml).plots;
+  assert.deepEqual([plot.outer, plot.holes], [ring, []]);
   const gj = JSON.stringify({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [[[22.1, 39.1], [22.2, 39.1], [22.2, 39.2], [22.1, 39.1]]] } });
-  assert.deepEqual(parseGeoJson(gj), [[22.1, 39.1], [22.2, 39.1], [22.2, 39.2]]);
+  assert.deepEqual(parsePlots(gj).plots[0].outer, ring);
 });
 
 /* ── autofill ────────────────────────────────────────────────────────── */
@@ -184,19 +187,16 @@ test('polygon helpers and validation', () => {
   assert.equal(validate({ ...base, tilt: 80 })[0].field, 'tilt');
 });
 
-test('coordinate lines: name / height columns, decimal commas, KML lon,lat,alt', async () => {
-  const { splitPair, parseKmlRings } = await import('../assets/js/tools/layout/geo.js');
-  assert.deepEqual(splitPair('1 476123,45 4203456,78'), ['476123,45', '4203456,78']);
-  assert.deepEqual(splitPair('476123.45 4203456.78 125.30'), ['476123.45', '4203456.78']);
-  assert.deepEqual(splitPair('Α1 476123.45 4203456.78 125.3'), ['476123.45', '4203456.78']);
-  assert.deepEqual(splitPair('22.42,39.62,0'), ['22.42', '39.62']);
-  assert.deepEqual(splitPair('38.12, 23.45'), ['38.12', '23.45']);
-  const kml = '<kml><Placemark><Point><coordinates>22.1,39.1,0</coordinates></Point></Placemark>'
-    + '<Placemark><Polygon><outerBoundaryIs><LinearRing><coordinates>22,39,0 22.01,39,0 22.01,39.01,0 22,39,0</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>'
-    + '<Placemark><Polygon><outerBoundaryIs><LinearRing><coordinates>23,39 23.01,39 23.01,39.01</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></kml>';
-  const rings = parseKmlRings(kml);
-  assert.equal(rings.length, 2);
-  assert.equal(rings[0].length, 3);
+test('coordinate lines: name / height columns, decimal commas', () => {
+  const E = 476123.45, N = 4203456.78, [lon, lat] = egsaToWgs(E, N);
+  for (const line of ['1 476123,45 4203456,78', '476123.45 4203456.78 125.30', 'Α1 476123.45 4203456.78 125.3']) {
+    const p = parsePoint(line);
+    assert.deepEqual([p.lon, p.lat], [lon, lat], line);
+  }
+  for (const [line, x, y] of [['22.42,39.62,0', 22.42, 39.62], ['38.12, 23.45', 23.45, 38.12]]) {
+    const p = parsePoint(line);
+    assert.deepEqual([p.lon, p.lat], [x, y], line);
+  }
 });
 
 const sheetSite = [[22.4183, 39.6207], [22.4197, 39.6207], [22.4197, 39.6195], [22.4183, 39.6195]];

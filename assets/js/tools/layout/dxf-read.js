@@ -116,7 +116,7 @@ export function stripMtext(s) {
 
 /* ── the parser ────────────────────────────────────────────────────── */
 // what never draws anything by itself
-const SILENT = new Set(['VERTEX', 'SEQEND', 'VIEWPORT']);
+const SILENT = new Set(['BLOCK', 'VERTEX', 'SEQEND', 'VIEWPORT']);
 
 const mul = (m, k) => (m ? [             // m ∘ k: first k, then m
   m[0] * k[0] + m[2] * k[1], m[1] * k[0] + m[3] * k[1],
