@@ -94,10 +94,9 @@ export function createOverlay(app) {
   let draftKey = '', draftShapes = null;
   function roadShapes(draft, index) {
     if (!draft) return app.roadShapes;
-    const roads = [...state.roads];
-    roads[index < 0 ? roads.length : index] = draft;
-    const key = JSON.stringify([roads, state.sites, state.origin]);
+    const key = JSON.stringify([index, draft, state.roads, state.sites, state.origin]);
     if (key !== draftKey) {
+      const roads = index < 0 ? [...state.roads, draft] : app.roadsWith(index, draft);
       draftShapes = geographicRoads(roads, state.sites, state.origin);
       // no valid width yet: the centre line alone
       if (!(draft.width > 0)) draftShapes.surfaces.push({ body: [], pavement: [], margin: [], width: 0, lines: [{ points: drawnLine(draft) }] });

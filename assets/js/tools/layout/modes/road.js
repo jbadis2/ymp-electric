@@ -5,7 +5,7 @@
  * In the data `offset` is the clearance per side and `shift` the Offset of the panel.
  */
 import { MAX_SHIFT, parseRoad, roadCentreline } from '../roads.js?v=__BUILD__';
-import { boundaryAt, grabPoint, neighbours, onNeighbour, parseShift, sideOf } from '../road-edit.js?v=__BUILD__';
+import { boundaryAt, grabPoint, neighbours, onNeighbour, parseShift, sideOf, withJoinedEnds } from '../road-edit.js?v=__BUILD__';
 import { localFrame } from '../geo.js?v=__BUILD__';
 import { parseNum, t } from '../../../i18n.js?v=__BUILD__';
 
@@ -204,16 +204,18 @@ export function createRoadMode(app) {
     pushHistory();
     state.roads.push(road);
     leaveRoad();
-    app.roadsChanged();
+    app.siteChanged();
     if (around) app.select({ kind: 'road', ids: new Set([state.roads.length - 1]) });
   }
+  /** The roads with a placed one changed; those that end on it stay joined to it. */
+  const roadsWith = (index, road) => withJoinedEnds(state.roads, index, road, state.sites, state.origin);
   /** Change a placed road, as one undo step. The panels stay, out of date, as when a plot changes. */
   function updateRoad(index, change) {
     const previous = state.roads[index], road = previous && parseRoad({ ...previous, ...change });
     if (!road || JSON.stringify(road) === JSON.stringify(parseRoad(previous))) return false;
     if (roadRoom(road) === 'none') { app.toast(t('ly.road.gone')); return false; }
     pushHistory();
-    state.roads[index] = road;
+    state.roads = roadsWith(index, road);
     app.siteChanged();
     app.syncEditUi();
     return true;
@@ -275,6 +277,8 @@ export function createRoadMode(app) {
     app.select({ kind: 'road', ids: new Set([road]) });
     return true;
   }
+  /** Is a new road being drawn, with points already? */
+  const drawingRoad = () => app.mode === 'road' && app.roadEdit < 0 && !app.roadAround && app.drawing?.length > 0;
   /** Back one point of a new road. */
   function popPoint() {
     app.drawing.pop();
@@ -338,5 +342,5 @@ export function createRoadMode(app) {
     },
   };
 
-  return { roadPanel, roadButton, roadDraft, roadStatus, boundaryUnder, syncRoadPanel, beginRoad, beginAround, boundaryDeleted, updateRoad, dragRoadPoint, dropRoadPoint, cancelRoadPoint, deleteRoadPoint };
+  return { roadPanel, roadButton, roadDraft, roadStatus, boundaryUnder, syncRoadPanel, beginRoad, beginAround, boundaryDeleted, roadsWith, updateRoad, dragRoadPoint, dropRoadPoint, cancelRoadPoint, deleteRoadPoint, drawingRoad, popPoint };
 }

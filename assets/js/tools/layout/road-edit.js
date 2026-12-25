@@ -2,24 +2,26 @@
  * PV Layout — editing a placed road, without DOM or drawing: which road is under a point, which of
  * its handles fit on the screen, and its points while one of them is dragged.
  */
+import { localFrame } from './geo.js?v=__BUILD__';
+import { prepareRoad } from './roads.js?v=__BUILD__';
 import { parseNum } from '../../i18n.js?v=__BUILD__';
 
 const HANDLE_GAP = 18;      // px between two handles
 const MID_MIN = 40;         // px: a shorter piece has no handle in its middle, as on the plots
 const SAME = 1e-7;          // degrees: the rounding of shared links
 
-/** Nearest place on a line: its distance, and how far along the line it is from the nearer end. */
+/** Nearest place on a line: the point, its distance, and how far along the line it is from the nearer end. */
 function nearestOnLine([px, py], line) {
-  let best = Infinity, at = 0, length = 0;
+  let best = Infinity, at = 0, length = 0, point = null;
   for (let i = 1; i < line.length; i++) {
     const [ax, ay] = line[i - 1], dx = line[i][0] - ax, dy = line[i][1] - ay, len = Math.hypot(dx, dy);
     if (!len) continue;
     const k = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (len * len)));
     const d = Math.hypot(px - ax - k * dx, py - ay - k * dy);
-    if (d < best) { best = d; at = length + k * len; }
+    if (d < best) { best = d; at = length + k * len; point = [ax + k * dx, ay + k * dy]; }
     length += len;
   }
-  return { distance: best, toEnd: Math.min(at, length - at) };
+  return { distance: best, toEnd: Math.min(at, length - at), point };
 }
 
 function inRing([x, y], ring) {
@@ -95,6 +97,53 @@ export const neighbours = (points, at, closed = false) => [points[at - 1] ?? (cl
 /** Would the point lie on one next to it on the road? */
 export const onNeighbour = (points, at, [lon, lat], closed = false) => neighbours(points, at, closed)
   .some((p) => p && Math.abs(p[0] - lon) < SAME && Math.abs(p[1] - lat) < SAME);
+
+/** Where the line through `end` along `dir` crosses another line: metres from `end`, the nearest crossing after `low`. */
+function crossingAlong([x, y], [dx, dy], line, low) {
+  let best = null;
+  for (let i = 1; i < line.length; i++) {
+    const [ax, ay] = line[i - 1], ex = line[i][0] - ax, ey = line[i][1] - ay, den = dx * ey - dy * ex;
+    if (Math.abs(den) < 0.1 * Math.hypot(ex, ey)) continue;      // nearly parallel
+    const along = ((ax - x) * ey - (ay - y) * ex) / den, k = ((ax - x) * dy - (ay - y) * dx) / den;
+    if (k >= -1e-9 && k <= 1 + 1e-9 && along > low && (best === null || Math.abs(along) < Math.abs(best))) best = along;
+  }
+  return best;
+}
+
+/**
+ * All the roads once the road `index` has become `next`: the ends of the others that met it on its way
+ * still do, each carried along its own last piece. An end on an end of it stays: that is how two roads
+ * are taken apart.
+ */
+export function withJoinedEnds(roads, index, next, sites = [], origin = null) {
+  const out = roads.map((road, i) => (i === index ? next : road)), before = roads[index];
+  if (!before || !(before.width > 0) || !(next.width > 0)) return out;
+  const frame = localFrame(...(origin || before.points[0])), local = (points) => points.map((p) => frame.toLocal(...p));
+  const boundaries = sites.map(local);
+  const axisOf = (road) => prepareRoad(local(road.points), road.width, boundaries, road).axis;
+  const old = axisOf(before), now = axisOf(next);
+  if (old.length < 2 || now.length < 2) return out;
+  roads.forEach((road, i) => {
+    if (i === index || road.closed) return;
+    const axis = axisOf(road), points = [...road.points];
+    if (axis.length < 2) return;
+    for (const [at, beside] of [[0, 1], [-1, -2]]) {
+      const end = axis.at(at), met = nearestOnLine(end, old);
+      if (met.distance > before.width / 2 + Math.min(1.5, road.width / 3)) continue;
+      if (!before.closed && met.toEnd < 0.35 * Math.min(road.width, before.width)) continue;
+      if (nearestOnLine(met.point, now).distance < 0.01) continue;         // it did not move there
+      const [drawn, inner] = local([road.points.at(at), road.points.at(beside)]), length = Math.hypot(drawn[0] - inner[0], drawn[1] - inner[1]);
+      const dir = [(drawn[0] - inner[0]) / length, (drawn[1] - inner[1]) / length], near = nearestOnLine(end, now);
+      const along = crossingAlong(end, dir, now, 0.5 - length);
+      let move = null;
+      if (along !== null && Math.abs(along) <= 3 * near.distance + 1) move = [dir[0] * along, dir[1] * along];
+      else if (next.closed || near.toEnd > road.width) move = [near.point[0] - end[0], near.point[1] - end[1]];
+      if (move) points[at < 0 ? points.length - 1 : 0] = frame.toLonLat(drawn[0] + move[0], drawn[1] + move[1]);
+    }
+    if (points.some((p, k) => p !== road.points[k])) out[i] = { ...road, points };
+  });
+  return out;
+}
 
 /** An offset as typed: "-2,5", "−2.5", "+1". */
 export const parseShift = (raw) => parseNum(String(raw ?? '').replace(/^\s*[–—]/, '-').replace(/^\s*\+/, ''));

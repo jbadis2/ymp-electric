@@ -8,7 +8,7 @@ import { createSelection } from '../assets/js/tools/layout/selection.js';
 import { createPanMode } from '../assets/js/tools/layout/modes/pan.js';
 import { createRoadMode } from '../assets/js/tools/layout/modes/road.js';
 import { localFrame, lonLatToMerc, mercToLonLat } from '../assets/js/tools/layout/geo.js';
-import { boundaryAt, grabPoint, neighbours, onNeighbour, parseShift, roadUnder, shiftFor, sideOf, visibleHandles } from '../assets/js/tools/layout/road-edit.js';
+import { boundaryAt, grabPoint, neighbours, onNeighbour, parseShift, roadUnder, shiftFor, sideOf, visibleHandles, withJoinedEnds } from '../assets/js/tools/layout/road-edit.js';
 
 const origin = [23.9, 38.4];
 const frame = localFrame(...origin);
@@ -454,4 +454,81 @@ test('the corners of a loop: a new one in its last side, down to three, and its 
   assert.deepEqual(state.roads, first);
   assert.equal(app.updateRoad(0, { shift: -200 }), false);
   assert.deepEqual([state.roads, f.toasts.length], [first, 2], 'no room for the road: nothing changes');
+});
+
+test('a new road keeps the panels, out of date, and undo makes them current again', (context) => {
+  const f = fixture(context), { app, state } = f;
+  state.origin = origin;
+  state.sites = [PLOT.map((p) => at(...p))];
+  app.recompute(true);
+  const placed = app.layout.result.tables.length;
+  assert.ok(placed > 10);
+  app.beginRoad();
+  for (const p of [[-50, 5], [50, 5]]) app.modes.road.click(f.pt(...p));
+  app.modes.road.key({ key: 'Enter' });
+  assert.equal(state.roads.length, 1);
+  assert.deepEqual([app.layout?.result.tables.length, state.filled, app.stale], [placed, true, true]);
+  app.undo();
+  assert.deepEqual([state.roads.length, app.layout.result.tables.length, app.stale], [0, placed, false]);
+});
+
+test('undo while a road is drawn takes back its last point, not the work before it', (context) => {
+  const f = fixture(context), { app, state } = f;
+  state.roads = [f.road([[-40, -20], [40, -20]])];
+  app.recompute();
+  app.updateRoad(0, { width: 6 });
+  app.beginRoad();
+  for (const p of [[-40, 10], [0, 10], [30, 25]]) app.modes.road.click(f.pt(...p));
+  app.undo();
+  assert.deepEqual([app.mode, app.drawing?.length, state.roads[0].width], ['road', 2, 6]);
+  app.redo();
+  assert.deepEqual([app.mode, app.drawing.length], ['road', 2], 'redo has nothing to add');
+  app.modes.road.key({ key: 'Enter' });
+  assert.equal(f.points(1).length, 2);
+  app.undo(); app.undo();
+  assert.deepEqual([state.roads.length, state.roads[0].width], [1, 4]);
+});
+
+test('roads that end on a road stay joined to it when it is reshaped, in one undo step', (context) => {
+  const f = fixture(context), { app, state } = f;
+  // two that end on the first one, one that only starts where it ends, one that crosses it
+  state.roads = [f.road([[-60, 0], [60, 0]], 5), f.road([[0, 0], [0, 40]]), f.road([[-40, -40], [-40, 0]]), f.road([[60, 0], [60, 40]]), f.road([[30, -30], [30, 30]])];
+  app.recompute();
+  const first = structuredClone(state.roads);
+  const meets = (i, k) => {
+    const { surfaces } = app.roadShapes, [x, y] = frame.toLocal(...app.roadShapes.roads[i].axis.at(k));
+    assert.ok(surfaces.length === 1, `one surface with road ${i}`);
+    return [x, y].map((v) => Math.round(v * 10) / 10 + 0);
+  };
+  f.click(-20, 0);
+  f.drag([-60, 0], [-60, 24]);
+  assert.deepEqual(f.points(0), [[-60, 24], [60, 0]]);
+  assert.deepEqual([f.points(1), f.points(2)], [[[0, 12], [0, 40]], [[-40, -40], [-40, 20]]], 'shorter and longer, along their own line');
+  assert.deepEqual([meets(1, 0), meets(2, -1)], [[0, 12], [-40, 20]]);
+  assert.deepEqual(state.roads.slice(3), first.slice(3));
+  app.undo();
+  assert.deepEqual(state.roads, first);
+  assert.equal(app.$('#ly-undo').disabled, true, 'one step');
+
+  // its end taken off the road that starts there; pulled back past a junction, that one stays where it was
+  f.click(-20, 0);
+  f.drag([60, 0], [-20, 0]);
+  assert.deepEqual([f.points(1), f.points(3)], [[[0, 0], [0, 40]], [[60, 0], [60, 40]]]);
+});
+
+test('while a road is dragged the map already shows the joined ends; far from them nothing changes', () => {
+  const road = (points, more = {}) => ({ points: points.map((p) => at(...p)), width: 4, offset: 0, ...more });
+  const local = ({ points }) => points.map((p) => frame.toLocal(...p).map((v) => Math.round(v * 10) / 10 + 0));
+  const ring = [[-60, -40], [60, -40], [60, 40], [-60, 40]], loop = road(ring, { shift: -2, closed: true });
+  const roads = [loop, road([[0, 38], [0, 0]]), road([[-58, -20], [-20, -20]])];
+  const next = { ...loop, points: [...ring.slice(0, 3), [0, 60], ring[3]].map((p) => at(...p)) };
+  const out = withJoinedEnds(roads, 0, next);
+  assert.equal(out[0], next);
+  assert.equal(out[2], roads[2], 'on a side that did not move');
+  const [end, start] = local(out[1]);
+  assert.deepEqual([end[0], start], [0, [0, 0]]);
+  assert.ok(end[1] > 55 && end[1] < 60, `carried to the loop, at ${end[1]}`);
+  // one moved sideways ends with its asphalt on the other road
+  const shifted = withJoinedEnds([road([[-60, 0], [60, 0]]), road([[0, 0], [0, 40]], { shift: 2 })], 0, road([[-60, 10], [60, 10]]));
+  assert.deepEqual(local(shifted[1]), [[0, 10], [0, 40]]);
 });
