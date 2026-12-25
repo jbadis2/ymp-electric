@@ -48,10 +48,15 @@ export function cameraFrame({ azimuth, pitch, zoom, target: [tx, ty] = [0, 0] },
   };
 }
 
-/** Where the ray through a point of the canvas (pixels) meets the level of the target, or null above the horizon. */
-export function pointOnGround({ right, up, eye, camera, target, distance, sx, sy, width, height }, [x, y]) {
+/** The direction from the camera through a point of the canvas (pixels). */
+export function rayThrough({ right, up, eye, distance, sx, sy, width, height }, [x, y]) {
   const nx = 2 * x / width - 1, ny = 1 - 2 * y / height;
-  const ray = eye.map((value, i) => -value + right[i] * nx / (sx * distance) + up[i] * ny / (sy * distance));
+  return eye.map((value, i) => -value + right[i] * nx / (sx * distance) + up[i] * ny / (sy * distance));
+}
+
+/** Where the ray through a point of the canvas (pixels) meets the level of the target, or null above the horizon. */
+export function pointOnGround(frame, at) {
+  const { camera, target } = frame, ray = rayThrough(frame, at);
   if (ray[2] > -0.02) return null;
   const t = (target[2] - camera[2]) / ray[2];
   return [camera[0] + ray[0] * t, camera[1] + ray[1] * t];
