@@ -104,6 +104,18 @@ test('a row keeps one line on both sides of a road that cuts it, however the oth
   }
 });
 
+test('a road that only grazes the end of a row leaves no hole inside the row', () => {
+  const lines = [[[-60, -130], [-60, 130]], [[-150, 0], [150, 7]]];
+  for (const options of Object.values(ALIGNMENTS)) {
+    const p = params(options), { tables } = place(p, lines), rows = new Map(), own = p.tableMode === 'row' ? p.gapMod : p.gapTable;
+    for (const table of tables) if (box(table)[0] > -60) rows.set(table.row, [...(rows.get(table.row) || []), box(table)]);
+    for (const row of rows.values()) {
+      row.sort((s, t) => s[0] - t[0]);
+      for (let i = 1; i < row.length; i++) assert.ok(row[i][0] - row[i - 1][2] < own + 1e-6, `${row[i][0] - row[i - 1][2]} m at ${row[i]}`);
+    }
+  }
+});
+
 test('without a road, or with the option off, nothing changes', () => {
   for (const options of Object.values(ALIGNMENTS)) {
     const same = (a, b) => assert.deepEqual([a.tables, a.rows], [b.tables, b.rows]);

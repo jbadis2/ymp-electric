@@ -33,12 +33,23 @@ export function endClearances(roads) {
   });
 }
 
-/** The free stretches of a row, with the ends that a road cut. */
-export const cutStretches = (open, free) => free.map(([a, b]) => ({
-  a, b,
-  left: !open.some(([lo]) => Math.abs(lo - a) < TOUCH),
-  right: !open.some(([, hi]) => Math.abs(hi - b) < TOUCH),
-}));
+/**
+ * The free stretches of the row [v, v + depth], with the ends that a road cut. Where a road crosses one end and
+ * another only grazes the other end, along the row, the first counts: what is left over stays at the second.
+ */
+export function cutStretches(open, free, edges, v, depth) {
+  const grazed = (u) => edges.some((e) => {
+    if (u < e.u0 + 0.01 || u > e.u1 - 0.01) return false;
+    const at = e.v0 + ((e.v1 - e.v0) * (u - e.u0)) / (e.u1 - e.u0);
+    return Math.abs(at - v) < 0.01 || Math.abs(at - v - depth) < 0.01;
+  });
+  return free.map(([a, b]) => {
+    const left = !open.some(([lo]) => Math.abs(lo - a) < TOUCH), right = !open.some(([, hi]) => Math.abs(hi - b) < TOUCH);
+    if (!left || !right) return { a, b, left, right };
+    const [grazedLeft, grazedRight] = [grazed(a), grazed(b)];
+    return { a, b, left: !grazedLeft || grazedRight, right: !grazedRight || grazedLeft };
+  });
+}
 
 /**
  * Tables from the road on: `sizes` with the largest first, `width(size)`, `gap` between two.
