@@ -3,19 +3,22 @@
  *
  * Owns the imported drawing (see dxf-import.js): drawing below our own
  * geometry with a grid index (only what is on screen is drawn), snap targets
- * (vertices, survey points and edges), picking a closed polyline to turn it
- * into a site or a keep-out zone, the sidebar panel (layers, opacity,
+ * (vertices, survey points and edges), picking a closed shape to turn it
+ * into a site or a keep-out zone (a polyline, or lines whose ends meet: shapes.js),
+ * the sidebar panel (coordinate system, what is missing, layers, opacity,
  * remove), and persistence in IndexedDB (localStorage is too small); the
  * project keeps only { id, name } (getMeta / setMeta).
  */
 import { t, numberFormat } from '../../i18n.js?v=__BUILD__';
-import { lonLatToMerc } from './geo.js?v=__BUILD__';
-import { importDxf, parseUnderlay } from './dxf-import.js?v=__BUILD__';
+import { landArea, lonLatToMerc } from './geo.js?v=__BUILD__';
+import { importDxf, parseUnderlay, replaceUnderlay, r11, systemsFor } from './dxf-import.js?v=__BUILD__';
+import { crossesItself, gapOf, joinedRing, joinLines } from './shapes.js?v=__BUILD__';
+import { drawingNotes, renderSource, systemRead } from './source-notes.js?v=__BUILD__';
 
 const LINE = '#dff4ff';                 // light cyan-white: reads on the satellite photo
 const HALO = 'rgba(8, 12, 14, 0.5)';
 const HILITE = '#ffe14a';
-const DB = 'ymp-layout', STORE = 'underlay', KEEP = 6;
+const DB = 'ymp-layout', STORE = 'underlay', KEEP = 40;
 const MAX_TEXTS = 2500;
 
 /* ── IndexedDB ─────────────────────────────────────────────────────── */
@@ -44,12 +47,16 @@ async function idb(mode, fn) {
 }
 const idbGet = (key) => idb('readonly', (s) => s.get(key));
 const idbDel = (key) => idb('readwrite', (s) => s.delete(key));
+const others = async (key) => (await idb('readonly', (s) => s.getAllKeys())).filter((k) => typeof k === 'string' && k !== key).sort();
 async function idbPut(key, value) {
-  await idb('readwrite', (s) => s.put(value, key));
-  // keep the newest few drawings (other projects opened in this browser)
-  const keys = await idb('readonly', (s) => s.getAllKeys());
-  const old = keys.filter((k) => typeof k === 'string').sort().slice(0, -KEEP);
-  for (const k of old) if (k !== key) await idbDel(k);
+  for (;;) {
+    try { await idb('readwrite', (s) => s.put(value, key)); break; } catch (e) {
+      const [oldest] = e?.name === 'QuotaExceededError' ? await others(key) : [];
+      if (!oldest) throw e;
+      await idbDel(oldest);                 // no room: the oldest drawing of another project goes
+    }
+  }
+  for (const k of (await others(key)).slice(0, -(KEEP - 1))) await idbDel(k);
 }
 
 /* ── the render model: Mercator, bounding boxes, grid index ─────────── */
@@ -68,7 +75,7 @@ function buildModel(u) {
     // an open polyline whose ends meet is a ring too
     const n = ll.length;
     const closed = !!c || (n >= 8 && Math.abs(ll[0] - ll[n - 2]) < 1e-9 && Math.abs(ll[1] - ll[n - 1]) < 1e-9);
-    items.push({ l, closed, xy, ll, box: [x0, y0, x1, y1] });
+    items.push({ l, closed, shape: closed && c !== 2 && n >= 6, xy, ll, box: [x0, y0, x1, y1] });
     if (x0 < X0) X0 = x0; if (x1 > X1) X1 = x1; if (y0 < Y0) Y0 = y0; if (y1 > Y1) Y1 = y1;
   }
   for (const [l, lon, lat] of u.points) {
@@ -127,12 +134,64 @@ const inRing = (x, y, xy) => {
   return c;
 };
 
+const pairsOf = (ll) => { const out = []; for (let k = 0; k < ll.length; k += 2) out.push([ll[k], ll[k + 1]]); return out; };
+/** [x, y, …] in metres round the drawing: Mercator over its scale there, true to 0.3%. */
+function planOf(model) {
+  const [x0, y0, , y1] = model.bbox, k = 1 / Math.cosh((y0 + y1) / 2 / 6378137);
+  return (xy) => { const out = new Float64Array(xy.length); for (let i = 0; i < xy.length; i += 2) { out[i] = (xy[i] - x0) * k; out[i + 1] = (xy[i + 1] - y0) * k; } return out; };
+}
+
+/** The shapes made of open lines, found once for a drawing: { l, xy, ll, box, n, gap }. */
+function openShapes(model) {
+  if (model.open) return model.open;
+  const plan = planOf(model), byLayer = new Map(), out = [];
+  const shape = (l, ring, n, gap) => {
+    const xy = ring.flatMap(([lon, lat]) => lonLatToMerc(lon, lat));
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < xy.length; i += 2) { x0 = Math.min(x0, xy[i]); x1 = Math.max(x1, xy[i]); y0 = Math.min(y0, xy[i + 1]); y1 = Math.max(y1, xy[i + 1]); }
+    out.push({ l, xy, ll: ring.flat(), box: [x0, y0, x1, y1], n, gap });
+  };
+  model.items.forEach((it, i) => {
+    if (it.point || it.closed) return;
+    const p = plan(it.xy), gap = gapOf(p);
+    if (gap !== null) { const ring = pairsOf(it.ll); if (gap <= 0.01) ring.pop(); shape(it.l, ring, 1, gap); }
+    if (gap === null || gap > 0.01) { if (!byLayer.has(it.l)) byLayer.set(it.l, []); byLayer.get(it.l).push({ id: i, p }); }
+  });
+  for (const [l, lines] of byLayer) {
+    const at = new Map(lines.map(({ id, p }) => [id, p]));
+    const vertex = (id, v) => {
+      const { ll } = model.items[id], i = Math.min(Math.floor(v), ll.length / 2 - 1) * 2, q = v - i / 2;
+      return q ? [r11(ll[i] + q * (ll[i + 2] - ll[i])), r11(ll[i + 1] + q * (ll[i + 3] - ll[i + 1]))] : [ll[i], ll[i + 1]];
+    };
+    for (const { parts, n } of joinLines(lines)) {
+      const { ring, gap } = joinedRing(parts, (id) => at.get(id), vertex);
+      if (ring.length >= 3) shape(l, ring, n, gap);
+    }
+  }
+  model.open = out;
+  return out;
+}
+
+/** The same outline on two layers, or as a hatch over its line: one shape to choose. */
+function sameOutline(a, b) {
+  if (a.xy.length !== b.xy.length || a.box.some((v, i) => Math.abs(v - b.box[i]) > 0.002)) return false;
+  if (a.xy.length > 4000) return true;
+  for (let i = 0; i < a.xy.length; i += 2) {
+    let hit = false;
+    for (let j = 0; j < b.xy.length && !hit; j += 2) hit = Math.abs(a.xy[i] - b.xy[j]) < 0.002 && Math.abs(a.xy[i + 1] - b.xy[j + 1]) < 0.002;
+    if (!hit) return false;
+  }
+  return true;
+}
+
 /**
  * @param {object} o
  *   root, map, mapEl, getMeta() → { id, name } | null, setMeta(meta), onPick(ring [[lon, lat]], 'site' | 'zone'),
- *   begin() (the app goes to Pan before picking), status(text), toast(text)
+ *   begin() (the app goes to Pan before picking), status(text), toast(text), fmtArea(m²) with two decimals,
+ *   onMove({ from, to, by, move(lon, lat), lies(ring), show(sys, by) }): the drawing goes to another system. The app
+ *   moves what lies on it along (imported.js), and calls show when an undo has to put the drawing back; true when it did
  */
-export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, begin, status, toast }) {
+export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, onMove, begin, status, toast, fmtArea }) {
   const $ = (s) => root.querySelector(s);
   const panel = $('#ly-ul');
   const nameEl = $('#ly-ul-name');
@@ -141,14 +200,17 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
   const opacityEl = $('#ly-ul-opacity');
   const pickBtn = $('#ly-ul-pick');
   const fileEl = $('#ly-ul-file');
+  const sourceEl = $('#ly-ul-src');
   let data = null;        // the stored underlay (parseUnderlay shape)
   let model = null;
   let hidden = [];        // per layer index
   let id = null;
   let loading = 0;
   let picking = false;
-  let hot = -1;           // item under the pointer while picking
-  let chosen = -1;        // item waiting for Site / Zone
+  let hot = null;         // shape under the pointer while picking
+  let list = [];          // the shapes at the clicked point, the smallest first
+  let chosen = -1;        // the one of them waiting for Site / Zone
+  let gone = null;        // the name of a drawing of the project that this browser no longer has
   let persistTimer = null;
 
   // the Site / Zone chooser over the map
@@ -162,13 +224,23 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
     b.dataset.kind = kind;
     return b;
   };
-  const toSite = mk('site'), toZone = mk('zone'), closeChooser = mk('cancel');
-  closeChooser.classList.add('icon');
-  closeChooser.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-  chooser.append(toSite, toZone, closeChooser);
+  const toSite = mk('site'), toZone = mk('zone'), closeChooser = mk('cancel'), back = mk('back'), forward = mk('next');
+  const icon = (b, d) => { b.classList.add('icon'); b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`; };
+  icon(closeChooser, 'M6 6l12 12M18 6 6 18');
+  icon(back, 'M15 5l-7 7 7 7');
+  icon(forward, 'M9 5l7 7-7 7');
+  const what = document.createElement('p'), which = document.createElement('span'), actions = document.createElement('div');
+  what.className = 'ly-ul-what';
+  what.setAttribute('aria-live', 'polite');
+  which.className = 'ly-ul-which';
+  actions.className = 'ly-ul-do';
+  actions.append(back, which, forward, toSite, toZone, closeChooser);
+  chooser.append(what, actions);
   mapEl.append(chooser);
   chooser.addEventListener('pointerdown', (e) => e.stopPropagation());
   chooser.addEventListener('keydown', (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (step && list.length > 1) { e.preventDefault(); e.stopPropagation(); choose(chosen + step); return; }
     if (e.key !== 'Escape') return;
     e.preventDefault();
     hideChooser();
@@ -178,34 +250,65 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
   chooser.addEventListener('click', (e) => {
     const kind = e.target.closest('button')?.dataset.kind;
     if (!kind) return;
-    const i = chosen;
+    if (kind === 'back' || kind === 'next') { choose(chosen + (kind === 'next' ? 1 : -1)); return; }
+    const ring = kind !== 'cancel' && list[chosen]?.ring;
     hideChooser();
-    if (kind !== 'cancel' && model && i >= 0) {
-      const { ll } = model.items[i];
-      const ring = [];
-      for (let k = 0; k < ll.length; k += 2) ring.push([ll[k], ll[k + 1]]);
-      const [a, b] = [ring[0], ring[ring.length - 1]];
-      if (ring.length > 3 && Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9) ring.pop();
-      if (ring.length >= 3) onPick(ring, kind);
-    }
+    if (ring) onPick(ring, kind);
     mapEl.focus({ preventScroll: true });
     map.redraw();
   });
-  function hideChooser() { chooser.hidden = true; chosen = -1; }
+  function hideChooser() { chooser.hidden = true; chosen = -1; list = []; }
+  /** The ring of a shape as it would become a boundary. */
+  function ringOf(s) {
+    const ring = pairsOf(s.ll), [a, b] = [ring[0], ring[ring.length - 1]];
+    if (ring.length > 3 && Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9) ring.pop();
+    return ring;
+  }
+  /** Shows the i-th shape of the list, with what tells it from the others. */
+  function choose(i) {
+    chosen = (i + list.length) % list.length;
+    const s = list[chosen];
+    s.ring ??= ringOf(s);
+    s.crosses ??= crossesItself(planOf(model)(s.ring.flatMap(([lon, lat]) => lonLatToMerc(lon, lat))));
+    const layer = document.createElement('b'), size = document.createElement('span');
+    layer.textContent = data.layers[s.l].name;
+    size.textContent = [t('ly.ul.corners', { n: int().format(s.ring.length) }), ...(s.crosses ? [] : [fmtArea(landArea(s.ring))])].join(' · ');
+    const cm = (gap) => (gap < 0.0005 ? null : gap < 0.1 ? `${numberFormat(0, 1).format(gap * 1000)} mm` : `${numberFormat(2, 2).format(gap)} m`);
+    const notes = [];
+    if (s.crosses) notes.push(t('ly.ul.crosses'));
+    if (s.n > 1) notes.push(cm(s.gap) ? t('ly.ul.joined.gap', { n: s.n, gap: cm(s.gap) }) : t('ly.ul.joined', { n: s.n }));
+    else if (cm(s.gap || 0)) notes.push(t('ly.ul.gap', { gap: cm(s.gap) }));
+    what.replaceChildren(layer, size, ...notes.map((text, k) => { const el = document.createElement('em'); el.textContent = text; el.classList.toggle('bad', s.crosses ? !k : s.gap > 0.01); return el; }));
+    for (const el of [back, which, forward]) el.hidden = list.length < 2;
+    which.textContent = `${chosen + 1} / ${list.length}`;
+    map.redraw();
+  }
   function labels() {
     toSite.textContent = t('ly.ul.site');
     toZone.textContent = t('ly.ul.zone');
-    closeChooser.title = t('ly.dlg.cancel');
-    closeChooser.setAttribute('aria-label', closeChooser.title);
+    for (const [b, key] of [[closeChooser, 'ly.dlg.cancel'], [back, 'ly.ul.back'], [forward, 'ly.ul.next']]) {
+      b.title = t(key);
+      b.setAttribute('aria-label', b.title);
+    }
   }
   labels();
 
   /* ── panel ───────────────────────────────────────────────────────── */
   const int = () => numberFormat(0, 0);
   function renderPanel() {
-    panel.hidden = !data;
+    panel.hidden = !data && !gone;
+    panel.classList.toggle('gone', !data);
     pickBtn.setAttribute('aria-pressed', String(picking));
-    if (!data) { layersEl.textContent = ''; return; }
+    if (!data) {
+      layersEl.textContent = '';
+      nameEl.textContent = nameEl.title = gone || '';
+      sourceEl.textContent = gone ? t('ly.ul.gone') : '';
+      return;
+    }
+    renderSource(sourceEl, {
+      crs: data.crs, by: data.by, choices: systemsFor(data), notes: data.seen ? [] : drawingNotes(data, int()),
+      onSystem: changeSystem, onSeen: () => { data.seen = true; renderPanel(); persistSoon(); },
+    });
     nameEl.textContent = data.name || 'DXF';
     nameEl.title = data.name || '';
     opacityEl.value = String(Math.round(data.opacity * 100));
@@ -250,7 +353,7 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
   function layersChanged() {
     layerVersion++;
     data.hidden = data.layers.filter((l, i) => hidden[i]).map((l) => l.name);
-    hot = -1;
+    hot = null;
     hideChooser();
     map.redraw();
     persistSoon();
@@ -277,6 +380,7 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
   /* ── data ────────────────────────────────────────────────────────── */
   function use(u, newId) {
     data = u;
+    if (u) gone = null;
     id = newId;
     model = u ? buildModel(u) : null;
     layerVersion++;
@@ -285,7 +389,7 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
     const built = model;
     if (built) (window.requestIdleCallback || setTimeout)(() => { if (model === built) segIndex(); });
     hidden = u ? u.layers.map((l) => u.hidden.includes(l.name)) : [];
-    hot = -1;
+    hot = null;
     hideChooser();
     if (!u) setPicking(false);
     renderPanel();
@@ -293,7 +397,36 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
   }
   function persistSoon() {
     clearTimeout(persistTimer);
-    persistTimer = setTimeout(() => { if (data && id) idbPut(id, data).catch(() => {}); }, 500);
+    persistTimer = setTimeout(() => { if (data && id) store(id, data); }, 500);
+  }
+  const store = (key, u) => idbPut(key, u).catch(() => { if (id === key) errEl.textContent = t('ly.ul.err.store'); });
+  /** The drawing in another system, and what lies on it with it. */
+  function changeSystem(sys) {
+    if (!data || sys === data.crs) return;
+    const { crs: from, by } = data, key = id;
+    const { underlay, move } = replaceUnderlay(data, sys);
+    // an undo of the move brings the drawing back too
+    const show = (to, how) => { if (data && id === key && data.crs !== to) { use({ ...replaceUnderlay(data, to).underlay, by: how }, key); fitTo(); persistSoon(); } };
+    const moved = onMove({ from, to: sys, by, move, lies: liesOn(model), show });
+    use(underlay, key);
+    fitTo();
+    persistSoon();
+    if (!moved) toast(t('ly.ul.moved', { sys: systemRead(data) }));
+  }
+  /** ring → true when most of its corners are on lines of the drawing: it was taken from it, or drawn over it. */
+  function liesOn({ bbox: [, y0, , y1] }) {
+    const near = segIndex(), { items } = model, r = 0.005 * Math.cosh((y0 + y1) / 2 / 6378137);
+    return (ring) => ring.filter(([lon, lat]) => {
+      const [x, y] = lonLatToMerc(lon, lat);
+      let hit = false;
+      near(x - r, y - r, x + r, y + r, (i, s) => {
+        if (hit) return;
+        const { xy } = items[i], a = Math.max(s, 0) * 2, b = s < 0 ? a : (a + 2) % xy.length, vx = xy[b] - xy[a], vy = xy[b + 1] - xy[a + 1], l2 = vx * vx + vy * vy;
+        const q = l2 ? Math.max(0, Math.min(1, ((x - xy[a]) * vx + (y - xy[a + 1]) * vy) / l2)) : 0;
+        hit = Math.hypot(xy[a] + q * vx - x, xy[a + 1] + q * vy - y) < r;
+      });
+      return hit;
+    }).length > ring.length / 2;
   }
   /** A new drawing for the current project (import or a project file). */
   function adopt(u, { fit = false } = {}) {
@@ -303,7 +436,7 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
     const newId = `u${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
     use(clean, newId);
     setMeta({ id: newId, name: clean.name });
-    idbPut(newId, clean).catch(() => {});
+    store(newId, clean);
     if (fit) fitTo();
     return true;
   }
@@ -325,27 +458,27 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
     if (res.error) { errEl.textContent = t(`ly.ul.err.${res.error}`); return; }
     const u = res.underlay;
     adopt(u, { fit: true });
-    const parts = [t('ly.ul.toast', { n: int().format(u.lines.length + u.points.length), t: int().format(u.texts.length) })];
-    if (u.skipped) parts.push(t('ly.ul.skipped', { n: int().format(u.skipped) }));
-    toast(parts.join(' · '));
+    toast([t('ly.ul.toast', { n: int().format(u.lines.length + u.points.length), t: int().format(u.texts.length) }), systemRead(data), ...drawingNotes(data, int())].join(' · '));
   }
   /** After the project changed (boot, open, new): load the drawing it names. */
   async function sync() {
     const reading = ++loading;
     const meta = getMeta();
-    if (!meta) { if (data) use(null, null); return; }
+    gone = null;
+    if (!meta) { if (data) use(null, null); else renderPanel(); return; }
     if (meta.id === id) return;
     use(null, null);
     let u = null;
     try { u = parseUnderlay(await idbGet(meta.id)); } catch { /* blocked */ }
     if (reading !== loading) return;
     if (u) use(u, meta.id);
-    else setMeta(null);
+    else { gone = meta.name || 'DXF'; renderPanel(); }      // said every time the project opens, until it is removed or replaced
   }
   /** Removes the drawing from the project and the browser. */
   function discard() {
     loading++;
     const old = id;
+    gone = null;
     use(null, null);
     setMeta(null);
     errEl.textContent = '';
@@ -411,10 +544,10 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
     drawMark(ctx, x0, y1, k);
   }
   function drawMark(ctx, x0, y1, k) {
-    // the polyline under the pointer (picking) or waiting for Site / Zone
-    const mark = chosen >= 0 ? chosen : picking ? hot : -1;
-    if (mark >= 0) {
-      const xy = model.items[mark].xy;
+    // the shape under the pointer (picking) or waiting for Site / Zone
+    const mark = list[chosen] || (picking && hot);
+    if (mark) {
+      const { xy } = mark;
       const sx = (x) => (x - x0) * k, sy = (y) => (y1 - y) * k;
       ctx.save();
       ctx.beginPath();
@@ -606,42 +739,36 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
     return { sx, sy, d: bd };
   }
 
-  /* ── picking a closed polyline ───────────────────────────────────── */
-  function pickAt(pt) {
-    if (!model) return -1;
+  /* ── picking a closed shape ──────────────────────────────────────── */
+  /** The closed shapes round a point, the smallest first; without any, the one whose edge is nearest to it. */
+  function shapesAt(pt) {
+    if (!model) return [];
     const { k } = view(map);
-    const [mx, my] = map.screenToMerc(pt.sx, pt.sy);
-    let best = -1, ba = Infinity;
-    model.query(mx, my, mx, my, (i) => {
-      const it = model.items[i];
-      if (!it.closed || hidden[it.l] || it.xy.length < 6) return;
-      if (!inRing(mx, my, it.xy)) return;
-      const a = ringArea(it.xy);
-      if (a < ba) { ba = a; best = i; }
-    });
-    if (best >= 0) return best;
-    // else a closed polyline whose edge is near the pointer
-    const r = 8 / k;
-    let bd = r;
-    model.query(mx - r, my - r, mx + r, my + r, (i) => {
-      const it = model.items[i];
-      if (!it.closed || hidden[it.l] || it.xy.length < 6) return;
-      const xy = it.xy, n = xy.length;
+    const [mx, my] = map.screenToMerc(pt.sx, pt.sy), r = 8 / k;
+    const near = [], open = openShapes(model);
+    const consider = (s) => { if (!hidden[s.l] && s.box[0] <= mx + r && s.box[2] >= mx - r && s.box[1] <= my + r && s.box[3] >= my - r) near.push(s); };
+    model.query(mx - r, my - r, mx + r, my + r, (i) => { if (model.items[i].shape) consider(model.items[i]); });
+    for (const s of open) consider(s);
+    const inside = near.filter((s) => inRing(mx, my, s.xy)).map((s) => [ringArea(s.xy), s]).sort((a, b) => a[0] - b[0]).map(([, s]) => s);
+    if (inside.length) return inside;
+    let best = null, bd = r;
+    for (const s of near) {
+      const { xy } = s, n = xy.length;
       for (let a = 0; a < n; a += 2) {
         const b = (a + 2) % n, vx = xy[b] - xy[a], vy = xy[b + 1] - xy[a + 1], l2 = vx * vx + vy * vy;
         if (!l2) continue;
         const q = Math.max(0, Math.min(1, ((mx - xy[a]) * vx + (my - xy[a + 1]) * vy) / l2));
         const d = Math.hypot(xy[a] + q * vx - mx, xy[a + 1] + q * vy - my);
-        if (d < bd) { bd = d; best = i; }
+        if (d < bd) { bd = d; best = s; }
       }
-    });
-    return best;
+    }
+    return best ? [best] : [];
   }
   function setPicking(on) {
     on = !!on && !!model;
     if (picking === on) { pickBtn.setAttribute('aria-pressed', String(picking)); return; }
     picking = on;
-    hot = -1;
+    hot = null;
     hideChooser();
     pickBtn.setAttribute('aria-pressed', String(on));
     if (on) status(t('ly.st.ulpick'));
@@ -651,24 +778,24 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
   /** A click on the map; true when the underlay used it. */
   function click(pt) {
     if (!picking) return false;
-    const i = pickAt(pt);
-    if (i < 0) { hideChooser(); status(t('ly.ul.nohit')); map.redraw(); return true; }
-    chosen = i;
+    const found = shapesAt(pt);
+    if (!found.length) { hideChooser(); status(t('ly.ul.nohit')); map.redraw(); return true; }
+    list = found.filter((s, i) => !found.slice(0, i).some((other) => sameOutline(s, other)));
     chooser.hidden = false;
+    choose(0);
     const W = mapEl.clientWidth, H = mapEl.clientHeight;
     const w = chooser.offsetWidth || 200, h = chooser.offsetHeight || 40;
     chooser.style.left = `${Math.max(8, Math.min(W - w - 8, pt.sx + 12))}px`;
     chooser.style.top = `${Math.max(8, Math.min(H - h - 8, pt.sy + 12))}px`;
     toSite.focus({ preventScroll: true });
-    map.redraw();
     return true;
   }
   /** Pointer move; true when the map must be redrawn. */
   function hover(pt) {
     if (!picking || chosen >= 0) return false;
-    const i = pickAt(pt);
-    if (i === hot) return false;
-    hot = i;
+    const [s = null] = shapesAt(pt);
+    if (s === hot) return false;
+    hot = s;
     return true;
   }
 
@@ -682,7 +809,8 @@ export function createUnderlay({ root, map, mapEl, getMeta, setMeta, onPick, beg
     draw, snapCorner, snapEdge, click, hover, setPicking, importFile, adopt, sync, discard, exportData, sheetPaths, fitTo,
     get picking() { return picking; },
     get active() { return !!model; },
-    refresh() { labels(); renderPanel(); if (picking) status(t('ly.st.ulpick')); },
+    get name() { return data?.name || ''; },
+    refresh() { labels(); renderPanel(); if (chosen >= 0) choose(chosen); if (picking) status(t('ly.st.ulpick')); },
   };
 }
 

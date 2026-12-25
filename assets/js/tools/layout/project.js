@@ -2,31 +2,35 @@
  * PV Layout — project actions: search, coordinates dialog, file open / import (project, KML,
  * GeoJSON), clear, restore, new project; load and session reset.
  */
-import { landArea, parsePoint, parsePointList, parseKmlRings, parseGeoJson } from './geo.js?v=__BUILD__';
+import { landArea } from './geo.js?v=__BUILD__';
+import { parsePoint, parsePointList } from './coord-text.js?v=__BUILD__';
+import { parsePlots } from './plots-file.js?v=__BUILD__';
+import { createImported } from './imported.js?v=__BUILD__';
+import { systemRead } from './source-notes.js?v=__BUILD__';
 import { emptyEdits } from './edit.js?v=__BUILD__';
 import { hasSavedView } from './state.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
 export function createProject(app) {
   const {
-    toast, changed, $, fmtArea, projectDefaults, state, loadState, save, siteCentre, mapEl, cursorEl, map,
+    toast, changed, $, fmtSurvey, projectDefaults, state, loadState, save, siteCentre, mapEl, cursorEl, map,
     pushHistory, clearHistory, allPoints, insideAoi, aoiMercator, underlay,
   } = app;
+  const { addPlots, moveOnto, refreshSource, forgetSources } = createImported(app);
 
-  function addSite(ring, { fit = false } = {}) {
+  function addSite(ring) {
     const r = ring.map((p) => [p[0], p[1]]);
     state.sites.push(r);
     if (!state.origin) state.origin = siteCentre(r);
     app.siteChanged();
     app.select({ kind: 'site', ids: new Set([state.sites.length - 1]) });
-    if (fit) map.fitLonLat(r);
-    toast(t('ly.toast.site', { a: fmtArea(landArea(r)) }));
+    toast(t('ly.toast.site', { a: fmtSurvey(landArea(r)) }));
   }
 
   /* ── search ──────────────────────────────────────────────────────── */
   function goSearch() {
     const err = $('#ly-search-err');
-    const p = parsePoint($('#ly-search').value, 'auto');
+    const p = parsePoint($('#ly-search').value);
     if (!p) { err.textContent = t('ly.err.search'); return; }
     if (!insideAoi(p.lon, p.lat)) { err.textContent = t('ly.aoi.outside'); return; }
     err.textContent = '';
@@ -43,13 +47,12 @@ export function createProject(app) {
   const dlgText = $('#ly-dlg-text');
   const dlgInfo = $('#ly-dlg-info');
   const dlgParse = () => {
-    const r = parsePointList(dlgText.value, 'auto');
+    const r = parsePointList(dlgText.value);
     const parts = [];
-    if (r.points.length) parts.push(t('ly.dlg.count', { n: r.points.length, sys: r.sys === 'egsa' ? 'ΕΓΣΑ87' : 'WGS84' }));
+    if (r.points.length) parts.push(t('ly.dlg.count', { n: r.points.length, sys: systemRead({ crs: r.sys, by: r.by }) }));
     if (r.broken.length) parts.push(t('ly.dlg.broken', { n: r.broken[0].n, text: r.broken[0].text.slice(0, 40) }));
-    else if (r.bad) parts.push(t('ly.dlg.bad', { n: r.bad }));
     dlgInfo.textContent = parts.join(' · ');
-    dlgInfo.classList.toggle('bad', r.bad > 0);
+    dlgInfo.classList.toggle('bad', r.broken.length > 0);
     $('#ly-dlg-apply').disabled = r.points.length < 3 || r.broken.length > 0;
     return r;
   };
@@ -64,9 +67,7 @@ export function createProject(app) {
     const r = dlgParse();
     if (r.points.length < 3 || r.broken.length) return;
     dlg.close();
-    app.setMode('pan');
-    pushHistory();
-    addSite(r.points.map((p) => [p.lon, p.lat]), { fit: true });
+    addPlots({ plots: [{ outer: r.points.map((p) => [p.lon, p.lat]), holes: [] }], zones: [], sys: r.sys, by: r.by });
     dlgText.value = '';
   });
 
@@ -96,12 +97,8 @@ export function createProject(app) {
       toast(t('ly.toast.opened'));
       return;
     }
-    const rings = /<kml|<coordinates/i.test(text) ? parseKmlRings(text) : [parseGeoJson(text)].filter(Boolean);
-    if (!rings.length) { errEl.textContent = t('ly.err.file'); return; }
-    app.setMode('pan');
-    pushHistory();
-    for (const r of rings) addSite(r);
-    map.fitLonLat(rings.flat());
+    const read = parsePlots(text);
+    errEl.textContent = read.error ? t(`ly.file.err.${read.error}`, { crs: read.crs }) : addPlots(read, file.name);
   });
   $('#ly-btn-clear').addEventListener('click', () => {
     if (!state.sites.length && !state.zones.length && !state.roads.length) return;
@@ -151,6 +148,7 @@ export function createProject(app) {
     fileRead++;
     app.cancelCalc();
     clearHistory();
+    forgetSources();
     app.stale = false;
     app.selectedZone = app.selectedSite = app.selectedRoad = -1; app.selectedVertex = app.selectedStorage = null;   // a selection points into the project being closed
     app.hoverPt = app.dragging = app.eraseBox = null;
@@ -164,5 +162,5 @@ export function createProject(app) {
     app.closeTerrain();
   }
 
-  return { addSite, afterLoad, clearProjectSession };
+  return { addSite, moveOnto, refreshSource, afterLoad, clearProjectSession };
 }
