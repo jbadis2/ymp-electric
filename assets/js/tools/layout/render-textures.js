@@ -1,5 +1,5 @@
 /**
- * PV Layout 3D: the textures of the ground and the trees. The page draws them itself, once per
+ * PV Layout 3D: the textures of the ground. The page draws them itself, once per
  * view, so nothing is downloaded. All of them tile.
  */
 function dice(seed) {
@@ -79,19 +79,6 @@ export const gritTile = () => sheet(512, (ctx, size) => {
   }
 });
 
-/** A spray of leaves on nothing: the crowns of the trees are made of these. */
-export const leafTile = () => sheet(256, (ctx, size) => {
-  const next = dice(41);
-  for (let i = 0; i < 330; i++) {
-    const far = Math.sqrt(next()) * size * 0.42, turn = next() * 7, up = i / 330;
-    const x = size / 2 + Math.cos(turn) * far, y = size / 2 + Math.sin(turn) * far, r = 7 + next() * 8;
-    ctx.fillStyle = hsl(72 + next() * 26, 22 + next() * 16, 34 + up * 34 + next() * 12);
-    ctx.beginPath();
-    ctx.ellipse(x, y, r, r * (0.32 + next() * 0.16), turn + (next() - 0.5) * 2, 0, 7);
-    ctx.fill();
-  }
-});
-
 /** Four independent fields of soft noise, one per channel, over `size` texels. */
 export function noiseTile(size = 256) {
   const data = new Uint8Array(size * size * 4), sum = new Float32Array(size * size);
@@ -120,22 +107,22 @@ export function noiseTile(size = 256) {
 /** The textures on the graphics card. */
 export function sceneTextures(gl) {
   const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
-  const make = (fill, wrap = gl.REPEAT) => {
+  const make = (fill) => {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
     fill();
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
     if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(sharp.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
     return texture;
   };
-  const picture = (canvas, wrap) => make(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, canvas), wrap);
+  const picture = (canvas) => make(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, canvas));
   const noise = noiseTile();
   return {
-    meadow: picture(meadowTile()), grit: picture(gritTile()), leaves: picture(leafTile(), gl.CLAMP_TO_EDGE),
+    meadow: picture(meadowTile()), grit: picture(gritTile()),
     noise: make(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noise)),
   };
 }

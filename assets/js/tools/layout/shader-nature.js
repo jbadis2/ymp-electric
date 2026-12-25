@@ -7,7 +7,6 @@ const HEAD = (kind) => `#version 300 es
     precision highp sampler2DShadow;
     ${kind === 'vertex' ? 'uniform vec3 horizontal, vertical, towards, lens, target;\n    uniform vec2 jitter;' : ''}
     uniform vec3 camera;
-    uniform vec2 haze;
     ${LIGHT_UNIFORMS}
 `;
 const PLACE = `
@@ -17,60 +16,6 @@ const PLACE = `
       return vec4(dot(q, horizontal) + jitter.x * w, dot(q, vertical) + jitter.y * w, (ahead * lens.y + lens.z) / lens.x, w);
     }
 `;
-/** Air between the camera and a surface. */
-export const HAZE = `
-    vec3 through(vec3 colour, vec3 at) {
-      vec3 ray = at - camera;
-      float far = length(ray), thick = 1. - exp(-max(far - haze.y, 0.) * haze.x);
-      ray /= far;
-      return mix(colour, skyAt(normalize(vec3(ray.xy, max(ray.z, 0.) + .035)), 4.) * .92, thick);
-    }
-`;
-
-/** Trees: sprays of leaves around a crown, lit as one soft ball; one instance per tree. */
-export const TREE_SHADERS = [`${HEAD('vertex')}
-    layout(location = 0) in vec3 position;
-    layout(location = 1) in vec2 uv;
-    layout(location = 2) in vec4 stand;
-    layout(location = 3) in vec2 kind;
-    out vec3 at, round_;
-    out vec2 leaf;
-    out vec2 look;
-    ${PLACE}
-    void main() {
-      float s = sin(kind.x * 6.283), c = cos(kind.x * 6.283);
-      vec3 p = vec3(mat2(c, s, -s, c) * position.xy, position.z);
-      at = stand.xyz + p * stand.w * vec3(1., 1., .86 + .3 * kind.y);
-      round_ = uv.x > 1.5 ? vec3(p.xy, 0.) * 8. : p - vec3(0., 0., .60);
-      leaf = uv;
-      look = vec2(p.z, kind.y);
-      gl_Position = place(at);
-    }
-  `, `${HEAD('fragment')}
-    uniform sampler2D leaves;
-    in vec3 at, round_;
-    in vec2 leaf, look;
-    out vec4 pixel;
-    ${SKY}
-    ${HAZE}
-    void main() {
-      vec3 n = normalize(round_);
-      vec3 base = vec3(.085, .062, .042);
-      float open = 1.;
-      if (leaf.x < 1.5) {
-        vec4 spray = texture(leaves, leaf);
-        if (spray.a < .42) discard;
-        base = spray.rgb * mix(vec3(.46, .56, .36), vec3(.60, .60, .42), look.y);
-        open = smoothstep(.05, .52, length(round_)) * mix(.55, 1., smoothstep(.2, .95, look.x));
-      }
-      float facing = dot(n, sun);
-      vec3 light = skylight * (.55 + .45 * n.z) * (.35 + .65 * open) + bounce * (.5 - .5 * n.z)
-        + sunlight * clamp(facing * .72 + .22, 0., 1.) * (.25 + .75 * open)
-        + sunlight * .12 * pow(max(dot(normalize(at - camera), sun), 0.), 2.);
-      pixel = vec4(through(base * light, at), 1.);
-    }
-  `];
-
 /** Blades of grass near the camera: the card invents them on a grid that stays with the ground. */
 export const BLADES = 7;
 export const TUFT_SHADERS = [`${HEAD('vertex')}
@@ -113,13 +58,13 @@ export const TUFT_SHADERS = [`${HEAD('vertex')}
       int blade = gl_VertexID / 9, k = ORDER[gl_VertexID % 9];
       float turn = float(blade) * 2.4 + luck.x * 6.3, lean = .35 + .5 * grain(wrapped_ + float(blade) * 5.1);
       vec2 way = vec2(cos(turn), sin(turn)), side = vec2(-way.y, way.x);
-      float t = k < 2 ? 0. : k < 4 ? .55 : 1., high = .15 * tall * (.7 + .6 * fract(luck.y * 7. + float(blade) * .37));
+      float t = k < 2 ? 0. : k < 4 ? .55 : 1., high = .13 * tall * (.7 + .6 * fract(luck.y * 7. + float(blade) * .37));
       float width = .0052 * (1. - t * .55) * (k == 4 ? 0. : k % 2 == 0 ? -1. : 1.) * (1. + 2. * smoothstep(.2, 1., far));
       vec2 q = p + way * (.025 + lean * high * t * t) + side * width;
       at = vec3(q, groundAt(q) + high * t * (1. - .25 * lean * t));
       up = t;
       bool dry = fract(luck.z * 13. + float(blade) * .29) < .16;
-      tone = (dry ? vec3(.300, .235, .105) : vec3(.088, .128, .024)) * meadowly * (.8 + .5 * luck.y);
+      tone = (dry ? vec3(.270, .225, .125) : vec3(.096, .128, .044)) * meadowly * (.8 + .5 * luck.y);
       gl_Position = place(at);
     }
   `, `${HEAD('fragment')}
@@ -129,12 +74,11 @@ export const TUFT_SHADERS = [`${HEAD('vertex')}
     ${NOISE}
     ${SKY}
     ${LIGHTING(true)}
-    ${HAZE}
     void main() {
       vec3 n = vec3(0., 0., 1.);
       findShadows(at + vec3(0., 0., .03), n);
       vec3 light = lighting(n) + sunlight * sunlit * .5 * up * pow(max(dot(normalize(at - camera), sun), 0.), 2.);
-      pixel = vec4(through(tone * light * mix(.42, 1.35, up), at), 1.);
+      pixel = vec4(tone * light * mix(.42, 1.35, up), 1.);
     }
   `];
 

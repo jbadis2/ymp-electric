@@ -72,7 +72,7 @@ export const PANEL_SURFACES = `
       gap = max(gap, clamp((.007 - corner.x - corner.y) / (px.x + px.y) + .5, 0., 1.) * (1. - smoothstep(.003, .008, px.x + px.y)));
       float wires = lines(q.x + .0091, .0182, .00045, px.x);
       cell += vec3(.052, .060, .070) * wires;
-      cell = mix(cell, vec3(.165, .185, .215) + tint * .5, gap * .80);
+      cell = mix(cell, vec3(.120, .142, .178) + tint * .5, gap * .72);
 
       // Every module sits a hair off the plane of its table, so the sky breaks at the joints.
       vec3 m = normalize(n + .011 * vec3(id - .5, fract(id * 7.3) - .5, 0.));
@@ -84,9 +84,9 @@ export const PANEL_SURFACES = `
       float gleam = max(dot(m, h), 0.);
       float dust = .008 + .030 * smoothstep(.16, 0., surface.z > 2.5 ? p.x : p.y);
       vec3 light = lighting(n);
-      vec3 coated = (cell + vec3(.0025, .0055, .016) + dust * vec3(.5, .45, .36)) * light
-        + mirrored * (fresnel + vec3(.030, .042, .070)) + sunlight * sunlit * (pow(gleam, 1400.) * 26. + pow(gleam, 90.) * .10);
-      return frame > .001 ? mix(coated, metal(vec3(.56, .58, .60), n, .45, .5), frame) : coated;
+      vec3 coated = (cell + vec3(.0010, .0032, .0100) + dust * .7 * vec3(.44, .46, .48)) * light
+        + mirrored * (fresnel + vec3(.012, .021, .042)) + sunlight * sunlit * (pow(gleam, 1400.) * 26. + pow(gleam, 90.) * .10);
+      return frame > .001 ? mix(coated, metal(vec3(.36, .38, .40), n, .45, .5), frame) : coated;
     }
 
     // kind 5 galvanised steel; 6 the sides of the module frames and 7 the gaps between them, which

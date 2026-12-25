@@ -1,4 +1,4 @@
-/** PV Layout 3D: the ground of the plant (surface type 1) and the country around it (29), GLSL for terrain-render.js. */
+/** PV Layout 3D: the ground (surface type 1) and the cut side of its block (29), GLSL for terrain-render.js. */
 export const GROUND_SURFACES = `
     // Loose stones of this mean colour.
     vec3 stones(vec3 base, vec2 p) {
@@ -14,7 +14,8 @@ export const GROUND_SURFACES = `
     vec3 grass(vec2 p, vec3 tint) {
       vec3 near = texture(meadow, p / 4.3).rgb, far = texture(meadow, mat2(.8, .6, -.6, .8) * p / 13.1).rgb;
       vec3 both = mix(near, far, .42 + .2 * smoothstep(40., 8., pixelsPerMetre));
-      return both * both / (both + .03) * 1.32 * tint;     // a little more depth between the blades
+      float deep = dot(both, vec3(.3, .6, .1));
+      return mix(vec3(deep), both, .80) * vec3(1., 1., 1.25) * (.35 + .65 * smoothstep(.0, .16, deep)) * tint;     // a little more depth between the blades
     }
 
     vec3 soil(vec2 p) {
@@ -25,49 +26,51 @@ export const GROUND_SURFACES = `
       float bare;
       vec3 tint = meadowTint(p, bare), blades = grass(p, tint);
       // the earth shows first where the grass is thin
-      float shown = smoothstep(.35, .75, bare * 1.1 - dot(blades, vec3(1.6)) + texture(noise, p / 3.1).z * .35);
-      return mix(blades, soil(p), shown * .62);
+      float shown = smoothstep(.45, .85, bare * 1.1 - dot(blades, vec3(1.6)) + texture(noise, p / 3.1).z * .35);
+      return mix(blades, soil(p), shown * .5);
     }
 
-    // Fields, fallow land and scrub around the plant; \`out_\` runs from 0 at its edge to 1.
-    vec3 countryside(vec2 p, vec3 n, float out_, float far) {
-      vec3 base = meadowColour(p);
-      vec2 q = mat2(.94, .34, -.34, .94) * p + (texture(noise, p / 900.).xy - .5) * 46.;
-      vec2 size = vec2(118., 74.), id = floor(q / size);
-      id.x = floor(q.x / size.x + .5 * mod(id.y, 2.));
-      vec2 in_ = vec2(fract(q.x / size.x + .5 * mod(id.y, 2.)), fract(q.y / size.y));
-      float kind = grain(id + 3.7), shade_ = grain(id.yx + 11.3);
-      float along = shade_ > .5 ? q.x : q.y;
-      float rows = .5 + .5 * cos(along * 6.2831853 / 1.6), seen = smoothstep(2., 7., pixelsPerMetre);
-      vec3 crop = kind < .22 ? vec3(.345, .262, .112) : kind < .40 ? vec3(.175, .118, .070) : kind < .64 ? vec3(.066, .112, .026) : base;
-      if (kind < .64) crop *= (1. - .42 * rows * seen + .21 * seen) * (.82 + .36 * texture(noise, q / 23.).y) * (.8 + .4 * shade_);
-      vec2 rim = min(in_, 1. - in_) * size;
-      float hedge = smoothstep(3.6, 1.2, min(rim.x, rim.y) + (texture(noise, p / 14.).x - .5) * 4.);
-      crop = mix(crop, vec3(.040, .062, .020), hedge * .72);
-      vec4 broad = texture(noise, p / 1900.);
-      vec3 scrub = mix(vec3(.068, .084, .034), vec3(.150, .135, .070), broad.x) * (.7 + .6 * texture(noise, p / 160.).y);
-      float wild = clamp(smoothstep(.10, .32, 1. - n.z) + smoothstep(.25, .8, far) + smoothstep(.62, .78, broad.w), 0., 1.);
-      vec3 land = mix(crop, scrub, wild);
-      return mix(base, land, out_) * mix(1., .74 + .36 * texture(noise, p / 520.).w, out_);
-    }
     #endif
 
-    vec3 groundSurface(float kind, vec3 n) {
+    vec3 groundSurface(vec3 n) {
       vec2 p = world.xy;
       #ifdef HDR
-        vec3 colour;
-        float tone = 0.;
-        if (kind > 28.5) {
-          float off = length(max(abs(p) - block.xy, 0.)) / block.z;
-          colour = countryside(p, n, smoothstep(.02, .16, off), smoothstep(5., 13., off));
-        } else colour = meadowColour(p);
+        vec3 colour = meadowColour(p);
         // the blades lean every way: a soft glow against the sun
         float against = pow(max(dot(-eye, sun), 0.), 3.);
-        return colour * (lighting(n) + sunlight * sunlit * .22 * against);
+        return colour * (lighting(n) + sunlight * sunlit * .16 * against);
       #else
         float broad = field(p * .016) * .65 + field(p * .047) * .35, fine = field(p * 4.1) - .5;
         vec3 colour = mix(vec3(.105, .150, .045), vec3(.24, .21, .10), smoothstep(.4, .85, broad));
         return colour * (1. + .3 * fine * smoothstep(5., 14., pixelsPerMetre)) * lighting(n);
       #endif
+    }
+
+    // The cut side of the block: turf hanging over dark topsoil, then beds of clay, gravel and stone to the base.
+    vec3 sectionSurface(float deep, vec3 n) {
+      float along = abs(n.x) > abs(n.y) ? world.y : world.x + 500., foot = world.z - low;
+      float thick = foot / max(1. - deep, .002), down = thick * deep, pixel_ = 1.4 / pixelsPerMetre;
+      vec2 p = vec2(along, world.z);
+      float wave = (field(vec2(along * .045, 3.)) - .5) * .16 + (field(vec2(along * .21, 9.)) - .5) * .05 + (field(p * vec2(1.3, 2.1)) - .5) * .03 * smoothstep(3., 9., pixelsPerMetre);
+      float layer = deep + wave;
+      vec3 colour = mix(vec3(.050, .036, .024), vec3(.135, .098, .064), smoothstep(.10, .20, layer));
+      colour = mix(colour, vec3(.175, .138, .098), smoothstep(.36, .42, layer));
+      colour = mix(colour, vec3(.120, .108, .092), smoothstep(.58, .62, layer));
+      colour = mix(colour, vec3(.155, .150, .140), smoothstep(.78, .84, layer));
+      float beds = field(vec2(along * .06 + 7., layer * 34.)) - .5;
+      colour *= 1. + .34 * beds;
+      #ifdef HDR
+        float gravel = smoothstep(.56, .62, layer) * smoothstep(.86, .80, layer);
+        vec3 fine = texture(grit, p * vec2(.42, .60)).rgb, coarse = texture(grit, p * vec2(.13, .19) + .37).rgb;
+        colour *= mix(vec3(1.), mix(fine, coarse, .35 + .45 * gravel) * 3.7, .75);
+      #else
+        colour *= .8 + .4 * field(p * 3.);
+      #endif
+      // turf: its blades reach unevenly over the edge
+      float hang = max(.16, thick * .018) * (.45 + .75 * field(vec2(along * 1.9, 1.)) + .55 * (field(vec2(along * 13., 5.)) - .5) * smoothstep(8., 26., pixelsPerMetre));
+      float turf = 1. - smoothstep(hang - pixel_, hang + pixel_, down);
+      colour = mix(colour, vec3(.075, .098, .030) * (.7 + .5 * field(vec2(along * 7., down * 5.))), turf);
+      colour *= 1. - .55 * (1. - turf) * smoothstep(hang * 3.2, hang, down);
+      return colour * lighting(n) * (.72 + .28 * smoothstep(0., .3, 1. - deep));
     }
 `;

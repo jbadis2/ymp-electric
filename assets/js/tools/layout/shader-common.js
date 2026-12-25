@@ -4,15 +4,18 @@
  * the textures; without it the same surfaces are drawn with plain gradients.
  */
 export const MOODS = {
-  // the dark theme: late golden light
+  // floor, wall and above: the studio around the block, as a colour of its floor and the light of its walls
+  // the dark theme: low, soft light in a dark studio
   dark: {
-    sunlight: [4.3, 2.75, 1.42], skylight: [0.50, 0.57, 0.84], bounce: [0.30, 0.24, 0.13], horizon: [0.86, 0.60, 0.46], zenith: [0.075, 0.145, 0.36],
-    glow: [1.25, 0.56, 0.20], clouds: [1.55, 1.02, 0.70], shade: [0.30, 0.28, 0.40], exposure: 0.80,
+    sunlight: [3.55, 3.02, 2.42], skylight: [0.50, 0.60, 0.80], bounce: [0.25, 0.25, 0.20], horizon: [0.62, 0.68, 0.76], zenith: [0.050, 0.120, 0.32],
+    glow: [0.75, 0.55, 0.36], clouds: [1.35, 1.24, 1.12], shade: [0.30, 0.34, 0.44], exposure: 0.95,
+    floor: [0.030, 0.036, 0.034], wall: [0.060, 0.074, 0.072], above: [0.012, 0.016, 0.017],
   },
   // the light theme: a clear day
   light: {
-    sunlight: [3.55, 3.20, 2.65], skylight: [0.62, 0.80, 1.08], bounce: [0.26, 0.27, 0.16], horizon: [0.66, 0.82, 1.02], zenith: [0.085, 0.225, 0.60],
-    glow: [0.55, 0.50, 0.38], clouds: [1.55, 1.52, 1.48], shade: [0.55, 0.64, 0.80], exposure: 0.82,
+    sunlight: [3.55, 3.20, 2.65], skylight: [0.62, 0.80, 1.08], bounce: [0.26, 0.27, 0.16], horizon: [0.60, 0.80, 1.04], zenith: [0.060, 0.185, 0.56],
+    glow: [0.55, 0.50, 0.38], clouds: [1.55, 1.52, 1.48], shade: [0.55, 0.64, 0.80], exposure: 0.92,
+    floor: [0.300, 0.325, 0.335], wall: [1.02, 1.12, 1.18], above: [0.52, 0.72, 0.95],
   },
 };
 
@@ -100,7 +103,7 @@ export const LIGHTING = (modern) => `
     // Light on a face: the sun, the sky from above, the lit ground from below.
     vec3 lighting(vec3 n) {
       vec3 up = refined > .5 ? skylight * 2. * max(dot(n, skyward), 0.) * skylit : skylight * (.5 + .5 * n.z);
-      return up + bounce * (.5 - .5 * n.z) * (refined > .5 ? .55 + .45 * skylit : 1.) + skylight * .03 + sunlight * max(dot(n, sun), 0.) * sunlit;
+      return up + bounce * (.5 - .5 * n.z) * (refined > .5 ? .55 + .45 * skylit : 1.) + (skylight * .5 + bounce) * .19 + sunlight * max(dot(n, sun), 0.) * sunlit;
     }
 `;
 
@@ -111,8 +114,8 @@ export const MEADOW = `
       vec4 a = NOISE_AT(p / 263.), b = NOISE_AT(p.yx / 71. + .31), c = NOISE_AT(p / 19.);
       float lush = a.x * .46 + b.x * .36 + c.x * .18;
       bare = smoothstep(.60, .80, b.y * .50 + c.y * .36 + a.y * .14);
-      vec3 tint = mix(vec3(1.62, 1.24, .92), vec3(.86, 1.02, .74), smoothstep(.30, .62, lush));
-      return tint * (.84 + .32 * c.z) * mix(vec3(1.), vec3(.72, .84, .72), smoothstep(.62, .8, c.w));
+      vec3 tint = mix(vec3(1.30, 1.06, 1.05), vec3(.78, .94, .96), smoothstep(.28, .64, lush));
+      return tint * (.84 + .32 * c.z) * mix(vec3(1.), vec3(.74, .84, .80), smoothstep(.60, .8, c.w));
     }
     #endif
 `;

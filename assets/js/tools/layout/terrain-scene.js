@@ -1,10 +1,9 @@
 import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { boundsOf } from './terrain.js?v=__BUILD__';
 import { storageCorners } from './storage.js?v=__BUILD__';
-import { rgbBytes, sceneKit } from './scene-kit.js?v=__BUILD__';
+import { MATERIAL, rgbBytes, sceneKit } from './scene-kit.js?v=__BUILD__';
 import { addTables } from './scene-tables.js?v=__BUILD__';
 import { addEquipment } from './scene-equipment.js?v=__BUILD__';
-import { landScene } from './scene-land.js?v=__BUILD__';
 import { addFence, addRoads, addSites } from './scene-roads.js?v=__BUILD__';
 
 export { TERRAIN_VERTEX_BYTES } from './scene-kit.js?v=__BUILD__';
@@ -38,6 +37,7 @@ export function terrainDesign(state, layout, electrical, frame) {
 }
 
 const GRASS = [0.425, 0.468, 0.278];
+const SOIL = [0.42, 0.36, 0.28];
 
 /**
  * Direction toward the sun in the local frame (x east, y north, z up): a
@@ -80,6 +80,17 @@ export function terrainScene(terrain, design) {
     face(upper, grass, false, 1, [a, c, d]);
   }
   const { low: groundLow, high: groundHigh } = kit.bounds();
+  const base = groundLow + z - Math.max(2, (groundHigh - groundLow) * 0.07, Math.max(e - w, n - s) * 0.016);
+  const soil = rgbBytes(SOIL);
+  const side = (a, b) => face([a, b, [b[0], b[1], base], [a[0], a[1], base]], soil, false, MATERIAL.section);
+  for (let i = 0; i < terrain.columns; i++) {
+    side(terrain.point(i, 0), terrain.point(i + 1, 0));
+    side(terrain.point(i, terrain.rows), terrain.point(i + 1, terrain.rows));
+  }
+  for (let j = 0; j < terrain.rows; j++) {
+    side(terrain.point(0, j), terrain.point(0, j + 1));
+    side(terrain.point(terrain.columns, j), terrain.point(terrain.columns, j + 1));
+  }
   const overlay = Math.max(0.06, Math.max(e - w, n - s) * 0.00006);
   addRoads(kit, terrain, design, overlay);
   addSites(kit, terrain, design, overlay);
@@ -92,7 +103,7 @@ export function terrainScene(terrain, design) {
     plot: (design.sites || []).flat().map((point) => [point[0] - x, point[1] - y, terrain.height(point) - z]),
     origin: [x, y, z],
     groundAt: (px, py) => terrain.height([x + px, y + py]) - z,
-    grid: groundGrid(terrain, [x, y, z]), land: landScene(terrain, [x, y, z]),
+    grid: groundGrid(terrain, [x, y, z]),
     relief: groundHigh - groundLow, sun: sunDirection(design.latitude, design.azimuth),
   };
 }

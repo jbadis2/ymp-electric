@@ -1,6 +1,6 @@
 /**
- * PV Layout 3D: the renderer. On WebGL 2 the scene is lit by a painted sky, stands in its
- * landscape and grows into a soft, photographic picture while the view rests (render-film.js).
+ * PV Layout 3D: the renderer. On WebGL 2 the scene is lit by a painted sky, stands in a
+ * studio and grows into a soft, photographic picture while the view rests (render-film.js).
  * Where the graphics card cannot do that, the same scene is drawn plainly over the page.
  */
 import { TERRAIN_VERTEX_BYTES } from './scene-kit.js?v=__BUILD__';
@@ -11,10 +11,9 @@ import { PANEL_SURFACES } from './shader-panels.js?v=__BUILD__';
 import { EQUIPMENT_SURFACES } from './shader-equipment.js?v=__BUILD__';
 import { ROAD_SURFACES } from './shader-roads.js?v=__BUILD__';
 import { BACKDROP_SHADERS, PANORAMA_SHADERS } from './shader-sky.js?v=__BUILD__';
-import { BLADES, HAZE, TAKEN_SHADERS, TREE_SHADERS, TUFT_SHADERS } from './shader-nature.js?v=__BUILD__';
+import { BLADES, TAKEN_SHADERS, TUFT_SHADERS } from './shader-nature.js?v=__BUILD__';
 import { filmOf } from './render-film.js?v=__BUILD__';
 import { sceneTextures } from './render-textures.js?v=__BUILD__';
-import { treeMesh } from './scene-land.js?v=__BUILD__';
 
 function shader(gl, type, source) {
   const compiled = gl.createShader(type);
@@ -70,7 +69,7 @@ const SHADERS = (modern, lit, film) => [`${VERTEX_HEAD(modern)}
     uniform float focus;
     uniform float lineMode;
     uniform vec3 camera, block;
-    uniform vec2 haze;
+    uniform float low;              // the base of the block
     uniform vec3 contours;          // step (m, 0 for none), elevation of the middle, strength
     uniform mediump float clearance;
     varying mediump vec3 rgb;
@@ -83,7 +82,7 @@ const SHADERS = (modern, lit, film) => [`${VERTEX_HEAD(modern)}
     // Opacity a surface may lower: soft edges, paint and mesh that fade from afar.
     float cover = 1.;
     ${film ? 'uniform sampler2D noise, meadow, grit;\n    #define NOISE_AT(p) texture(noise, p)' : ''}
-    ${LIGHT_UNIFORMS}${NOISE}${SKY}${LIGHTING(modern)}${MEADOW}${film ? HAZE : ''}
+    ${LIGHT_UNIFORMS}${NOISE}${SKY}${LIGHTING(modern)}${MEADOW}
 
     vec3 facing() {
       ${lit ? `vec3 n = normalize(cross(dFdx(world), dFdy(world)));
@@ -112,24 +111,21 @@ ${PANEL_SURFACES}${GROUND_SURFACES}${EQUIPMENT_SURFACES}${ROAD_SURFACES}
           * smoothstep(.06, .30, clearance) * .42 / (1. + clearance * .20) * (1. - refined);
         if (opacity < .005) discard;
         shaded = tint;
-      } else if (kind > 24.5 && kind < 25.5) {
-        opacity = .62 * smoothstep(1., .15, length(surface.xy * 2. - 1.));
-        shaded = tint;
       } else if (lineMode < .5) {
-        bool ground = (kind > .5 && kind < 1.5) || (kind > 28.5 && kind < 29.5);
+        bool ground = kind > .5 && kind < 1.5;
         vec3 n = ground ? normalize(vec3(surface.xy * 2. - 1., 1.)) : facing();
-        ${modern ? 'if (kind < 28.5 || kind > 29.5) findShadows(world, n);' : ''}
+        ${modern ? 'findShadows(world, n);' : ''}
         if (kind > 29.5) shaded = equipmentSurface(kind, surface.xy, n);
-        else if (kind > 28.5) shaded = groundSurface(kind, n);
+        else if (kind > 28.5) shaded = sectionSurface(surface.y, n);
         else if (kind > 19.5) shaded = roadSurface(kind, surface.xy, n);
         else if (kind > 9.5) shaded = equipmentSurface(kind, surface.xy, n);
         else if (kind > 4.5) shaded = rackSurface(kind, surface.xy, n);
         else if (kind > 1.5) shaded = glass(surface.xy, n);
-        else if (kind > .5) shaded = groundSurface(kind, n);
+        else if (kind > .5) shaded = groundSurface(n);
         else shaded = tint * lighting(n);
         if (contours.x > 0. && ((kind > .5 && kind < 1.5) || (kind > 19.5 && kind < 20.5))) shaded = contoured(shaded);
       } else { opacity = .8; shaded = tint * 1.6; }
-      ${film ? 'shaded = through(shaded, world);' : `shaded *= .62;
+      ${film ? '' : `shaded *= .62;
       shaded = clamp(shaded * (2.51 * shaded + .03) / (shaded * (2.43 * shaded + .59) + .14), 0., 1.);
       shaded = pow(shaded, vec3(.4545));`}
       pixel = vec4(shaded, opacity * cover);
@@ -144,7 +140,7 @@ const SHADOW_SHADERS = [`${VERTEX_HEAD(true)}
     uniform mat4 shadowMatrix;
     uniform float clearance;
     void main() {
-      bool casts = abs(material.z - 4.) > .5 && (material.z < 19.5 || material.z > 29.5);
+      bool casts = abs(material.z - 4.) > .5 && (material.z < 19.5 || material.z > 28.5);
       vec4 p = shadowMatrix * vec4(position + vec3(0., 0., style.a * clearance), 1.);
       gl_Position = casts ? vec4(p.xyz * 2. - 1., 1.) : vec4(2., 2., 2., 1.);
     }
@@ -157,7 +153,7 @@ const MAX_PIXELS = 2.6e6;
 const PASSES = 80;                // of a still view, until its light is smooth
 const SUN_SIZE = 0.011;           // radius of the sun for its soft shadows (radians, a little larger than life)
 const GRASS_CELLS = 150;          // tufts across the patch of blades near the camera
-const UNIT = { shadowMap: 0, skyMap: 1, panorama: 2, noise: 3, meadow: 4, grit: 5, leaves: 6, heights: 7, taken: 8 };
+const UNIT = { shadowMap: 0, skyMap: 1, panorama: 2, noise: 3, meadow: 4, grit: 5, heights: 6, taken: 7 };
 const BASE_PART = 1, MIN_PART = 0.6;   // share of the full size a moving view is drawn at
 
 function build(gl, [vertexSource, fragmentSource]) {
@@ -192,11 +188,11 @@ export function terrainRenderer(canvas) {
   const film = modern && filmOf(gl, (sources) => build(gl, sources));
   const main = build(gl, SHADERS(!!modern, lit, !!film));
   const nature = film && {
-    back: build(gl, BACKDROP_SHADERS), sky: build(gl, PANORAMA_SHADERS), trees: build(gl, TREE_SHADERS), tufts: build(gl, TUFT_SHADERS),
+    back: build(gl, BACKDROP_SHADERS), sky: build(gl, PANORAMA_SHADERS), tufts: build(gl, TUFT_SHADERS),
     taken: build(gl, TAKEN_SHADERS), textures: sceneTextures(gl),
   };
   const faces = gl.createBuffer(), edges = gl.createBuffer();
-  let country = null;             // land, trees, heights and the map of where grass grows, of this scene
+  let meadow = null;              // heights and the map of where grass grows, of this scene
   let shadow = null, scene = null, mood = MOODS.dark, painted = null, contours = null;
   let last = null, part = BASE_PART;
   let { width, height } = canvas.getBoundingClientRect();
@@ -284,51 +280,29 @@ export function terrainRenderer(canvas) {
     for (const name of ['sunlight', 'skylight', 'bounce', 'horizon', 'zenith', 'glow']) gl.uniform3fv(pass.at(name), mood[name]);
   }
 
-  function dropCountry() {
-    if (!country) return;
-    gl.deleteBuffer(country.land);
-    gl.deleteBuffer(country.trees);
-    gl.deleteBuffer(country.crown);
-    gl.deleteVertexArray(country.wood);
-    gl.deleteVertexArray(country.bare);
-    gl.deleteTexture(country.heights);
-    gl.deleteTexture(country.taken);
-    country = null;
+  function dropMeadow() {
+    if (!meadow) return;
+    gl.deleteVertexArray(meadow.bare);
+    gl.deleteTexture(meadow.heights);
+    gl.deleteTexture(meadow.taken);
+    meadow = null;
   }
-  function countryOf({ land, grid }) {
-    dropCountry();
-    if (!film || !land || !grid) return;
-    const buffer = (data) => { const made = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, made); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return made; };
-    const crown = treeMesh(), wood = gl.createVertexArray();
-    country = {
-      land: buffer(land.triangles), landCount: land.triangles.length / TERRAIN_VERTEX_BYTES,
-      crown: buffer(crown), crownCount: crown.length / 5, trees: buffer(land.trees), treeCount: land.trees.length / 6, wood, bare: gl.createVertexArray(), grid,
-    };
-    gl.bindVertexArray(wood);
-    const point = (at, size, stride, from, each) => {
-      gl.enableVertexAttribArray(at);
-      gl.vertexAttribPointer(at, size, gl.FLOAT, false, stride, from);
-      gl.vertexAttribDivisor(at, each);
-    };
-    gl.bindBuffer(gl.ARRAY_BUFFER, country.crown);
-    point(0, 3, 20, 0, 0);
-    point(1, 2, 20, 12, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, country.trees);
-    point(2, 4, 24, 0, 1);
-    point(3, 2, 24, 16, 1);
-    gl.bindVertexArray(null);
-    country.heights = gl.createTexture();
-    bind('heights', country.heights);
+  function meadowOf({ grid }) {
+    dropMeadow();
+    if (!film || !grid) return;
+    meadow = { bare: gl.createVertexArray(), grid };
+    meadow.heights = gl.createTexture();
+    bind('heights', meadow.heights);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, grid.columns + 1, grid.rows + 1, 0, gl.RED, gl.FLOAT, grid.heights);
     smooth(gl.CLAMP_TO_EDGE, gl.NEAREST);
     // where roads, slabs and equipment are, from above: no grass there
     const size = 2048, target = gl.createFramebuffer(), pass = nature.taken;
-    country.taken = gl.createTexture();
-    bind('taken', country.taken);
+    meadow.taken = gl.createTexture();
+    bind('taken', meadow.taken);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, size, size);
     smooth(gl.CLAMP_TO_EDGE);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, country.taken, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, meadow.taken, 0);
     gl.viewport(0, 0, size, size);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(pass.program);
@@ -347,7 +321,7 @@ export function terrainRenderer(canvas) {
     gl.bufferData(gl.ARRAY_BUFFER, triangles, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, edges);
     gl.bufferData(gl.ARRAY_BUFFER, lines, gl.STATIC_DRAW);
-    countryOf(scene);
+    meadowOf(scene);
     shadow = shadowOf(scene);
     if (shadow) shadow.drawnAt = null;
     last = null;
@@ -390,8 +364,6 @@ export function terrainRenderer(canvas) {
     gl.uniform3fv(pass.at('target'), target);
     gl.uniform3fv(pass.at('camera'), camera);
     gl.uniform2fv(pass.at('jitter'), jitter);
-    // The air is clear up to the plant and thickens towards the hills.
-    gl.uniform2f(pass.at('haze'), 0.085 / frame.span, distance * 0.8);
     lightOf(pass);
     if (film) for (const name of ['panorama', 'noise']) if (pass.at(name) !== null) gl.uniform1i(pass.at(name), UNIT[name]);
   }
@@ -411,48 +383,44 @@ export function terrainRenderer(canvas) {
     }
   }
 
-  function drawSky(frame, jitter) {
-    const { right, up, eye, distance, sx, sy } = frame, pass = nature.back;
+  function drawStudio(frame, jitter, skyward) {
+    const { right, up, eye, camera, distance, sx, sy } = frame, pass = nature.back;
     gl.useProgram(pass.program);
     gl.uniform3fv(pass.at('right'), right.map((value) => value / (sx * distance)));
     gl.uniform3fv(pass.at('upward'), up.map((value) => value / (sy * distance)));
     gl.uniform3fv(pass.at('forward'), eye.map((value, i) => -value - (right[i] * jitter[0] / sx + up[i] * jitter[1] / sy) / distance));
     gl.uniform1i(pass.at('panorama'), UNIT.panorama);
     lightOf(pass);
+    shadowsOf(pass, skyward);
+    gl.uniform3fv(pass.at('camera'), camera);
+    gl.uniform3fv(pass.at('floor_'), mood.floor);
+    gl.uniform3fv(pass.at('wall'), mood.wall);
+    gl.uniform3fv(pass.at('above'), mood.above);
+    gl.uniform4f(pass.at('block'), scene.width / 2, scene.height / 2, scene.low, Math.hypot(scene.width, scene.height) / 2);
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, 1);
     gl.depthMask(true);
     gl.enable(gl.DEPTH_TEST);
   }
-  function drawTrees(frame, jitter) {
-    const pass = nature.trees;
-    gl.useProgram(pass.program);
-    cameraOf(pass, frame, jitter);
-    bind('leaves', nature.textures.leaves);
-    gl.uniform1i(pass.at('leaves'), UNIT.leaves);
-    gl.bindVertexArray(country.wood);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, country.crownCount, country.treeCount);
-    gl.bindVertexArray(null);
-  }
   // Blades of grass stand around the target once they are a few pixels tall.
   function drawTufts(frame, jitter, skyward, dense) {
     const pixelsPerMetre = dense * frame.scale / 2, tall = Math.max(0, Math.min(1, (pixelsPerMetre - 16) / 24));
     if (!tall) return;
-    const { grid } = country, pass = nature.tufts, cell = Math.max(0.16, Math.min(0.34, 13 / pixelsPerMetre));
+    const { grid } = meadow, pass = nature.tufts, cell = Math.max(0.16, Math.min(0.34, 13 / pixelsPerMetre));
     // the patch reaches a little farther behind the target than in front of it
     const ahead = GRASS_CELLS * cell * 0.10, flat = Math.hypot(frame.eye[0], frame.eye[1]) || 1;
     const middle = [frame.target[0] - frame.eye[0] / flat * ahead, frame.target[1] - frame.eye[1] / flat * ahead];
     gl.useProgram(pass.program);
     cameraOf(pass, frame, jitter);
     shadowsOf(pass, skyward);
-    bind('heights', country.heights);
-    bind('taken', country.taken);
+    bind('heights', meadow.heights);
+    bind('taken', meadow.taken);
     for (const name of ['heights', 'taken']) gl.uniform1i(pass.at(name), UNIT[name]);
     gl.uniform4f(pass.at('grid'), ...middle.map((value) => Math.round(value / cell - GRASS_CELLS / 2)), cell, GRASS_CELLS);
     gl.uniform4f(pass.at('land'), grid.west, grid.south, grid.dx, grid.dy);
     gl.uniform3f(pass.at('field_'), tall, scene.width / 2, scene.height / 2);
-    gl.bindVertexArray(country.bare);
+    gl.bindVertexArray(meadow.bare);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, BLADES * 9, GRASS_CELLS * GRASS_CELLS);
     gl.bindVertexArray(null);
   }
@@ -460,25 +428,24 @@ export function terrainRenderer(canvas) {
   /** One picture of the scene into the target that is open. */
   function paint(frame, clearance, [w, h], jitter = [0, 0], skyward = null) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    const wide = country ? { ...frame, far: Math.max(frame.far, frame.span * 32) } : frame, dense = Math.min(w, h);
+    const dense = Math.min(w, h);
     if (film) {
       bind('panorama', painted.texture);
       bind('noise', nature.textures.noise);
-      drawSky(wide, jitter);
+      drawStudio(frame, jitter, skyward);
     }
     gl.useProgram(main.program);
-    cameraOf(main, wide, jitter);
+    cameraOf(main, frame, jitter);
     shadowsOf(main, skyward);
     gl.uniform3f(main.at('block'), scene.width / 2, scene.height / 2, frame.span);
     gl.uniform3f(main.at('contours'), contours?.step || 0, contours?.base || 0, contours ? 0.75 : 0);
     gl.uniform1f(main.at('clearance'), clearance);
+    gl.uniform1f(main.at('low'), scene.low);
     gl.uniform1f(main.at('focus'), dense * frame.scale / 2);
     if (film) for (const name of ['meadow', 'grit']) { bind(name, nature.textures[name]); gl.uniform1i(main.at(name), UNIT[name]); }
     gl.uniform1f(main.at('lineMode'), 0);
-    if (country) render(country.land, gl.TRIANGLES, country.landCount);
-    if (country) {
-      drawTrees(wide, jitter);
-      drawTufts(wide, jitter, skyward, dense);
+    if (meadow) {
+      drawTufts(frame, jitter, skyward, dense);
       gl.useProgram(main.program);
     }
     render(faces, gl.TRIANGLES, scene.faceCount);
@@ -551,7 +518,7 @@ export function terrainRenderer(canvas) {
   function destroy() {
     last = null;
     dropShadow();
-    dropCountry();
+    dropMeadow();
     gl.deleteBuffer(faces);
     gl.deleteBuffer(edges);
     gl.deleteProgram(main.program);

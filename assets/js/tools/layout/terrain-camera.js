@@ -2,7 +2,7 @@
  * PV Layout 3D: the camera. It turns around a target on the ground with a gentle perspective: at
  * the target the scale is that of the zoom, nearer things are a little larger and farther smaller.
  */
-const HALF_ANGLE = 0.21;        // tangent of half the field of view, on the shorter side
+const HALF_ANGLE = 0.27;        // tangent of half the field of view, on the shorter side
 export const MIN_PITCH = 0.08, MAX_PITCH = 1.52, MIN_ZOOM = 0.55, MAX_ZOOM = 18;
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -135,7 +135,8 @@ export function shadowFrame(scene, clearance, size, seen) {
 /** Points around the part of the block a camera sees, from its ground to its highest things; all of it when the horizon shows. */
 export function seenBlock(frame, scene, clearance) {
   const { right, up, eye, camera, distance, sx, sy } = frame, high = Math.max(scene.high, scene.raisedHigh + clearance);
-  const limits = [scene.width / 2, scene.height / 2], points = [];
+  // with room for the floor around it that takes its shadow
+  const limits = [scene.width * 0.8, scene.height * 0.8], points = [];
   for (const nx of [-1, 1]) for (const ny of [-1, 1]) {
     const ray = eye.map((value, i) => -value + right[i] * nx / (sx * distance) + up[i] * ny / (sy * distance));
     for (const level of [scene.low, high]) {

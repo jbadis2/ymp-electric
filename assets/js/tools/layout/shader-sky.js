@@ -1,4 +1,4 @@
-import { LIGHT_UNIFORMS, NOISE, SKY } from './shader-common.js?v=__BUILD__';
+import { LIGHTING, LIGHT_UNIFORMS, NOISE, SKY } from './shader-common.js?v=__BUILD__';
 
 const COVER = `#version 300 es
     out vec2 at;
@@ -39,16 +39,16 @@ export const PANORAMA_SHADERS = [COVER, `#version 300 es
       vec2 p = r.xy / (z + .13);
       float streak = smoothstep(.46, .86, billow(vec2(p.x * .55 + p.y * .2, p.y * 1.7) + 11.)) * smoothstep(.02, .3, z);
       colour = mix(colour, clouds * .82, streak * .34);
-      float heap = cloudAt(p * .95), depth = smoothstep(.515, .70, heap) * smoothstep(.012, .11, z);
+      float heap = cloudAt(p * .95), depth = smoothstep(.485, .66, heap) * smoothstep(.006, .06, z);
       float lit = clamp(.55 + (heap - cloudAt(p * .95 + sunLow * .16)) * 4.2, 0., 1.);
       vec3 puff = mix(shade, clouds, lit) * (1. - .22 * depth) + sunlight * .16 * pow(toSun, 10.) * (1. - depth);
-      colour = mix(colour, mix(puff, horizon, .55 * exp(-z * 9.)), depth * .92);
+      colour = mix(colour, mix(puff, horizon, .45 * exp(-z * 11.)), depth * .92);
       colour += sunlight * 9. * smoothstep(.99955, .99975, toSun) * (1. - depth);
       pixel = vec4(colour, 1.);
     }
   `];
 
-/** The sky behind the scene, from the panorama. */
+/** Behind the scene: a seamless studio floor under the block, which takes its real shadows, up to a calm wall. */
 export const BACKDROP_SHADERS = [`#version 300 es
     uniform vec3 right, upward, forward;
     out vec3 ray;
@@ -60,14 +60,31 @@ export const BACKDROP_SHADERS = [`#version 300 es
   `, `#version 300 es
     #define HDR
     precision highp float;
+    precision highp sampler2DShadow;
     ${LIGHT_UNIFORMS}
+    uniform vec3 camera, floor_, wall, above;
+    uniform vec4 block;             // half width, half height, base, half diagonal
     in vec3 ray;
     out vec4 pixel;
+    ${NOISE}
     ${SKY}
+    ${LIGHTING(true)}
     void main() {
       vec3 r = normalize(ray);
-      r.z = max(r.z, .0005);
-      pixel = vec4(skyAt(r, 0.), 1.);
+      vec3 colour = mix(wall, above, smoothstep(0., .62, r.z));
+      if (r.z < 0.) {
+        vec3 at = camera + r * ((block.z - camera.z) / min(r.z, -.0001));
+        float reach = length(at.xy) / block.w;
+        findShadows(at, vec3(0., 0., 1.));
+        vec3 light = lighting(vec3(0., 0., 1.));
+        light = mix(vec3(dot(light, vec3(.3, .6, .1))), light, .35);
+        // a moving view has no shadow of the sky yet: a soft one around the foot of the block
+        float near = length(max(abs(at.xy) - block.xy, 0.)) / block.w;
+        light *= 1. - (1. - refined) * (.30 * exp(-near * 26.) + .24 * exp(-near * 6.));
+        vec3 lit = floor_ * light * (.42 + .58 * exp(-reach * reach * .16));
+        colour = mix(lit, wall, (1. - exp(-max(reach - 1.2, 0.) * .34)) * exp(min(r.z, 0.) * 2.4));
+      }
+      pixel = vec4(colour, 1.);
     }
   `];
 
