@@ -100,6 +100,7 @@ registerStrings({
     'ly.tableSizes.dims': '{sizes} πάνελ ανά τραπέζι · {wp} Wp ανά πάνελ · {depth} βάθος',
     'ly.tableSizes.invalid': 'Δώσε ακέραιους από 1 έως {max}, χωρισμένους με κόμμα.',
     'ly.align': 'Ευθυγράμμιση',
+    'ly.roadAlign': 'Στοίχιση στον δρόμο',
 
     'ly.results': 'Αποτελέσματα',
     'ly.plan.import': 'Εισαγωγή από PV Sizing',
@@ -866,6 +867,7 @@ registerStrings({
     'ly.tableSizes.dims': '{sizes} modules per table · {wp} Wp per module · {depth} deep',
     'ly.tableSizes.invalid': 'Enter whole numbers from 1 to {max}, separated by commas.',
     'ly.align': 'Alignment',
+    'ly.roadAlign': 'Align to road',
 
     'ly.results': 'Results',
     'ly.plan.import': 'Import from PV Sizing',

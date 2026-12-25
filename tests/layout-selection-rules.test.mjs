@@ -126,7 +126,7 @@ test('the inputs kept for undo are those the panels on the map were made with', 
   };
   const design = designOfFill(state, String);
   assert.deepEqual(design, {
-    inputs: { cols: '14', tilt: '20', tableSizes: '28, 14' }, orient: 'L', stack: 1, tableMode: 'table', align: 'custom', autoPitch: false, terrainPitch: false,
+    inputs: { cols: '14', tilt: '20', tableSizes: '28, 14' }, orient: 'L', stack: 1, tableMode: 'table', align: 'custom', roadAlign: false, autoPitch: false, terrainPitch: false,
   });
   assert.equal(state.inputs.cols, '10');
 });

@@ -60,6 +60,7 @@ export function createShare(app) {
     if (state.tableMode === 'row') p.set('tm', 'row');
     if (state.align !== 'grid') p.set('al', state.align);
     if (state.align === 'custom' && state.inputs.tableSizes) p.set('ts', state.inputs.tableSizes);
+    if (state.roadAlign) p.set('ra', '1');
     if (!state.autoPitch) p.set('ap', '0');
     if (state.terrainPitch) p.set('tp', '1');
     for (const [f, key] of Object.entries(URL_KEYS)) {
@@ -103,6 +104,7 @@ export function createShare(app) {
     if (p.has('tm')) state.tableMode = p.get('tm') === 'row' ? 'row' : 'table';
     if (ALIGNMENTS.includes(p.get('al'))) state.align = p.get('al');
     if (state.align === 'custom') state.inputs.tableSizes = (p.get('ts') || '').slice(0, TABLE_SIZES_TEXT_MAX);
+    state.roadAlign = p.get('ra') === '1';
     if (p.has('ap')) state.autoPitch = p.get('ap') !== '0';
     state.terrainPitch = state.autoPitch && p.get('tp') === '1';
     for (const [f, key] of Object.entries(URL_KEYS)) {

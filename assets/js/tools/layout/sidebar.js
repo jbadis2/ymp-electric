@@ -131,6 +131,7 @@ export function createSidebar(app) {
     const align = !tableMode && state.align === 'custom' ? 'grid' : state.align;
     for (const b of root.querySelectorAll('[data-align]')) b.setAttribute('aria-pressed', String(b.dataset.align === align));
     customButton.hidden = !tableMode;
+    $('#ly-road-align').setAttribute('aria-pressed', String(state.roadAlign));
     if (document.activeElement !== tableSizes) tableSizes.value = custom ? state.inputs.tableSizes : tableTotal(parseNum(state.inputs.cols), state.stack);
     for (const b of root.querySelectorAll('[data-basemap]')) b.setAttribute('aria-pressed', String(b.dataset.basemap === state.basemap));
     tableOptions.hidden = !tableMode;
@@ -212,6 +213,10 @@ export function createSidebar(app) {
     }
     const bm = e.target.closest('[data-basemap]');
     if (bm) { state.basemap = bm.dataset.basemap; map.setBasemap(state.basemap); syncControls(); save(); changed(); }
+  });
+  $('#ly-road-align').addEventListener('click', () => {
+    state.roadAlign = !state.roadAlign;
+    app.schedule(true);
   });
   $('#ly-auto-pitch').addEventListener('click', () => {
     state.autoPitch = state.terrainPitch || !state.autoPitch;
