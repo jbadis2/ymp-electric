@@ -23,8 +23,8 @@ const C = {
 
 export function createOverlay(app) {
   const {
-    $, F, fmtLen, state, map, electricalControls, ringRef, scr, liveTable, localDelta, snapPt,
-    snapRoadPoint, insideAoi, underlay,
+    $, F, fmtLen, state, map, electricalControls, ringRef, scr, liveTable, snapPt,
+    insideAoi, underlay,
   } = app;
 
   /** Snap marker: a square on a corner, a diamond on an edge. */
@@ -35,6 +35,35 @@ export function createOverlay(app) {
     if (s.edge) ctx.rotate(Math.PI / 4);
     ctx.lineWidth = 3.5; ctx.strokeStyle = C.halo; ctx.strokeRect(-6, -6, 12, 12);
     ctx.lineWidth = 2; ctx.strokeStyle = C.site; ctx.strokeRect(-6, -6, 12, 12);
+    ctx.restore();
+  }
+
+  /**
+   * The guides in use: a thin line a little past both ends, a small cross on what it lines up with, and
+   * the right angle where it leaves a road square to it. Solid over a road, beside its own dashes.
+   */
+  function drawGuides(ctx, lines, dash = [9, 4]) {
+    if (!lines?.length) return;
+    const line = new Path2D(), signs = new Path2D();
+    for (const { a, b, marks, corner } of lines) {
+      const [ax, ay] = scr(...a), [bx, by] = scr(...b), length = Math.hypot(bx - ax, by - ay);
+      if (length < 1) continue;
+      const ux = (bx - ax) / length, uy = (by - ay) / length, past = 36;
+      line.moveTo(ax - ux * past, ay - uy * past); line.lineTo(bx + ux * past, by + uy * past);
+      for (const p of marks) {
+        const [x, y] = scr(...p);
+        signs.moveTo(x - 4.5, y - 4.5); signs.lineTo(x + 4.5, y + 4.5); signs.moveTo(x - 4.5, y + 4.5); signs.lineTo(x + 4.5, y - 4.5);
+      }
+      if (corner && length > 30) {
+        const [cx, cy] = scr(...corner), size = Math.hypot(cx - ax, cy - ay) || 1, vx = (cx - ax) / size, vy = (cy - ay) / size, s = 11;
+        signs.moveTo(ax + ux * s, ay + uy * s); signs.lineTo(ax + (ux + vx) * s, ay + (uy + vy) * s); signs.lineTo(ax + vx * s, ay + vy * s);
+      }
+    }
+    ctx.save();
+    ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(10, 11, 10, 0.55)'; ctx.stroke(line); ctx.stroke(signs);
+    ctx.lineWidth = 1.2; ctx.strokeStyle = C.site; ctx.stroke(signs);
+    ctx.setLineDash(dash); ctx.stroke(line);
     ctx.restore();
   }
 
@@ -328,24 +357,20 @@ export function createOverlay(app) {
   }
   /** Live preview of a drag, Move, Copy or Paste: the tables at the destination and the displacement. */
   function drawEditPreview(ctx, m) {
-    let from = null, to = null, ids = null, snapped = false;
-    if (app.tableDrag?.targets) { from = app.tableDrag.start; to = app.dragEnd(); ids = app.selection; snapped = app.tableDrag.snapped; }
-    else if (app.cmd && app.hoverPt) {
-      const s = snapPt(app.hoverPt);
-      snapped = s.snapped;
-      if (app.cmd.base) { from = app.cmd.base; to = [s.lon, s.lat]; ids = new Set(app.cmd.ids); }
-      else if (s.snapped) {
-        const [x, y] = m.lonLatToScreen(s.lon, s.lat);
-        ctx.lineWidth = 2; ctx.strokeStyle = C.site; ctx.strokeRect(x - 6, y - 6, 12, 12);
-      }
-    }
-    if (!from) return;
+    const { from, to, ids, length, snap, lines, grabbed } = app.editPreview() || {};
+    const drawCorner = () => {
+      if (!snap) return;
+      const [x, y] = m.lonLatToScreen(...snap);
+      ctx.lineWidth = 2; ctx.strokeStyle = C.site; ctx.strokeRect(x - 6, y - 6, 12, 12);
+    };
+    if (!from) { drawCorner(); return; }
     const [ax, ay] = lonLatToMerc(...from), [bx, by] = lonLatToMerc(...to);
     const dx = bx - ax, dy = by - ay;
     const path = new Path2D();
     const [vx0, vy1] = m.screenToMerc(-20, -20), [vx1, vy0] = m.screenToMerc(m.width + 20, m.height + 20);
-    let n = 0;
+    let n = 0, clear = null;                   // clear: just above the dragged table
     for (const { id, q, box } of app.layout.tq) {
+      if (id === grabbed) clear = m.mercToScreen((box[0] + box[2]) / 2 + dx, box[3] + dy);
       if (!ids.has(id) || box[2] + dx < vx0 || box[0] + dx > vx1 || box[3] + dy < vy0 || box[1] + dy > vy1) continue;
       const [x0, y0] = m.mercToScreen(q[0] + dx, q[1] + dy);
       path.moveTo(x0, y0);
@@ -358,15 +383,15 @@ export function createOverlay(app) {
       ctx.fillStyle = 'rgba(41, 77, 139, 0.75)'; ctx.fill(path);
       ctx.setLineDash([5, 3]); ctx.lineWidth = 1.6; ctx.strokeStyle = C.site; ctx.stroke(path); ctx.setLineDash([]);
     }
-    // base point → destination, with the distance in metres
+    drawGuides(ctx, lines);
+    // from → to, with the distance in metres
     const [sx0, sy0] = m.mercToScreen(ax, ay), [sx1, sy1] = m.mercToScreen(bx, by);
     ctx.beginPath(); ctx.moveTo(sx0, sy0); ctx.lineTo(sx1, sy1);
     ctx.lineWidth = 3.5; ctx.strokeStyle = C.halo; ctx.stroke();
     ctx.lineWidth = 1.6; ctx.strokeStyle = C.site; ctx.stroke();
     for (const [x, y] of [[sx0, sy0], [sx1, sy1]]) { ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.fillStyle = C.site; ctx.fill(); }
-    if (snapped) { ctx.lineWidth = 2; ctx.strokeStyle = C.site; ctx.strokeRect(sx1 - 6, sy1 - 6, 12, 12); }
-    const [ux, uy] = localDelta(from, to);
-    label(ctx, fmtLen(Math.hypot(ux, uy)), sx1 + 14, sy1 - 14, { align: 'left', color: C.site, bold: true, size: 13 });
+    drawCorner();
+    label(ctx, fmtLen(length), ...(clear ? [clear[0], clear[1] - 14] : [sx1 + 14, sy1 - 14]), { align: clear ? 'center' : 'left', color: C.site, bold: true, size: 13 });
     ctx.restore();
   }
   /**
@@ -401,15 +426,12 @@ export function createOverlay(app) {
     });
     const roadDrag = !forExport && app.dragging?.points ? app.dragging : null;
     const byPoints = app.mode === 'road' && app.roadEdit < 0 && !app.roadAround;
-    const roadPt = roadDrag ? roadDrag.pt : byPoints ? app.hoverPt : null;
-    const roadHover = !forExport && roadPt ? snapPt(roadPt) : null;
-    const roadSnap = roadHover && (!roadHover.snapped || roadHover.edge) ? snapRoadPoint(roadPt) : null;
-    const roadTarget = roadSnap || (roadHover?.snapped ? [roadHover.lon, roadHover.lat] : null);
+    const aim = roadDrag ? roadDrag.aim : !forExport && byPoints && app.hoverPt ? app.aimRoad(app.hoverPt) : null;
+    const { hover: roadHover, edge: roadSnap } = aim || {};
     const drafting = !forExport && app.mode === 'road' && app.drawing?.length > 0;
     let draftRoad = null;
     if (drafting) {
-      const target = roadTarget || (byPoints && app.hoverPt && insideAoi(app.hoverPt.lon, app.hoverPt.lat)
-        ? [app.hoverPt.lon, app.hoverPt.lat] : null);
+      const target = aim && (aim.exact || insideAoi(...aim.point)) ? aim.point : null;
       const points = target ? [...app.drawing, target] : app.drawing;
       if (points.length > 1) draftRoad = app.roadDraft(points);
     }
@@ -434,6 +456,7 @@ export function createOverlay(app) {
       ctx.lineWidth = 8; ctx.strokeStyle = C.halo; ctx.stroke();
       ctx.lineWidth = 4.5; ctx.strokeStyle = C.site; ctx.stroke();
     }
+    if (!forExport) drawGuides(ctx, aim?.lines, []);
     if (roadHover?.snapped && !roadSnap) drawSnap(ctx, roadHover);
     if (drafting && !draftRoad?.closed) {
       ctx.fillStyle = C.roadEdge;
@@ -626,7 +649,7 @@ export function createOverlay(app) {
       }
     }
     // table editing: move / copy preview and the selection box
-    if (!forExport && app.layout && app.mode === 'select') drawEditPreview(ctx, m);
+    if (!forExport && app.layout && (app.mode === 'select' || app.tableDrag)) drawEditPreview(ctx, m);
     if (!forExport && app.selBox) drawSelBox(ctx, app.selBox);
     // selection box of the default tool, then the eraser's box
     if (!forExport && app.electricalBox) {

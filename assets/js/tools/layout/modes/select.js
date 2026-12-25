@@ -1,10 +1,11 @@
 /**
  * PV Layout — the Tables tool (AutoCAD-like): selection by click or box, also of tables with strings,
- * drag with snap, Move / Copy / Paste commands with a base point, nudge with the arrows, delete, and
+ * drag with snap and guides, Move / Copy / Paste commands with a base point, nudge with the arrows, delete, and
  * the status line. The default tool uses the same commands on the tables it selects.
  */
 import { isAdd } from '../selection-rules.js?v=__BUILD__';
 import { moveTables, followRemoved, copyTables, deleteTables } from '../edit.js?v=__BUILD__';
+import { boxOf, boxesOf, layoutAxes, toRows, trackTable } from '../guides.js?v=__BUILD__';
 import { t } from '../../../i18n.js?v=__BUILD__';
 
 export function createSelectMode(app) {
@@ -81,12 +82,10 @@ export function createSelectMode(app) {
     if (tool) app.setMode(tool); else syncEditUi();
     map.redraw();
   }
-  /** A point of a move / copy command picked on the map (snapped as the ruler). */
+  /** A point of a move / copy command picked on the map (snapped as the ruler, then held by the guides). */
   function cmdPoint(pt) {
-    const s = snapPt(pt);
-    const ll = [s.lon, s.lat];
-    if (!app.cmd.base) { app.cmd.base = ll; syncEditUi(); map.redraw(); return; }
-    const d = localDelta(app.cmd.base, ll);
+    const { at, d } = aimCmd(pt);
+    if (!app.cmd.base) { app.cmd.base = at; syncEditUi(); map.redraw(); return; }
     if (app.cmd.kind === 'move') { moveSelection(d); endCmd(); }
     else if (app.cmd.kind === 'copy') copySelection(d, app.cmd.ids);         // more copies until Esc
     else { const made = copySelection(d, app.cmd.ids); endCmd(); setSelection(made); }
@@ -99,56 +98,62 @@ export function createSelectMode(app) {
     for (const tb of tbs) for (const [cx, cy] of tb.corners) { x = Math.min(x, cx); y = Math.min(y, cy); }
     app.clipboard = { ids: tbs.map((tb) => tb.id), base: app.layout.frame.toLonLat(x, y) };
   }
-  /** Snap targets for dragging tables: corners and edges of the other tables, site and zone corners (screen px). */
-  function dragTargets() {
-    const pts = [], segs = [];
-    const W = map.width, H = map.height;
-    const on = (x, y) => x > -50 && x < W + 50 && y > -50 && y < H + 50;
-    for (const ring of [...state.sites, ...state.zones]) for (const [lon, lat] of ring) { const [x, y] = scr(lon, lat); if (on(x, y)) pts.push(x, y); }
-    if (app.layout) {
-      app.layout.tq.forEach(({ id, q }, i) => {
-        if (app.selection.has(id)) return;
-        const s = [];
-        for (let k = 0; k < 4; k++) s.push(...map.mercToScreen(q[k * 2], q[k * 2 + 1]));
-        if (!s.some((v, k) => (k % 2 ? v > -50 && v < H + 50 : v > -50 && v < W + 50)) || !liveTable(i)) return;
-        pts.push(...s);
-        segs.push(s);
-      });
-    }
-    return { pts, segs };
+  /** What a moved table can hold to: itself where it stands, the tables that stay, the corners of plots and zones. */
+  function trackOf(table, moving) {
+    const { layout } = app, axes = layoutAxes(layout.params.azimuth);
+    return {
+      axes, own: boxOf(table.corners, axes),
+      others: boxesOf(layout.result.tables.filter(({ id }, i) => !moving.has(id) && liveTable(i)), axes),
+      points: [...state.sites, ...state.zones].flat().map((p) => toRows(axes, layout.frame.toLocal(...p))),
+    };
   }
-  /** Screen offset of a table drag, snapped: a corner of the grabbed table onto a corner, or else onto an edge. */
-  function snapDrag(dx, dy) {
-    const { grab, targets } = app.tableDrag;
-    let best = null, bd = 10;
-    for (let k = 0; k < 8; k += 2) {
-      const x = grab[k] + dx, y = grab[k + 1] + dy;
-      for (let i = 0; i < targets.pts.length; i += 2) {
-        const d = Math.hypot(targets.pts[i] - x, targets.pts[i + 1] - y);
-        if (d < bd) { bd = d; best = [dx + targets.pts[i] - x, dy + targets.pts[i + 1] - y]; }
-      }
+  /** The table of a command nearest to its base point: the guides follow that one. */
+  function tableAtBase({ ids, base }) {
+    const { layout } = app, axes = layoutAxes(layout.params.azimuth), at = toRows(axes, layout.frame.toLocal(...base)), moving = new Set(ids);
+    let best = null, near = Infinity;
+    for (const table of layout.result.tables) {
+      if (!moving.has(table.id)) continue;
+      const { c, h } = boxOf(table.corners, axes), out = [0, 1].map((k) => Math.max(0, Math.abs(at[k] - c[k]) - h[k]));
+      const d = Math.hypot(...out) + 1e-3 * Math.hypot(at[0] - c[0], at[1] - c[1]);
+      if (d < near) { near = d; best = table; }
     }
-    if (best) return { d: best, snapped: true };
-    bd = 7;
-    for (let k = 0; k < 8; k += 2) {
-      const x = grab[k] + dx, y = grab[k + 1] + dy;
-      for (const s of targets.segs) {
-        for (let e = 0; e < 8; e += 2) {
-          const ax = s[e], ay = s[e + 1], bx = s[(e + 2) % 8], by = s[(e + 3) % 8];
-          const ux = bx - ax, uy = by - ay, L2 = ux * ux + uy * uy;
-          if (!L2) continue;
-          const tt = ((x - ax) * ux + (y - ay) * uy) / L2;
-          if (tt < 0 || tt > 1) continue;
-          const px = ax + tt * ux, py = ay + tt * uy, d = Math.hypot(px - x, py - y);
-          if (d < bd) { bd = d; best = [dx + px - x, dy + py - y]; }
-        }
-      }
-    }
-    return best ? { d: best, snapped: true } : { d: [dx, dy], snapped: false };
+    return best;
   }
-
-  /** End of a table drag: the destination of the grabbed point → one move. */
-  const dragEnd = () => map.screenToLonLat(app.tableDrag.sx + app.tableDrag.sd[0], app.tableDrag.sy + app.tableDrag.sd[1]);
+  /** Where the next point of a command goes: { at, d, snapped, lines }. */
+  function aimCmd(pt) {
+    const { cmd, layout } = app, { lon, lat, snapped } = snapPt(pt), at = [lon, lat];
+    if (!cmd.base) return { at, d: null, snapped, lines: [] };
+    if (cmd.layout !== layout) {
+      const table = tableAtBase(cmd);
+      Object.assign(cmd, { layout, track: table && trackOf(table, new Set(cmd.kind === 'move' ? cmd.ids : [])) });
+    }
+    const raw = localDelta(cmd.base, at);
+    if (!cmd.track) return { at, d: raw, snapped, lines: [] };
+    const { d, lines } = trackTable(cmd.track, toRows(cmd.track.axes, raw), map.metresPerPixel(), { strict: pt.e?.shiftKey, exact: snapped, corners: false });
+    return { at, d, snapped: snapped && Math.hypot(d[0] - raw[0], d[1] - raw[1]) < 1e-3, lines };
+  }
+  /** Where a table drag goes for this pointer position. Shift held since the press only added to the selection. */
+  function aimDrag(pt) {
+    const drag = app.tableDrag;
+    if (!pt.e.shiftKey) drag.ortho = true;
+    const raw = toRows(drag.track.axes, localDelta(drag.start, [pt.lon, pt.lat]));
+    return trackTable(drag.track, raw, map.metresPerPixel(), { strict: drag.ortho && pt.e.shiftKey });
+  }
+  /**
+   * What the map shows of a drag or a command on its way, in lon / lat: the tables `ids` from → to, the
+   * snapped point, the guides and the table held by the pointer; before the base point of a command only the snapped point.
+   */
+  function editPreview() {
+    const { frame } = app.layout || {}, { cmd, tableDrag: drag } = app, geo = (p) => frame.toLonLat(...p);
+    const moved = (ids, base, { d, lines }, snap) => ({
+      ids, from: geo(base), to: geo([base[0] + d[0], base[1] + d[1]]), length: Math.hypot(...d), snap,
+      lines: lines.map(({ a, b, marks }) => ({ a: geo(a), b: geo(b), marks: marks.map(geo) })),
+    });
+    if (drag?.aim) return { ...moved(app.selection, drag.middle, drag.aim, drag.aim.snap && geo(drag.aim.snap)), grabbed: drag.id };
+    if (!cmd || !app.hoverPt || !frame) return null;
+    const aim = aimCmd(app.hoverPt), snap = aim.snapped ? aim.at : null;
+    return cmd.base ? moved(new Set(cmd.ids), frame.toLocal(...cmd.base), aim, snap) : { snap };
+  }
 
   /** The prompt of the command on its way. */
   const cmdPrompt = () => app.cmd && t(!app.cmd.base ? 'ly.cmd.base' : app.cmd.kind === 'copy' ? 'ly.cmd.copyTo' : app.cmd.kind === 'paste' ? 'ly.cmd.paste' : 'ly.cmd.dest');
@@ -208,23 +213,20 @@ export function createSelectMode(app) {
         app.selBox = { x0: pt.sx, y0: pt.sy, x1: pt.sx, y1: pt.sy, add: isAdd(pt.e) };
         return true;
       }
-      const tq = app.layout.tq.find((x) => x.id === id);
-      const grab = [];
-      for (let k = 0; k < 4; k++) grab.push(...map.mercToScreen(tq.q[k * 2], tq.q[k * 2 + 1]));
-      app.tableDrag = { id, sx: pt.sx, sy: pt.sy, start: [pt.lon, pt.lat], grab, targets: null, sd: [0, 0], shift: isAdd(pt.e) };
+      app.tableDrag = { id, start: [pt.lon, pt.lat], track: null, aim: null, shift: isAdd(pt.e), ortho: !pt.e.shiftKey };
       return true;
     },
     drag(pt) {
       if (app.selBox) { app.selBox.x1 = pt.sx; app.selBox.y1 = pt.sy; map.redraw(); return; }
       if (app.tableDrag) {
-        if (!app.tableDrag.targets) {
+        if (!app.tableDrag.track) {
           // the grabbed table joins the selection; the whole selection moves
           if (!app.selection.has(app.tableDrag.id)) setSelection(app.tableDrag.shift ? [...app.selection, app.tableDrag.id] : [app.tableDrag.id]);
-          app.tableDrag.targets = dragTargets();
+          const { corners } = app.layout.result.tables.find(({ id }) => id === app.tableDrag.id);
+          app.tableDrag.track = trackOf({ corners }, app.selection);
+          app.tableDrag.middle = [0, 1].map((k) => (corners[0][k] + corners[2][k]) / 2);
         }
-        const s = snapDrag(pt.sx - app.tableDrag.sx, pt.sy - app.tableDrag.sy);
-        app.tableDrag.sd = s.d;
-        app.tableDrag.snapped = s.snapped;
+        app.tableDrag.aim = aimDrag(pt);
         map.redraw();
       }
     },
@@ -241,7 +243,7 @@ export function createSelectMode(app) {
       }
       if (app.tableDrag) {
         const td = app.tableDrag;
-        if (!moved || !td.targets) {
+        if (!moved || !td.aim) {
           app.tableDrag = null;
           if (td.shift) {
             const s = new Set(app.selection);
@@ -250,9 +252,8 @@ export function createSelectMode(app) {
           } else setSelection([td.id]);
           return;
         }
-        const to = dragEnd();
         app.tableDrag = null;
-        moveSelection(localDelta(td.start, to));
+        moveSelection(td.aim.d);
         map.redraw();
       }
     },
@@ -271,5 +272,5 @@ export function createSelectMode(app) {
     key: selectKey,
   };
 
-  return { deleteTables: deleteSelection, selectedTables, selectionKey, cmdPrompt, dragEnd, syncEditUi };
+  return { deleteTables: deleteSelection, selectedTables, selectionKey, cmdPrompt, editPreview, syncEditUi };
 }

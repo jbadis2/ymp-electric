@@ -234,15 +234,16 @@ export function createHitTest(app) {
 
   /** The hover / click point after snapping, for the drawing tools. */
   const snapDraw = (pt) => (pt ? { ...pt, ...snapPt(pt) } : pt);
-  function snapRoadPoint(pt) {
+  /** The edge a road point catches on: the point on it, and the ends of the edge. */
+  function snapRoadEdge(pt) {
     const [x, y] = map.screenToMerc(pt.sx, pt.sy);
     const [nearX] = map.screenToMerc(pt.sx + 12, pt.sy);
     // a site edge first, then the middle of another road, then its edge
     const hit = nearestRoadEdge([x, y], app.roadSnapSites, nearX - x)
       || (app.roadEdit < 0 && (app.dragging?.snapRoads || app.roadSnapRoads).map((rings) => nearestRoadEdge([x, y], rings, nearX - x)).find(Boolean));
     if (!hit) return null;
-    const point = mercToLonLat(...hit.point);
-    return insideAoi(...point) ? point : null;
+    const point = mercToLonLat(...hit.point), { ring, index } = hit;
+    return insideAoi(...point) ? { point, ends: [ring[index], ring[(index + 1) % ring.length]].map((p) => mercToLonLat(...p)) } : null;
   }
 
   const allPoints = () => [
@@ -262,6 +263,6 @@ export function createHitTest(app) {
 
   return {
     ringRef, scr, pickedRoad, roadHandles, roadAt, hitHandle, hitOwnHandle, moduleAt, removedAt, modulesAlong, liveTable, tableAt, tablesInBox, localDelta, zoneAt, siteAt, snapPt,
-    snapDraw, snapRoadPoint, allPoints, insideAoi, aoiMercator,
+    snapDraw, snapRoadEdge, allPoints, insideAoi, aoiMercator,
   };
 }

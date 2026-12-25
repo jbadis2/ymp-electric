@@ -202,6 +202,10 @@ test('select a road on the map, drag a point, add and delete points, each one un
   f.click(20, 1);
   f.drag([40, 0], [60, 10], { ctrlKey: true });
   assert.deepEqual(f.points(), [[-40, 0], [0, 0], [40, 0], [60, 10]], 'Ctrl at an end makes the road longer');
+  app.undo();
+  f.click(20, 1);
+  f.drag([40, 0], [39, 30], { ctrlKey: true });
+  assert.deepEqual(f.points(), [[-40, 0], [0, 0], [40, 0], [40, 30]], 'square to it too, held by the guide');
 });
 
 test('a drag that is cancelled, or ends where it began, leaves no trace', (context) => {
@@ -238,8 +242,10 @@ test('a dragged point snaps like a drawn one, to the others but not to its own r
   app.recompute();
   f.click(0, 25);
   f.drag([0, 10], [1, 0.8]);
-  assert.deepEqual(f.points(1), [[1, 0], [0, 30]], 'the axis of the other road');
-  f.drag([1, 0], [59, 39]);
+  assert.deepEqual(f.points(1), [[0, 0], [0, 30]], 'the axis of the other road, straight on to it');
+  f.drag([0, 0], [4, 0.8]);
+  assert.deepEqual(f.points(1), [[4, 0], [0, 30]], 'away from its line, the nearest point of the axis');
+  f.drag([4, 0], [59, 39]);
   assert.deepEqual(state.roads[1].points[0], state.sites[0][2], 'a corner of the plot');
   f.drag([60, 40], [30, 38.5]);
   assert.deepEqual(f.points(1)[0], [30, 40], 'the boundary');

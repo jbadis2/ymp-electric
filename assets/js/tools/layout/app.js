@@ -10,6 +10,7 @@
  * This file only composes the tool; the parts are:
  *   state.js        project state, defaults, load / save, undo / redo
  *   hit.js          hit testing, snapping (snapPt), work area test
+ *   guides.js       the alignment guides that hold a moved table or a road point in line
  *   results.js      recompute, fill, the layout shown, results panel, summary / sheet data
  *   overlay.js      everything drawn on the map canvas (drawOverlay), scale bar
  *   interaction.js  pointer / keyboard dispatch to the modes, setMode, toolbar
@@ -109,7 +110,7 @@ export function createLayoutTool({ root, toast, changed }) {
   app.layoutBase = null;     // the fill before the manual edits: { tables (with ids), geom, frame, params, fits }
   app.selection = new Set(); // ids of the selected tables
   app.selBox = null;         // { x0, y0, x1, y1, add } while dragging a selection box
-  app.tableDrag = null;      // { start: [lon, lat], d: [mx, my] Mercator, grab, targets } while dragging tables
+  app.tableDrag = null;      // { id, start: [lon, lat], track, aim } while dragging tables: what the guides look at, and where they put it
   app.cmd = null;            // { kind: 'move' | 'copy' | 'paste', ids, base: [lon, lat] | null }
   app.clipboard = null;      // { ids, base: [lon, lat] } after Ctrl+C
   app.spaceDown = false;     // Space held: dragging pans
