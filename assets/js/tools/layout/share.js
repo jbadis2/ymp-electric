@@ -9,9 +9,14 @@ import { URL_KEYS, CONFIGS, ALIGNMENTS, TABLE_SIZES_TEXT_MAX } from './state.js?
 import { DEFAULT_MOUNT_HEIGHT, heightFromProject } from './terrain.js?v=__BUILD__';
 import { parseManualElectrical } from './manual-electrical.js?v=__BUILD__';
 import { parseStorage } from './storage.js?v=__BUILD__';
+import { hasEdits, parseEdits } from './edit.js?v=__BUILD__';
+import { t } from '../../i18n.js?v=__BUILD__';
+
+const ADDRESS_KEY = 'ymp:layout-address';
+const EDITS_MAX = 6000;       // characters: mail and chat programs cut longer links
 
 export function createShare(app) {
-  const { F, projectDefaults, state, siteCentre } = app;
+  const { $, F, projectDefaults, state, siteCentre } = app;
 
   /* ── share link ──────────────────────────────────────────────────── */
   const ringStr = (r) => r.map(([lon, lat]) => `${lon.toFixed(10)},${lat.toFixed(10)}`).join(';');
@@ -52,6 +57,21 @@ export function createShare(app) {
     const [lon, lat, length, width, height, rotation] = values.slice(0, 6).map((v) => (v.trim() ? Number(v) : NaN));
     return { id, type, point: [lon, lat], length, width, height, rotation, ...(values[6] && { name: decoded(values[6]) }) };
   }));
+  // moved, copied and deleted tables (ids and metres of the plane at `o`) and erased panels
+  const editsText = () => {
+    const { del, move, add } = state.edits, removed = [...state.removed];
+    return state.filled && (hasEdits(state.edits) || removed.length) ? JSON.stringify({ del, move, add, removed }) : '';
+  };
+  /** What the project has and the link leaves out, in words. */
+  function shareNote() {
+    const { strings, inverters, trenches } = state.manualElectrical;
+    const out = [
+      editsText().length > EDITS_MAX && t('ly.link.edits'),
+      [strings, inverters, trenches].some((list) => list?.length) && t('ly.link.electrical'),
+      state.underlay && t('ly.link.dxf'),
+    ].filter(Boolean);
+    return out.length ? t('ly.link.without', { list: out.join(', ') }) : '';
+  }
   function hashParams() {
     const p = new URLSearchParams();
     p.set('v', `${state.view.lat.toFixed(6)},${state.view.lon.toFixed(6)},${state.view.z.toFixed(2)}`);
@@ -77,13 +97,44 @@ export function createShare(app) {
     if (state.filled && state.fill?.grid) p.set('g', '1');            // and on the ΕΓΣΑ87 grid
     if (state.manualElectrical.substations.length) p.set('ss', state.manualElectrical.substations.map(stationStr).join('|'));
     if (state.storage.length) p.set('st', state.storage.map(storageStr).join('|'));
+    const edits = editsText();
+    if (edits && edits.length <= EDITS_MAX) {
+      p.set('ed', edits);
+      p.set('o', state.origin.map((v) => v.toFixed(12)).join(','));
+    }
     return p;
   }
+  // what a link says besides the view, the boundary (compared by sameSites) and the version of the fill
+  const design = (p) => [...p].filter(([key]) => !['tool', 'lang', 'v', 'bm', 'site', 'sites', 'rj', 'g'].includes(key))
+    .map((pair) => pair.join('=')).sort().join('&');
+  /** A link with another design of the plot that is open: the user says which one to keep. */
+  const linkDialog = $?.('#ly-link-dialog');
+  let linked = null;
+  linkDialog?.addEventListener('close', () => {
+    const p = linked;
+    linked = null;
+    if (p && linkDialog.returnValue === 'link') openLink(p);
+    app.changed?.({ immediate: true });
+  });
+  function ask(p) {
+    linked = p;
+    linkDialog.returnValue = 'mine';
+    // the shell shows the tool after applyHash
+    setTimeout(() => { if (!linkDialog.open) linkDialog.showModal(); });
+  }
+  // the same tab opened again at its own address (reload, new version): never a question
+  const address = () => globalThis.location?.hash || '';
+  let known = '';
+  try { known = globalThis.sessionStorage?.getItem(ADDRESS_KEY) || ''; } catch { /* blocked */ }
+  globalThis.window?.addEventListener('pagehide', () => {
+    try { if (!linked) globalThis.sessionStorage?.setItem(ADDRESS_KEY, address()); } catch { /* blocked */ }
+  });
+  const linkSites = (p) => (p.get('sites') || p.get('site') || '').split('|').map(parseRing).filter(Boolean);
   function applyHash(p) {
-    const sites = (p.get('sites') || p.get('site') || '').split('|').map(parseRing).filter(Boolean);
+    const sites = linkSites(p);
     const v = (p.get('v') || '').split(',').map(Number);
-    // The address bar often repeats this browser's own (older) state, or carries no layout:
-    // then the saved work is kept as it is. Only a link with other sites replaces it.
+    // The address bar repeats this browser's own state, or carries no layout: then the saved work
+    // is kept as it is. A link with other sites replaces it; one with another design of the same sites asks.
     if (!sites.length || sameSites(sites, state.sites)) {
       if (!state.sites.length && !state.aoi && v.length === 3 && v.every(Number.isFinite)) state.view = { lat: v[0], lon: v[1], z: v[2] };
       if (!sites.length && !state.sites.length && !state.zones.length && !state.roads.length && !state.storage.length) {
@@ -91,8 +142,15 @@ export function createShare(app) {
         if (p.has('st')) state.storage = parseSharedStorage(p.get('st'));
       }
       app.afterLoad();
+      const own = known && known === address();
+      known = '';
+      if (linkDialog && sites.length && !own && design(p) !== design(hashParams())) ask(p);
       return;
     }
+    openLink(p);
+  }
+  function openLink(p) {
+    const sites = linkSites(p), v = (p.get('v') || '').split(',').map(Number);
     // a shared link carries the whole layout: start from the defaults, not the saved state
     app.clearProjectSession();
     Object.assign(state, projectDefaults());
@@ -112,6 +170,15 @@ export function createShare(app) {
     state.sites = sites;
     state.mountHeight = heightFromProject(parseNum(p.get('h3d')));
     state.origin = siteCentre(sites[0]);
+    const origin = (p.get('o') || '').split(',').map(Number);
+    if (p.has('ed') && origin.length === 2 && Math.abs(origin[0]) <= 180 && Math.abs(origin[1]) <= 85) {
+      try {
+        const { removed, ...edits } = JSON.parse(p.get('ed'));
+        state.edits = parseEdits(edits);
+        state.removed = new Set(Array.isArray(removed) ? removed.filter((key) => typeof key === 'string') : []);
+        state.origin = origin;
+      } catch { /* a cut link: the fill without the manual changes */ }
+    }
     const roads = p.has('roads') ? p.get('roads').split('|').map(parseSharedRoad) : [];
     state.roads = roads.filter(Boolean);
     state.filled = p.get('f') === '1' && state.roads.length === roads.length;
@@ -123,5 +190,5 @@ export function createShare(app) {
     app.afterLoad();
   }
 
-  return { hashParams, applyHash };
+  return { hashParams, applyHash, shareNote };
 }

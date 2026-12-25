@@ -181,7 +181,7 @@ $('#btn-share').addEventListener('click', async () => {
   const url = shareUrl();
   try {
     await navigator.clipboard.writeText(url);
-    toast(t('toast.copied'));
+    toast([t('toast.copied'), tools[active]?.shareNote?.()].filter(Boolean).join(' '));
   } catch {
     window.prompt(t('prompt.copy'), url);
   }

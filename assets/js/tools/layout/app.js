@@ -25,7 +25,7 @@
  *   project.js      search, coordinates dialog, file open / import, clear, new project
  *   exports.js      DXF, KML, JSON, PNG, cable CSV downloads
  *   print.js        project sheet preview and print
- *   share.js        hashParams / applyHash
+ *   share.js        hashParams / applyHash / shareNote (what the link leaves out)
  *   underlay.js     the DXF topographic underlay (own module; created here and shared as app.underlay)
  */
 import { createMap } from './map.js?v=__BUILD__';
@@ -221,6 +221,7 @@ export function createLayoutTool({ root, toast, changed }) {
     },
     hashParams: app.hashParams,
     applyHash: app.applyHash,
+    shareNote: app.shareNote,
     print() { if (app.openPreview()) app.printSheet(); },
   };
 }

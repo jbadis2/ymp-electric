@@ -70,7 +70,7 @@
       </div>
       <button type="button" class="btn ghost" id="btn-share" data-i18n-title="share.title">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
-        <span data-i18n="share">Σύνδεσμος</span>
+        <span data-i18n="share">Αποστολή με σύνδεσμο</span>
       </button>
       <button type="button" class="btn ghost" id="btn-print" data-i18n-title="print.title">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3h10v6M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M7 14h10v7H7z"/></svg>
@@ -974,6 +974,15 @@
           <div class="ly-dlg-actions">
             <button type="submit" class="btn" value="cancel" data-i18n="ly.dlg.cancel" autofocus>Άκυρο</button>
             <button type="submit" class="btn ly-aoi-ok" value="new" data-i18n="ly.new">Νέο έργο</button>
+          </div>
+        </form>
+      </dialog>
+      <dialog class="ly-dlg" id="ly-link-dialog" aria-labelledby="ly-link-title">
+        <form method="dialog" class="ly-dlg-body">
+          <h3 id="ly-link-title" data-i18n="ly.link.other">Ο σύνδεσμος έχει άλλη διάταξη για το ίδιο οικόπεδο</h3>
+          <div class="ly-dlg-actions">
+            <button type="submit" class="btn" value="mine" data-i18n="ly.link.mine" autofocus>Κράτα τη δική μου</button>
+            <button type="submit" class="btn ly-aoi-ok" value="link" data-i18n="ly.link.open">Άνοιξε του συνδέσμου</button>
           </div>
         </form>
       </dialog>

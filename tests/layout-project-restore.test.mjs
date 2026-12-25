@@ -273,3 +273,65 @@ test('a shared link opens the panels on the plane they were made on, and an old 
   share.applyHash(old);
   assert.equal(state.removed.size, 1, 'the address repeats the saved work');
 });
+
+test('a link with another design of the plot that is open asks which one to keep', async (context) => {
+  const { app, state } = fixture(context);
+  Object.assign(app, { clearProjectSession() {}, afterLoad: () => app.restoreLayout(), siteCentre: () => origin });
+  const dialog = app.$('#ly-link-dialog');
+  let shown = 0;
+  Object.assign(dialog, { showModal() { shown++; } });
+  const share = createShare(app), turn = () => new Promise((resolve) => setTimeout(resolve, 5));
+  app.recompute(true);
+  const own = share.hashParams();
+  own.set('v', '38.000000,23.000000,12.00');
+  own.set('tool', 'layout');
+  share.applyHash(own);
+  await turn();
+  assert.equal(shown, 0, 'its own address never asks');
+
+  const link = share.hashParams(), tilt = state.inputs.tilt;
+  link.set('b', '33');
+  link.delete('zones');
+  for (const [answer, value, zones] of [['mine', tilt, 1], ['', tilt, 1], ['link', '33', 0]]) {
+    shown = 0;
+    share.applyHash(link);
+    await turn();
+    assert.equal(shown, 1, answer);
+    assert.equal(state.inputs.tilt, tilt, 'nothing changes before the answer');
+    dialog.returnValue = answer;
+    dialog.fire('close');
+    assert.equal(state.inputs.tilt, value, answer);
+    assert.equal(state.zones.length, zones, answer);
+  }
+  shown = 0;
+  share.applyHash(link);
+  await turn();
+  assert.equal(shown, 0, 'the link that was opened is now the project');
+});
+
+test('a link carries moved, deleted and erased panels to another browser', (context) => {
+  const { app, state } = fixture(context);
+  // the boundary was changed after the first fill: its plane is no longer the centre of the plot
+  Object.assign(app, { clearProjectSession() {}, afterLoad: () => app.restoreLayout(), siteCentre: () => [origin[0] + 1e-4, origin[1]] });
+  const share = createShare(app);
+  app.recompute(true);
+  const [first, second] = app.layoutBase.tables;
+  state.edits = moveTables(state.edits, [first.id], [0.35, -0.2]);
+  state.edits.del.push(second.id);
+  app.rebuildLayout();
+  state.removed = new Set([app.layout.mods.at(-1).key]);
+  const seen = () => app.layout.mods.filter(({ key }) => !state.removed.has(key)).map(({ m }) => [...m]);
+  const sent = seen(), link = new URLSearchParams(share.hashParams().toString());
+  assert.equal(share.shareNote(), '');
+
+  Object.assign(state, app.projectDefaults(), { sites: [ring(-9, -9, 9, 9)] });
+  share.applyHash(link);
+  const got = seen();
+  assert.equal(got.length, sent.length);
+  assert.ok(got.every((quad, i) => quad.every((v, k) => Math.abs(v - sent[i][k]) < 1e-3)));
+
+  // too many for a link: it says so
+  state.removed = new Set(Array.from({ length: 900 }, (_, i) => `${1000 + i}:${2000 + i}`));
+  assert.equal(share.hashParams().has('ed'), false);
+  assert.notEqual(share.shareNote(), '');
+});
