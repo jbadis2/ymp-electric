@@ -105,9 +105,10 @@ export function panned(view, frame, dx, dy) {
 
 /**
  * The view from the sun over the whole scene: a matrix from metres to 0..1 (column by column) and
- * the size of one texel in metres. It depends on the scene only, so shadows do not swim.
+ * the size of one texel in metres. It depends on the scene only, so shadows do not swim. With
+ * `seen` (points around the visible part) only that part is covered, more finely.
  */
-export function shadowFrame(scene, clearance, size) {
+export function shadowFrame(scene, clearance, size, seen) {
   const [x, y, z] = scene.sun, flat = Math.hypot(x, y) || 1;
   const axes = [[-y / flat, x / flat, 0], [-x * z / flat, -y * z / flat, flat], [-x, -y, -z]];
   const high = Math.max(scene.high, scene.raisedHigh + clearance);
@@ -117,10 +118,32 @@ export function shadowFrame(scene, clearance, size) {
   let texel = 0;
   axes.forEach((axis, row) => {
     const reach = corners.map((corner) => dot(corner, axis));
-    const from = Math.min(...reach) - 0.5, length = Math.max(...reach) + 0.5 - from;
+    let from = Math.min(...reach) - 0.5, to = Math.max(...reach) + 0.5;
+    if (seen && row < 2) {
+      const part = seen.map((point) => dot(point, axis));
+      from = Math.max(from, Math.min(...part) - 1);
+      to = Math.min(to, Math.max(...part) + 1);
+    }
+    const length = Math.max(1, to - from);
     axis.forEach((value, column) => { matrix[column * 4 + row] = value / length; });
     matrix[12 + row] = -from / length;
     if (row < 2) texel = Math.max(texel, length / size);
   });
   return { matrix, texel };
+}
+
+/** Points around the part of the block a camera sees, from its ground to its highest things; all of it when the horizon shows. */
+export function seenBlock(frame, scene, clearance) {
+  const { right, up, eye, camera, distance, sx, sy } = frame, high = Math.max(scene.high, scene.raisedHigh + clearance);
+  const limits = [scene.width / 2, scene.height / 2], points = [];
+  for (const nx of [-1, 1]) for (const ny of [-1, 1]) {
+    const ray = eye.map((value, i) => -value + right[i] * nx / (sx * distance) + up[i] * ny / (sy * distance));
+    for (const level of [scene.low, high]) {
+      const t = ray[2] < -0.01 ? (level - camera[2]) / ray[2] : -1;
+      if (t <= 0) return null;
+      points.push([camera[0] + ray[0] * t, camera[1] + ray[1] * t]);
+    }
+  }
+  const [[w, e], [s, n]] = limits.map((limit, k) => [Math.min, Math.max].map((pick) => Math.max(-limit, Math.min(limit, pick(...points.map((p) => p[k]))))));
+  return [scene.low, high].flatMap((z) => [[w, s, z], [e, s, z], [e, n, z], [w, n, z]]);
 }

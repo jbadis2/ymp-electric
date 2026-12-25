@@ -4,6 +4,7 @@ import { storageCorners } from './storage.js?v=__BUILD__';
 import { rgbBytes, sceneKit } from './scene-kit.js?v=__BUILD__';
 import { addTables } from './scene-tables.js?v=__BUILD__';
 import { addEquipment } from './scene-equipment.js?v=__BUILD__';
+import { landScene } from './scene-land.js?v=__BUILD__';
 import { addFence, addRoads, addSites } from './scene-roads.js?v=__BUILD__';
 
 export { TERRAIN_VERTEX_BYTES } from './scene-kit.js?v=__BUILD__';
@@ -37,8 +38,6 @@ export function terrainDesign(state, layout, electrical, frame) {
 }
 
 const GRASS = [0.425, 0.468, 0.278];
-const SOIL = [0.42, 0.36, 0.28];
-const SECTION = 30;      // surface type: the cut side of the block
 
 /**
  * Direction toward the sun in the local frame (x east, y north, z up): a
@@ -51,6 +50,13 @@ export function sunDirection(latitude = 38, azimuth = 0) {
   const elevation = Math.asin(Math.max(Math.sin(0.35), Math.min(Math.sin(1.13), Math.cos(lat) * Math.cos(0.73))));
   const flat = Math.cos(elevation);
   return [-Math.sin(toward) * flat, -Math.cos(toward) * flat, Math.sin(elevation)];
+}
+
+/** The heights of the ground as the renderer reads them: from the middle, row by row from the south-west. */
+function groundGrid({ bounds: [w, s], columns, rows, dx, dy, point }, [x, y, z]) {
+  const heights = new Float32Array((columns + 1) * (rows + 1));
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= columns; i++) heights[j * (columns + 1) + i] = point(i, j)[2] - z;
+  return { west: w - x, south: s - y, dx, dy, columns, rows, heights };
 }
 
 export function terrainScene(terrain, design) {
@@ -74,17 +80,6 @@ export function terrainScene(terrain, design) {
     face(upper, grass, false, 1, [a, c, d]);
   }
   const { low: groundLow, high: groundHigh } = kit.bounds();
-  const base = groundLow + z - Math.max(2, (groundHigh - groundLow) * 0.07, Math.max(e - w, n - s) * 0.016);
-  const soil = rgbBytes(SOIL);
-  const side = (a, b) => face([a, b, [b[0], b[1], base], [a[0], a[1], base]], soil, false, SECTION);
-  for (let i = 0; i < terrain.columns; i++) {
-    side(terrain.point(i, 0), terrain.point(i + 1, 0));
-    side(terrain.point(i, terrain.rows), terrain.point(i + 1, terrain.rows));
-  }
-  for (let j = 0; j < terrain.rows; j++) {
-    side(terrain.point(0, j), terrain.point(0, j + 1));
-    side(terrain.point(terrain.columns, j), terrain.point(terrain.columns, j + 1));
-  }
   const overlay = Math.max(0.06, Math.max(e - w, n - s) * 0.00006);
   addRoads(kit, terrain, design, overlay);
   addSites(kit, terrain, design, overlay);
@@ -95,7 +90,9 @@ export function terrainScene(terrain, design) {
     triangles: kit.triangles.data(), lines: kit.lines.data(),
     width: e - w, height: n - s, ...kit.bounds(),
     plot: (design.sites || []).flat().map((point) => [point[0] - x, point[1] - y, terrain.height(point) - z]),
+    origin: [x, y, z],
     groundAt: (px, py) => terrain.height([x + px, y + py]) - z,
+    grid: groundGrid(terrain, [x, y, z]), land: landScene(terrain, [x, y, z]),
     relief: groundHigh - groundLow, sun: sunDirection(design.latitude, design.azimuth),
   };
 }

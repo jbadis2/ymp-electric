@@ -4,8 +4,8 @@
  */
 export const TERRAIN_VERTEX_BYTES = 20;
 
-/** Surface types the fragment shader knows. 0-9 terrain and panels, 10-19 equipment, 20-29 roads. */
-export const MATERIAL = { plain: 0, ground: 1, glassPortrait: 2, glassLandscape: 3, shadow: 4 };
+/** Surface types the fragment shader knows. 0-9 terrain and panels, 10-19 and 30-39 equipment, 20-28 roads, 29 the country around. */
+export const MATERIAL = { plain: 0, ground: 1, glassPortrait: 2, glassLandscape: 3, shadow: 4, land: 29 };
 
 export const UV = [[0, 0], [255, 0], [255, 255], [0, 255]];
 export const rise = ([x, y, z], h) => [x, y, z + h];

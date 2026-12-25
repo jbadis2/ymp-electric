@@ -1,12 +1,20 @@
 /**
- * PV Layout 3D: the renderer. WebGL 2 gives cast shadows and the backdrop; on WebGL 1 the same
- * scene is drawn without them, over the background of the page.
+ * PV Layout 3D: the renderer. On WebGL 2 the scene is lit by a painted sky, stands in its
+ * landscape and grows into a soft, photographic picture while the view rests (render-film.js).
+ * Where the graphics card cannot do that, the same scene is drawn plainly over the page.
  */
 import { TERRAIN_VERTEX_BYTES } from './scene-kit.js?v=__BUILD__';
-import { cameraFrame, fitted, shadowFrame } from './terrain-camera.js?v=__BUILD__';
+import { cameraFrame, fitted, seenBlock, shadowFrame } from './terrain-camera.js?v=__BUILD__';
+import { LIGHTING, LIGHT_UNIFORMS, MEADOW, MOODS, NOISE, SKY } from './shader-common.js?v=__BUILD__';
+import { GROUND_SURFACES } from './shader-ground.js?v=__BUILD__';
 import { PANEL_SURFACES } from './shader-panels.js?v=__BUILD__';
 import { EQUIPMENT_SURFACES } from './shader-equipment.js?v=__BUILD__';
 import { ROAD_SURFACES } from './shader-roads.js?v=__BUILD__';
+import { BACKDROP_SHADERS, PANORAMA_SHADERS } from './shader-sky.js?v=__BUILD__';
+import { BLADES, HAZE, TAKEN_SHADERS, TREE_SHADERS, TUFT_SHADERS } from './shader-nature.js?v=__BUILD__';
+import { filmOf } from './render-film.js?v=__BUILD__';
+import { sceneTextures } from './render-textures.js?v=__BUILD__';
+import { treeMesh } from './scene-land.js?v=__BUILD__';
 
 function shader(gl, type, source) {
   const compiled = gl.createShader(type);
@@ -23,7 +31,7 @@ function shader(gl, type, source) {
 // Shader dialects: the sources are written once, for GLSL ES 1.00 and 3.00.
 const VERTEX_HEAD = (modern) => (modern ? '#version 300 es\n#define attribute in\n#define varying out\n' : '');
 const FRAGMENT_HEAD = (modern, lit) => (modern
-  ? '#version 300 es\nprecision highp float;\n#define varying in\nout vec4 pixel;\n'
+  ? '#version 300 es\nprecision highp float;\nprecision highp sampler2D;\n#define varying in\nout vec4 pixel;\n'
   : `${lit ? '#extension GL_OES_standard_derivatives : enable\n' : ''}
 #ifdef GL_FRAGMENT_PRECISION_HIGH
   precision highp float;
@@ -33,15 +41,16 @@ const FRAGMENT_HEAD = (modern, lit) => (modern
 #define pixel gl_FragColor
 `);
 
-// The scene. With `lit`, each face takes its normal from screen-space derivatives and is shaded
-// by the sun, the sky and the haze.
-const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
+// The scene. With `lit`, each face takes its normal from screen-space derivatives. With `film`
+// the light leaves as it is; without it the shader brings it to the screen itself.
+const SHADERS = (modern, lit, film) => [`${VERTEX_HEAD(modern)}
     attribute vec3 position;
     attribute vec4 style;
     attribute vec3 material;
     uniform vec3 horizontal, vertical, towards;
     uniform vec3 lens;
     uniform vec3 target;
+    uniform vec2 jitter;
     uniform mediump float clearance;
     varying mediump vec3 rgb;
     varying mediump vec3 surface;
@@ -50,156 +59,84 @@ const SHADERS = (modern, lit) => [`${VERTEX_HEAD(modern)}
       vec3 p = position + vec3(0., 0., style.a * clearance);
       vec3 q = p - target;
       // Metres in front of the camera; the picture has its true scale at the target.
-      float ahead = lens.x - dot(q, towards);
-      gl_Position = vec4(dot(q, horizontal), dot(q, vertical), (ahead * lens.y + lens.z) / lens.x, ahead / lens.x);
+      float ahead = lens.x - dot(q, towards), w = ahead / lens.x;
+      gl_Position = vec4(dot(q, horizontal) + jitter.x * w, dot(q, vertical) + jitter.y * w, (ahead * lens.y + lens.z) / lens.x, w);
       rgb = style.rgb;
       surface = vec3(material.xy / 255., material.z);
       world = p;
     }
   `, `${FRAGMENT_HEAD(modern, lit)}
+    ${film ? '#define HDR' : ''}
     uniform float focus;
     uniform float lineMode;
-    uniform vec3 sun, camera, backdrop;
-    uniform vec2 fog;
+    uniform vec3 camera, block;
+    uniform vec2 haze;
+    uniform vec3 contours;          // step (m, 0 for none), elevation of the middle, strength
     uniform mediump float clearance;
-    ${modern ? `uniform highp sampler2DShadow shadowMap;
-    uniform mat4 shadowMatrix;
-    uniform vec3 shadowSize;` : ''}
     varying mediump vec3 rgb;
     varying mediump vec3 surface;
     varying vec3 world;
-    const vec3 SUNLIGHT = vec3(1., .945, .835);
-    const vec3 ZENITH = vec3(.23, .41, .66);
-    const vec3 HORIZON = vec3(.68, .76, .82);
-    // Of this pixel: direction to the camera, scale, and how much of the sun reaches it (0 in a cast shadow .. 1).
+    // Of this pixel: direction to the camera, scale, and its colour in linear light.
     vec3 eye;
     float pixelsPerMetre;
-    float sunlit = 1.;
+    vec3 tint;
     // Opacity a surface may lower: soft edges, paint and mesh that fade from afar.
     float cover = 1.;
-
-    float grain(vec2 p) {
-      vec2 q = fract(p * vec2(.1031, .0973));
-      q += dot(q, q.yx + 19.19);
-      return fract((q.x + q.y) * q.x);
-    }
-
-    float field(vec2 p) {
-      vec2 i = floor(p), f = fract(p);
-      f = f * f * (3. - 2. * f);
-      return mix(mix(grain(i), grain(i + vec2(1., 0.)), f.x),
-                 mix(grain(i + vec2(0., 1.)), grain(i + vec2(1., 1.)), f.x), f.y);
-    }
-
-    // The sky seen in a direction (z up), for reflections.
-    vec3 skyAt(vec3 r) {
-      float glow = max(dot(r, sun), 0.);
-      return mix(HORIZON, ZENITH, sqrt(clamp(r.z, 0., 1.))) + SUNLIGHT * (.16 * glow * glow + .55 * pow(glow, 14.)) * sunlit;
-    }
+    ${film ? 'uniform sampler2D noise, meadow, grit;\n    #define NOISE_AT(p) texture(noise, p)' : ''}
+    ${LIGHT_UNIFORMS}${NOISE}${SKY}${LIGHTING(modern)}${MEADOW}${film ? HAZE : ''}
 
     vec3 facing() {
       ${lit ? `vec3 n = normalize(cross(dFdx(world), dFdy(world)));
       return dot(n, eye) < 0. ? -n : n;` : 'return vec3(0., 0., 1.);'}
     }
-
-    // Light on a face: warm sun, cool sky from above, a little green-brown bounce from below.
-    vec3 lighting(vec3 n) {
-      return mix(vec3(.45, .43, .37), vec3(.44, .50, .58), .5 + .5 * n.z)
-        + SUNLIGHT * max(dot(n, sun), 0.) * sunlit * 1.10;
+${PANEL_SURFACES}${GROUND_SURFACES}${EQUIPMENT_SURFACES}${ROAD_SURFACES}
+    // Lines of equal height, every fifth one stronger.
+    vec3 contoured(vec3 colour) {
+      ${modern ? `float level = (world.z + contours.y) / contours.x, wide = max(fwidth(level), 1e-5);
+      float every = abs(fract(level + .5) - .5) / wide, fifth = abs(fract(level * .2 + .5) - .5) * 5. / wide;
+      float seen = smoothstep(.45, .16, wide);
+      float line_ = max(smoothstep(1.5, .4, every) * .55 * seen, smoothstep(2.1, .8, fifth) * .95 * smoothstep(1.6, .7, wide));
+      return mix(colour, vec3(1.9, 2.05, 1.75), line_ * contours.z);` : 'return colour;'}
     }
 
-    // One octave of ground texture, gone before it is finer than the pixels.
-    float octave(vec2 p, float perMetre) {
-      float seen = smoothstep(1.3, 3.4, pixelsPerMetre / perMetre);
-      return seen > 0. ? (field(p * perMetre) - .5) * seen : 0.;
-    }
-
-    // Dry grass: broad patches of green, straw and bare soil, tufts and blades up close.
-    vec3 ground(vec3 n) {
-      vec2 p = mod(world.xy + 1024., 2048.);
-      vec2 q = mat2(.8, .6, -.6, .8) * p;
-      float broad = field(q * .016) * .65 + field(p * .047) * .35;
-      float mid = octave(p, .21) + .6 * octave(q, .67);
-      float broadTuft = octave(q, 1.7), smallTuft = octave(p, 4.1), tufts = broadTuft + .8 * smallTuft;
-      float fine = octave(q, 9.5) + .9 * octave(p, 23.);
-      vec2 blade = vec2(q.x * 34., q.y * 12.);
-      if (pixelsPerMetre > 42.) fine += (field(blade) - .5) * smoothstep(42., 100., pixelsPerMetre);
-      float dry = smoothstep(.34, .80, broad + mid * .20 + tufts * .10 + fine * .05);
-      float bare = smoothstep(.70, 1., broad + mid * .40 + tufts * .26 + fine * .10);
-      vec3 colour = mix(rgb, vec3(.555, .535, .355), dry * .60);
-      colour = mix(colour, vec3(.52, .455, .355), bare * .60);
-      colour *= 1. + mid * .10 + tufts * .12 + fine * .36;
-      // Scattered clumps of darker weeds.
-      float clump = smoothstep(.62, .98, field(q * .83 + 40.) + tufts * .30) * smoothstep(1.5, 6., pixelsPerMetre);
-      colour = mix(colour, vec3(.27, .335, .185), clump * .42);
-      // Tufts lean the surface a little, so the sun models them.
-      float relief = octave(q + sun.xy * .10, 1.7) - broadTuft + octave(p + sun.xy * .04, 4.1) - smallTuft;
-      return colour * lighting(n) * (1. - relief * .28 * sunlit);
-    }
-
-    // The cut side of the block: topsoil, then layers of earth to the base.
-    vec3 section(vec3 n) {
-      float along = world.x + world.y, deep = surface.y;
-      float wave = (field(vec2(along * .05, 3.)) - .5) * .10 + (field(vec2(along * .22, 9.)) - .5) * .035;
-      float layer = deep + wave;
-      vec3 colour = mix(vec3(.33, .275, .205), vec3(.47, .405, .31), smoothstep(.13, .20, layer));
-      colour = mix(colour, vec3(.415, .365, .295), smoothstep(.44, .49, layer));
-      colour = mix(colour, vec3(.505, .465, .39), smoothstep(.70, .76, layer));
-      colour *= 1. + .16 * octave(vec2(along * .12, world.z), 2.3) + .14 * octave(vec2(along * .5, world.z), 6.1)
-        + .12 * octave(vec2(along, world.z * 1.3), 19.);
-      return colour * lighting(n) * (1. - .28 * smoothstep(.55, 1., deep));
-    }
-
-    ${modern ? `// Sun shadow, soft over five texels (nine hardware-filtered samples).
-    float sunShadow(vec3 n) {
-      if (shadowSize.z < .5) return 1.;
-      vec3 p = (shadowMatrix * vec4(world + n * shadowSize.y, 1.)).xyz;
-      if (any(lessThan(p, vec3(0.))) || any(greaterThan(p, vec3(1.)))) return 1.;
-      vec2 uv = p.xy * shadowSize.x, base = floor(uv + .5), f = uv + .5 - base;
-      base = (base - .5) / shadowSize.x;
-      vec3 wu = vec3(4. - 3. * f.x, 7., 1. + 3. * f.x), wv = vec3(4. - 3. * f.y, 7., 1. + 3. * f.y);
-      vec3 u = (vec3(3. - 2. * f.x, 3. + f.x, f.x) / wu + vec3(-2., 0., 2.)) / shadowSize.x + base.x;
-      vec3 v = (vec3(3. - 2. * f.y, 3. + f.y, f.y) / wv + vec3(-2., 0., 2.)) / shadowSize.x + base.y;
-      float sum = 0.;
-      for (int j = 0; j < 3; j++) {
-        sum += wv[j] * dot(wu, vec3(texture(shadowMap, vec3(u.x, v[j], p.z)),
-          texture(shadowMap, vec3(u.y, v[j], p.z)), texture(shadowMap, vec3(u.z, v[j], p.z))));
-      }
-      return sum / 144.;
-    }
-` : ''}
-${PANEL_SURFACES}${EQUIPMENT_SURFACES}${ROAD_SURFACES}
     void main() {
-      vec3 shaded = rgb;
-      float opacity = 1.;
+      vec3 shaded;
+      float opacity = 1., kind = surface.z;
       eye = normalize(camera - world);
       pixelsPerMetre = focus * gl_FragCoord.w;
-      if (surface.z > 3.5 && surface.z < 4.5) {
-        // Under a table the sky is hidden too; without cast shadows this stands for both.
+      tint = pow(rgb, vec3(2.2));
+      if (kind > 3.5 && kind < 4.5) {
+        // Under a table the sky is hidden too; a still view finds that shadow by itself.
         vec2 edge = min(surface.xy, 1. - surface.xy);
         opacity = smoothstep(0., .22, edge.x) * smoothstep(0., .30, edge.y)
-          * smoothstep(.06, .30, clearance) * ${modern ? '(shadowSize.z > .5 ? .24 : .36)' : '.36'} / (1. + clearance * .20);
+          * smoothstep(.06, .30, clearance) * .42 / (1. + clearance * .20) * (1. - refined);
         if (opacity < .005) discard;
+        shaded = tint;
+      } else if (kind > 24.5 && kind < 25.5) {
+        opacity = .62 * smoothstep(1., .15, length(surface.xy * 2. - 1.));
+        shaded = tint;
       } else if (lineMode < .5) {
-        vec3 n = facing();
-        ${modern ? 'if (dot(n, sun) > 0.) sunlit = sunShadow(n);' : ''}
-        vec3 light = lighting(n);
-        if (surface.z > 29.5) shaded = section(n);
-        else if (surface.z > 19.5) shaded = roadSurface(surface.z, surface.xy, n, light);
-        else if (surface.z > 9.5) shaded = equipmentSurface(surface.z, surface.xy, n, light);
-        else if (surface.z > 4.5) shaded = rackSurface(surface.z, surface.xy, n, light);
-        else if (surface.z > 1.5) shaded = glass(surface.xy, n, light);
-        else if (surface.z > .5) shaded = ground(normalize(vec3(surface.xy * 2. - 1., 1.)));
-        else shaded = rgb * light;
-      } else opacity = .9;
-      // Highlights roll off instead of clipping; the far side fades a little into the backdrop.
-      shaded = mix(shaded, 1. - .4 * exp(1.5 - shaded * 2.5), step(.6, shaded));
-      shaded = mix(shaded, backdrop, .34 * smoothstep(fog.x, fog.y, 1. / gl_FragCoord.w));
+        bool ground = (kind > .5 && kind < 1.5) || (kind > 28.5 && kind < 29.5);
+        vec3 n = ground ? normalize(vec3(surface.xy * 2. - 1., 1.)) : facing();
+        ${modern ? 'if (kind < 28.5 || kind > 29.5) findShadows(world, n);' : ''}
+        if (kind > 29.5) shaded = equipmentSurface(kind, surface.xy, n);
+        else if (kind > 28.5) shaded = groundSurface(kind, n);
+        else if (kind > 19.5) shaded = roadSurface(kind, surface.xy, n);
+        else if (kind > 9.5) shaded = equipmentSurface(kind, surface.xy, n);
+        else if (kind > 4.5) shaded = rackSurface(kind, surface.xy, n);
+        else if (kind > 1.5) shaded = glass(surface.xy, n);
+        else if (kind > .5) shaded = groundSurface(kind, n);
+        else shaded = tint * lighting(n);
+        if (contours.x > 0. && ((kind > .5 && kind < 1.5) || (kind > 19.5 && kind < 20.5))) shaded = contoured(shaded);
+      } else { opacity = .8; shaded = tint * 1.6; }
+      ${film ? 'shaded = through(shaded, world);' : `shaded *= .62;
+      shaded = clamp(shaded * (2.51 * shaded + .03) / (shaded * (2.43 * shaded + .59) + .14), 0., 1.);
+      shaded = pow(shaded, vec3(.4545));`}
       pixel = vec4(shaded, opacity * cover);
     }
   `];
 
-// Depth of the scene seen from the sun. The contact shadows (4) and the road family (20-29) cast nothing.
+// Depth of the scene seen from the sun or a piece of sky. The contact shadows (4) and the road family (20-29) cast nothing.
 const SHADOW_SHADERS = [`${VERTEX_HEAD(true)}
     attribute vec3 position;
     attribute vec4 style;
@@ -216,45 +153,12 @@ const SHADOW_SHADERS = [`${VERTEX_HEAD(true)}
     void main() {}
   `];
 
-// The backdrop: a seamless studio floor under the block with its soft shadow, up to a calm sky.
-const BACKDROP_SHADERS = [`#version 300 es
-    uniform vec3 right, upward, forward;
-    out vec3 ray;
-    void main() {
-      vec2 p = vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1.);
-      ray = forward + right * p.x + upward * p.y;
-      gl_Position = vec4(p, 1., 1.);
-    }
-  `, `#version 300 es
-    precision highp float;
-    uniform vec3 camera, sun, low, middle, high;
-    uniform vec4 block;
-    uniform float glow;
-    in vec3 ray;
-    out vec4 pixel;
-    void main() {
-      vec3 r = normalize(ray);
-      vec3 colour = mix(middle, high, smoothstep(0., .5, r.z));
-      if (r.z < 0.) {
-        vec2 p = camera.xy + r.xy * (block.z - camera.z) / min(r.z, -.0001);
-        float reach = length(p) / block.w;
-        colour = mix(middle, low, 1. - exp(r.z * 3.6));
-        // Pool of light around the block, and its shadow: tight at the foot, wide around it.
-        colour *= 1. + .55 * glow * exp(-reach * reach * .55);
-        vec2 q = abs(p) - block.xy, s = abs(p + sun.xy * block.w * .035) - block.xy;
-        float near = length(max(q, 0.)) / block.w, thrown = length(max(s, 0.)) / block.w;
-        colour *= 1. - .34 * exp(-near * 34.) - .26 * exp(-thrown * 7.);
-      }
-      float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5;
-      pixel = vec4(colour + dither / 255., .84);   // the stage and its mark show through a little
-    }
-  `];
-
 const MAX_PIXELS = 2.6e6;
-const THEMES = {
-  dark: { low: [0.118, 0.140, 0.154], middle: [0.365, 0.410, 0.430], high: [0.10, 0.128, 0.150], glow: 1 },
-  light: { low: [0.80, 0.825, 0.83], middle: [0.925, 0.94, 0.945], high: [0.66, 0.755, 0.83], glow: 0.12 },
-};
+const PASSES = 80;                // of a still view, until its light is smooth
+const SUN_SIZE = 0.011;           // radius of the sun for its soft shadows (radians, a little larger than life)
+const GRASS_CELLS = 150;          // tufts across the patch of blades near the camera
+const UNIT = { shadowMap: 0, skyMap: 1, panorama: 2, noise: 3, meadow: 4, grit: 5, leaves: 6, heights: 7, taken: 8 };
+const BASE_PART = 1, MIN_PART = 0.6;   // share of the full size a moving view is drawn at
 
 function build(gl, [vertexSource, fragmentSource]) {
   const vertex = shader(gl, gl.VERTEX_SHADER, vertexSource);
@@ -262,7 +166,7 @@ function build(gl, [vertexSource, fragmentSource]) {
   const program = gl.createProgram();
   gl.attachShader(program, vertex);
   gl.attachShader(program, fragment);
-  ['position', 'style', 'material'].forEach((name, i) => gl.bindAttribLocation(program, i, name));
+  if (/\bmaterial;/.test(vertexSource)) ['position', 'style', 'material'].forEach((name, i) => gl.bindAttribLocation(program, i, name));
   gl.linkProgram(program);
   gl.deleteShader(vertex);
   gl.deleteShader(fragment);
@@ -275,16 +179,26 @@ function build(gl, [vertexSource, fragmentSource]) {
   return { program, at: (name) => (uniforms[name] ??= gl.getUniformLocation(program, name)) };
 }
 
+/** Evenly spread numbers 0..1 in two dimensions, the i-th of an endless row. */
+const spread = (i) => [(0.5 + i * 0.7548776662) % 1, (0.5 + i * 0.5698402910) % 1];
+const unit = (v) => { const l = Math.hypot(...v) || 1; return v.map((value) => value / l); };
+
 export function terrainRenderer(canvas) {
-  const options = { alpha: true, antialias: true };
+  const options = { alpha: true, antialias: false, preserveDrawingBuffer: false };
   const modern = canvas.getContext('webgl2', options);
-  const gl = modern || canvas.getContext('webgl', options);
+  const gl = modern || canvas.getContext('webgl', { ...options, antialias: true });
   if (!gl || gl.isContextLost()) throw new Error('WebGL unavailable');
   const lit = !!modern || !!gl.getExtension('OES_standard_derivatives');
-  const main = build(gl, SHADERS(!!modern, lit));
-  const back = modern && build(gl, BACKDROP_SHADERS);
+  const film = modern && filmOf(gl, (sources) => build(gl, sources));
+  const main = build(gl, SHADERS(!!modern, lit, !!film));
+  const nature = film && {
+    back: build(gl, BACKDROP_SHADERS), sky: build(gl, PANORAMA_SHADERS), trees: build(gl, TREE_SHADERS), tufts: build(gl, TUFT_SHADERS),
+    taken: build(gl, TAKEN_SHADERS), textures: sceneTextures(gl),
+  };
   const faces = gl.createBuffer(), edges = gl.createBuffer();
-  let shadow = null, scene = null, theme = THEMES.dark;
+  let country = null;             // land, trees, heights and the map of where grass grows, of this scene
+  let shadow = null, scene = null, mood = MOODS.dark, painted = null, contours = null;
+  let last = null, part = BASE_PART;
   let { width, height } = canvas.getBoundingClientRect();
   function resize(w, h) { width = w; height = h; }
   gl.clearColor(0, 0, 0, 0);
@@ -293,68 +207,162 @@ export function terrainRenderer(canvas) {
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.depthFunc(gl.LEQUAL);
   for (let i = 0; i < 3; i++) gl.enableVertexAttribArray(i);
-
-  function dropShadow() {
-    if (!shadow) return;
-    gl.deleteTexture(shadow.texture);
-    gl.deleteFramebuffer(shadow.target);
-    gl.deleteProgram(shadow.pass.program);
-    shadow = null;
-  }
-  // A depth texture seen from the sun; null when this computer cannot have one.
-  function shadowOf({ width: w, height: h }) {
-    if (!modern) return null;
-    const size = Math.min(Math.hypot(w, h) > 150 ? 4096 : 2048, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048);
-    if (shadow?.size === size) return shadow;
-    dropShadow();
-    const texture = gl.createTexture(), target = gl.createFramebuffer();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT16, size, size);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  const bind = (name, texture) => { gl.activeTexture(gl.TEXTURE0 + UNIT[name]); gl.bindTexture(gl.TEXTURE_2D, texture); };
+  const smooth = (wrapS, filter = gl.LINEAR, small = filter) => {
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, small);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  };
+
+  /** A depth texture that shadows are cast into; null when this computer cannot have one. */
+  function depthMap(name, size) {
+    const texture = gl.createTexture(), target = gl.createFramebuffer();
+    bind(name, texture);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT16, size, size);
+    smooth(gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, texture, 0);
     const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    if (!complete) {
-      gl.deleteTexture(texture);
-      gl.deleteFramebuffer(target);
-      return null;
-    }
-    return { size, texture, target, pass: build(gl, SHADOW_SHADERS), drawnAt: null };
+    if (complete) return { name, size, texture, target };
+    gl.deleteTexture(texture);
+    gl.deleteFramebuffer(target);
+    return null;
   }
+  function dropShadow() {
+    if (!shadow) return;
+    for (const map of [shadow.sun, shadow.sky]) if (map) { gl.deleteTexture(map.texture); gl.deleteFramebuffer(map.target); }
+    gl.deleteProgram(shadow.pass.program);
+    shadow = null;
+  }
+  function shadowOf({ width: w, height: h }) {
+    if (!modern) return null;
+    const size = Math.min(Math.hypot(w, h) > 150 ? 4096 : 2048, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048);
+    if (shadow?.sun.size === size) return shadow;
+    dropShadow();
+    const own = depthMap('shadowMap', size);
+    return own && { sun: own, sky: film ? depthMap('skyMap', 2048) : null, pass: build(gl, SHADOW_SHADERS), drawnAt: null };
+  }
+
+  /** The sky as light sees it: painted once for a mood and a sun. */
+  function paintSky() {
+    if (!film || (painted?.mood === mood && painted.sun === scene.sun)) return;
+    const W = 2048, H = 1024, pass = nature.sky;
+    if (!painted) {
+      painted = { texture: gl.createTexture(), target: gl.createFramebuffer() };
+      bind('panorama', painted.texture);
+      gl.texStorage2D(gl.TEXTURE_2D, 10, gl.RGBA16F, W, H);
+      smooth(gl.REPEAT, gl.LINEAR, gl.LINEAR_MIPMAP_LINEAR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, painted.target);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, painted.texture, 0);
+    }
+    Object.assign(painted, { mood, sun: scene.sun });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, painted.target);
+    gl.viewport(0, 0, W, H);
+    gl.useProgram(pass.program);
+    lightOf(pass);
+    gl.uniform3fv(pass.at('clouds'), mood.clouds);
+    gl.uniform3fv(pass.at('shade'), mood.shade);
+    whole(() => gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, 1));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    bind('panorama', painted.texture);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  }
+  /** Draws over everything: no depth, no blending. */
+  function whole(paint) {
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    paint();
+    gl.enable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);
+  }
+  function lightOf(pass) {
+    gl.uniform3fv(pass.at('sun'), scene.sunNow || scene.sun);
+    for (const name of ['sunlight', 'skylight', 'bounce', 'horizon', 'zenith', 'glow']) gl.uniform3fv(pass.at(name), mood[name]);
+  }
+
+  function dropCountry() {
+    if (!country) return;
+    gl.deleteBuffer(country.land);
+    gl.deleteBuffer(country.trees);
+    gl.deleteBuffer(country.crown);
+    gl.deleteVertexArray(country.wood);
+    gl.deleteVertexArray(country.bare);
+    gl.deleteTexture(country.heights);
+    gl.deleteTexture(country.taken);
+    country = null;
+  }
+  function countryOf({ land, grid }) {
+    dropCountry();
+    if (!film || !land || !grid) return;
+    const buffer = (data) => { const made = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, made); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return made; };
+    const crown = treeMesh(), wood = gl.createVertexArray();
+    country = {
+      land: buffer(land.triangles), landCount: land.triangles.length / TERRAIN_VERTEX_BYTES,
+      crown: buffer(crown), crownCount: crown.length / 5, trees: buffer(land.trees), treeCount: land.trees.length / 6, wood, bare: gl.createVertexArray(), grid,
+    };
+    gl.bindVertexArray(wood);
+    const point = (at, size, stride, from, each) => {
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, size, gl.FLOAT, false, stride, from);
+      gl.vertexAttribDivisor(at, each);
+    };
+    gl.bindBuffer(gl.ARRAY_BUFFER, country.crown);
+    point(0, 3, 20, 0, 0);
+    point(1, 2, 20, 12, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, country.trees);
+    point(2, 4, 24, 0, 1);
+    point(3, 2, 24, 16, 1);
+    gl.bindVertexArray(null);
+    country.heights = gl.createTexture();
+    bind('heights', country.heights);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, grid.columns + 1, grid.rows + 1, 0, gl.RED, gl.FLOAT, grid.heights);
+    smooth(gl.CLAMP_TO_EDGE, gl.NEAREST);
+    // where roads, slabs and equipment are, from above: no grass there
+    const size = 2048, target = gl.createFramebuffer(), pass = nature.taken;
+    country.taken = gl.createTexture();
+    bind('taken', country.taken);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, size, size);
+    smooth(gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, country.taken, 0);
+    gl.viewport(0, 0, size, size);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(pass.program);
+    gl.uniform2f(pass.at('block'), scene.width / 2, scene.height / 2);
+    whole(() => render(faces, gl.TRIANGLES, scene.faceCount));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(target);
+  }
+
   function setScene({ triangles, lines, ...bounds }) {
-    const [x, y, z] = bounds.sun || [0.46, -0.66, 0.6], length = Math.hypot(x, y, z);
     scene = {
-      ...bounds, sun: [x / length, y / length, z / length],
+      ...bounds, sun: unit(bounds.sun || [0.46, -0.66, 0.6]),
       faceCount: triangles.length / TERRAIN_VERTEX_BYTES, edgeCount: lines.length / TERRAIN_VERTEX_BYTES,
     };
     gl.bindBuffer(gl.ARRAY_BUFFER, faces);
     gl.bufferData(gl.ARRAY_BUFFER, triangles, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, edges);
     gl.bufferData(gl.ARRAY_BUFFER, lines, gl.STATIC_DRAW);
+    countryOf(scene);
     shadow = shadowOf(scene);
     if (shadow) shadow.drawnAt = null;
+    last = null;
   }
-  const render = (buffer, mode, count) => {
+  function render(buffer, mode, count) {
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, TERRAIN_VERTEX_BYTES, 0);
     gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, TERRAIN_VERTEX_BYTES, 12);
     gl.vertexAttribPointer(2, 3, gl.UNSIGNED_BYTE, false, TERRAIN_VERTEX_BYTES, 16);
     gl.drawArrays(mode, 0, count);
-  };
-  // Cast shadows, redrawn only for a new scene or mounting height: orbiting leaves them still.
-  function drawShadow(clearance) {
-    if (!shadow || shadow.drawnAt === clearance) return;
-    const { matrix, texel } = shadowFrame(scene, clearance, shadow.size);
-    Object.assign(shadow, { matrix, texel, drawnAt: clearance });
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, shadow.target);
-    gl.viewport(0, 0, shadow.size, shadow.size);
+  }
+
+  function castShadows(map, { matrix, texel }, clearance) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, map.target);
+    gl.viewport(0, 0, map.size, map.size);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.useProgram(shadow.pass.program);
     gl.uniformMatrix4fv(shadow.pass.at('shadowMatrix'), false, matrix);
@@ -364,72 +372,196 @@ export function terrainRenderer(canvas) {
     render(faces, gl.TRIANGLES, scene.faceCount);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    Object.assign(map, { matrix, texel });
   }
-  function drawBackdrop({ right, up, eye, camera, distance, sx, sy }) {
-    gl.useProgram(back.program);
+  // The shadows of a moving view are redrawn only for a new scene or mounting height: orbiting leaves them still.
+  function drawShadow(clearance) {
+    if (!shadow || shadow.drawnAt === clearance) return;
+    castShadows(shadow.sun, shadowFrame(scene, clearance, shadow.sun.size), clearance);
+    shadow.drawnAt = clearance;
+  }
+
+  function cameraOf(pass, frame, jitter) {
+    const { right, up, eye, camera, target, distance, near, far, sx, sy } = frame;
+    gl.uniform3fv(pass.at('horizontal'), right.map((value) => value * sx));
+    gl.uniform3fv(pass.at('vertical'), up.map((value) => value * sy));
+    gl.uniform3fv(pass.at('towards'), eye);
+    gl.uniform3f(pass.at('lens'), distance, (far + near) / (far - near), -2 * far * near / (far - near));
+    gl.uniform3fv(pass.at('target'), target);
+    gl.uniform3fv(pass.at('camera'), camera);
+    gl.uniform2fv(pass.at('jitter'), jitter);
+    // The air is clear up to the plant and thickens towards the hills.
+    gl.uniform2f(pass.at('haze'), 0.085 / frame.span, distance * 0.8);
+    lightOf(pass);
+    if (film) for (const name of ['panorama', 'noise']) if (pass.at(name) !== null) gl.uniform1i(pass.at(name), UNIT[name]);
+  }
+  function shadowsOf(pass, skyward) {
+    gl.uniform1f(pass.at('refined'), skyward ? 1 : 0);
+    gl.uniform3fv(pass.at('skyward'), skyward || [0, 0, 1]);
+    if (!modern) return;
+    gl.uniform1i(pass.at('shadowMap'), UNIT.shadowMap);
+    gl.uniform1i(pass.at('skyMap'), UNIT.skyMap);
+    gl.uniform4f(pass.at('shadowSize'), shadow?.sun.size || 1, shadow ? shadow.sun.texel * 1.6 : 0, shadow ? 1 : 0, (shadow?.sky?.texel || 0) * 1.6);
+    if (!shadow) return;
+    bind('shadowMap', shadow.sun.texture);
+    gl.uniformMatrix4fv(pass.at('shadowMatrix'), false, shadow.sun.matrix);
+    if (skyward) {
+      bind('skyMap', shadow.sky.texture);
+      gl.uniformMatrix4fv(pass.at('skyMatrix'), false, shadow.sky.matrix);
+    }
+  }
+
+  function drawSky(frame, jitter) {
+    const { right, up, eye, distance, sx, sy } = frame, pass = nature.back;
+    gl.useProgram(pass.program);
+    gl.uniform3fv(pass.at('right'), right.map((value) => value / (sx * distance)));
+    gl.uniform3fv(pass.at('upward'), up.map((value) => value / (sy * distance)));
+    gl.uniform3fv(pass.at('forward'), eye.map((value, i) => -value - (right[i] * jitter[0] / sx + up[i] * jitter[1] / sy) / distance));
+    gl.uniform1i(pass.at('panorama'), UNIT.panorama);
+    lightOf(pass);
+    gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
-    gl.uniform3fv(back.at('right'), right.map((value) => value / (sx * distance)));
-    gl.uniform3fv(back.at('upward'), up.map((value) => value / (sy * distance)));
-    gl.uniform3fv(back.at('forward'), eye.map((value) => -value));
-    gl.uniform3fv(back.at('camera'), camera);
-    gl.uniform3fv(back.at('sun'), scene.sun);
-    for (const name of ['low', 'middle', 'high']) gl.uniform3fv(back.at(name), theme[name]);
-    gl.uniform1f(back.at('glow'), theme.glow);
-    gl.uniform4f(back.at('block'), scene.width / 2, scene.height / 2, scene.low, Math.hypot(scene.width, scene.height) / 2);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, 1);
     gl.depthMask(true);
+    gl.enable(gl.DEPTH_TEST);
   }
+  function drawTrees(frame, jitter) {
+    const pass = nature.trees;
+    gl.useProgram(pass.program);
+    cameraOf(pass, frame, jitter);
+    bind('leaves', nature.textures.leaves);
+    gl.uniform1i(pass.at('leaves'), UNIT.leaves);
+    gl.bindVertexArray(country.wood);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, country.crownCount, country.treeCount);
+    gl.bindVertexArray(null);
+  }
+  // Blades of grass stand around the target once they are a few pixels tall.
+  function drawTufts(frame, jitter, skyward, dense) {
+    const pixelsPerMetre = dense * frame.scale / 2, tall = Math.max(0, Math.min(1, (pixelsPerMetre - 16) / 24));
+    if (!tall) return;
+    const { grid } = country, pass = nature.tufts, cell = Math.max(0.16, Math.min(0.34, 13 / pixelsPerMetre));
+    // the patch reaches a little farther behind the target than in front of it
+    const ahead = GRASS_CELLS * cell * 0.10, flat = Math.hypot(frame.eye[0], frame.eye[1]) || 1;
+    const middle = [frame.target[0] - frame.eye[0] / flat * ahead, frame.target[1] - frame.eye[1] / flat * ahead];
+    gl.useProgram(pass.program);
+    cameraOf(pass, frame, jitter);
+    shadowsOf(pass, skyward);
+    bind('heights', country.heights);
+    bind('taken', country.taken);
+    for (const name of ['heights', 'taken']) gl.uniform1i(pass.at(name), UNIT[name]);
+    gl.uniform4f(pass.at('grid'), ...middle.map((value) => Math.round(value / cell - GRASS_CELLS / 2)), cell, GRASS_CELLS);
+    gl.uniform4f(pass.at('land'), grid.west, grid.south, grid.dx, grid.dy);
+    gl.uniform3f(pass.at('field_'), tall, scene.width / 2, scene.height / 2);
+    gl.bindVertexArray(country.bare);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, BLADES * 9, GRASS_CELLS * GRASS_CELLS);
+    gl.bindVertexArray(null);
+  }
+
+  /** One picture of the scene into the target that is open. */
+  function paint(frame, clearance, [w, h], jitter = [0, 0], skyward = null) {
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const wide = country ? { ...frame, far: Math.max(frame.far, frame.span * 32) } : frame, dense = Math.min(w, h);
+    if (film) {
+      bind('panorama', painted.texture);
+      bind('noise', nature.textures.noise);
+      drawSky(wide, jitter);
+    }
+    gl.useProgram(main.program);
+    cameraOf(main, wide, jitter);
+    shadowsOf(main, skyward);
+    gl.uniform3f(main.at('block'), scene.width / 2, scene.height / 2, frame.span);
+    gl.uniform3f(main.at('contours'), contours?.step || 0, contours?.base || 0, contours ? 0.75 : 0);
+    gl.uniform1f(main.at('clearance'), clearance);
+    gl.uniform1f(main.at('focus'), dense * frame.scale / 2);
+    if (film) for (const name of ['meadow', 'grit']) { bind(name, nature.textures[name]); gl.uniform1i(main.at(name), UNIT[name]); }
+    gl.uniform1f(main.at('lineMode'), 0);
+    if (country) render(country.land, gl.TRIANGLES, country.landCount);
+    if (country) {
+      drawTrees(wide, jitter);
+      drawTufts(wide, jitter, skyward, dense);
+      gl.useProgram(main.program);
+    }
+    render(faces, gl.TRIANGLES, scene.faceCount);
+    gl.uniform1f(main.at('lineMode'), 1);
+    render(edges, gl.LINES, scene.edgeCount);
+  }
+
   const pixels = () => {
     // Sharp on dense screens, within what integrated graphics can fill.
     const ratio = Math.min(2, window.devicePixelRatio || 1, Math.max(1, Math.sqrt(MAX_PIXELS / (width * height))));
     return [Math.round(width * ratio), Math.round(height * ratio)];
   };
+  /** Draws a view at once. While it rests, refine() then makes it better. */
   function draw(view, clearance) {
     if (!scene || gl.isContextLost()) return;
     const [w, h] = pixels();
     if (!w || !h) return;
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    paintSky();
+    scene.sunNow = null;
     drawShadow(clearance);
-    gl.viewport(0, 0, w, h);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    const frame = cameraFrame(view, scene, clearance, w, h);
-    const { right, up, eye, camera, target, distance, span, near, far, sx, sy } = frame;
-    if (back) drawBackdrop(frame);
-    gl.useProgram(main.program);
-    gl.uniform3fv(main.at('horizontal'), right.map((value) => value * sx));
-    gl.uniform3fv(main.at('vertical'), up.map((value) => value * sy));
-    gl.uniform3fv(main.at('towards'), eye);
-    gl.uniform3f(main.at('lens'), distance, (far + near) / (far - near), -2 * far * near / (far - near));
-    gl.uniform3fv(main.at('target'), target);
-    gl.uniform3fv(main.at('camera'), camera);
-    gl.uniform3fv(main.at('sun'), scene.sun);
-    gl.uniform3fv(main.at('backdrop'), theme.middle);
-    gl.uniform2f(main.at('fog'), 1 - 0.25 * span / distance, 1 + 1.7 * span / distance);
-    gl.uniform1f(main.at('clearance'), clearance);
-    gl.uniform1f(main.at('focus'), Math.min(w, h) * frame.scale / 2);
-    if (modern) {
-      gl.uniform3f(main.at('shadowSize'), shadow?.size || 1, shadow ? shadow.texel * 1.6 : 0, shadow ? 1 : 0);
-      if (shadow) {
-        gl.uniformMatrix4fv(main.at('shadowMatrix'), false, shadow.matrix);
-        gl.bindTexture(gl.TEXTURE_2D, shadow.texture);
-      }
+    const size = film ? [w, h].map((value) => Math.max(1, Math.round(value * part))) : [w, h];
+    const frame = cameraFrame(view, scene, clearance, ...size);
+    if (film && film.openMoving(...size)) {
+      paint(frame, clearance, size);
+      film.closeMoving();
+      film.show(w, h, mood.exposure, 0);
+      last = { view: { ...view }, clearance, w, h };
+    } else {
+      gl.viewport(0, 0, w, h);
+      paint(frame, clearance, [w, h]);
     }
-    gl.uniform1f(main.at('lineMode'), 0);
-    render(faces, gl.TRIANGLES, scene.faceCount);
-    gl.uniform1f(main.at('lineMode'), 1);
-    render(edges, gl.LINES, scene.edgeCount);
+  }
+  /**
+   * One more pass of the view that was drawn last: another point of the sun, another piece of
+   * the sky, a slightly moved pixel. False once the picture is finished.
+   */
+  function refine() {
+    if (!last || !film || !shadow?.sky || gl.isContextLost()) return false;
+    const { view, clearance, w, h } = last, i = film.count;
+    if (i >= PASSES) return false;
+    const [u, v] = spread(i), [ju, jv] = spread(i + 17), [su, sv] = spread(i + 5);
+    const high = 0.03 + 0.97 * u, flat = Math.sqrt(1 - high * high), turn = v * 2 * Math.PI;
+    const skyward = [Math.cos(turn) * flat, Math.sin(turn) * flat, high];
+    const r = Math.sqrt(su) * SUN_SIZE, a = sv * 2 * Math.PI, { sun } = scene;
+    scene.sunNow = unit([sun[0] + Math.cos(a) * r, sun[1] + Math.sin(a) * r, sun[2]]);
+    const frame = cameraFrame(view, scene, clearance, w, h), seen = seenBlock(frame, scene, clearance);
+    castShadows(shadow.sun, shadowFrame({ ...scene, sun: scene.sunNow }, clearance, shadow.sun.size, seen), clearance);
+    castShadows(shadow.sky, shadowFrame({ ...scene, sun: skyward }, clearance, shadow.sky.size, seen), clearance);
+    shadow.drawnAt = null;
+    if (!film.openStill(w, h)) { last = null; return false; }
+    paint(frame, clearance, [w, h], [(ju * 2 - 1) / w, (jv * 2 - 1) / h], skyward);
+    film.closeStill();
+    scene.sunNow = null;
+    film.show(w, h, mood.exposure, Math.min(1, film.count / 14) ** 1.5);
+    return film.count < PASSES;
+  }
+  /** A moving view that is slow to draw gives up some sharpness, which the rest brings back. */
+  function pace(milliseconds) {
+    if (milliseconds > 42) part = Math.max(MIN_PART, part - 0.1);
+    else if (milliseconds < 22) part = Math.min(BASE_PART, part + 0.05);
   }
   /** The view that frames the plots of the current scene. */
   const fit = (view, clearance) => (scene ? fitted(view, scene, clearance, width, height, scene.plot) : view);
   /** The camera of a view over the current scene, in CSS pixels; null before there is one. */
   const frameOf = (view, clearance) => (scene && width && height ? cameraFrame(view, scene, clearance, width, height) : null);
-  function setTheme(name) { theme = THEMES[name] || THEMES.dark; }
+  function setTheme(name) { mood = MOODS[name] || MOODS.dark; }
+  /** Lines of equal height on the ground every `step` metres; `base` is the elevation of its middle. Null: none. */
+  function setContours(lines) { contours = lines; }
   function destroy() {
+    last = null;
     dropShadow();
+    dropCountry();
     gl.deleteBuffer(faces);
     gl.deleteBuffer(edges);
     gl.deleteProgram(main.program);
-    if (back) gl.deleteProgram(back.program);
+    if (!film) return;
+    film.destroy();
+    if (painted) { gl.deleteTexture(painted.texture); gl.deleteFramebuffer(painted.target); }
+    painted = null;
+    const { textures, ...passes } = nature;
+    for (const texture of Object.values(textures)) gl.deleteTexture(texture);
+    for (const pass of Object.values(passes)) gl.deleteProgram(pass.program);
   }
-  return { setScene, setTheme, resize, draw, fit, frameOf, destroy };
+  return { setScene, setTheme, setContours, resize, draw, refine, pace, fit, frameOf, destroy };
 }
