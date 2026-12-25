@@ -108,8 +108,8 @@ for (const [name, item] of Object.entries(cases)) {
 
     app.pushHistory();
     state.roads = [];
-    app.roadsChanged();
-    assert.equal(app.layout, null);
+    app.siteChanged();
+    assert.deepEqual([tableIds(app), app.stale], [tables, true], 'the panels stay, out of date');
     app.undo();
     assert.deepEqual(state.roads, [road]);
     assert.deepEqual(tableIds(app), tables);

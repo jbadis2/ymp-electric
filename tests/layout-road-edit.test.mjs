@@ -455,3 +455,19 @@ test('the corners of a loop: a new one in its last side, down to three, and its 
   assert.equal(app.updateRoad(0, { shift: -200 }), false);
   assert.deepEqual([state.roads, f.toasts.length], [first, 2], 'no room for the road: nothing changes');
 });
+
+test('a new road keeps the panels, out of date, and undo makes them current again', (context) => {
+  const f = fixture(context), { app, state } = f;
+  state.origin = origin;
+  state.sites = [PLOT.map((p) => at(...p))];
+  app.recompute(true);
+  const placed = app.layout.result.tables.length;
+  assert.ok(placed > 10);
+  app.beginRoad();
+  for (const p of [[-50, 5], [50, 5]]) app.modes.road.click(f.pt(...p));
+  app.modes.road.key({ key: 'Enter' });
+  assert.equal(state.roads.length, 1);
+  assert.deepEqual([app.layout?.result.tables.length, state.filled, app.stale], [placed, true, true]);
+  app.undo();
+  assert.deepEqual([state.roads.length, app.layout.result.tables.length, app.stale], [0, placed, false]);
+});

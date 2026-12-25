@@ -204,7 +204,7 @@ export function createRoadMode(app) {
     pushHistory();
     state.roads.push(road);
     leaveRoad();
-    app.roadsChanged();
+    app.siteChanged();
     if (around) app.select({ kind: 'road', ids: new Set([state.roads.length - 1]) });
   }
   /** Change a placed road, as one undo step. The panels stay, out of date, as when a plot changes. */

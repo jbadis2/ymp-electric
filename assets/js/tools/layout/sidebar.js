@@ -55,7 +55,7 @@ export function createSidebar(app) {
     if (app.mode === 'road') app.setMode('pan');
     state.roads.splice(i, 1);
     app.select(null);
-    app.roadsChanged();
+    app.siteChanged();
     app.toastDeleted({ roads: 1 });
   }
   /** A road of the list: selected on the map; once more opens its panel. */

@@ -66,13 +66,6 @@ export function createResults(app) {
     app.refreshSingleLineExport?.();
   }
 
-  function roadsChanged() {
-    state.filled = false;
-    app.layout = null;
-    app.stale = false;
-    siteChanged();
-  }
-
   /* ── inputs ──────────────────────────────────────────────────────── */
   const readParams = () => {
     const p = { ...DEFAULTS };
@@ -128,7 +121,7 @@ export function createResults(app) {
   }
 
   let lastParams = null, lastSummary = null, lastError = '', siteLocal = null;
-  let lastTables = null;     // tables of the last fill, kept when a road change clears the layout
+  let lastTables = null;     // tables of the last fill, kept when the layout is cleared
   const mercator = (ring) => ring.map(([lon, lat]) => lonLatToMerc(lon, lat));
   // the axes (there and back, as rings), then the edges of the asphalt
   const roadSnaps = ({ roads, surfaces }) => [roads.map(({ axis }) => mercator([...axis, ...axis.slice(1, -1).reverse()])),
@@ -570,7 +563,7 @@ export function createResults(app) {
   }
 
   return {
-    refreshElectrical, electricalSolutionFor, roadsChanged, roadSnapsWithout, cancelCalc, schedule, siteChanged, afterEdit, recompute,
+    refreshElectrical, electricalSolutionFor, roadSnapsWithout, cancelCalc, schedule, siteChanged, afterEdit, recompute,
     pitchRange, restoreLayout, rebuildLayout, summaryLines, layoutStatus, sheetData, substationRows,
   };
 }
