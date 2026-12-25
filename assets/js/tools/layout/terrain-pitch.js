@@ -1,6 +1,6 @@
 /**
- * PV Layout — row spacing from the ground (p.terrainPitch): how far behind the tables in
- * front a table or row has to stand so that they do not shade it on 21 December at solar
+ * PV Layout — row spacing from the ground (p.terrainPitch): how far behind the rows in
+ * front a straight row has to stand so that they do not shade it on 21 December at solar
  * noon, with every table at its own height on the terrain (terrain.js, as in the 3D view).
  * Pure, no DOM.
  *
@@ -139,47 +139,7 @@ export function terrainSpacing({ terrain, latitude }, p, g, toXY) {
     return placed;
   }
 
-  /**
-   * Aligned columns: each column has its own spacing from v0 on, across gaps and outside the
-   * site too, so on an even slope the tables of all columns stand in straight rows.
-   */
-  function columns({ v0, u0, uMin, uMax, vMax, exact, fits }) {
-    const list = [];
-    for (let j = Math.ceil((uMin - u0) / g.step - 1e-9); u0 + j * g.step + g.W <= uMax + 1e-9; j++) {
-      list.push({ u: u0 + j * g.step, from: v0, cm: 0, next: v0, stands: [], reach: [] });
-    }
-    const placed = [];
-    const clear = (column, v) => {
-      const t = edge(column.u, g.W, v, exact), low = Math.min(t.z0, t.z1);
-      let shade = 0;
-      for (const other of side ? list : [column]) {
-        for (let i = other.stands.length - 1; i >= 0; i--) {
-          if (other.reach[i] - (v - g.a) * tan <= low) break;
-          shade = Math.max(shade, depth(t, v, other.stands[i], other.stands[i].v));
-        }
-      }
-      return shade > TOLERANCE ? { shade } : { t };
-    };
-    for (;;) {
-      // always the front-most table next: whatever can shade it already stands
-      let column = null;
-      for (const c of list) if (c.next + g.a <= vMax + 1e-9 && (!column || c.next < column.next)) column = c;
-      if (!column) return placed;
-      const v = column.next, { shade, t } = clear(column, v);
-      if (shade) { column.next = column.from + (column.cm += advance(shade)) / 100; continue; }
-      const k = column.stands.length, front = column.stands[k - 1];
-      const real = fits(column.u, v);
-      column.stands.push({ ...t, v, real });
-      column.reach.push(Math.max(column.reach.at(-1) ?? -Infinity, Math.max(t.z0, t.z1) + g.h + v * tan));
-      column.from = v;
-      column.cm = first;
-      column.next = v + first / 100;
-      placed[k] ||= { v, items: [] };
-      if (real) placed[k].items.push({ u: column.u, v, c: g.cols, ...(front?.real && { pitch: v - front.v }) });
-    }
-  }
-
-  return { rows, columns };
+  return rows;
 }
 
 /**

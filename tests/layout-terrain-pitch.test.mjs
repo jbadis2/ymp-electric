@@ -88,16 +88,14 @@ test('no table shades another on uneven ground at noon on 21 December, and Auto 
   }
 });
 
-test('columns get their own spacing, straight rows the one of the worst table', () => {
-  // falls 10 % to the north in the west, level in the east
-  const ground = terrain((x, y) => 100 - 0.1 * y * Math.max(0, Math.min(1, (20 - x) / 40)));
-  const site = [[-100, -90], [100, -90], [100, 90], [-100, 90]];
-  const columns = params({ terrainPitch: true }), grid = place(columns, ground, site, []);
-  const side = (west) => rowSpacing(columns, grid.tables.filter(({ corners }) => (west ? corners[1][0] < -25 : corners[0][0] > 25)));
-  assert.ok(side(true).min > side(false).max + 1);
-  const rows = params({ align: 'free', terrainPitch: true }), free = place(rows, ground, site, []);
-  assert.ok(rowSpacing(rows, free.tables).min >= side(true).min - 0.011);
-  assert.ok(summary(grid, columns).modules > summary(free, rows).modules);
+test('rows are straight on any ground, for every alignment', () => {
+  const twisted = terrain((x, y) => 100 - 0.1 * y * Math.max(0, Math.min(1, (20 - x) / 40)));
+  for (const ground of [terrain(hills), twisted]) for (const [name, options] of Object.entries(CASES)) for (const azimuth of [0, 25]) {
+    const p = params({ ...options, azimuth, terrainPitch: true }), { tables, frame, geom } = place(p, ground);
+    const fronts = [...new Set(tables.map(({ corners }) => frame.toUV(corners[0])[1].toFixed(5)))].map(Number).sort((a, b) => a - b);
+    assert.ok(tables.length > 30, name);
+    for (let i = 1; i < fronts.length; i++) assert.ok(fronts[i] - fronts[i - 1] >= geom.a + p.minGap - 1e-3, `${name} ${azimuth}: a step of ${fronts[i] - fronts[i - 1]}`);
+  }
 });
 
 test('the clear gap never gets shorter than the least gap', () => {

@@ -40,7 +40,7 @@ function parseSavedFill(value) {
     || !ALIGNMENTS.includes(align) || typeof autoPitch !== 'boolean') return null;
   const heights = params.terrainPitch === true ? parseGround(ground) : null;
   if (params.terrainPitch === true && !heights) return null;
-  const p = { ...DEFAULTS, orient, stack, tableMode, align, autoPitch, terrainPitch: Boolean(heights) };
+  const p = { ...DEFAULTS, orient, stack, tableMode, align, autoPitch, terrainPitch: Boolean(heights), roadAlign: params.roadAlign === true };
   for (const f of NUM_FIELDS) p[f] = typeof params[f] === 'number' ? params[f] : NaN;
   if (params.minGap === undefined) p.minGap = DEFAULTS.minGap;     // saved before the pitch by slope
   if (align === 'custom' && tableMode === 'table') p.tableSizes = parseTableSizes(params.tableSizes, stack);
@@ -72,6 +72,7 @@ export function createStore(app) {
     origin: null,            // [lon, lat] of the local plane (fixed while the boundary is edited)
     inputs: defaultInputs(),
     orient: DEFAULTS.orient, stack: DEFAULTS.stack, tableMode: DEFAULTS.tableMode, align: DEFAULTS.align,
+    roadAlign: DEFAULTS.roadAlign,         // together with any of the alignments
     autoPitch: DEFAULTS.autoPitch,
     terrainPitch: DEFAULTS.terrainPitch,   // only together with autoPitch
     filled: false,
@@ -105,6 +106,7 @@ export function createStore(app) {
     if (Number.isInteger(s.stack) && s.stack >= 1 && s.stack <= 4) state.stack = s.stack;
     if (s.tableMode === 'table' || s.tableMode === 'row') state.tableMode = s.tableMode;
     if (ALIGNMENTS.includes(s.align)) state.align = s.align;
+    state.roadAlign = s.roadAlign === true;
     if (typeof s.autoPitch === 'boolean') state.autoPitch = s.autoPitch;
     state.terrainPitch = state.autoPitch && s.terrainPitch === true;
     const electrical = manualElectricalFromProject(s);
@@ -131,7 +133,7 @@ export function createStore(app) {
   const snapshot = () => ({
     ymp: 'layout', v: 1,
     view: state.view, basemap: state.basemap, sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
-    inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align,
+    inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align, roadAlign: state.roadAlign,
     autoPitch: state.autoPitch, terrainPitch: state.terrainPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
     ...(state.filled && state.fill && { fill: { ...state.fill, stale: app.stale } }),
     manualElectrical: state.manualElectrical, ...(state.legacyElectrical && { legacyElectrical: state.legacyElectrical }),

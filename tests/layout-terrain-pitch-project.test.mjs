@@ -37,7 +37,7 @@ function tool(context) {
       await null;
       if (fail) throw new Error('no elevations');
       const heights = [];
-      for (let j = 0; j <= 20; j++) for (let i = 0; i <= 20; i++) heights.push(200 - 0.1 * (s + (n - s) * j / 20) * (i / 20));
+      for (let j = 0; j <= 20; j++) for (let i = 0; i <= 20; i++) heights.push(200 - 0.0008 * (s + (n - s) * j / 20) ** 2);
       return createTerrain([w, s, e, n], 20, 20, heights);
     },
   };

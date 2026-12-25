@@ -71,7 +71,7 @@ export function createResults(app) {
     const p = { ...DEFAULTS };
     for (const f of NUM_FIELDS) p[f] = parseNum(state.inputs[f]);
     p.orient = state.orient; p.stack = state.stack; p.tableMode = state.tableMode; p.align = state.align; p.autoPitch = state.autoPitch;
-    p.terrainPitch = state.terrainPitch;
+    p.terrainPitch = state.terrainPitch; p.roadAlign = state.roadAlign;
     if (!p.terrainPitch) p.minGap = DEFAULTS.minGap;
     if (p.align === 'custom') {
       if (p.tableMode === 'row') p.align = 'grid';
