@@ -302,8 +302,10 @@ export function hitsRing(a, b, ring) {
 function laneNetwork({ lanes, grid, us, vs, boxes, blocks, rings, site, footprints, weights }) {
   const { nu, nv, valid, free } = grid, base = nu * nv;
   const points = [], links = new Map(), bends = new Map();
+  const paved = footprints.map((polygon) => ({ polygon, box: [0, 1].flatMap((k) => { const all = polygon.map((p) => p[k]); return [Math.min(...all), Math.max(...all)]; }) }));
+  const beside = (a, b, [u0, u1, v0, v1]) => Math.max(a[0], b[0]) < u0 || Math.min(a[0], b[0]) > u1 || Math.max(a[1], b[1]) < v0 || Math.min(a[1], b[1]) > v1;
   const clear = (a, b, near = boxes) => (!rings || segmentInside(rings, a, b))
-    && !near.some((box) => hitsBox(a, b, box)) && !footprints.some((polygon) => hitsConvex(a, b, polygon)) && !blocks.some((ring) => hitsRing(a, b, ring));
+    && !near.some((box) => hitsBox(a, b, box)) && !paved.some(({ polygon, box }) => !beside(a, b, box) && hitsConvex(a, b, polygon)) && !blocks.some((ring) => hitsRing(a, b, ring));
   const link = (a, b, length, dir) => {
     for (const [from, to] of [[a, b], [b, a]]) {
       if (!links.has(from)) links.set(from, []);
