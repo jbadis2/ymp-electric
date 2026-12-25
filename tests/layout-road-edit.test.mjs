@@ -471,3 +471,20 @@ test('a new road keeps the panels, out of date, and undo makes them current agai
   app.undo();
   assert.deepEqual([state.roads.length, app.layout.result.tables.length, app.stale], [0, placed, false]);
 });
+
+test('undo while a road is drawn takes back its last point, not the work before it', (context) => {
+  const f = fixture(context), { app, state } = f;
+  state.roads = [f.road([[-40, -20], [40, -20]])];
+  app.recompute();
+  app.updateRoad(0, { width: 6 });
+  app.beginRoad();
+  for (const p of [[-40, 10], [0, 10], [30, 25]]) app.modes.road.click(f.pt(...p));
+  app.undo();
+  assert.deepEqual([app.mode, app.drawing?.length, state.roads[0].width], ['road', 2, 6]);
+  app.redo();
+  assert.deepEqual([app.mode, app.drawing.length], ['road', 2], 'redo has nothing to add');
+  app.modes.road.key({ key: 'Enter' });
+  assert.equal(f.points(1).length, 2);
+  app.undo(); app.undo();
+  assert.deepEqual([state.roads.length, state.roads[0].width], [1, 4]);
+});

@@ -210,8 +210,9 @@ export function createStore(app) {
     syncHistory();
     app.onHistory?.();
   }
-  const undo = () => restoreGeom(undoStack, redoStack);
-  const redo = () => restoreGeom(redoStack, undoStack);
+  // while a road is drawn, undo takes back its last point: the road is not lost, nor the work before it
+  const undo = () => { if (app.drawingRoad?.()) app.popPoint(); else restoreGeom(undoStack, redoStack); };
+  const redo = () => { if (!app.drawingRoad?.()) restoreGeom(redoStack, undoStack); };
   function syncHistory() {
     $('#ly-undo').disabled = !undoStack.length;
     $('#ly-redo').disabled = !redoStack.length;

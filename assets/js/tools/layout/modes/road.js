@@ -275,6 +275,8 @@ export function createRoadMode(app) {
     app.select({ kind: 'road', ids: new Set([road]) });
     return true;
   }
+  /** Is a new road being drawn, with points already? */
+  const drawingRoad = () => app.mode === 'road' && app.roadEdit < 0 && !app.roadAround && app.drawing?.length > 0;
   /** Back one point of a new road. */
   function popPoint() {
     app.drawing.pop();
@@ -338,5 +340,5 @@ export function createRoadMode(app) {
     },
   };
 
-  return { roadPanel, roadButton, roadDraft, roadStatus, boundaryUnder, syncRoadPanel, beginRoad, beginAround, boundaryDeleted, updateRoad, dragRoadPoint, dropRoadPoint, cancelRoadPoint, deleteRoadPoint };
+  return { roadPanel, roadButton, roadDraft, roadStatus, boundaryUnder, syncRoadPanel, beginRoad, beginAround, boundaryDeleted, updateRoad, dragRoadPoint, dropRoadPoint, cancelRoadPoint, deleteRoadPoint, drawingRoad, popPoint };
 }
