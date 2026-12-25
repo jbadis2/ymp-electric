@@ -866,7 +866,8 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
 
   /**
    * p.roadAlign with one pitch: the start of the rows with the most panels, and in each part of the site
-   * that lies along a road the start that puts a row at the road.
+   * that lies along a road the start that puts a row at the road. Across a road narrower than the
+   * space between two rows the pitch counts, not the road, so no row stands in the shade of another.
    */
   function alongRoads() {
     const rowsAt = (v0, u0, exact, only = () => true) => {
@@ -892,16 +893,26 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
     const touchingAt = touchingStarts(edges, g.a, p.pitch);
     if (!touchingAt.length) return build(base.rows);
     const parts = siteParts(freeAt, vMin, vMax - g.a, least), perMetre = p.stack / (g.mw + p.gapMod);
-    const byRow = new Map();
+    const byRow = new Map(), taken = [];
+    const outOfShade = ({ v, items }) => {
+      const near = [];
+      for (const row of byRow.values()) if (Math.abs(row.v - v) > 1e-6 && Math.abs(row.v - v) < p.pitch - 1e-6) near.push(...row.items);
+      return { v, items: near.length ? items.filter(({ u, c }) => {
+        const end = u + widthOf(g, p.gapMod, c) - 0.01;
+        return !near.some((other) => other.u < end && other.u + widthOf(g, p.gapMod, other.c) - 0.01 > u);
+      }) : items };
+    };
     for (let part = 0; part < Math.max(1, parts.count); part++) {
       const only = (v, stretch) => parts.partOf(v, stretch) === part;
       let best = null;
-      for (const [i, v0] of [base.v0, ...touchingAt].entries()) {
-        const rows = rowsAt(v0, base.u0, true, only);
+      const inLine = taken.length, candidates = [base.v0, ...taken, ...touchingAt];
+      for (const [i, v0] of candidates.entries()) {
+        const rows = rowsAt(v0, base.u0, true, only).map(outOfShade).filter(({ items }) => items.length);
         const length = rows.reduce((sum, { v, items }) => sum + items.reduce((s, { u, c }) => s + touching(edges, u, u + widthOf(g, p.gapMod, c), v, g.a), 0), 0);
         const score = worth(total(rows), length, perMetre);
-        if ((!i || length > 0) && (!best || score > best.score + 1e-6)) best = { score, rows };
+        if ((i <= inLine || length > 0) && (!best || score > best.score + 1e-6)) best = { score, rows, v0 };
       }
+      if (!taken.includes(best.v0)) taken.push(best.v0);
       for (const { v, items } of best.rows) {
         const key = Math.round(v * 1e4), row = byRow.get(key) || { v, items: [] };
         row.items.push(...items);

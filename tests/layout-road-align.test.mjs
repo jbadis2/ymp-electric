@@ -144,3 +144,14 @@ test('between two roads both sides are at the road and the rest is in the middle
   const fits = (u1, u2) => u2 <= 9.5;
   assert.deepEqual(fromRoad({ a: 0, b: 25, left: true, right: false }, [5, 5], { width: (s) => s, gap: 1, fits, shorter: (s) => (s > 3 ? [4, 3] : []) }), [{ u: 0, size: 5 }, { u: 6, size: 3 }]);
 });
+
+test('across a road narrower than the space between rows the pitch still holds', () => {
+  const site = [[0, 0], [120, 0], [120, 90], [0, 90]], road = { points: [[-5, 40], [125, 40]], width: 3, offset: 0 };
+  for (const align of ['grid', 'free', 'opt']) for (const pitch of [9, 12, 20]) {
+    const p = { ...DEFAULTS, align, pitch, roadAlign: true }, { tables } = fill(site, [], p, [road]);
+    const boxes = tables.map(({ corners }) => [Math.min(...corners.map(([x]) => x)), Math.max(...corners.map(([x]) => x)), Math.min(...corners.map(([, y]) => y))]);
+    let least = Infinity;
+    for (const a of boxes) for (const b of boxes) if (b[2] > a[2] + 1e-6 && Math.min(a[1], b[1]) - Math.max(a[0], b[0]) > 0.02) least = Math.min(least, b[2] - a[2]);
+    assert.ok(least >= pitch - 1e-6, `${align} ${pitch}: ${least}`);
+  }
+});
