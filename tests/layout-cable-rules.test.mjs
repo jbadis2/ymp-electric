@@ -117,3 +117,32 @@ test('beside a slanted site edge the cables stay square to the rows while that i
   const field = park({ rows: 4, cols: 2 }), site = [[-6, -6], [44, -6], [52, 34], [-6, 34]];
   check(field, { inverters: new Map([[0, [35, 14]]]), sites: [site] });       // check() fails on any oblique run
 });
+
+test('an inverter under a long continuous row is reached from both sides, not round the row', () => {
+  const tables = [0, 1, 2].flatMap((r) => Array.from({ length: 120 }, (_, i) => box(`${r}-${i}`, i * 1.02, r * 8, 1, 4)));
+  const strings = [0, 2].map((r) => ({ key: `${r}`, inverter: 0, tables: Array.from({ length: 14 }, (_, k) => `${r}-${53 + k}`),
+    positive: { tableId: `${r}-53`, point: [53 * 1.02 + 0.5, r * 8 + 1] }, negative: { tableId: `${r}-66`, point: [66 * 1.02 + 0.5, r * 8 + 1] } }));
+  for (const { line, string } of check({ tables, strings }, { continuous: true, inverters: new Map([[0, [61, 9.5]]]) })) assert.ok(size(line) < 25, `${string.key}: ${size(line).toFixed(0)} m`);
+});
+
+test('on a plot with a notch no cable leaves the plot while there is a way on it', () => {
+  const site = [[0, 0], [40, 0], [40, 90], [0, 90], [0, 34], [12, 34], [12, 20], [0, 20]];   // the notch lies off the middle of the long way down
+  const tables = [box('a', 4, 70, 20, 4), box('b', 4, 78, 20, 4), box('c', 4, 6, 20, 4)];
+  const strings = ['a', 'b'].map((id, k) => ({ key: id, inverter: 0, tables: [id], positive: { tableId: id, point: [4.6, 72 + 8 * k] }, negative: { tableId: id, point: [5.7, 72 + 8 * k] } }));
+  for (const { line, string } of check({ tables, strings }, { sites: [site], inverters: new Map([[0, [3, 12]]]) })) for (const p of along(line)) assert.ok(inside(site, p), `${string.key} at ${p}`);
+});
+
+test('a cable goes down in the column of the gap it passes, without a step beside it', () => {
+  // the gap of the next row lies 1 m beside the column of the inverter
+  const tables = [box('a', 0, 16, 16, 4), box('b', -8.25, 8, 16, 4), box('c', 8.25, 8, 16, 4)];
+  const strings = [{ key: 'a', inverter: 0, tables: ['a'], positive: { tableId: 'a', point: [0.6, 18] }, negative: { tableId: 'a', point: [15.4, 18] } }];
+  for (const { flat } of check({ tables, strings }, { inverters: new Map([[0, [7, 4]]]) })) assert.ok(flat.length <= 5, JSON.stringify(flat));
+});
+
+test('roads that bend back are crossed more than once before a cable leaves the plot', () => {
+  const site = [[40.8, 48.8], [116.3, -1], [53.1, -96.7], [-22.4, -46.9]];
+  const roads = [{ points: [[111.1, 4.7], [-14.2, 32.3]], width: 4 }, { points: [[101.4, -89.2], [59.6, 51.4]], width: 6 }, { points: [[94.1, 22], [-11.9, -20.6], [10.3, -19.2], [20, -90.3]], width: 3 }];
+  const rows = [22.3, 24.8, 27.3, ...Array.from({ length: 12 }, (_, i) => -8 - 2.5 * i)], tables = rows.map((y, i) => box(`${i}`, 31.7, y, 32, 2.1));
+  const strings = [0, 1, 2].map((i) => ({ key: `${i}`, inverter: 0, tables: [`${i}`], positive: { tableId: `${i}`, point: [32.2, rows[i] + 1] }, negative: { tableId: `${i}`, point: [63.2, rows[i] + 1] } }));
+  for (const { line, string } of check({ tables, strings }, { sites: [site], roads, inverters: new Map([[0, [60.2, rows[9] + 1]]]) }, { slants: true })) for (const p of along(line)) assert.ok(inside(site, p), `${string.key} at ${p}`);
+});

@@ -4,6 +4,7 @@ import { roadNetwork } from './road-junctions.js?v=__BUILD__';
 const EPS = 1e-7;
 const MAX_CROSSING_CHOICES = 3;
 const LOOP_CROSSING = 1.6;    // widths: a longer run on the asphalt of a loop goes along one of its sides
+const EVERY_CROSSING = 10;    // metres a crossing costs more where a cable may take any of them
 const STATION_SEPARATION = 1; // metres; try different aisles instead of nearby grid lines
 
 // Each road footprint component is convex. A grid line intersects it in one interval.
@@ -189,9 +190,17 @@ function throughLoop(crossings) {
 }
 
 /** Try a bounded set of distinct crossing stations near each inverter; with `through`, also straight through a loop. */
-export function roadBridgeOptions(grid, source, inverter, through = false) {
+export function roadBridgeOptions(grid, source, inverter, through = false, every = false) {
   if (!grid.crossings) return [null];
   const ingress = grid.ingress.get(source) || new Map();
+  if (every) {                                              // no way with one crossing a road: any square one, as few as it takes
+    const links = new Map();
+    const add = (a, b, length) => { if (!links.has(a)) links.set(a, []); links.get(a).push({ to: b, length }); };
+    const both = ({ a, b, length }, more) => { add(a, b, length + more); add(b, a, length + more); };
+    for (const list of ingress.values()) for (const link of list) both(link, 0);
+    for (const crossings of grid.crossings.values()) for (const crossing of crossings) for (const link of crossing.links) both(link, EVERY_CROSSING);
+    return [links.size ? links : null];
+  }
   const choices = [...ingress.values()].map((links) => [{ links }]);
   const distance = (point) => Math.abs(point[0] - inverter[0]) + Math.abs(point[1] - inverter[1]);
   for (const [road, crossings] of grid.crossings) {

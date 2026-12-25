@@ -23,6 +23,7 @@ const MIN_GAP = 0.3;       // narrowest gap between tables a cable passes throug
 const ONE_LANE = 6;        // metres: an aisle or gap up to this wide has one lane, in its middle
 const OWN_GAP = 1.0;       // metres: a gap the cable crosses on the structure, between two tables of its own string
 const TOUCHING = 0.1;      // metres: modules of a continuous row this close stand on one structure
+const END_LANES = 2;       // metres inside the ends of a table where every lane is a place to come down
 const INSET = 0.1;         // metres inside the end of the table, where a cable comes down by a long edge
 const TURN_COST = 6;       // metres a corner costs: a longer straight run comes before a way in steps
 const EDGE_EXIT = 3;       // metres an exit by a long edge costs more than one by the table end
@@ -32,9 +33,11 @@ const NEAR_COST = 1.5;     // and a metre on it costs more: the middle of the ai
 const LINE_COST = 1.5;     // and on along the line of its own modules in the open: the strings of a table share an aisle instead
 const TABLE_END = 2.5;     // metres: up to here it only leaves the end of the table
 const EDGE_LANE = 1.7;     // and on an oblique lane beside the site edge: where the square way is much longer
+const FAR_SIDE = 40;       // metres the way round must be longer before a cable comes in under the table of the inverter by its far long side
 const ONE_EXIT = 12;       // metres (as cost, per conductor) the strings of a table go further to leave it by the same end
 const SAME_LANE = 0.5;     // metres: a lane this near the middle of an aisle is not a second one
 const TRENCH_BAND = 0.5;   // metres from a trench centreline that still lie in it
+const OUTSIDE = 2;         // a metre off the site costs this many times more, where there is no way on it
 const DEVICE = 0.4;        // metres around another inverter that a cable keeps off
 const DEVICE_COST = 25;    // metres it costs where there is no other way
 const WINDOW = 60;         // metres around an inverter and its strings that are searched first
@@ -129,6 +132,24 @@ function scanRing(ring, along, station) {
   return Array.from({ length: hits.length >> 1 }, (_, k) => [hits[2 * k], hits[2 * k + 1]]).filter(([low, high]) => high - low > EPS);
 }
 
+/** Whether all of the segment a → b lies on the site (any of its plots). Its two ends alone say little on a plot with a notch. */
+function segmentInside(rings, a, b) {
+  const du = b[0] - a[0], dv = b[1] - a[1], cuts = [0, 1];
+  for (const ring of rings) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const p = ring[j], q = ring[i], eu = q[0] - p[0], ev = q[1] - p[1], across = du * ev - dv * eu;
+    if (Math.abs(across) < 1e-12) continue;                 // parallel: the edges beside it cut
+    const t = ((p[0] - a[0]) * ev - (p[1] - a[1]) * eu) / across, at = ((p[0] - a[0]) * dv - (p[1] - a[1]) * du) / across;
+    if (t > 0 && t < 1 && at > -1e-9 && at < 1 + 1e-9) cuts.push(t);
+  }
+  cuts.sort((x, y) => x - y);
+  const length = Math.hypot(du, dv);
+  return cuts.every((t, i) => {
+    if (!i || (t - cuts[i - 1]) * length < 1e-6) return true;
+    const m = (t + cuts[i - 1]) / 2, middle = [a[0] + du * m, a[1] + dv * m];
+    return rings.some((ring) => insideRing(ring, middle));
+  });
+}
+
 /**
  * The routing grid: lines along the aisles and across the gaps, nodes where they
  * cross, edges where a cable may run: not under a table, not through a `block` (a
@@ -137,6 +158,7 @@ function scanRing(ring, along, station) {
 function buildGrid({ boxes, blocks, rings, us, vs, source }) {
   const nu = us.length, nv = vs.length;
   const inSite = (p) => !rings || rings.some((ring) => insideRing(ring, p));
+  const inside = (a, b) => !rings || segmentInside(rings, a, b);
   const spansOn = (along, station) => {
     const [lo, hi, a, b] = along ? ['u0', 'u1', 'v0', 'v1'] : ['v0', 'v1', 'u0', 'u1'];
     return [
@@ -164,17 +186,20 @@ function buildGrid({ boxes, blocks, rings, us, vs, source }) {
     }
   }
   const hOK = new Uint8Array(nu * nv), vOK = new Uint8Array(nu * nv);
+  // an inverter on the edge of the site, or just off it: its way is on the site when the middle of it is
+  const edge = !inSite([us[source % nu], vs[Math.floor(source / nu)]]);
   for (let j = 0; j < nv; j++) {
     for (let i = 0; i < nu; i++) {
       const id = j * nu + i;
       if (!valid[id]) continue;
-      if (i + 1 < nu && valid[id + 1] && free(0, j, us[i], us[i + 1]) && inSite([(us[i] + us[i + 1]) / 2, vs[j]])) hOK[id] = 1;
-      if (j + 1 < nv && valid[id + nu] && free(1, i, vs[j], vs[j + 1]) && inSite([us[i], (vs[j] + vs[j + 1]) / 2])) vOK[id] = 1;
+      const on = (to, p, q) => (edge && (id === source || to === source) ? inSite([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]) : inside(p, q));
+      if (i + 1 < nu && valid[id + 1] && free(0, j, us[i], us[i + 1]) && on(id + 1, [us[i], vs[j]], [us[i + 1], vs[j]])) hOK[id] = 1;
+      if (j + 1 < nv && valid[id + nu] && free(1, i, vs[j], vs[j + 1]) && on(id + nu, [us[i], vs[j]], [us[i], vs[j + 1]])) vOK[id] = 1;
     }
   }
   // a short way off the lines of the grid
-  const clear = (a, b) => inSite([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]) && !boxes.some((box) => hitsBox(a, b, box)) && !blocks.some((ring) => hitsRing(a, b, ring));
-  return { nu, nv, hOK, vOK, valid, free, inSite, clear };
+  const clear = (a, b) => inside(a, b) && !boxes.some((box) => hitsBox(a, b, box)) && !blocks.some((ring) => hitsRing(a, b, ring));
+  return { nu, nv, hOK, vOK, valid, free, inside, clear };
 }
 
 const oblique = ([a, b]) => {
@@ -274,11 +299,10 @@ export function hitsRing(a, b, ring) {
  * a line of the grid, tied along that line to the grid nodes on both sides. `links`
  * by node: { to, length, dir }, where `dir` names the direction of travel.
  */
-function laneNetwork({ lanes, grid, us, vs, boxes, blocks, rings, footprints, weights }) {
+function laneNetwork({ lanes, grid, us, vs, boxes, blocks, rings, site, footprints, weights }) {
   const { nu, nv, valid, free } = grid, base = nu * nv;
   const points = [], links = new Map(), bends = new Map();
-  const inSite = (p) => !rings || rings.some((ring) => insideRing(ring, p));
-  const clear = (a, b, near = boxes) => inSite([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])
+  const clear = (a, b, near = boxes) => (!rings || segmentInside(rings, a, b))
     && !near.some((box) => hitsBox(a, b, box)) && !footprints.some((polygon) => hitsConvex(a, b, polygon)) && !blocks.some((ring) => hitsRing(a, b, ring));
   const link = (a, b, length, dir) => {
     for (const [from, to] of [[a, b], [b, a]]) {
@@ -316,7 +340,7 @@ function laneNetwork({ lanes, grid, us, vs, boxes, blocks, rings, footprints, we
         if (loop && k === 1 && !opening) opening = { id, dir, step: [du, dv] };
         if (from && clear(points[from - base], p, near)) {
           const run = Math.hypot(p[0] - points[from - base][0], p[1] - points[from - base][1]);
-          link(from, id, run * cost, dir);
+          link(from, id, run * cost * (site && !segmentInside(site, points[from - base], p) ? OUTSIDE : 1), dir);
         }
         const i = nearestIndex(us, p[0]), j = nearestIndex(vs, p[1]);
         if (Math.abs(us[i] - p[0]) < 1e-6) {
@@ -419,7 +443,7 @@ function segmentDistance(p, a, b) {
 }
 
 /** What a metre costs on every edge of the grid: more close to a table, less in a drawn trench, a lot over another inverter. */
-function edgeWeights({ U, V, boxes, moduleLines, trenchLines, devices }) {
+function edgeWeights({ U, V, boxes, moduleLines, trenchLines, devices, site }) {
   const nu = U.length, nv = V.length;
   const h = new Float64Array(nu * nv).fill(1), v = new Float64Array(nu * nv).fill(1);
   for (const line of moduleLines) {
@@ -448,6 +472,10 @@ function edgeWeights({ U, V, boxes, moduleLines, trenchLines, devices }) {
       if (i + 1 < i1 && inside([U[i + 1], V[j]])) h[j * nu + i] = TRENCH_COST;
       if (j + 1 < j1 && inside([U[i], V[j + 1]])) v[j * nu + i] = TRENCH_COST;
     }
+  }
+  if (site) for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    if (i + 1 < nu && !segmentInside(site, [U[i], V[j]], [U[i + 1], V[j]])) h[j * nu + i] *= OUTSIDE;
+    if (j + 1 < nv && !segmentInside(site, [U[i], V[j]], [U[i], V[j + 1]])) v[j * nu + i] *= OUTSIDE;
   }
   for (const [u, w] of devices) {
     for (let j = lowerBound(V, w - DEVICE); j < nv && V[j] <= w + DEVICE; j++) {
@@ -479,8 +507,8 @@ function ownChain(own, v, side, mine) {
  * and direction where the ground begins (`id`, `way`); `inverter`: it ends there, the
  * inverter being under the same tables.
  */
-function waysOut({ string, boxById, grid, U, V, inverter, columns }) {
-  const { valid, free, inSite, roadBlocksExit, clear } = grid, nu = U.length;
+function waysOut({ string, boxById, grid, U, V, inverter, columns, gaps }) {
+  const { valid, free, inside, roadBlocksExit, clear } = grid, nu = U.length;
   const ends = string.sides.map((kind) => ({ uv: string[kind].uv, own: boxById.get(string[kind].tableId) }));
   const ways = [];
   if (string[string.sides[0]].ground) {                      // a cable that starts in the ground (AC at its trench)
@@ -506,7 +534,7 @@ function waysOut({ string, boxById, grid, U, V, inverter, columns }) {
       const edge = side < 0 ? box.u0 : box.u1, x = side < 0 ? lowerBound(U, edge + EPS) - 1 : lowerBound(U, edge - EPS);
       if (x < 0 || x >= nu) continue;
       const lead = reach(box, edge), rowsOf = ends.map(({ uv }) => nearestIndex(V, uv[1]));
-      if (!lead || rowsOf.some((j) => !valid[j * nu + x] || !open(0, j, edge, U[x]) || !inSite([(edge + U[x]) / 2, V[j]]))) continue;
+      if (!lead || rowsOf.some((j) => !valid[j * nu + x] || !open(0, j, edge, U[x]) || !inside([edge, V[j]], [U[x], V[j]]))) continue;
       // the conductors of two lines of modules meet on the lane beside the end
       if (rowsOf.length > 1 && rowsOf[0] !== rowsOf[1] && !open(1, x, V[rowsOf[0]], V[rowsOf[1]])) continue;
       const reachOf = (k) => lead[k] + Math.abs(U[x] - edge);
@@ -516,7 +544,10 @@ function waysOut({ string, boxById, grid, U, V, inverter, columns }) {
       });
     }
     // down by a long edge, all in one place
-    const places = unique([box.u0 + INSET, box.u1 - INSET, ...columns, inverter[0]].filter((u) => u >= box.u0 + EPS && u <= box.u1 - EPS));
+    const beside = gaps.filter(({ u, v0, v1 }) => u > box.u0 && u < box.u1 && v0 < box.v1 + ONE_LANE && v1 > box.v0 - ONE_LANE).map(({ u }) => u);
+    // and so are the lanes just inside its ends, instead of the end and a step back
+    const lanesIn = [[box.u0, box.u0 + END_LANES], [box.u1 - END_LANES, box.u1]].flatMap(([lo, hi]) => U.slice(lowerBound(U, lo), lowerBound(U, hi)));
+    const places = unique([...lanesIn, box.u0 + INSET, box.u1 - INSET, ...columns, ...beside, inverter[0]].filter((u) => u >= box.u0 + EPS && u <= box.u1 - EPS));
     for (const side of [-1, 1]) {
       const edge = side < 0 ? box.v0 : box.v1, y = side < 0 ? lowerBound(V, edge + EPS) - 1 : lowerBound(V, edge - EPS);
       if (y < 0 || y >= V.length) continue;
@@ -532,7 +563,7 @@ function waysOut({ string, boxById, grid, U, V, inverter, columns }) {
           const next = lowerBound(U, u);
           for (const x of [next - 1, next]) {
             const id = y * nu + x;
-            if (x < 0 || x >= nu || !valid[id] || !open(0, y, u, U[x]) || !inSite([(u + U[x]) / 2, V[y]]) || !clear([u, edge], [u, V[y]])) continue;
+            if (x < 0 || x >= nu || !valid[id] || !open(0, y, u, U[x]) || !inside([u, V[y]], [U[x], V[y]]) || !clear([u, edge], [u, V[y]])) continue;
             ways.push({ id, way: ACROSS, exit: `${box.id} ${side} ${u}`, lead: down.map((m) => m + Math.abs(U[x] - u) + TURN_COST), lines });
           }
         }
@@ -543,19 +574,19 @@ function waysOut({ string, boxById, grid, U, V, inverter, columns }) {
 }
 
 /** The best way of every string on this grid, with one set of road crossings for the whole inverter. */
-function solveGroup({ requests, grid, U, V, boxById, starts, inverter, columns, weights }) {
+function solveGroup({ requests, grid, U, V, boxById, starts, inverter, columns, gaps, weights }) {
   const joint = requests.map((string) => {
-    const ways = waysOut({ string, boxById, grid, U, V, inverter, columns });
+    const ways = waysOut({ string, boxById, grid, U, V, inverter, columns, gaps });
     if (ways.length || string.sides.length < 2) return { string, parts: [{ sides: string.sides, ways }] };
     // + and − on rows of their own: each leaves its own table
-    return { string, parts: string.sides.map((kind) => ({ sides: [kind], ways: waysOut({ string: { ...string, sides: [kind] }, boxById, grid, U, V, inverter, columns }) })) };
+    return { string, parts: string.sides.map((kind) => ({ sides: [kind], ways: waysOut({ string: { ...string, sides: [kind] }, boxById, grid, U, V, inverter, columns, gaps }) })) };
   }).filter(({ parts }) => parts.every(({ ways }) => ways.length));
   if (!joint.length) return { paths: new Map(), total: [0, 0] };
   const targets = new Set(joint.flatMap(({ parts }) => parts.flatMap(({ ways }) => ways.filter(({ inverter: there }) => !there).map(({ id }) => id))));
   const base = U.length * V.length;
   const pointOf = (id) => (id < base ? [U[id % U.length], V[Math.floor(id / U.length)]] : grid.lanes.points[id - base]);
   let winner;
-  for (const bridges of starts.length ? roadBridgeOptions(grid, starts[0].id, inverter, grid.through) : [null]) {
+  for (const bridges of starts.length ? roadBridgeOptions(grid, starts[0].id, inverter, grid.through, grid.every) : [null]) {
     const { costs, prev } = targets.size && starts.length ? shortestFrom({ grid, us: U, vs: V, starts, bridges, weights, targets }) : { costs: [], prev: [] };
     const paths = new Map(), total = [0, 0];
     /** The best of these ways, and the best by every exit. */
@@ -617,7 +648,7 @@ function solveGroup({ requests, grid, U, V, boxById, starts, inverter, columns, 
 
 /** The lines cables may be laid on: beside the tables, in the middle of narrow gaps, around what blocks the way. */
 function gridLines({ boxes, blocks, inSite, roadShapes, trenchLines, ends, inverter }) {
-  const us = [], vs = [];
+  const us = [], vs = [], gaps = [];
   const besides = new Map([[us, []], [vs, []]]);   // the lanes at a distance from one table
   const paved = roadShapes.flatMap((shape) => shape.footprints);
   const blocked = (p) => !inSite(p) || blocks.some((ring) => insideRing(ring, p)) || paved.some((ring) => insideRing(ring, p));
@@ -639,6 +670,7 @@ function gridLines({ boxes, blocks, inSite, roadShapes, trenchLines, ends, inver
       if (by) (by < MARGIN ? values : besides.get(values)).push(edge + side * by);
     };
     const acrossRow = [box.v0, (box.v0 + box.v1) / 2, box.v1].map((v) => (u) => [u, v]), alongRow = [box.u0, (box.u0 + box.u1) / 2, box.u1].map((u) => (v) => [u, v]);
+    if (right >= MIN_GAP - EPS && right <= ONE_LANE) gaps.push({ u: box.u1 + right / 2, v0: box.v0, v1: box.v1 });
     lane(us, box.u1, 1, right, acrossRow); lane(us, box.u0, -1, left, acrossRow);
     lane(vs, box.v1, 1, back, alongRow); lane(vs, box.v0, -1, front, alongRow);
     if (roadShapes.length && roadNearTable(roadShapes, box, 2 * EDGE_OFFSET)) {
@@ -663,7 +695,7 @@ function gridLines({ boxes, blocks, inSite, roadShapes, trenchLines, ends, inver
   for (const { positive, negative } of ends) {
     for (const { uv, ground } of [positive, negative]) { vs.push(uv[1]); if (ground) us.push(uv[0]); }
   }
-  return { us, vs, moduleLines };
+  return { us, vs, moduleLines, gaps };
 }
 
 /** The rings the inverter (or a cable that starts in the ground) stands in do not block its way. */
@@ -750,11 +782,11 @@ export function routeStringCables({
     const inSiteOf = (within) => (p) => !within || within.some((ring) => insideRing(ring, p));
     let clipped = false;
     /** One attempt: the lines, the grid and the search inside a window around the inverter and its strings. */
-    const attempt = (requests, { margin, within, pavement, through = false, anySide = false }) => {
+    const attempt = (requests, { margin, within, pavement, through = false, anySide = false, every = false }) => {
       const [[u0, u1], [v0, v1]] = span(margin);
       const near = boxes.filter((b) => b.u1 > u0 && b.u0 < u1 && b.v1 > v0 && b.v0 < v1);
       clipped = near.length < boxes.length || margin < Infinity && (trenchLines.length > 0 || roadShapes.length > 0 || around.length > 0);
-      const { us, vs, moduleLines } = gridLines({ boxes: near, blocks: around, inSite: inSiteOf(within), roadShapes, trenchLines, ends: requests, inverter });
+      const { us, vs, moduleLines, gaps } = gridLines({ boxes: near, blocks: around, inSite: inSiteOf(within), roadShapes, trenchLines, ends: requests, inverter });
       if (through) for (const { closed, segments } of roadShapes) if (closed) {   // a place to stand inside the loop, between its two crossings
         const of = (k) => { const all = segments.flatMap(({ a, b }) => [a[k], b[k]]); return (Math.min(...all) + Math.max(...all)) / 2; };
         us.push(of(0)); vs.push(of(1));
@@ -766,10 +798,11 @@ export function routeStringCables({
       const cuts = pavement ? cableRoadCuts(roadShapes, U, V) : null;
       const grid = cuts ? restrictCableRoads(ground, cuts, U, V, new Set([source])) : ground;
       grid.through = through;
-      const weights = edgeWeights({ U, V, boxes: near, moduleLines, trenchLines, devices: others.filter((p) => Math.hypot(p[0] - inverter[0], p[1] - inverter[1]) > DEVICE) });
+      grid.every = every;
+      const weights = edgeWeights({ U, V, boxes: near, moduleLines, trenchLines, site: within ? null : rings, devices: others.filter((p) => Math.hypot(p[0] - inverter[0], p[1] - inverter[1]) > DEVICE) });
       // (straight through a loop: no lane along its inside)
-      grid.lanes = lanes.length && !through ? laneNetwork({ lanes, grid, us: U, vs: V, boxes: near, blocks: around, rings: within, footprints: pavement ? footprints : [], weights }) : null;
-      // under a table: straight in from its nearest side
+      grid.lanes = lanes.length && !through ? laneNetwork({ lanes, grid, us: U, vs: V, boxes: near, blocks: around, rings: within, site: within ? null : rings, footprints: pavement ? footprints : [], weights }) : null;
+      // under a table: straight in from its nearest side, or from the other long one where the way round is long
       const host = near.find((b) => inverter[0] > b.u0 + EPS && inverter[0] < b.u1 - EPS && inverter[1] > b.v0 + EPS && inverter[1] < b.v1 - EPS);
       let starts = [ACROSS, ALONG].map((way) => ({ id: source, way, cost: 0 }));
       if (host) {
@@ -778,10 +811,11 @@ export function routeStringCables({
           .filter(([, x, y]) => x >= 0 && x < U.length && y >= 0 && y < V.length && ground.valid[y * U.length + x])
           .map(([way, x, y]) => ({ id: y * U.length + x, way, cost: way === ALONG ? Math.abs(V[y] - inverter[1]) : Math.abs(U[x] - inverter[0]) }));
         const nearest = Math.min(...sides.map(({ cost }) => cost));
-        starts = anySide ? sides : sides.filter(({ cost }) => cost <= nearest + EPS);
+        starts = sides.sort((a, b) => a.cost - b.cost);
+        if (!anySide) starts = starts.filter(({ cost, way }) => cost <= nearest + EPS || way === ALONG).map((side) => (side.cost <= nearest + EPS ? side : { ...side, cost: side.cost + FAR_SIDE }));
       }
       const columns = trenchLines.flatMap((line) => line.map(([u]) => u));
-      return solveGroup({ requests, grid, U, V, boxById, starts, inverter, columns, weights });
+      return solveGroup({ requests, grid, U, V, boxById, starts, inverter, columns, gaps, weights });
     };
     const record = (requests, { paths }) => {
       for (const string of requests) {
@@ -801,6 +835,11 @@ export function routeStringCables({
     if (best.paths.size < group.length) {
       const any = attempt(group, { ...all, anySide: true });
       if (any.paths.size > best.paths.size) best = any;
+    }
+    if (roadShapes.length && rings && best.paths.size < group.length && !roadShapes.some(({ closed }) => closed)) {
+      // between roads that bend back: over more than one crossing, before any way off the site
+      const rest = group.filter(({ key }) => !best.paths.has(key)), more = attempt(rest, { ...all, every: true });
+      if (more.paths.size === rest.length) best = { paths: new Map([...best.paths, ...more.paths]) };
     }
     if (roadShapes.length && rings && best.paths.size < group.length) {
       // Separate plots sometimes meet only at the road. Retry as one inverter group
