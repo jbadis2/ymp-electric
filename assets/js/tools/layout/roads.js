@@ -156,8 +156,8 @@ export function prepareRoad(points, width, boundaries = [], { shift = 0, closed 
     const n = normal(unit(snap.edge));
     const toward = dot(dir, n);
     let adjoining = adjoiningCut(snap, n, dir);
-    if (shift && Math.abs(toward) > 0.08) {
-      // a moved strip may reach past either corner of the side
+    if ((shift || toward * ringSide(snap.ring) > 0) && Math.abs(toward) > 0.08) {
+      // the strip may reach past either corner of the side, and with it out of the site
       const reach = width / 2 / Math.abs(toward) + EDGE_TOLERANCE, one = adjoiningCut(snap, n, dir, reach);
       const two = adjoiningCut(snap, n, dir, reach, true);
       adjoining = one && two && one.end !== two.end ? { ...one, edge: two } : one || two;
@@ -216,9 +216,11 @@ export function footprintParts(geometry, radius) {
   if (!segments.length || !Number.isFinite(radius) || !(radius > 0)) return [];
   if (loop) return loop.pieces(radius).map((ring) => ({ ring, from: 0, to: length }));
   const rings = [];
+  /** Whether a cut is for a piece at this distance from the end; `piece` limits it to the last piece of the axis. */
+  const cuts = (cap, distance) => (cap.piece ? distance < cap.piece - 1e-6 : distance <= radius);
   const clip = (ring, from, to) => {
-    if (from <= radius) ring = clipAtCap(ring, start);
-    if (length - to <= radius) ring = clipAtCap(ring, finish);
+    if (cuts(start, from)) ring = clipAtCap(ring, start);
+    if (cuts(finish, length - to)) ring = clipAtCap(ring, finish);
     if (ring.length >= 3) rings.push({ ring, from, to });
   };
   for (let i = 0; i < segments.length; i++) {

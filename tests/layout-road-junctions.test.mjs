@@ -5,6 +5,7 @@ import { fitChecker } from '../assets/js/tools/layout/edit.js';
 import { localFrame } from '../assets/js/tools/layout/geo.js';
 import { geographicRoads, roadNetwork } from '../assets/js/tools/layout/road-junctions.js';
 import { prepareRoad, roadFootprints } from '../assets/js/tools/layout/roads.js';
+import { unionOutline } from '../assets/js/tools/layout/dxf-geometry.js';
 import { buildLayoutDXF, buildLayoutKML, DXF_LAYERS } from '../assets/js/tools/layout/export.js';
 import { renderSheet } from '../assets/js/tools/layout/sheet.js';
 import { terrainDesign } from '../assets/js/tools/layout/terrain-scene.js';
@@ -223,4 +224,113 @@ test('DXF, KML, sheet and 3D carry the same junction', () => {
   });
   assert.equal(svg.split('fill="#cbd4ce"').length - 1, 1, 'one surface on the sheet');
   assert.equal(svg.match(/<path d="([^"]+)" clip-path/)[1].split('M').length - 1, 2, 'its two centre lines');
+});
+
+/* ── found by drawing many random networks ───────────────────────────── */
+/** Asphalt of the roads as drawn, each by itself, that the junction leaves out; `skip` says where that is right. */
+const lost = (roads, box, sites = [], skip = () => false) => {
+  const { surfaces } = roadNetwork(roads, sites), bodies = surfaces.map(({ body }) => body);
+  const strips = roads.flatMap((r) => roadFootprints(prepareRoad(r.points, r.width, sites, r), r.width / 2));
+  return [...samples(box, 0.5)].filter((p) => !skip(p) && inPieces(p, strips) && toEdge(p, strips) > 0.05
+    && !bodies.some((body) => inOutline(p, body) || inPieces(p, body))).length * 0.25;
+};
+
+test('two roads that end just past each other make one bend, with its outer corner', () => {
+  // each end lies 3 m past the axis of the other, as after moving both lines sideways
+  const past = [road([[-40, 0], [3, 0]]), road([[0, -3], [0, 30]])];
+  const { surface } = checkSurface(past, [-38, -5, 5, 28]);
+  const { surface: exact } = checkSurface([road([[-40, 0], [0, 0]]), road([[0, 0], [0, 30]])], [-38, -5, 5, 28]);
+  assert.ok(Math.abs(area(surface.body[0]) - area(exact.body[0])) < 0.01, 'the same bend as with the ends in one place');
+  assert.ok(inOutline([0.4, -0.4], surface.body), 'the outer corner is paved');
+  const moved = roadNetwork([{ ...road([[-40, 0], [0, 0]]), shift: 3 }, { ...road([[0, 0], [0, 30]]), shift: 3 }]).surfaces[0];
+  assert.ok(inOutline([-2.6, 2.6], moved.body), 'and between two roads with an offset');
+});
+
+test('a road drawn on over the end of another one keeps its full width', () => {
+  const roads = [road([[-73.72, -28.42], [18.14, 17.79]]), road([[8.9, 13.14], [39.6, 34.82]])];
+  assert.ok(lost(roads, [-10, 0, 30, 30]) < 0.5);
+  assert.ok(lost([...roads].reverse(), [-10, 0, 30, 30]) < 0.5);
+});
+
+test('a road that ends at a sharp bend, or beside another road, does not lose a strip of its length', () => {
+  const bend = road([[33.224, -11.192], [-25.307, -39.303], [-25.303, 11.677], [-40.068, -10.265]], 8);
+  assert.ok(lost([bend, road([[27.923, 33.821], [25.39, 2.662], [-27.092, 9.019]], 8)], [-24, 0, 24, 14]) < 0.5, 'past the tip');
+  const hairpin = road([[28.95, 19.84], [6.31, 9.47], [59.4, 0.01]]);
+  assert.ok(lost([hairpin, road([[10.43, 11.26], [-6.91, -3.03]], 4)], [-8, -5, 8, 12]) < 0.5, 'through the tip');
+  const wide = road([[-20, 1.6], [20, 2.4]], 8);
+  assert.ok(lost([road([[-40, 0], [40, 0]], 3), wide], [-19, -5, 19, 8]) < 0.5, 'a wide road along a narrow one');
+});
+
+test('two roads side by side that end together stay two roads', () => {
+  const { surfaces: [{ body }] } = roadNetwork([main, road([[0, 0], [0, 40]], 4), road([[3, 0], [3, 40]], 4)]);
+  for (const p of [[-1.8, 39.8], [4.8, 39.8], [-1.8, 30], [4.8, 30]]) assert.ok(inOutline(p, body), `no asphalt at ${p}`);
+});
+
+test('a small hole between roads is paved, and one with a single corner does not break the drawing', () => {
+  for (const [points, width] of [
+    [[[-74, 37], [37, -38], [-36, -70], [38, -30]], 6],
+    [[[-33.6, -38.8], [23.3, -27.6], [20.1, -43.4], [-21, 14.7]], 8],
+    [[[9.2, -32], [-5.7, -15.1], [2.4, -34.2], [14.8, -14.5]], 5],
+  ]) {
+    const { surfaces: [{ body, pavement }] } = roadNetwork([road(points, width, 1)]);
+    for (const ring of [...body, ...pavement]) assert.ok(area(ring) > 0 || area(ring) < -1, `a hole of ${-area(ring)} m²`);
+  }
+});
+
+test('the inside of a bend between roads of different width has no steps', () => {
+  for (const [a, b] of [[6, 4], [4, 10]]) {
+    const { surfaces: [{ body }] } = roadNetwork([road([[-50, 0], [0, 0]], a), road([[0, 0], [0, 40]], b)]);
+    // one small step on each side, where the two roads meet, and no more
+    const steps = body.flatMap((ring) => ring.filter((p, i) => {
+      const before = ring.at(i - 1), after = ring[(i + 1) % ring.length];
+      const u = [p[0] - before[0], p[1] - before[1]], v = [after[0] - p[0], after[1] - p[1]];
+      return Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]) < -45 * D2R;
+    }));
+    assert.ok(steps.length <= 2, `${steps.length} steps between ${a} and ${b} m`);
+  }
+});
+
+test('the clearance of an oblique road does not reach out on the far side of the other road', () => {
+  const roads = [road([[-60, 0], [60, 0]], 6, 1), road([[0, 0], [40, 9]], 6, 2)];
+  for (const { margin } of roadNetwork(roads).surfaces) {
+    for (const ring of margin) for (const [, y] of ring) assert.ok(y > -4.5, `clearance down to ${y.toFixed(1)}`);
+  }
+  // nor past the flat end of it
+  const { surfaces: [{ body }] } = roadNetwork([road([[-40, 0], [3, 0]]), road([[0, 0], [-36, 9]], 6)]);
+  assert.ok(Math.max(...body.flat().map(([x]) => x)) < 3.1);
+});
+
+test('the edge line goes on round the tip of a road cut at the site edge', () => {
+  const site = [[1.34, -66.64], [-54.67, -35.84], [-57.04, 28.92], [-3.25, 58.33], [42.28, -9.84]];
+  const loop = { points: site, width: 5, offset: 0, shift: -5.5, closed: true };
+  const { surfaces: [{ body, pavement }] } = roadNetwork([loop, road([[-17.64, -56.21], [-27.55, -44.48]], 5)], [site]);
+  for (const p of samples([-26, -60, -4, -44], 0.25)) {
+    if (inOutline(p, body) && !inPieces(p, pavement.filter((ring) => area(ring) > 0))) assert.ok(toEdge(p, body) < 0.45, `white at ${p}`);
+  }
+  assert.equal(pavement.length, body.length, 'no patch of its own beside the painted surface');
+});
+
+test('a gate beside a corner of the site does not go out past the corner', () => {
+  const site = [[0, 0], [60, 0], [60, 40], [0, 40]];
+  const inSite = (points) => points.every(([x, y]) => x > -0.01 && x < 60.01 && y > -0.01 && y < 40.01);
+  assert.ok(inSite(roadNetwork([road([[58, 0], [50, 30]])], [site]).surfaces[0].body.flat()));
+  // a road that comes from outside keeps its whole end
+  assert.ok(roadNetwork([road([[58, 0], [50, -30]])], [site]).surfaces[0].body.flat().some(([x]) => x > 60.5));
+});
+
+test('the outlines of a network close, also after the way to degrees and back', () => {
+  const frame = localFrame(22.4, 39.6), degrees = (points) => points.map((p) => frame.toLonLat(...p));
+  let seed = 11;
+  const rnd = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
+  const at = () => [rnd() * 90 - 45, rnd() * 70 - 35];
+  const site = [[-60, -45], [50, -50], [62, 20], [10, 28], [-5, 55], [-58, 40]];
+  for (let k = 0; k < 40; k++) {
+    const roads = [{ points: site, width: 5, offset: 1, shift: -2.5, closed: true }];
+    for (let i = 0; i < 3; i++) roads.push(road([at(), at(), ...(rnd() < 0.5 ? [at()] : [])], 3 + Math.floor(rnd() * 6), 1));
+    const { surfaces } = geographicRoads(roads.map((r) => ({ ...r, points: degrees(r.points) })), [degrees(site)], [22.4, 39.6]);
+    for (const { outlined, body } of surfaces.filter(({ lines }) => lines.length > 1)) {
+      assert.ok(outlined, `network ${k} has no outline`);
+      for (const { closed } of unionOutline(body.map((ring) => ring.map((p) => frame.toLocal(...p))))) assert.ok(closed, `network ${k} is open`);
+    }
+  }
 });
