@@ -1191,12 +1191,12 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     const { kind, ids } = selection;
     if (kind === 'strings') {
       const owners = new Set(picked().map(({ inverter: id }) => id));
-      return { size: ids.size, has: (id, string = -1) => (string < 0 ? id != null && owners.has(id) : ids.has(string)) };
+      return { size: ids.size, strings: true, has: (id, string = -1) => (string < 0 ? id != null && owners.has(id) : ids.has(string)) };
     }
     if (kind === 'inverter') return { size: 1, inverter: [...ids][0], has: (id) => ids.has(id) };
     if (kind === 'substation') {
       const own = new Set(solution().substations.filter(({ id }) => ids.has(id)).flatMap(({ inverters }) => inverters));
-      return { size: own.size || 1, has: (id) => own.has(id) };
+      return { size: own.size || 1, has: (id, string = -1) => string < 0 && own.has(id) };      // its AC cables, not the strings
     }
     if (kind !== 'cable') return null;
     const routes = [...ids].map(routeOf), strings = new Set(), ac = new Set();

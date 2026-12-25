@@ -536,6 +536,8 @@ export function createOverlay(app) {
       ...stationLabel, labels: false,
       keepout: (station) => keepoutOf(station, app.layout?.params?.keepout ?? 0), ghost: draft?.ghost,
     });
+    // a selection of the wiring stands out on a darker plan
+    if (focus?.size) { ctx.fillStyle = 'rgba(8, 11, 9, 0.42)'; ctx.fillRect(0, 0, m.width, m.height); }
     if (!forExport && !drawing && !previewProject) app.drawSelection(ctx, m);
     const { trenches } = data;
     if (data.inverters.length || data.outlet || data.dc.length || data.ac.length || draft || trenches?.length) {

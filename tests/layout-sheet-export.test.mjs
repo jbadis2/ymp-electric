@@ -116,7 +116,7 @@ test('an over-rated substation is red on the plan and in its table row', () => {
   assert.ok(sheet.svg.includes('>! Over the rating</text>'));
 });
 
-test('the sheet draws + and − 0.10 m apart and strings 0.25 m apart, and an inverter without AC dashed', () => {
+test('the sheet draws + and − 0.10 m apart and strings 0.25 m apart, and an inverter without AC as a loose end', () => {
   const sheet = sheetOf(design({ trench: false }));
   const end = (kind, string) => {
     const d = sheet.svg.match(new RegExp(`data-cable="${kind === '+' ? '\\+' : '-'}" data-inverter="0" data-string="${string}" d="([^"]+)"`))?.[1];
@@ -128,8 +128,9 @@ test('the sheet draws + and − 0.10 m apart and strings 0.25 m apart, and an in
   assert.ok(Math.abs(Math.abs(end('+', 0)[1] - end('-', 0)[1]) - 0.10 * laneMm) < 0.02);
   assert.ok(Math.abs(Math.abs(end('+', 1)[1] - end('+', 0)[1]) - 0.25 * laneMm) < 0.02);
   assert.equal((sheet.svg.match(/data-cable="/g) || []).length, 4);
-  // INV-2 has an AC destination but no route: dashed and grey, as on the map, and not counted
-  assert.match(sheet.svg, /<g data-layer="electrical-acMissing"><path d="M[^"]+" fill="none" stroke="#8a918a"[^>]*stroke-dasharray=/);
+  // INV-2 has an AC destination but no route: a short loose end beside it, no line that looks like a cable to the panel
+  const [, x0, y0, x1, y1] = sheet.svg.match(/<g data-layer="electrical-acMissing"><path d="M([\d.]+) ([\d.]+)L([\d.]+) ([\d.]+)"[^>]*\/><circle [^>]*\/><\/g>/).map(Number);
+  assert.ok(Math.hypot(x1 - x0, y1 - y0) < 3, 'mm on paper');
   for (const text of ['>DC cable +<', '>DC cable −<', '>No AC route<', '>AC cable<']) assert.ok(sheet.svg.includes(text), text);
   assert.doesNotMatch(sheet.svg, /data-layer="electrical-dc"[^>]*>[^]*?#865b15[^]*?data-cable/, 'no shared bundle in the old DC colour');
 });

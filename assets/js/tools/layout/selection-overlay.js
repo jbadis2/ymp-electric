@@ -88,7 +88,7 @@ export function createSelectionOverlay(app) {
       ctx.lineWidth = 3.4; ctx.strokeStyle = HALO; ctx.stroke(wires);
       ctx.lineWidth = 1.6; ctx.strokeStyle = LIME; ctx.stroke(wires);
       // + red and − black, as on the strings
-      for (const string of strings) for (const [mod, color] of [[string[0], '#c8102e'], [string.at(-1), '#16181b']]) {
+      for (const string of strings) for (const [mod, color] of [[string[0], '#f5324a'], [string.at(-1), '#16181b']]) {
         ctx.beginPath(); ctx.arc(...m.lonLatToScreen(...mod.center), size, 0, Math.PI * 2);
         ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = '#ffffff'; ctx.stroke();
       }
@@ -102,7 +102,7 @@ export function createSelectionOverlay(app) {
     if (storage?.size) drawStorageFocus(ctx, m, state.storage.filter(({ id }) => storage.has(id)), look);
     if (substations?.size) {
       const stations = (app.electricalSolution.substations || []).filter(({ id }) => substations.has(id));
-      drawSubstationFocus(ctx, m, stations, inverterPoint, look);
+      drawSubstationFocus(ctx, m, stations, look);
       for (const { inverters: own } of stations) for (const id of own) { const point = inverterPoint(id); if (point) drawSpot(ctx, m, point, 10, look); }
     }
     if (strings?.size && app.layout && !app.stale) drawPanels(ctx, m, controls.modulesOfStrings(strings).filter(({ key }) => !state.removed.has(key)), look);

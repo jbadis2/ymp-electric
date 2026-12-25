@@ -21,7 +21,6 @@ const CABLE = {
   extension: { colour: '#865b15', width: 0.3 },
   dcPos: { colour: '#c8102e', width: 0.16 },
   dcNeg: { colour: '#16181b', width: 0.16 },
-  acMissing: { colour: '#8a918a', width: 0.3, dash: '1.2 0.9' },
 };
 // The substation as on the map: a concrete kiosk, the transformer compartment darker, the LV (AC) panel, the keep-out dashed.
 const SS = { concrete: '#d9dbd4', transformer: '#a9aea6', panel: '#ceadf3', keepout: '#e5483b', warn: '#b91c1c' };
@@ -46,6 +45,9 @@ const stationMark = (w, h) => `<rect width="${r2(w)}" height="${r2(h)}" fill="${
 /** The brand symbol, one line (the same path as the header and icon.svg), as a round mark of the given diameter. */
 const brandMark = (cx, cy, diameter) => `<g transform="translate(${r2(cx)} ${r2(cy)}) scale(${(diameter / 59).toFixed(4)})">`
   + '<path transform="rotate(-20)" fill="none" stroke="url(#lySheetString)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" d="M-12.5 -22.8H12.5A26 26 0 0 1 23.37 -11.4H-23.37A26 26 0 0 0 -26 0H26A26 26 0 0 1 23.37 11.4H-23.37A26 26 0 0 0 -12.5 22.8H12.5"/></g>';
+/** An inverter without an AC route: a loose end with an open ring beside it, never a line to the panel. */
+const looseEnd = (x, y) => cableStroke(`M${r2(x)} ${r2(y)}L${r2(x - 2)} ${r2(y + 1.7)}`, CABLE.ac)
+  + `<circle cx="${r2(x - 2.4)}" cy="${r2(y + 2.05)}" r="0.55" fill="#fff" stroke="${SS.warn}" stroke-width="0.3"/>`;
 const outletMark = (x, y) => `<rect x="${r2(x - 1.65)}" y="${r2(y - 1.5)}" width="3.3" height="3" rx="0.25" fill="#fff" stroke="${CABLE.ac.colour}" stroke-width="0.42"/>`;
 
 /** Shorten a string to fit about `mm` millimetres at font size fs. */
@@ -235,7 +237,7 @@ export function renderSheet(d) {
   const ok = (points) => points?.length >= 2;
   const equipment = inverters.filter(({ point }) => point);
   // The manual design as on the map and in the DXF: extensions between tables, + and − home runs on
-  // their lanes, AC per inverter, and an inverter without an AC route dashed to its panel (not counted).
+  // their lanes, AC per inverter, and a loose end at an inverter without an AC route (not counted).
   const homeRuns = manual ? dc.filter(({ kind, points }) => (kind === 'positive' || kind === 'negative') && ok(points)) : [];
   const ofKind = (kind) => homeRuns.filter((route) => route.kind === kind).map(({ points }) => points);
   const cableLayers = (manual ? [
@@ -389,6 +391,8 @@ export function renderSheet(d) {
         const segment = paperPath(acCableShape(points.map(project), lanes, 0.65, 2.5));
         o.push(`<g data-inverter="INV-${inverter + 1}">`, halo(segment, 0.55), cableStroke(segment, CABLE.ac), '</g>');
       }
+    } else if (key === 'acMissing') {
+      for (const [point] of paths) o.push(looseEnd(...project(point)));
     } else o.push(cableStroke(path, CABLE[key]));
     o.push('</g>');
   }
@@ -502,7 +506,7 @@ export function renderSheet(d) {
     }
     for (const [key, label] of cableLayers) {
       if (!d.tx[label]) continue;
-      const sample = cableStroke(`M0 ${r2(h / 2)}L${r2(sw)} ${r2(h / 2)}`, CABLE[key]);
+      const sample = key === 'acMissing' ? looseEnd(sw / 2 + 1.2, h / 2 - 1) : cableStroke(`M0 ${r2(h / 2)}L${r2(sw)} ${r2(h / 2)}`, CABLE[key]);
       items.push([sample, d.tx[label]]);
     }
     for (const [sym, lbl] of items) {

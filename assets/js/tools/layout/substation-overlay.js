@@ -96,19 +96,11 @@ export function drawSubstationLabels(ctx, map, stations, { name = () => '', over
   ctx.restore();
 }
 
-/** The selected stations: a lime outline, and a thin line from the panel to each of their inverters. */
-export function drawSubstationFocus(ctx, map, stations, inverterPoint, { line, glow }) {
+/** The selected stations: a lime outline. The AC cables and the rings on their inverters show what they take. */
+export function drawSubstationFocus(ctx, map, stations, { line, glow }) {
   const P = (point) => map.lonLatToScreen(...point);
   ctx.save();
-  for (const { corners, panel, inverters } of stations) {
-    ctx.setLineDash([4, 4]);
-    ctx.lineWidth = 1.4;
-    ctx.strokeStyle = line;
-    for (const id of inverters) {
-      const point = inverterPoint(id);
-      if (!point) continue;
-      ctx.beginPath(); ctx.moveTo(...P(panel)); ctx.lineTo(...P(point)); ctx.stroke();
-    }
+  for (const { corners } of stations) {
     ctx.setLineDash([]);
     ctx.beginPath();
     corners.forEach((p, i) => { const [x, y] = P(p); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
