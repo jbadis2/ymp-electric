@@ -1,8 +1,8 @@
 /**
  * PV Layout — a vector project sheet in millimetres with the layout at a
- * standard scale, a north arrow, a scale bar, geometry sources and project data.
+ * standard scale in the ΕΓΣΑ87 plane (as the DXF and the areas), a north arrow, a scale bar, geometry sources and project data.
  */
-import { lonLatToMerc, mercToLonLat } from './geo.js?v=__BUILD__';
+import { lonLatToMerc, mercToLonLat, planFrame } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { acCableShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
 import { conductorShape } from './cable-clearance.js?v=__BUILD__';
@@ -33,6 +33,7 @@ const SANS = 'Commissioner, Arial, sans-serif', MONO = "'JetBrains Mono', Consol
 
 const esc = (s) => String(s ?? '').replace(/[^\u0009\u000a\u000d\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 const r2 = (v) => String(Math.round(v * 100) / 100);
+const at = (x, y) => `${Math.round(x * 1000) / 1000} ${Math.round(y * 1000) / 1000}`;      // a point of the drawing: 1 mm of ground at 1:1000
 const text = (x, y, s, o = {}) => `<text x="${r2(x)}" y="${r2(y)}" font-family="${o.mono ? MONO : SANS}" font-size="${r2(o.fs)}"`
   + `${o.bold ? ' font-weight="700"' : ''}${o.anchor ? ` text-anchor="${o.anchor}"` : ''} fill="${o.fill || INK}"`
   + `${o.halo ? ' stroke="#fff" stroke-width="0.7" paint-order="stroke" stroke-linejoin="round"' : ''}>${esc(s)}</text>`;
@@ -104,6 +105,31 @@ function projectBounds(sites, viewport, workArea) {
   const sitesIn = (box) => box && mergeBounds(boxes.map((site) => intersectBounds(site, box)).filter(Boolean));
   const visible = viewport && workArea ? intersectBounds(viewport, workArea) : viewport;
   return sitesIn(visible) || sitesIn(workArea) || workArea || mergeBounds(boxes);
+}
+
+/**
+ * From Web Mercator to metres of the plane of the layout about (cx, cy), turned so that true north is
+ * straight up there. Mercator is not a map at scale: on the ellipsoid its two axes differ by 0.4%.
+ * A second-order expansion, exact to a millimetre over 5 km, for drawings with very many points.
+ */
+function planeAbout(cx, cy, origin) {
+  const frame = planFrame(...(origin || mercToLonLat(cx, cy))), h = 1000;
+  const spot = (dx, dy) => frame.toLocal(...mercToLonLat(cx + dx, cy + dy));
+  const o = spot(0, 0), e = spot(h, 0), w = spot(-h, 0), n = spot(0, h), s = spot(0, -h);
+  const ne = spot(h, h), nw = spot(-h, h), se = spot(h, -h), sw = spot(-h, -h);
+  const terms = [0, 1].map((k) => [
+    (e[k] - w[k]) / (2 * h), (n[k] - s[k]) / (2 * h),
+    (e[k] + w[k] - 2 * o[k]) / (2 * h * h), (ne[k] - nw[k] - se[k] + sw[k]) / (4 * h * h), (n[k] + s[k] - 2 * o[k]) / (2 * h * h),
+  ]);
+  const [[ax, bx], [ay, by]] = terms, east = Math.hypot(ax, ay), north = Math.hypot(bx, by), up = [bx / north, by / north];
+  return {
+    east, north,                                       // metres per Mercator metre along each axis, at (cx, cy)
+    toPlane(mx, my) {
+      const u = mx - cx, v = my - cy;
+      const [x, y] = terms.map(([a, b, c, d, f]) => a * u + b * v + c * u * u + d * u * v + f * v * v);
+      return [x * up[1] - y * up[0], x * up[0] + y * up[1]];
+    },
+  };
 }
 
 const DC_ITEMS = ['dcPos', 'dcNeg', 'extension', 'jumper'];
@@ -182,16 +208,19 @@ export function renderSheet(d) {
   ];
   const [minX, minY, maxX, maxY] = projectBounds(extent, d.viewport, d.workArea);
   const centreX = (minX + maxX) / 2, centreY = (minY + maxY) / 2;
-  const [, lat] = mercToLonLat(centreX, centreY);
-  const k = Math.cos((lat * Math.PI) / 180);
-  const need = Math.max(((maxX - minX) * k) / (map.w * 0.84), ((maxY - minY) * k) / (map.h * 0.84), 0.05) * 1000;
+  const { east, north, toPlane } = planeAbout(centreX, centreY, d.origin);
+  const need = Math.max(((maxX - minX) * east) / (map.w * 0.84), ((maxY - minY) * north) / (map.h * 0.84), 0.05) * 1000;
   const ratio = RATIOS.find((r) => r >= need) || Math.ceil(need / 10000) * 10000;
-  const M = ratio / 1000 / k;                          // Mercator metres per paper millimetre
-  const X0 = centreX - (map.w / 2) * M, Y0 = centreY + (map.h / 2) * M;
-  const P = (mx, my) => [map.x + (mx - X0) / M, map.y + (Y0 - my) / M];
-  const pageBounds = [X0, Y0 - map.h * M, X0 + map.w * M, Y0];
+  const P = (mx, my) => {
+    const [x, y] = toPlane(mx, my);
+    return [map.x + map.w / 2 + (x * 1000) / ratio, map.y + map.h / 2 - (y * 1000) / ratio];
+  };
+  const halfX = (map.w / 2) * (ratio / 1000 / east), halfY = (map.h / 2) * (ratio / 1000 / north);     // of the page, in Mercator metres
+  const pageBounds = [centreX - halfX, centreY - halfY, centreX + halfX, centreY + halfY];
   const [clipWest, clipSouth, clipEast, clipNorth] = d.workArea ? intersectBounds(pageBounds, d.workArea) : pageBounds;
-  const [clipX, clipY] = P(clipWest, clipNorth), [clipRight, clipBottom] = P(clipEast, clipSouth);
+  // true north is up, so a Mercator box is a box on paper; inside the frame of the map
+  const clipX = Math.max(map.x, P(clipWest, centreY)[0]), clipY = Math.max(map.y, P(centreX, clipNorth)[1]);
+  const clipRight = Math.min(map.x + map.w, P(clipEast, centreY)[0]), clipBottom = Math.min(map.y + map.h, P(centreX, clipSouth)[1]);
 
   o.push(`<defs><clipPath id="lyMapClip"><rect x="${r2(clipX)}" y="${r2(clipY)}" width="${r2(clipRight - clipX)}" height="${r2(clipBottom - clipY)}"/></clipPath>`
     + '<linearGradient id="lySheetString" gradientUnits="userSpaceOnUse" x1="0" y1="-26" x2="0" y2="26"><stop offset=".25" stop-color="#a3d614"/><stop offset=".62" stop-color="#22b08c"/><stop offset="1" stop-color="#2a63d4"/></linearGradient></defs>');
@@ -200,7 +229,7 @@ export function renderSheet(d) {
   /* ── layout drawing ────────────────────────────────────────────────── */
   o.push('<g clip-path="url(#lyMapClip)">');
   const project = ([lon, lat]) => P(...lonLatToMerc(lon, lat));
-  const paperPath = (points) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`).join('');
+  const paperPath = (points) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${at(x, y)}`).join('');
   const linePath = (points) => paperPath(points.map(project));
   const { inverters = [], outlet, trenches = [], dc = [], ac = [], manual, acMissing = [], substations = [] } = d.electrical || {};
   const ok = (points) => points?.length >= 2;
@@ -277,7 +306,7 @@ export function renderSheet(d) {
   };
   const visible = (q) => Math.min(q[0], q[2], q[4], q[6]) < clipEast && Math.max(q[0], q[2], q[4], q[6]) > clipWest
     && Math.min(q[1], q[3], q[5], q[7]) < clipNorth && Math.max(q[1], q[3], q[5], q[7]) > clipSouth;
-  const coord = ([x, y]) => `${r2(x)} ${r2(y)}`;
+  const coord = ([x, y]) => at(x, y);
   const mid = (a, b) => coord([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
   const edge = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   // DXF underlay (topographic drawing): thin grey lines under everything, only what is on the page
@@ -285,7 +314,7 @@ export function renderSheet(d) {
   for (const { xy, box, closed } of d.underlay || []) {
     if (box[0] > clipEast || box[2] < clipWest || box[1] > clipNorth || box[3] < clipSouth) continue;
     let s = '';
-    for (let i = 0; i < xy.length; i += 2) { const [x, y] = P(xy[i], xy[i + 1]); s += `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`; }
+    for (let i = 0; i < xy.length; i += 2) s += `${i ? 'L' : 'M'}${at(...P(xy[i], xy[i + 1]))}`;
     under.push(closed ? `${s}Z` : s);
   }
   if (under.length) o.push(`<path data-layer="underlay" d="${under.join('')}" fill="none" stroke="#a7aea7" stroke-width="0.12" stroke-linejoin="round"/>`);

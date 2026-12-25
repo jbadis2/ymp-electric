@@ -44,8 +44,7 @@ test('PDF prints 6 m of road and the full 10 m exclusion band at its drawing sca
   const [bandWidth, bandLength] = dimensions('#e1e9c2');
   const closeAtScale = (actual, metres) => {
     const mm = metres * 1000 / result.ratio;
-    // The print sheet uses a spherical map scale, the road uses ellipsoidal metres.
-    assert.ok(Math.abs(actual - mm) <= mm * 0.003 + 0.011, `${actual} mm vs ${mm} mm`);
+    assert.ok(Math.abs(actual - mm) <= mm * 0.001 + 0.002, `${actual} mm vs ${mm} mm`);
   };
   closeAtScale(roadWidth, 6);
   closeAtScale(bandWidth, 10);

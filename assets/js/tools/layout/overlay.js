@@ -3,7 +3,7 @@
  * editing previews, ruler, work area, search pin; also the scale bar. drawOverlay(ctx, map, forExport)
  * draws the PNG export too.
  */
-import { lonLatToMerc, localFrame } from './geo.js?v=__BUILD__';
+import { lonLatToMerc, planFrame } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { drawElectricalOverlay } from './electrical-overlay.js?v=__BUILD__';
 import { manualElectricalLayers } from './manual-electrical.js?v=__BUILD__';
@@ -23,10 +23,11 @@ const C = {
 
 export function createOverlay(app) {
   const {
-    $, F, fmtLen, state, map, electricalControls, ringRef, scr, liveTable, snapPt,
+    $, F, state, map, electricalControls, ringRef, scr, liveTable, snapPt,
     insideAoi, underlay,
   } = app;
 
+  const metres = (m) => `${F.m2.format(m)} m`;
   /** Snap marker: a square on a corner, a diamond on an edge. */
   function drawSnap(ctx, s) {
     if (!s?.snapped) return;
@@ -391,7 +392,7 @@ export function createOverlay(app) {
     ctx.lineWidth = 1.6; ctx.strokeStyle = C.site; ctx.stroke();
     for (const [x, y] of [[sx0, sy0], [sx1, sy1]]) { ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.fillStyle = C.site; ctx.fill(); }
     drawCorner();
-    label(ctx, fmtLen(length), ...(clear ? [clear[0], clear[1] - 14] : [sx1 + 14, sy1 - 14]), { align: clear ? 'center' : 'left', color: C.site, bold: true, size: 13 });
+    label(ctx, metres(length), ...(clear ? [clear[0], clear[1] - 14] : [sx1 + 14, sy1 - 14]), { align: clear ? 'center' : 'left', color: C.site, bold: true, size: 13 });
     ctx.restore();
   }
   /**
@@ -585,6 +586,7 @@ export function createOverlay(app) {
         ctx.fillStyle = C.site; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = C.halo; ctx.stroke();
       }
     }
+    if (!forExport && app.dragging?.snap) drawSnap(ctx, app.dragging.snap);      // a corner on its way
     // drawing in progress
     if (!forExport && (app.mode === 'draw' || app.mode === 'zone') && !app.drawing?.length && app.hoverPt) drawSnap(ctx, snapPt(app.hoverPt));
     if (!forExport && app.mode !== 'road' && app.drawing && app.drawing.length) {
@@ -619,12 +621,12 @@ export function createOverlay(app) {
       ctx.strokeRect(Math.min(app.aoiBox.x0, app.aoiBox.x1), Math.min(app.aoiBox.y0, app.aoiBox.y1), Math.abs(app.aoiBox.x1 - app.aoiBox.x0), Math.abs(app.aoiBox.y1 - app.aoiBox.y0));
       ctx.setLineDash([]);
     }
-    // ruler
+    // ruler: metres of the plane of the layout, as the DXF and the areas
     if (!forExport && app.mode === 'measure') {
       const live = app.measure && !app.measure.done && app.hoverPt ? snapPt(app.hoverPt) : (!app.measure && app.hoverPt ? snapPt(app.hoverPt) : null);
       const ll = app.measure ? [...app.measure.pts, ...(live && !app.measure.done ? [[live.lon, live.lat]] : [])] : [];
       if (ll.length) {
-        const f = localFrame(...ll[0]);
+        const f = planFrame(...ll[0]);
         const loc = ll.map((q) => f.toLocal(...q)), pts = ll.map((q) => scr(...q));
         ctx.beginPath();
         pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
@@ -635,12 +637,12 @@ export function createOverlay(app) {
           const d = Math.hypot(loc[i][0] - loc[i - 1][0], loc[i][1] - loc[i - 1][1]);
           tot += d;
           const [x1, y1] = pts[i - 1], [x2, y2] = pts[i];
-          if (Math.hypot(x2 - x1, y2 - y1) > 46) label(ctx, fmtLen(d), (x1 + x2) / 2, (y1 + y2) / 2 - 12, { color: C.sel, bold: true });
+          if (Math.hypot(x2 - x1, y2 - y1) > 46) label(ctx, metres(d), (x1 + x2) / 2, (y1 + y2) / 2 - 12, { color: C.sel, bold: true });
         }
         pts.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fillStyle = '#0a0b0a'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = C.sel; ctx.stroke(); });
         if (pts.length > 1) {
           const [lx, ly] = pts[pts.length - 1];
-          label(ctx, pts.length > 2 ? `Σ ${fmtLen(tot)}` : fmtLen(tot), lx + 12, ly + 16, { align: 'left', color: C.sel, bold: true, size: 13 });
+          label(ctx, pts.length > 2 ? `Σ ${metres(tot)}` : metres(tot), lx + 12, ly + 16, { align: 'left', color: C.sel, bold: true, size: 13 });
         }
       }
       if (live?.snapped) {
@@ -683,7 +685,7 @@ export function createOverlay(app) {
     return { m: n, px: n / mpp };
   }
   function updateScale() {
-    const s = niceScale(map.metresPerPixel());
+    const s = niceScale(map.metresPerPixelAcross());
     $('#ly-scale-bar').style.width = `${s.px.toFixed(1)}px`;
     $('#ly-scale-txt').textContent = s.m >= 1000 ? `${F.plain.format(s.m / 1000)} km` : `${F.plain.format(s.m)} m`;
   }

@@ -3,7 +3,7 @@
  * is being drawn it shows the next step instead, with Finish and Cancel.
  */
 import { t } from '../../i18n.js?v=__BUILD__';
-import { landArea, localFrame } from './geo.js?v=__BUILD__';
+import { landArea, planFrame } from './geo.js?v=__BUILD__';
 import { isRoad, parseShift, shiftFor } from './road-edit.js?v=__BUILD__';
 import { MAX_SHIFT, roadCentreline } from './roads.js?v=__BUILD__';
 
@@ -24,6 +24,7 @@ export function createSelectionBar(app) {
   const project = () => state.manualElectrical;
   const count = (kind, n) => app.countOf(kind, n);
   const show = (id, on) => { $(id).hidden = !on; };
+  const lengthOf = (line) => `${F.m2.format(line.slice(1).reduce((sum, [x, y], k) => sum + Math.hypot(x - line[k][0], y - line[k][1]), 0))} m`;
   let owners = '', ownerKey = '';
 
   /** The substation of the inverter: "Nearest (ΥΣ-1)" or one chosen. */
@@ -140,9 +141,9 @@ export function createSelectionBar(app) {
     },
     outlet: () => [t('ly.el.outlet')],
     trench([i]) {
-      const line = project().trenches[i], f = localFrame(...line[0]), points = line.map((p) => f.toLocal(...p));
+      const line = project().trenches[i], f = planFrame(...line[0]), points = line.map((p) => f.toLocal(...p));
       const load = app.electricalSolution.schedule?.trenches[i];
-      return [t('ly.el.trench.n', { n: i + 1 }), fmtLen(points.slice(1).reduce((sum, [x, y], k) => sum + Math.hypot(x - points[k][0], y - points[k][1]), 0)),
+      return [t('ly.el.trench.n', { n: i + 1 }), lengthOf(points),
         load?.dc ? t('ly.bar.trench.dc', { n: F.int.format(load.dc) }) : null, load?.ac ? t('ly.bar.trench.ac', { n: F.int.format(load.ac) }) : null];
     },
     tables(ids) {
@@ -154,13 +155,13 @@ export function createSelectionBar(app) {
     },
     storage: () => app.storageControls.syncBar(),
     road([i]) {
-      const { points, ...size } = state.roads[i], f = localFrame(...points[0]);
+      const { points, ...size } = state.roads[i], f = planFrame(...points[0]);
       const axis = roadCentreline({ ...size, points: points.map((p) => f.toLocal(...p)) });
       const line = axis.closed ? [...axis.points, ...axis.points.slice(0, 1)] : axis.points;
       for (const key of ['width', 'offset']) if (document.activeElement !== road[key]) road[key].value = Math.round(size[key] * 1e4) / 1e4;
       if (document.activeElement !== road.shift) road.shift.value = F.plain.format(size.shift ?? 0);
       road.shift.title = t(`ly.road.shift.${size.closed ? 'loop' : 'open'}`);
-      return [t('ly.road.n', { n: i + 1 }), fmtLen(line.slice(1).reduce((sum, [x, y], k) => sum + Math.hypot(x - line[k][0], y - line[k][1]), 0))];
+      return [t('ly.road.n', { n: i + 1 }), lengthOf(line)];
     },
     zone: ([i]) => [t('ly.zone.n', { n: i + 1 }), ringText(state.zones[i])],
     site: ([i]) => [t('ly.site.n', { n: i + 1 }), ringText(state.sites[i])],

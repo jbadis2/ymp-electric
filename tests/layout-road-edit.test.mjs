@@ -117,9 +117,9 @@ function fixture(context) {
   };
   const format = new Intl.NumberFormat('en', { maximumFractionDigits: 4, useGrouping: false });
   let saves = 0;
-  const toasts = [];
+  const toasts = [], undos = [];
   const app = {
-    $, map, modes: {}, mode: 'pan', changed() {}, toast: (text) => toasts.push(text), root: { querySelector: $ },
+    $, map, modes: {}, mode: 'pan', changed() {}, toast: (text) => toasts.push(text), toastUndo: (text) => undos.push(text), countOf: (kind, n) => `${n} ${kind}`, root: { querySelector: $ },
     form: { querySelectorAll: () => [] }, F: { plain: format, m0: format, m2: format, kwp: format, int: format, pct: format },
     fmtLen: String, fmtArea: String, syncControls() {}, syncEditUi() {}, renderZones() {}, mapEl: $('#map'), statusMsg: $('#status'),
     drawing: null, dragging: null, roadEdit: -1, stale: false, layout: null, selection: new Set(),
@@ -146,7 +146,7 @@ function fixture(context) {
   const pt = (x, y, e = {}) => { const ll = at(x, y), [sx, sy] = app.scr(...ll); return { lon: ll[0], lat: ll[1], sx, sy, e: { pointerType: 'mouse', ...e } }; };
   const pan = app.modes.pan;
   return {
-    app, state: app.state, pan, pt, toasts, saves: () => saves,
+    app, state: app.state, pan, pt, toasts, undos, saves: () => saves,
     click: (x, y, e) => pan.click(pt(x, y, e)),
     press: (id) => $(id).on.click.forEach((run) => run({ detail: 1 })),
     type(id, value) { $(id).value = value; $(id).on.input.forEach((run) => run()); },
@@ -537,4 +537,81 @@ test('while a road is dragged the map already shows the joined ends; far from th
   // one moved sideways ends with its asphalt on the other road
   const shifted = withJoinedEnds([road([[-60, 0], [60, 0]]), road([[0, 0], [0, 40]], { shift: 2 })], 0, road([[-60, 10], [60, 10]]));
   assert.deepEqual(local(shifted[1]), [[0, 10], [0, 40]]);
+});
+
+/* ── the corners of a site or a zone ─────────────────────────────── */
+const plot = [[-40, -20], [40, -20], [40, 20], [-40, 20]];
+const cornersOf = (ring) => ring.map((p) => frame.toLocal(...p).map((v) => Math.round(v * 100) / 100 + 0));
+
+test('a corner that is dragged catches on what the drawing tools do, not on its own boundary; with Alt on nothing', (context) => {
+  const f = fixture(context), { app, state } = f, start = plot.map((p) => at(...p));
+  state.origin = origin;
+  state.sites = [start.map((p) => [...p]), [[60, -20], [90, -20], [90, 20], [60, 20]].map((p) => at(...p))];
+  state.zones = [[[-10, -5], [0, -5], [0, 5]].map((p) => at(...p))];
+  app.recompute();
+  const corner = (i) => cornersOf(state.sites[0])[i];
+  f.drag([40, 20], [58.5, 18.8]);                      // 6 px and 5 px from the corner of the next plot
+  assert.deepEqual(state.sites[0][2], state.sites[1][3], 'on that very point');
+  app.undo();
+  f.drag([40, 20], [58.75, 0]);                        // 5 px from its side
+  assert.deepEqual(corner(2), [60, 0]);
+  app.undo();
+  f.drag([40, 20], [58.5, 18.8], { altKey: true });
+  assert.deepEqual(corner(2), [58.5, 18.8]);
+  app.undo();
+  f.drag([40, 20], [39, -18.5]);                       // beside its own neighbour
+  assert.deepEqual(corner(2), [39, -18.5]);
+  app.undo();
+  app.underlay.snapCorner = () => ({ lon: at(50, 30)[0], lat: at(50, 30)[1], d: 5 });      // a survey point
+  f.drag([40, 20], [49, 29.5]);
+  assert.deepEqual(corner(2), [50, 30]);
+  app.underlay.snapCorner = () => null;
+  app.undo();
+  f.drag([0, -20], [1, -6]);                           // the handle in the middle of a side: a new corner, on the zone
+  assert.deepEqual(cornersOf(state.sites[0]), [[-40, -20], [0, -5], [40, -20], [40, 20], [-40, 20]]);
+  app.undo();
+  f.drag([-10, -5], [-39, -19]);                       // a zone on the corner of the plot
+  assert.deepEqual(state.zones[0][0], state.sites[0][0]);
+  app.undo();
+  assert.deepEqual(state.sites[0], start);
+});
+
+test('a small shake of a click on a corner moves nothing and selects it', (context) => {
+  const f = fixture(context), { app, state } = f;
+  state.origin = origin;
+  state.sites = [plot.map((p) => at(...p))];
+  state.roads = [f.road([[-20, 0], [20, 0]])];
+  app.recompute();
+  const before = structuredClone([state.sites, state.roads]), saves = f.saves();
+  f.drag([40, 20], [41.5, 20.75]);                     // 6.7 px
+  assert.deepEqual([state.sites, state.roads], before);
+  assert.deepEqual(app.selectedVertex, { ring: 's0', index: 2 });
+  f.click(10, 0);
+  f.drag([20, 0], [21, 1]);
+  assert.deepEqual([state.sites, state.roads], before);
+  assert.deepEqual(app.selectedVertex, { ring: 'r0', index: 1 });
+  assert.equal(app.dragging, null);
+  assert.notEqual(app.$('#ly-undo').disabled, false, 'nothing to undo');
+  assert.equal(f.saves(), saves);
+});
+
+test('a double or a right click deletes a corner only on its handle, and offers to undo it', (context) => {
+  const f = fixture(context), { app, state, pan } = f;
+  state.origin = origin;
+  state.sites = [plot.map((p) => at(...p))];
+  app.recompute();
+  assert.equal(pan.dblclick(f.pt(41.25, 21)), false, '6.4 px beside the corner the map zooms in');
+  pan.context(f.pt(41.25, 21));
+  assert.equal(state.sites[0].length, 4);
+  assert.deepEqual(f.undos, []);
+  assert.equal(pan.dblclick(f.pt(40.75, 20.5)), true);
+  assert.equal(state.sites[0].length, 3);
+  assert.equal(f.undos.length, 1);
+  assert.match(f.undos[0], /ly.deleted.one|1 corner/);
+  app.undo();
+  assert.equal(state.sites[0].length, 4);
+  pan.context(f.pt(-40, 20));
+  assert.deepEqual([state.sites[0].length, f.undos.length], [3, 2]);
+  pan.context(f.pt(-40, -20));
+  assert.deepEqual([state.sites[0].length, f.undos.length, f.toasts.length], [3, 2, 1], 'three corners remain');
 });

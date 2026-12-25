@@ -9,6 +9,7 @@ const esc = (value) => String(value)
   .replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 const attr = (value) => esc(value).replace(/"/g, '&quot;');
 const scalar = (value) => Number(value.toFixed(7));
+const degrees = (value) => Number(value.toFixed(10));      // 0.01 mm
 const coords = (values) => values.map(scalar).join(' ');
 const technique = (content) => `<extra><technique profile="PVCollada-2.0">${content}</technique></extra>`;
 
@@ -67,13 +68,13 @@ function materialBinding(material) {
   return `<bind_material><technique_common><instance_material symbol="${material}" target="#${material}"/></technique_common></bind_material>`;
 }
 
-function groundGeometry(terrain, altitude) {
+function groundGeometry(terrain, altitude, turn) {
   const { columns, rows, point } = terrain;
   const points = [], indices = [];
   const stride = columns + 1;
   for (let j = 0; j <= rows; j++) for (let i = 0; i <= columns; i++) {
     const [x, y, z] = point(i, j);
-    points.push([x, y, z - altitude]);
+    points.push(turn([x, y, z - altitude]));
   }
   for (let j = 0; j < rows; j++) for (let i = 0; i < columns; i++) {
     const a = j * stride + i, b = a + 1, d = a + stride, c = d + 1;
@@ -89,23 +90,23 @@ const BOX = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
   ...[0, 1, 2, 3].flatMap((i) => { const j = (i + 1) % 4; return [i, j, j + 4, i, j + 4, i + 4]; })];
 
 /** A closed box of its true size lying on the slope under it, as in the 3D view; its floor reaches down into any hollow. */
-function restingBox(ring, height, terrain, altitude) {
+function restingBox(ring, height, terrain, altitude, turn) {
   const { middle: [x, y, z], axes: [e, w, n], gap } = restingPlane(ring, terrain);
   const length = Math.hypot(ring[1][0] - ring[0][0], ring[1][1] - ring[0][1]), width = Math.hypot(ring[3][0] - ring[0][0], ring[3][1] - ring[0][1]);
   const points = [-gap, height].flatMap((h) => [[-1, -1], [1, -1], [1, 1], [-1, 1]]
-    .map(([a, b]) => [0, 1, 2].map((k) => e[k] * a * length / 2 + w[k] * b * width / 2 + n[k] * h)));
-  return { points, place: coords([x, y, z - altitude]) };
+    .map(([a, b]) => turn([0, 1, 2].map((k) => e[k] * a * length / 2 + w[k] * b * width / 2 + n[k] * h))));
+  return { points, place: coords(turn([x, y, z - altitude])) };
 }
 
 /**
  * Each substation as a closed box. Plain COLLADA geometry without a PVCollada tag: PVsyst
  * imports it as a generic shading object, under the station's name.
  */
-function substationObjects(substations, frame, terrain, altitude) {
+function substationObjects(substations, frame, terrain, altitude, turn) {
   return substations.map((station, k) => {
     const n = k + 1, id = `substation-${n}`;
     const ring = substationGeometry(station).corners.map((p) => frame.toLocal(...p));
-    const { points, place } = restingBox(ring, station.height, terrain, altitude);
+    const { points, place } = restingBox(ring, station.height, terrain, altitude, turn);
     const name = attr(station.name?.trim() || `Substation ${n}`);
     return {
       geometry: mesh(id, points, BOX, 'substation'),
@@ -119,10 +120,10 @@ function substationObjects(substations, frame, terrain, altitude) {
 
 const STORAGE_COLORS = { container: '0.34 0.6 0.57 1', cabinet: '0.85 0.88 0.87 1', pcs: '0.42 0.47 0.7 1' };
 /** Each battery container, cabinet and PCS (storageObjects) in the same way: a named closed box that shades the panels. */
-function storageBoxes(storage, frame, terrain, altitude) {
+function storageBoxes(storage, frame, terrain, altitude, turn) {
   return storage.map((item, k) => {
     const id = `storage-${k + 1}`, material = `storage-${item.type}`;
-    const { points, place } = restingBox(item.corners.map((p) => frame.toLocal(...p)), item.height, terrain, altitude);
+    const { points, place } = restingBox(item.corners.map((p) => frame.toLocal(...p)), item.height, terrain, altitude, turn);
     return {
       geometry: mesh(id, points, BOX, material),
       node: `<node id="${id}-node" name="${attr(item.name)}">
@@ -133,14 +134,24 @@ function storageBoxes(storage, frame, terrain, altitude) {
   });
 }
 
-/** The layout frame and PVCollada both use east/north/up in metres. */
-export function buildPvsyst({ layout, removed, terrain, clearance, project, substations = [], storage = [], flat = false, now = new Date() }) {
+/**
+ * True north in the plane of the layout, whose axis is grid north in Greece, up to 2.6° off:
+ * the angle clockwise from that axis, and the turn of a point (or a vector) to true east, true north, up.
+ */
+function trueNorth(frame, lon, lat) {
+  const [x0, y0] = frame.toLocal(lon, lat), [x1, y1] = frame.toLocal(lon, lat + 1e-3), length = Math.hypot(x1 - x0, y1 - y0);
+  const sin = (x1 - x0) / length, cos = (y1 - y0) / length;
+  return { angle: Math.atan2(sin, cos) * 180 / Math.PI, turn: ([x, y, z]) => [x * cos - y * sin, x * sin + y * cos, z] };
+}
+
+/** PVCollada is true east/north/up in metres. `status`: what the DXF and the sheet say of a layout that is pending or in conflict. */
+export function buildPvsyst({ layout, removed, terrain, clearance, project, substations = [], storage = [], flat = false, status = [], now = new Date() }) {
   const { frame, params, result } = layout;
   const { gapMod, modLen, modWid, wp, tilt, azimuth } = params;
   const [lon, lat] = frame.toLonLat(0, 0);
-  const altitude = terrain.height([0, 0]);
-  // PV Layout measures clockwise from south, PVCollada clockwise from north.
-  const bearing = (azimuth + 180) % 360;
+  const altitude = terrain.height([0, 0]), { angle, turn } = trueNorth(frame, lon, lat);
+  // PV Layout measures clockwise from the south of its plane, PVCollada clockwise from true north.
+  const bearing = (azimuth + 540 - angle) % 360;
   const longUpSlope = params.orient === 'L' ? modWid > modLen : modLen >= modWid;
   const orientation = longUpSlope ? 'portrait' : 'landscape';
   const models = new Map(), sizes = new Map(), scene = [];
@@ -157,7 +168,7 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, subs
       const key = `${size} ${Math.round((surface(corners[1]) - z0) / span * 1000)}`;
       const id = models.get(key)?.id ?? (sizes.set(size, (sizes.get(size) || 0) + 1), sizes.get(size) > 1 ? `${size}-${sizes.get(size)}` : size);
       if (!models.has(key)) {
-        const points = corners.map((p) => [p[0] - x0, p[1] - y0, surface(p) - z0]);
+        const points = corners.map((p) => turn([p[0] - x0, p[1] - y0, surface(p) - z0]));
         const geometry = mesh(id, points, [0, 1, 2, 0, 2, 3], 'modules', `<pv:rack>
   <pv:rack_type>fixed_tilt</pv:rack_type>
   <pv:row_spacing>${scalar(gapMod)}</pv:row_spacing><pv:column_spacing>${scalar(gapMod)}</pv:column_spacing>
@@ -175,7 +186,7 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, subs
       }
       const n = scene.length + 1;
       scene.push(`<node id="table-${n}" name="Table ${n}">
-  <translate>${coords([x0, y0, z0 - altitude])}</translate>
+  <translate>${coords(turn([x0, y0, z0 - altitude]))}</translate>
   <instance_node url="#${id}-table">
     ${technique(`<pv:instance_table id="instance-table-${n}"><pv:instance_racks_array>
       <pv:instance_rack_ref id="instance-rack-${n}" url="#${id}-model"/>
@@ -189,13 +200,14 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, subs
   const time = now.toISOString();
   const name = esc(project?.name?.trim() || 'PV Layout');
   const moduleName = esc(project?.model?.trim() || `PV Layout ${wp} Wp`);
-  const comments = flat ? 'Ground elevations unavailable. The scene uses a flat reference terrain.' : 'Terrain elevations are from the PV Layout 3D preview.';
+  const ground = flat ? 'Ground elevations unavailable. The scene uses a flat reference terrain.' : 'Terrain elevations are from the PV Layout 3D preview.';
+  const comments = esc([ground, ...status].join(' '));
   const moduleData = `<pv:components><pv:modules><pv:module id="module-model">
   <pv:name>${moduleName}</pv:name><pv:nom_power>${scalar(wp)}</pv:nom_power>
   <pv:length>${scalar(Math.max(modLen, modWid) * 1000)}</pv:length><pv:width>${scalar(Math.min(modLen, modWid) * 1000)}</pv:width>
   <pv:depth>0</pv:depth>
 </pv:module></pv:modules></pv:components>`;
-  const stations = substationObjects(substations, frame, terrain, altitude), batteries = storageBoxes(storage, frame, terrain, altitude);
+  const stations = substationObjects(substations, frame, terrain, altitude, turn), batteries = storageBoxes(storage, frame, terrain, altitude, turn);
   const objects = [...stations, ...batteries];
   const materials = [['modules', '0.12 0.26 0.48 1'], ['terrain', '0.42 0.51 0.31 1'],
     ...(stations.length ? [['substation', '0.8 0.79 0.74 1']] : []),
@@ -205,7 +217,7 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, subs
 <COLLADA xmlns="${COLLADA}" xmlns:pv="${PVCOLLADA}" version="1.5.0">
 <asset>
   <contributor><authoring_tool>YMP Electric PV Layout</authoring_tool><comments>${comments}</comments></contributor>
-  <coverage><geographic_location><longitude>${scalar(lon)}</longitude><latitude>${scalar(lat)}</latitude>
+  <coverage><geographic_location><longitude>${degrees(lon)}</longitude><latitude>${degrees(lat)}</latitude>
     <altitude mode="absolute">${scalar(altitude)}</altitude>
   </geographic_location></coverage>
   <created>${time}</created><modified>${time}</modified><unit meter="1" name="meter"/><up_axis>Z_UP</up_axis>
@@ -224,7 +236,7 @@ ${materials.map(([id, color]) => `<effect id="${id}-effect"><profile_COMMON><tec
 ${materials.map(([id]) => `<material id="${id}" name="${id}"><instance_effect url="#${id}-effect"/></material>`).join('\n')}
 </library_materials>
 <library_geometries>
-${groundGeometry(terrain, altitude)}
+${groundGeometry(terrain, altitude, turn)}
 ${[...models.values()].map(({ geometry }) => geometry).join('\n')}${after(objects.map(({ geometry }) => geometry))}
 </library_geometries>
 <library_nodes>

@@ -2,7 +2,7 @@
  * PV Layout — the roads of the DXF, each one an object of its own: one fill and its own part of
  * the outline. Together they look like the joined roads on the map.
  */
-import { localFrame } from './geo.js?v=__BUILD__';
+import { planFrame } from './geo.js?v=__BUILD__';
 import { roadNetwork } from './road-junctions.js?v=__BUILD__';
 import { unionOutline } from './dxf-geometry.js?v=__BUILD__';
 
@@ -82,6 +82,8 @@ const signedArea = (ring) => ring.reduce((sum, [x, y], i) => {
   const [x1, y1] = ring[(i + 1) % ring.length], [x0, y0] = ring[0];
   return sum + ((x - x0) * (y1 - y0) - (x1 - x0) * (y - y0)) / 2;
 }, 0);
+/** Two pieces that nearly share an edge leave a ring of a few millimetres: nothing to draw. */
+const hasArea = (ring) => Math.abs(signedArea(ring)) > 1e-3;
 function inRing(ring, [x, y]) {
   const [x0, y0, x1, y1] = boxOf(ring);
   if (x < x0 || x > x1 || y < y0 || y > y1) return false;
@@ -136,7 +138,7 @@ function underlap(rings, own, other, depth, isCovered) {
 /** Closed rings round the pieces, or null where they do not close. */
 function closedRings(pieces) {
   const rings = unionOutline(pieces);
-  return rings.length && rings.every(({ closed }) => closed) ? rings.map(({ points }) => points).filter((ring) => ring.length > 2) : null;
+  return rings.length && rings.every(({ closed }) => closed) ? rings.map(({ points }) => points).filter(hasArea) : null;
 }
 const within = (rings, point) => rings.reduce((odd, ring) => (inRing(ring, point) ? !odd : odd), false);
 
@@ -168,8 +170,8 @@ function fillsOf(roads) {
 }
 
 /**
- * The shapes are joined in local metres and only then projected: a projection bends long straight
- * edges by a fraction of a millimetre, and pieces that share an edge would no longer meet.
+ * The shapes are joined in the plane of the layout and only then projected: where that is not the grid of
+ * the drawing it bends long straight edges by a fraction of a millimetre, and pieces that share an edge would no longer meet.
  * @param {object[]} roads  { points: [[lon, lat]], width, offset, shift?, closed? }
  * @param {number[][][]} sites  [[lon, lat]] rings
  * @param {number[]} origin  [lon, lat] or null
@@ -180,7 +182,7 @@ function fillsOf(roads) {
  */
 export function drawnRoads(roads = [], sites = [], origin, project) {
   if (!roads.length) return [];
-  const frame = localFrame(...(origin || sites[0]?.[0] || roads[0].points[0]));
+  const frame = planFrame(...(origin || sites[0]?.[0] || roads[0].points[0]));
   const local = (ring) => ring.map((p) => frame.toLocal(...p)), drawing = (ring) => ring.map((p) => project(frame.toLonLat(...p)));
   const network = roadNetwork(roads.map((road) => ({ ...road, points: local(road.points) })), sites.map(local));
   const unions = network.roads.map(({ body }) => unionOutline(body));
@@ -192,6 +194,6 @@ export function drawnRoads(roads = [], sites = [], origin, project) {
     else network.roads.forEach((road, i) => { if (road.body.length && body.includes(road.body[0])) out[i].outline.push(...unions[i]); });
   }
   return out.map(({ fills, outline }) => ({
-    fills: fills.map((paths) => paths.map(drawing)), outline: outline.map(({ points, closed }) => ({ points: drawing(points), closed })),
+    fills: fills.map((paths) => paths.map(drawing)), outline: outline.filter(({ points, closed }) => !closed || hasArea(points)).map(({ points, closed }) => ({ points: drawing(points), closed })),
   }));
 }

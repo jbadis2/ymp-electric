@@ -9,7 +9,7 @@
  *   more ends at one place  the two straightest run through; without such a pair, a star
  * Then every inner corner between two roads gets an arc tangent to both road edges.
  */
-import { localFrame } from './geo.js?v=__BUILD__';
+import { planFrame } from './geo.js?v=__BUILD__';
 import { triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import { ringArea, simpleParts } from './road-loop.js?v=__BUILD__';
 import {
@@ -63,11 +63,14 @@ const cutAt = (end, inward, into) => {
 const endsOn = (a, b) => ['start', 'finish'].some((key) => a[key].onto === b);
 const cornerOwner = (a, b) => (endsOn(a, b) ? a : endsOn(b, a) ? b : a.index > b.index ? a : b);
 
-/** The pieces of a target an end may meet: of its own road, only those well away from it. */
+/** The pieces of a target an end may meet: of its own road, only those well away from it, past the leg it turned back from. */
 function targetPieces(shape, key, target) {
   if (target !== shape) return target.segments;
-  const far = 2 * shape.width;
-  return shape.segments.filter(({ from, to }) => (key === 'start' ? from >= far : to <= shape.length - far));
+  const [p, q, o] = key === 'start' ? shape.line : [...shape.line].reverse();
+  const back = ({ from, to }) => (key === 'start' ? from : shape.length - to);     // how far from the end a piece begins
+  const corner = o && nearestOn(shape.segments.filter((piece) => back(piece) <= dist(p, q) + dist(q, o)), o).station;
+  const far = Math.max(2 * shape.width, o ? (key === 'start' ? corner : shape.length - corner) : 0);
+  return shape.segments.filter((piece) => back(piece) >= far - 1e-9);
 }
 
 /** What each end meets: `onto` the middle of a road, or `ends` other road ends. */
@@ -345,7 +348,7 @@ function piecesOf(shape, level) {
   const flat = (end, inward) => ({ end, inward, extension: 0 });
   const back = segments.at(-1);
   return out.concat(tag(footprintParts({
-    segments, length: back.to,
+    segments, length: back.to, width: shape.width,
     start: first.length ? flat(segments[0].a, segments[0].dir) : capOf('start'),
     finish: last.length ? flat(back.b, [-back.dir[0], -back.dir[1]]) : capOf('finish'),
   }, radius), first.length));
@@ -882,7 +885,7 @@ export function roadExclusions(roads, boundaries, junctions = true) {
 /** The road network in WGS84, for the map, 3D and the document exports. */
 export function geographicRoads(roads = [], sites = [], origin) {
   if (!roads.length) return { roads: [], surfaces: [] };
-  const frame = localFrame(...(origin || sites[0]?.[0] || roads[0].points[0]));
+  const frame = planFrame(...(origin || sites[0]?.[0] || roads[0].points[0]));
   const toLocal = ([lon, lat]) => frame.toLocal(lon, lat);
   const line = (points) => points.map(([x, y]) => frame.toLonLat(x, y));
   const rings = (list) => list.map(line);

@@ -60,6 +60,8 @@ function writeHeader(w, [x0, y0, x1, y1], textHeight, seed) {
   w.g(9, '$FILLMODE').g(70, 1);
   w.g(9, '$LUNITS').g(70, 2);
   w.g(9, '$LUPREC').g(70, 3);
+  w.g(9, '$MEASUREMENT').g(70, 1);
+  w.g(9, '$INSUNITS').g(70, 6);              // metres
   w.g(9, '$TEXTSTYLE').g(7, STYLE);
   w.g(9, '$TEXTSIZE').g(40, textHeight);
   w.g(9, '$CLAYER').g(8, '0');

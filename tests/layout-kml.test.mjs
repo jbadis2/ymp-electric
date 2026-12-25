@@ -22,7 +22,7 @@ const table = {
   ],
 };
 
-async function downloadKml(context, loadProjectTerrain) {
+async function downloadKml(context, loadProjectTerrain, more = {}) {
   let kml, filename;
   const document = {
     body: { append() {} },
@@ -49,7 +49,7 @@ async function downloadKml(context, loadProjectTerrain) {
       mountHeight: clearance, removed: new Set(['removed']),
     },
     layout: { frame, params: { tilt, azimuth: 0 }, result: { tables: [table] } },
-    loadProjectTerrain,
+    loadProjectTerrain, ...more,
   });
   const clicked = $('#ly-x-kml').click();
   assert.equal($('#ly-x-kml').disabled, true, 'the export waits for terrain');
@@ -103,4 +103,10 @@ test('KML download keeps tilt and height if the elevation service fails', async 
   near(meshes[1][0][2] - meshes[0][3][2], 0.02 * incline, 0.001);
   assert.equal(toasts.length, 1);
   assert.ok(text.includes(toasts[0]), 'the KML identifies the flat-terrain assumption');
+});
+
+test('KML says in its description that the layout is pending or in conflict, as the DXF and the sheet do', async (context) => {
+  const flat = async (_, bounds) => createTerrain(bounds, 1, 1, [0, 0, 0, 0]);
+  const { text } = await downloadKml(context, flat, { layoutStatus: () => ['Recalculation pending', 'In conflict: 1'] });
+  assert.match(text, /<description>500 kWp\n[^<:]+: Recalculation pending\n[^<:]+: In conflict: 1<\/description>/);
 });

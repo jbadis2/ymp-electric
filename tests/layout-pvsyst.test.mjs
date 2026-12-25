@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createExports } from '../assets/js/tools/layout/exports.js';
 import { DEFAULTS, fill } from '../assets/js/tools/layout/fill.js';
-import { localFrame } from '../assets/js/tools/layout/geo.js';
+import { localFrame, planFrame } from '../assets/js/tools/layout/geo.js';
 import { shiftTable } from '../assets/js/tools/layout/edit.js';
 import { buildPvsyst } from '../assets/js/tools/layout/pvsyst.js';
 import { createTerrain, tableSurface } from '../assets/js/tools/layout/terrain.js';
@@ -230,6 +230,7 @@ test('the PVsyst button exports the placed stations under their plan names', asy
   };
   const app = {
     $, state, layout, toast() {}, electricalControls: { names: { substation: ({ id }) => `SS-${id + 1}` } },
+    layoutStatus: () => ['Recalculation pending'],
     async loadProjectTerrain() { return terrain; },
   };
   createExports(app);
@@ -237,4 +238,36 @@ test('the PVsyst button exports the placed stations under their plan names', asy
   const xml = await data;
   assert.match(xml, /<node id="substation-1-node" name="SS-1">/);
   assert.match(xml, /<node id="substation-2-node" name="SS-2">/);
+  assert.match(xml, /<comments>[^<]+: Recalculation pending<\/comments>/);
+});
+
+test('the scene is true east and north although the rows follow the grid: tables, ground, stations and azimuth', () => {
+  for (const place of [[22.42, 39.62], [19.85, 39.6], [28.1, 36.2], [26.4, 41.3]]) {
+    const plan = planFrame(...place), station = newSubstation(0, plan.toLonLat(0, 22), { rotation: 30 });
+    const xml = buildPvsyst({ layout: { ...layout, frame: plan }, removed: new Set(), terrain, clearance, substations: [station], now });
+    const [lon, lat] = ['longitude', 'latitude'].map((tag) => Number(xml.match(new RegExp(`<${tag}>([^<]+)`))[1]));
+    assert.ok(Math.hypot(...plan.toLocal(lon, lat)) < 1e-4, 'the origin to a tenth of a millimetre');
+    const ground = localFrame(lon, lat);      // true east and north about the origin of the scene
+    const right = ([x, y], p, what) => {
+      const [e, n] = ground.toLocal(...plan.toLonLat(...p)), off = Math.hypot(x - e, y - n);
+      assert.ok(off < (what === 'station' ? 0.01 : 0.001) + 0.0014 * Math.hypot(e, n), `${place} ${what}: ${off} m off at ${p}`);      // the scale of the grid, up to 0.13% at Rhodes; a station lies on the slope
+    };
+    const near = (points, p) => points.reduce((a, b) => (Math.hypot(b[0] - p[0], b[1] - p[1]) < Math.hypot(a[0] - p[0], a[1] - p[1]) ? b : a));
+    const actual = importedCorners(xml, 0);
+    for (const p of tables.flatMap(({ modules }) => modules.flatMap(({ corners }) => corners))) right(near(actual, ground.toLocal(...plan.toLonLat(...p))), p, 'module');
+    const mesh = numbers(xml.match(/<float_array id="ground-positions-array"[^>]*>([^<]+)/)[1]);
+    [[-25, -25], [25, -25], [-25, 25], [25, 25]].forEach((p, i) => right(mesh.slice(3 * i), p, 'ground'));
+    const [tx, ty] = numbers(xml.match(/<node id="substation-1-node"[^>]*>\s*<translate>([^<]+)/)[1]);
+    const box = numbers(xml.match(/<geometry id="substation-1">[\s\S]*?count="24">([^<]+)/)[1]);
+    substationGeometry(station).corners.map((p) => plan.toLocal(...p)).forEach((p, i) => right([box[3 * i] + tx, box[3 * i + 1] + ty], p, 'station'));
+    // the way the modules face, from two corners on the ground
+    const [low, , , high] = tables[0].corners.map((p) => ground.toLocal(...plan.toLonLat(...p)));
+    const facing = (Math.atan2(low[0] - high[0], low[1] - high[1]) * 180 / Math.PI + 360) % 360;
+    assert.ok(Math.abs(Number(xml.match(/<pv:azimuth>([^<]+)/)[1]) - facing) < 0.01, `${place}: ${facing}`);
+    assert.match(xml, /<pv:tilt>23<\/pv:tilt>/);
+  }
+});
+
+test('the PVsyst file says in its comments that the layout is pending or in conflict', () => {
+  assert.match(golden({ status: ['Layout status: pending', 'Layout status: conflict & 2'] }), /<comments>Terrain elevations [^<]+ Layout status: pending Layout status: conflict &amp; 2<\/comments>/);
 });

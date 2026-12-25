@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { egsaToWgs, localFrame, planFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
 import { buildLayoutDXF, DXF_ELECTRICAL_LAYERS, DXF_LAYERS } from '../assets/js/tools/layout/export.js';
 import { joinSegments, nearestAci, unionOutline } from '../assets/js/tools/layout/dxf-geometry.js';
+import { importDxf, parseDxf } from '../assets/js/tools/layout/dxf-import.js';
 import { drawnRoads } from '../assets/js/tools/layout/dxf-roads.js';
 import { geographicRoads, roadNetwork } from '../assets/js/tools/layout/road-junctions.js';
 import { DEFAULTS, fill, tableGeom } from '../assets/js/tools/layout/fill.js';
@@ -133,6 +134,8 @@ test('DXF opens in model space with the active viewport on the plan', () => {
   assert.deepEqual(dxf.pairs.at(-1), [0, 'EOF']);
   assert.equal(dxf.header.$ACADVER[1], 'AC1015');
   assert.equal(dxf.header.$TILEMODE[70], '1');
+  assert.equal(Number(dxf.header.$INSUNITS[70]), 6, 'metres');
+  assert.equal(Number(dxf.header.$MEASUREMENT[70]), 1);
   const min = [Number(dxf.header.$EXTMIN[10]), Number(dxf.header.$EXTMIN[20])];
   const max = [Number(dxf.header.$EXTMAX[10]), Number(dxf.header.$EXTMAX[20])];
   // ΕΓΣΑ87 metres, not a local or sheet frame.
@@ -289,6 +292,39 @@ test('DXF roads: one grey fill covering the road, its outline, no clearance band
   assert.ok(Math.abs(area(outline[0].points) - 4 * 110) < 2, 'the 4 m road, not its clearance');
   const { color } = dxf.layers.get(DXF_LAYERS.ROADS_FILL);
   assert.ok(color === 8 || color === 9 || color >= 250, 'grey');
+});
+
+test('the DXF read back by the app is in metres, at the same coordinates', () => {
+  const p = project({ info: undefined }), dxf = buildLayoutDXF(p);
+  assert.equal(parseDxf(dxf).insunits, 6);
+  const { underlay } = importDxf(dxf, 'own'), index = underlay.layers.findIndex(({ name }) => name === DXF_LAYERS.BOUNDARY);
+  const [, , flat] = underlay.lines.find(([layer, closed]) => layer === index && closed);
+  p.sites[0].forEach(([lon, lat], i) => {
+    const [e, n] = frame.toLocal(lon, lat), [x, y] = frame.toLocal(flat[2 * i], flat[2 * i + 1]);
+    assert.ok(Math.hypot(e - x, n - y) < 0.002, `${x},${y} for ${e},${n}`);
+  });
+});
+
+test('DXF roads have their exact width in the drawing', () => {
+  for (const place of [origin, [25.1, 35.2], [19.85, 39.6], [26.4, 41.3]]) {
+    const o = planFrame(...place), road = { points: [[-50, 0], [50, 0]].map((p) => o.toLonLat(...p)), width: 5, offset: 1 };
+    const [{ outline: [{ points }], fills }] = drawnRoads([road], [rect(-60, -40, 120, 80).map((p) => o.toLonLat(...p))], place, (p) => wgsToEgsa(...p));
+    for (const ring of [points, fills[0][0]]) {
+      const n = ring.map(([, y]) => y), width = Math.max(...n) - Math.min(...n);
+      assert.ok(Math.abs(width - 5) < 2e-4, `${width}`);
+    }
+  }
+});
+
+test('DXF roads: no outline without area where two pieces of a road nearly share an edge', () => {
+  const site = LL(rect(-60, -60, 120, 120)), size = ([x, y], i, ring) => { const [u, v] = ring[(i + 1) % ring.length], [a, b] = ring[0]; return ((x - a) * (v - b) - (u - a) * (y - b)) / 2; };
+  for (const points of [[[13, -5], [14, -14], [19, -40]], [[-5, 7], [1, -20], [4, -31]]]) {
+    const [{ outline, fills }] = drawnRoads([{ points: LL(points), width: 5, offset: 0 }], [site], origin, (p) => wgsToEgsa(...p));
+    for (const ring of [...outline.filter(({ closed }) => closed).map((line) => line.points), ...fills.flat()]) {
+      assert.ok(Math.abs(ring.reduce((sum, p, i) => sum + size(p, i, ring), 0)) > 1e-3, `a ring of ${ring.length} points without area`);
+    }
+    assert.equal(outline.length, 1);
+  }
 });
 
 test('DXF roads that meet: each is one fill and its own outline in a group, and together they are the joined roads', () => {

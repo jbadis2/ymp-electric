@@ -46,3 +46,11 @@ test('a table moved closer than the fill allows says how much is left', () => {
   // a whole row pushed away from the others leaves nothing to report between its own tables
   assert.equal(close(moveTables(emptyEdits(), row.map(({ id }) => id), [0.3, 0])).side, null);
 });
+
+test('the tip of a road that only touches a row leaves the panels their gap', () => {
+  const p = { ...DEFAULTS, pitch: 6, setback: 0, align: 'free', tableMode: 'row', gapMod: 0.5, roadAlign: true };
+  for (let y = 10; y < 16; y += 0.1) {
+    const { tables } = fill(plot, [], p, [{ points: [[70, 40], [30, y]], width: 3, offset: 0 }]);
+    assert.ok(leastGap(tables) >= 0.5 - 1e-6, `${y.toFixed(1)}: ${leastGap(tables)}`);
+  }
+});

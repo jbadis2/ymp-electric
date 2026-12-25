@@ -10,7 +10,7 @@
  * Pointer input goes first to `handler` (the tool decides: draw, drag a
  * vertex …); what it does not take pans and zooms the map.
  */
-import { lonLatToMerc, mercToLonLat, MERC_MAX } from './geo.js?v=__BUILD__';
+import { lonLatToMerc, mercToLonLat, planFrame, MERC_MAX } from './geo.js?v=__BUILD__';
 
 const WORLD = 2 * MERC_MAX;
 const Z_MIN = 3, Z_MAX = 22;
@@ -73,6 +73,13 @@ function isPlaceholder(img) {
   } catch { return false; }
 }
 
+/** Metres of the plane of the layout per Mercator metre at (mx, my), west to east and south to north: they differ by 0.4%. */
+export function groundScale(mx, my) {
+  const frame = planFrame(...mercToLonLat(mx, my)), at = (dx, dy) => frame.toLocal(...mercToLonLat(mx + dx, my + dy));
+  const length = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]) / 200;
+  return { x: length(at(-100, 0), at(100, 0)), y: length(at(0, -100), at(0, 100)) };
+}
+
 export function createMap(container, { handler = {}, onRender = () => {}, onView = () => {}, showTiles = true } = {}) {
   const tilesEl = document.createElement('div');
   tilesEl.className = 'ly-tiles';
@@ -95,11 +102,15 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
   const screenToMerc = (sx, sy) => [view.cx + (sx - W / 2) * res(), view.cy - (sy - H / 2) * res()];
   const lonLatToScreen = (lon, lat) => { const [x, y] = lonLatToMerc(lon, lat); return mercToScreen(x, y); };
   const screenToLonLat = (sx, sy) => { const [x, y] = screenToMerc(sx, sy); return mercToLonLat(x, y); };
-  /** Ground metres per screen pixel at the centre of the view. */
-  const metresPerPixel = () => {
-    const [, lat] = mercToLonLat(view.cx, view.cy);
-    return res() * Math.cos((lat * Math.PI) / 180);
+  let scale = null;                 // of the ground at the centre of the view
+  const scaleHere = () => {
+    if (scale?.cx !== view.cx || scale.cy !== view.cy) scale = { cx: view.cx, cy: view.cy, ...groundScale(view.cx, view.cy) };
+    return scale;
   };
+  /** Ground metres per screen pixel at the centre of the view, the mean of the two directions. */
+  const metresPerPixel = () => res() * Math.sqrt(scaleHere().x * scaleHere().y);
+  /** The same across the screen: for a scale bar. */
+  const metresPerPixelAcross = () => res() * scaleHere().x;
 
   /* ── tiles ─────────────────────────────────────────────────────────── */
   function renderTiles() {
@@ -339,7 +350,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     get zoom() { return view.z; },
     get basemap() { return basemap; },
     center: () => mercToLonLat(view.cx, view.cy),
-    mercToScreen, screenToMerc, lonLatToScreen, screenToLonLat, metresPerPixel,
+    mercToScreen, screenToMerc, lonLatToScreen, screenToLonLat, metresPerPixel, metresPerPixelAcross,
     setView(lon, lat, z = view.z, animated = false) {
       const [x, y] = lonLatToMerc(lon, lat);
       if (animated) animateTo(x, y, z, 520);

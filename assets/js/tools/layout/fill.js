@@ -478,14 +478,14 @@ function stripFree(va, vb, outer, setback, zones, keepout) {
 /**
  * Two stretches of a row with less than `gap` between them (a thin zone, a notch of the boundary) are
  * placed separately, so the space that is missing comes off the one with more to spare. An end that
- * stands at a road (p.roadAlign) stays; stretches shorter than the `least` table hold nothing.
+ * stands at a road (p.roadAlign) stays, unless only the tip of a road, narrower than `road`, comes between; stretches shorter than the `least` table hold nothing.
  */
-function keepGaps(stretches, { gap, step, least, onColumns }) {
+function keepGaps(stretches, { gap, step, least, onColumns, road }) {
   const out = stretches.filter(({ a, b }) => b - a >= least - 1e-9).map((s) => ({ ...s }));
   const spare = ({ a, b }) => (b - a + gap + 1e-9) % step;
   for (let i = 1; i < out.length; i++) {
     const A = out[i - 1], B = out[i], missing = gap - (B.a - A.b);
-    if (missing <= 1e-9 || (A.right && B.left)) continue;
+    if (missing <= 1e-9 || (A.right && B.left && B.a - A.b >= road - 1e-6)) continue;
     if (onColumns && !A.left && !A.right && !B.left && !B.right) continue;   // common columns keep the gap
     if (A.right || (!B.left && spare(B) > spare(A))) B.a += missing;
     else A.b -= missing;
@@ -737,6 +737,7 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   const least = custom ? Math.min(...allowed.map((panels) => customWidth(panels, g, p))) : opt ? widthOf(g, p.gapMod, p.tableMode === 'row' ? 1 : minCols) : g.W;
   const spaced = (stretches) => keepGaps(stretches, {
     gap: p.tableMode === 'row' ? p.gapMod : p.gapTable, step: g.step, least, onColumns: !opt && p.align !== 'free',
+    road: Math.min(...roads.map(({ width }) => width)),
   });
   const spacedAt = (v) => spaced(freeAt(v).map(([a, b]) => ({ a, b })));
   const rowsFrom = (v0) => {

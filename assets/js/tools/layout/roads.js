@@ -51,6 +51,23 @@ function isLoop(points) {
 }
 
 /**
+ * The points without an end that falls back on the asphalt of its own last leg, within a road width: a
+ * click too many, that would only leave a round stump past the last corner. One on a site edge is meant.
+ */
+function withoutStrayEnds(points, width, boundaries = []) {
+  const line = points.filter((p, i) => !i || unit(sub(p, points[i - 1])));
+  const stray = (p, q, o) => {
+    if (nearestRoadEdge(p, boundaries, EDGE_TOLERANCE)) return false;
+    const dir = unit(sub(o, q)), back = sub(p, q), along = dot(back, dir);
+    return along > 0 && along < Math.hypot(...sub(o, q)) && Math.hypot(...back) <= width && Math.abs(dot(back, normal(dir))) <= width / 2;
+  };
+  let from = 0, to = line.length - 1;
+  while (to - from > 1 && stray(line[to], line[to - 1], line[to - 2])) to--;
+  while (to - from > 1 && stray(line[from], line[from + 1], line[from + 2])) from++;
+  return to - from < line.length - 1 ? line.slice(from, to + 1) : points;
+}
+
+/**
  * The line in the middle of the asphalt, before its bends are smoothed, in local metres (x east, y north).
  * @returns {{ points: number[][], closed: boolean, partial?: true }}  a loop runs clockwise, has no points
  *   when there is no room for it, and is partial when a part behind a neck too narrow for it (or past a crossing) is left out
@@ -60,6 +77,7 @@ export function roadCentreline({ points, width = 0, shift = 0, closed = false })
     const loop = roadLoop({ points, width, shift });
     return { points: loop?.line || [], closed: true, ...(loop?.partial && { partial: true }) };
   }
+  points = withoutStrayEnds(points, width);
   return { points: shift ? shiftLine(points, shift) : points, closed: false };
 }
 
@@ -146,6 +164,7 @@ function shiftToEdges(points, shift, boundaries) {
 /** Geometry shared by fill, drawing and exports. Site edges set oblique flush cuts. */
 export function prepareRoad(points, width, boundaries = [], { shift = 0, closed = false } = {}) {
   if (closed) return prepareLoop(points, width, shift);
+  points = withoutStrayEnds(points, width, boundaries);
   if (shift) points = shiftToEdges(points, shift, boundaries);
   const axis = smoothCentreline(points, width);
   if (axis.length < 2) return { axis, segments: [], line: points };
@@ -163,8 +182,10 @@ export function prepareRoad(points, width, boundaries = [], { shift = 0, closed 
       adjoining = one && two && one.end !== two.end ? { ...one, edge: two } : one || two;
     }
     if (Math.abs(toward) < 0.08) {
+      // along the edge the road keeps inside the site, unless it runs outside it
+      const inside = ringSide(snap.ring) >= 0 ? n : [-n[0], -n[1]], outside = dot(sub(next, end), inside) < -EDGE_TOLERANCE;
       return { end, inward: dir, extension: 0,
-        edge: { end: snap.point, inward: ringSide(snap.ring) >= 0 ? n : [-n[0], -n[1]], edge: adjoining } };
+        edge: { end: snap.point, inward: outside ? [-inside[0], -inside[1]] : inside, edge: outside ? null : adjoining } };
     }
     return {
       end: snap.point, inward: toward > 0 ? n : [-n[0], -n[1]],
@@ -172,7 +193,7 @@ export function prepareRoad(points, width, boundaries = [], { shift = 0, closed 
     };
   };
   const start = cap(axis[0], axis[1]), finish = cap(axis.at(-1), axis.at(-2));
-  return { axis, ...axisSegments(axis), start, finish, line: points };
+  return { axis, ...axisSegments(axis), start, finish, line: points, width };
 }
 
 /** A loop has no ends: its axis comes back to the first point. */
@@ -207,28 +228,64 @@ function clipAtCap(ring, { end, inward, edge }) {
   return edge && out.length >= 3 ? clipAtCap(out, edge) : out;
 }
 
+/** What the cut of an end takes off a convex ring: its corners past any of the lines, and where they cross it. */
+function cutCorners(ring, cap) {
+  const out = [];
+  for (let edge = cap; edge; edge = edge.edge) {
+    const past = clipAtCap(ring, { end: edge.end, inward: [-edge.inward[0], -edge.inward[1]] });
+    if (past.some((p) => dot(sub(p, edge.end), edge.inward) < -1e-6)) out.push(...past);
+  }
+  return out;
+}
+
+/**
+ * Whether the cut of an end also trims the pieces after the last one. It takes the corners that a short
+ * last leg leaves past the end, never a stretch of the road: where the road turns back behind the line
+ * of the cut, or runs along it, only the last piece is cut. One answer for all of them, and the
+ * clearance is trimmed only where the asphalt is, so that it always goes round it.
+ * @param {{ ring, distance }[]} pieces  uncut, at `radius`; `paved` the same ones of the asphalt
+ */
+function trimsMore(cap, pieces, paved, radius, half) {
+  const near = (r) => r * (1 + cap.extension) + half / 2;
+  const local = (ring, r) => cutCorners(ring, cap).every((p) => Math.hypot(...sub(p, cap.end)) <= near(r));
+  return pieces.every(({ ring, distance }, i) => distance === 0 || distance > Math.max(radius, half)
+    || (local(ring, radius) && (distance > half ? !cutCorners(paved[i].ring, cap).length : local(paved[i].ring, half))));
+}
+
 /** Closed-fill components (CCW, without a repeated final vertex) in local metres. */
 export const roadFootprints = (geometry, radius) => footprintParts(geometry, radius).map(({ ring }) => ring);
 
 /** The same components with the stations of the axis each one covers. */
 export function footprintParts(geometry, radius) {
-  const { segments, start, finish, length, loop } = geometry;
+  const { segments, start, finish, length, loop, width } = geometry;
   if (!segments.length || !Number.isFinite(radius) || !(radius > 0)) return [];
   if (loop) return loop.pieces(radius).map((ring) => ({ ring, from: 0, to: length }));
-  const rings = [];
-  /** Whether a cut is for a piece at this distance from the end; `piece` limits it to the last piece of the axis. */
-  const cuts = (cap, distance) => (cap.piece ? distance < cap.piece - 1e-6 : distance <= radius);
-  const clip = (ring, from, to) => {
-    if (cuts(start, from)) ring = clipAtCap(ring, start);
-    if (cuts(finish, length - to)) ring = clipAtCap(ring, finish);
-    if (ring.length >= 3) rings.push({ ring, from, to });
+  const pieces = strokePieces(geometry, radius), half = width / 2;
+  const paved = Math.abs(radius - half) < 1e-9 ? pieces : strokePieces(geometry, half);
+  /** The pieces an end cuts; `piece` limits it to the last piece of the axis. */
+  const cutOf = (cap, distanceOf) => {
+    const list = pieces.map((piece) => ({ ring: piece.ring, distance: distanceOf(piece) }));
+    if (cap.piece) return list.map(({ distance }) => distance < cap.piece - 1e-6);
+    const more = trimsMore(cap, list, paved, radius, half);
+    return list.map(({ distance }) => distance === 0 || (more && distance <= radius));
   };
+  const first = cutOf(start, ({ from }) => from), last = cutOf(finish, ({ to }) => length - to);
+  return pieces.map(({ ring, from, to }, i) => {
+    if (first[i]) ring = clipAtCap(ring, start);
+    if (last[i]) ring = clipAtCap(ring, finish);
+    return { ring, from, to };
+  }).filter(({ ring }) => ring.length >= 3);
+}
+
+/** The strip of each piece of the axis and the round joints between them, before the ends are cut. */
+function strokePieces({ segments, start, finish }, radius) {
+  const out = [];
   for (let i = 0; i < segments.length; i++) {
     const { a, b, dir, from, to } = segments[i];
     const n = normal(dir);
     const left = i === 0 ? add(a, dir, -radius * start.extension) : a;
     const right = i === segments.length - 1 ? add(b, dir, radius * finish.extension) : b;
-    clip([add(left, n, -radius), add(right, n, -radius), add(right, n, radius), add(left, n, radius)], from, to);
+    out.push({ ring: [add(left, n, -radius), add(right, n, -radius), add(right, n, radius), add(left, n, radius)], from, to });
     if (i === segments.length - 1) continue;
     const next = segments[i + 1].dir;
     const turn = Math.atan2(dot(n, next), dot(dir, next));
@@ -240,7 +297,7 @@ export function footprintParts(geometry, radius) {
       const t = angle + turn * j / steps;
       joint.push(add(b, [Math.cos(t), Math.sin(t)], radius));
     }
-    clip(turn < 0 ? joint.reverse() : joint, to, to);
+    out.push({ ring: turn < 0 ? joint.reverse() : joint, from: to, to });
   }
-  return rings;
+  return out;
 }

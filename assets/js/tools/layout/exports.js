@@ -131,6 +131,8 @@ export function createExports(app) {
     const dxf = buildSldDXF(report.model);
     download(`pv-single-line-${stamp()}.dxf`, dxf, 'application/dxf');
   });
+  /** A layout that is pending or in conflict, in the words of the DXF and the sheet. */
+  const layoutNotes = () => (app.layoutStatus?.() || []).map((status) => `${t('ly.p.layoutStatus')}: ${status}`);
   const pvsystButton = $('#ly-x-pvsyst');
   pvsystButton?.addEventListener('click', async () => {
     const { layout } = app;
@@ -140,7 +142,7 @@ export function createExports(app) {
       return;
     }
     const { bounds } = terrainDesign(state, layout, app.electricalSolution, layout.frame);
-    const clearance = heightFromProject(state.mountHeight), project = { ...state.project };
+    const clearance = heightFromProject(state.mountHeight), project = { ...state.project }, status = layoutNotes();
     // the stations as buildings that shade the panels, under the names shown on the plan
     const substations = (state.manualElectrical?.substations || []).map((station) => ({
       ...station, name: app.electricalControls?.names.substation(station) ?? station.name,
@@ -155,7 +157,7 @@ export function createExports(app) {
         terrain = createTerrain(bounds, 1, 1, [0, 0, 0, 0]);
         flat = true;
       }
-      const file = buildPvsyst({ layout, removed, terrain, clearance, project, substations, storage, flat });
+      const file = buildPvsyst({ layout, removed, terrain, clearance, project, substations, storage, flat, status });
       download(`pv-layout-${stamp()}.pvc2`, file, 'application/xml');
       if (flat) toast(t('ly.x.pvsystFlat'));
     } finally {
@@ -187,7 +189,7 @@ export function createExports(app) {
     const { layout } = app;
     const data = {
       ...structuredClone({ sites, roads, origin }),
-      title: t('ly.x.title'), lines: [...app.summaryLines()], modules: [],
+      title: t('ly.x.title'), lines: [...app.summaryLines(), ...layoutNotes()], modules: [],
       names: kmlNames(), electrical: app.electricalSolution, storage: storageObjects(state.storage),
     };
     const removed = new Set(state.removed);
@@ -246,7 +248,7 @@ export function createExports(app) {
     if (BASEMAPS[state.basemap].cors) for (const tl of map.visibleTiles()) { try { c.drawImage(tl.img, tl.x, tl.y, tl.size + 0.5, tl.size + 0.5); } catch { /* skip */ } }
     app.drawOverlay(c, map, true);
     // scale bar + north arrow
-    const sc = app.niceScale(map.metresPerPixel(), 140);
+    const sc = app.niceScale(map.metresPerPixelAcross(), 140);
     const sx = W - sc.px - 24, sy = H - 26;
     c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.moveTo(sx, sy - 4); c.lineTo(sx, sy); c.lineTo(sx + sc.px, sy); c.lineTo(sx + sc.px, sy - 4); c.stroke();
     app.label(c, sc.m >= 1000 ? `${F.plain.format(sc.m / 1000)} km` : `${F.plain.format(sc.m)} m`, sx + sc.px / 2, sy - 11);
