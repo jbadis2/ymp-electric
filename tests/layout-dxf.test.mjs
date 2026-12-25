@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { egsaToWgs, localFrame, planFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
 import { buildLayoutDXF, DXF_ELECTRICAL_LAYERS, DXF_LAYERS } from '../assets/js/tools/layout/export.js';
-import { joinSegments, nearestAci } from '../assets/js/tools/layout/dxf-geometry.js';
+import { joinSegments, nearestAci, unionOutline } from '../assets/js/tools/layout/dxf-geometry.js';
+import { geographicRoads } from '../assets/js/tools/layout/road-junctions.js';
 import { DEFAULTS, fill, tableGeom } from '../assets/js/tools/layout/fill.js';
 import { conductorShape } from '../assets/js/tools/layout/cable-clearance.js';
 import { routeStringCables } from '../assets/js/tools/layout/cable-router.js';
@@ -67,7 +68,7 @@ function parse(dxf) {
   };
   const tables = records(sections.TABLES);
   const layers = new Map(tables.filter((r) => r.type === 'LAYER').map((r) => [r.g[2][0], { color: Number(r.g[62][0]), ltype: r.g[6][0] }]));
-  return { pairs, header, tables, layers, entities: records(sections.ENTITIES), blocks: sections.BLOCKS };
+  return { pairs, header, tables, layers, entities: records(sections.ENTITIES), blocks: records(sections.BLOCKS), objects: records(sections.OBJECTS) };
 }
 
 const xy = (e, k = 10) => [Number(e.g[k][0]), Number(e.g[k + 10][0])];
@@ -82,19 +83,15 @@ const edgeDistance = (p, ring) => Math.min(...ring.map((a, i) => distance(p, a, 
 
 function moduleOutlines(dxf, layer, modules) {
   const entities = on(dxf, layer);
-  assert.equal(entities.length, modules.length * 6);
+  assert.equal(entities.length, modules.length);
   return modules.map((module, index) => {
-    const outline = entities.slice(index * 6, (index + 1) * 6);
-    assert.deepEqual(outline.map(({ type }) => type), [
-      'POLYLINE', 'VERTEX', 'VERTEX', 'VERTEX', 'VERTEX', 'SEQEND',
-    ]);
-    assert.equal(outline[0].g[66][0], '1');
-    assert.equal(outline[0].g[70][0], '1', 'one closed 2D entity');
+    const { type, g } = entities[index];
+    assert.equal(type, 'LWPOLYLINE');
+    assert.equal(g[90][0], '4');
+    assert.equal(g[70][0], '1', 'one closed 2D entity');
+    assert.equal(g[42], undefined, 'straight segments, with no bulge');
     const corners = module.map((point) => wgsToEgsa(...point));
-    return outline.slice(1, -1).map((vertex, i) => {
-      assert.equal(Number(vertex.g[30][0]), 0);
-      assert.equal(vertex.g[42], undefined, 'straight segments, with no bulge');
-      const point = xy(vertex);
+    return pointsOf(entities[index]).map((point, i) => {
       assert.ok(len(point, corners[i]) < 0.00008, `panel ${index}, corner ${i}`);
       return point;
     });
@@ -103,18 +100,20 @@ function moduleOutlines(dxf, layer, modules) {
 
 /** Polylines as point lists: [{ layer, closed, points }]. */
 function polylines(dxf) {
-  const out = [];
-  for (const e of dxf.entities) {
-    if (e.type === 'POLYLINE') out.push({ layer: e.g[8][0], closed: (Number(e.g[70][0]) & 1) === 1, points: [] });
-    else if (e.type === 'VERTEX') out.at(-1).points.push(xy(e));
-  }
-  return out;
+  return dxf.entities.filter(({ type }) => type === 'LWPOLYLINE')
+    .map((e) => ({ layer: e.g[8][0], closed: (Number(e.g[70][0]) & 1) === 1, points: pointsOf(e) }));
+}
+function pointsOf({ g }) { return g[10].map((x, i) => [Number(x), Number(g[20][i])]); }
+/** The closed paths of a HATCH, by their point counts. */
+function pathsOf({ g }) {
+  const points = pointsOf({ g }).slice(1);                  // the first pair is its elevation point
+  return g[93].map((count) => points.splice(0, Number(count)));
 }
 
 test('DXF opens in model space with the active viewport on the plan', () => {
   const dxf = parse(buildLayoutDXF(project()));
   assert.deepEqual(dxf.pairs.at(-1), [0, 'EOF']);
-  assert.equal(dxf.header.$ACADVER[1], 'AC1009');
+  assert.equal(dxf.header.$ACADVER[1], 'AC1015');
   assert.equal(dxf.header.$TILEMODE[70], '1');
   const min = [Number(dxf.header.$EXTMIN[10]), Number(dxf.header.$EXTMIN[20])];
   const max = [Number(dxf.header.$EXTMAX[10]), Number(dxf.header.$EXTMAX[20])];
@@ -135,14 +134,15 @@ test('DXF opens in model space with the active viewport on the plan', () => {
   // Every vertex, solid / line point and text insertion point lies inside $EXTMIN/$EXTMAX.
   let n = 0;
   for (const e of dxf.entities) {
-    if (!['VERTEX', 'TEXT', 'SOLID', 'LINE'].includes(e.type)) continue;
+    if (e.type === 'LWPOLYLINE') for (const [x, y] of pointsOf(e)) assert.ok(x >= min[0] && x <= max[0] && y >= min[1] && y <= max[1], `${x},${y} outside extents`);
+    n++;
+    if (!['TEXT', 'SOLID', 'LINE'].includes(e.type)) continue;
     for (const k of e.type === 'SOLID' ? [10, 11, 12, 13] : e.type === 'LINE' ? [10, 11] : [10]) {
       const [x, y] = xy(e, k);
       assert.ok(x >= min[0] && x <= max[0] && y >= min[1] && y <= max[1], `${e.type} ${x},${y} outside extents`);
     }
-    n++;
   }
-  assert.ok(n > 1000);
+  assert.ok(n > 700);
 });
 
 test('a layout filled before the grid opens with level rows: the view, the cursor and the text turn with true north, the coordinates stay in the grid', () => {
@@ -199,8 +199,8 @@ test('DXF writes the number of each string inside one of its panels', () => {
 
 test('DXF is plain ByLayer line work on named PV layers, without zones, table outlines or module fill', () => {
   const dxf = parse(buildLayoutDXF(project()));
-  assert.equal(dxf.blocks.length, 0, 'no blocks');
-  assert.ok(!dxf.pairs.some(([c, v]) => c === 67 && v.trim() === '1'), 'no paper-space entities');
+  assert.deepEqual(dxf.blocks.map(({ type, g }) => g[2]?.[0] ?? type), ['*Model_Space', 'ENDBLK', '*Paper_Space', 'ENDBLK'], 'no blocks but the two layouts');
+  assert.ok(!dxf.entities.some(({ g }) => g[67]), 'no paper-space entities');
   const layerTable = dxf.tables.find((r) => r.type === 'TABLE' && r.g[2]?.[0] === 'LAYER');
   assert.equal(Number(layerTable.g[70][0]), dxf.layers.size);
   for (const name of ['PV-ZONES', 'PV-TABLES', 'PV-MODULES-FILL', 'PV-ROAD-MARGIN', 'PV-TEXT']) assert.ok(!dxf.layers.has(name), name);
@@ -210,21 +210,16 @@ test('DXF is plain ByLayer line work on named PV layers, without zones, table ou
     assert.ok(color >= 1 && color <= 255, `${name} colour ${color}`);
     assert.ok(ltypes.has(ltype), `${name} linetype ${ltype}`);
   }
-  let open = null;
   for (const e of dxf.entities) {
     const layer = e.g[8]?.[0];
     assert.ok(layer?.startsWith('PV-') && dxf.layers.has(layer), `${e.type} on layer ${layer}`);
-    assert.ok(['POLYLINE', 'VERTEX', 'SEQEND', 'TEXT', 'SOLID', 'LINE'].includes(e.type), e.type);
+    assert.ok(['LWPOLYLINE', 'HATCH', 'TEXT', 'SOLID', 'LINE'].includes(e.type), e.type);
     assert.equal(e.g[62], undefined, 'colour ByLayer');
     assert.equal(e.g[6], undefined, 'linetype ByLayer');
-    if (e.type === 'POLYLINE') { assert.equal(open, null); assert.equal(e.g[66][0], '1'); open = layer; }
-    else if (e.type === 'VERTEX') assert.equal(layer, open);
-    else if (e.type === 'SEQEND') open = null;
-    else assert.equal(open, null);
     if (e.type === 'TEXT') assert.match(e.g[1][0], /^[\x20-\x7e]*$/, 'text is ASCII with \\U+ escapes');
-    if (e.type === 'SOLID') assert.ok([DXF_LAYERS.ROADS_FILL, DXF_LAYERS.NORTH, DXF_LAYERS.SCALE].includes(layer), `no fill on ${layer}`);
+    if (e.type === 'SOLID') assert.ok([DXF_LAYERS.NORTH, DXF_LAYERS.SCALE].includes(layer), `no fill on ${layer}`);
+    if (e.type === 'HATCH') assert.equal(layer, DXF_LAYERS.ROADS_FILL);
   }
-  assert.equal(open, null);
   // Only the two site perimeters are drawn on the boundary layer.
   assert.equal(polylines(dxf).filter((p) => p.layer === DXF_LAYERS.BOUNDARY).length, 2);
   assert.equal(dxf.layers.get(DXF_LAYERS.BOUNDARY).ltype, 'PV-DASHDOT');
@@ -256,7 +251,7 @@ test('DXF preserves the 2 cm gaps on both axes between rotated panels', () => {
   }
 });
 
-test('DXF roads: a grey fill of SOLID triangles covering the road, its outline, no clearance band', () => {
+test('DXF roads: one grey fill covering the road, its outline, no clearance band', () => {
   const p = project();
   const dxf = parse(buildLayoutDXF(p));
   const outline = polylines(dxf).filter(({ layer }) => layer === DXF_LAYERS.ROADS);
@@ -266,14 +261,64 @@ test('DXF roads: a grey fill of SOLID triangles covering the road, its outline, 
     const [x2, y2] = pts[(i + 1) % pts.length];
     return s + x * y2 - x2 * y;
   }, 0)) / 2;
-  const solids = on(dxf, DXF_LAYERS.ROADS_FILL, 'SOLID').map((e) => [10, 11, 12, 13].map((k) => xy(e, k)));
-  assert.ok(solids.length >= 2);
-  for (const s of solids) assert.deepEqual(s[2], s[3], 'triangles (third point repeated)');
-  const filled = solids.reduce((sum, [a, b, c]) => sum + area([a, b, c]), 0);
+  const fills = on(dxf, DXF_LAYERS.ROADS_FILL);
+  assert.deepEqual(fills.map(({ type }) => type), ['HATCH']);
+  assert.equal(fills[0].g[2][0], 'SOLID');
+  assert.equal(pathsOf(fills[0]).length, 1);
+  const filled = area(pathsOf(fills[0])[0]);
   assert.ok(Math.abs(filled - area(outline[0].points)) < 0.01, `${filled} vs ${area(outline[0].points)}`);
   assert.ok(Math.abs(area(outline[0].points) - 4 * 110) < 2, 'the 4 m road, not its clearance');
   const { color } = dxf.layers.get(DXF_LAYERS.ROADS_FILL);
   assert.ok(color === 8 || color === 9 || color >= 250, 'grey');
+});
+
+test('DXF roads that meet: each is one fill and its own outline in a group, and together they are the joined roads', () => {
+  const site = rect(-60, -65, 120, 130), at = (points, width = 5, more = {}) => ({ points: LL(points), width, offset: 1, ...more });
+  const p = project({ sites: [LL(site)], modules: [], roads: [
+    at(site, 5, { shift: -2.5, closed: true }), at([[-60, 0], [60, 4]]), at([[0, 2], [10, 65]], 4), at([[-30, -40], [-30, 40]], 4), at([[80, 0], [80, 30]], 4)] });
+  const dxf = parse(buildLayoutDXF(p));
+  const fills = on(dxf, DXF_LAYERS.ROADS_FILL), lines = on(dxf, DXF_LAYERS.ROADS), groups = dxf.objects.filter(({ type }) => type === 'GROUP');
+  assert.equal(fills.length, 5, 'one fill per road');
+  assert.equal(pathsOf(fills[0]).length, 2, 'the loop is empty in the middle');
+  const names = dxf.objects.find(({ g }) => g[3]?.[0] === 'PV-ROAD-1');
+  assert.deepEqual(names.g[3], [1, 2, 3, 4, 5].map((n) => `PV-ROAD-${n}`));
+  assert.deepEqual(names.g[350], groups.map(({ g }) => g[5][0]));
+  const members = groups.map(({ g }) => g[340]);
+  assert.deepEqual(members.map(([first]) => first), fills.map(({ g }) => g[5][0]), 'each group starts with its fill');
+  assert.deepEqual(members.flat().sort(), [...fills, ...lines].map(({ g }) => g[5][0]).sort(), 'every piece in one group');
+
+  const { surfaces } = geographicRoads(p.roads, p.sites, origin);
+  const outline = surfaces.flatMap(({ body, outlined }) => {
+    const rings = body.map((ring) => ring.map((q) => wgsToEgsa(...q)));
+    return outlined ? rings : unionOutline(rings).map(({ points }) => points);
+  });
+  const length = (points) => points.slice(1).reduce((sum, q, i) => sum + len(q, points[i]), 0);
+  const around = outline.reduce((sum, ring) => sum + length([...ring, ring[0]]), 0);
+  const drawn = polylines(dxf).filter(({ layer }) => layer === DXF_LAYERS.ROADS);
+  assert.ok(Math.abs(drawn.reduce((sum, { points, closed }) => sum + length(closed ? [...points, points[0]] : points), 0) - around) < 0.02, 'no line across a junction');
+  for (const { points } of drawn) for (const q of points) assert.ok(Math.min(...outline.map((ring) => edgeDistance(q, ring))) < 0.001);
+
+  const inside = ([x, y], ring) => ring.reduce((odd, [x1, y1], i) => {
+    const [x2, y2] = ring[(i + 1) % ring.length];
+    return (y1 > y) !== (y2 > y) && x < ((x2 - x1) * (y - y1)) / (y2 - y1) + x1 ? !odd : odd;
+  }, false);
+  const odd = (q, rings) => rings.filter((ring) => inside(q, ring)).length % 2 === 1;
+  const paths = fills.map(pathsOf);
+  for (let x = -64.137; x < 86; x += 1.713) for (let y = -68.219; y < 68; y += 1.717) {     // off the seams between the fills
+    const q = wgsToEgsa(...LL([[x, y]])[0]);
+    if (Math.min(...outline.map((ring) => edgeDistance(q, ring))) < 0.01) continue;
+    assert.equal(paths.some((rings) => odd(q, rings)), odd(q, outline), `fill at ${x}, ${y}`);
+  }
+});
+
+test('DXF for AutoCAD 2000: every handle is its own, below the seed, and every owner and member exists', () => {
+  const dxf = parse(buildLayoutDXF(project()));
+  const records = [...dxf.tables, ...dxf.blocks, ...dxf.entities, ...dxf.objects].filter(({ type }) => type !== 'ENDTAB');
+  const handles = records.map(({ type, g }) => (type === 'DIMSTYLE' ? g[105] : g[5])[0]);
+  const known = new Set(handles);
+  assert.equal(known.size, handles.length);
+  assert.ok(Math.max(...handles.map((h) => parseInt(h, 16))) < parseInt(dxf.header.$HANDSEED[5], 16));
+  for (const { type, g } of records) for (const code of [330, 340, 350, 390]) for (const to of g[code] || []) assert.ok(to === '0' || known.has(to), `${type} ${code} ${to}`);
 });
 
 test('DXF info block, north arrow and scale bar sit beside the plan at plot-scale sizes', () => {
@@ -296,7 +341,7 @@ test('DXF info block, north arrow and scale bar sit beside the plan at plot-scal
   const bar = on(dxf, DXF_LAYERS.SCALE, 'TEXT').map((t) => t.g[1][0]);
   assert.match(bar.at(-1), /^\d+(\.\d)? m$/);
   for (const e of [...on(dxf, DXF_LAYERS.NORTH), ...on(dxf, DXF_LAYERS.SCALE)]) {
-    if (e.g[10] && e.type !== 'POLYLINE') assert.ok(xy(e)[0] > plan);
+    if (e.g[10]) assert.ok(xy(e)[0] > plan);
   }
 });
 
@@ -350,11 +395,11 @@ test('electrical DXF: equipment symbols with labels, cables per inverter on thei
   for (const layer of [`${DC}-INV-3`, `${AC}-INV-3`, `${AC}-INV-8`, TRENCHES]) {
     const records = on(dxf, layer);
     // the DC path is one straight run: its middle vertex goes
-    const vertices = layer.startsWith(DC) ? ['VERTEX', 'VERTEX'] : ['VERTEX', 'VERTEX', 'VERTEX'];
-    assert.deepEqual(records.map(({ type }) => type), ['POLYLINE', ...vertices, 'SEQEND']);
+    assert.deepEqual(records.map(({ type }) => type), ['LWPOLYLINE']);
+    assert.equal(pointsOf(records[0]).length, layer.startsWith(DC) ? 2 : 3);
     assert.equal(Number(records[0].g[70][0]) & 1, 0, 'conductor is an open polyline');
     const [x, y] = wgsToEgsa(...(layer.startsWith(DC) ? dcPath : tail)[0]);
-    assert.ok(len(xy(records[1]), [x, y]) < 0.0001);
+    assert.ok(len(xy(records[0]), [x, y]) < 0.0001);
   }
   const label = (layer, s) => on(dxf, layer, 'TEXT').find((e) => e.g[1][0] === s);
   for (const [layer, name, at] of [[INVERTERS, 'INV-3', point], [OUTLET, 'AC panel', outlet]]) {
@@ -364,7 +409,7 @@ test('electrical DXF: equipment symbols with labels, cables per inverter on thei
     const [x, y] = wgsToEgsa(...at);
     const [tx, ty] = xy(text, 11);
     assert.ok(Math.abs(tx - x) < 1e-3 && ty > y, 'label above the symbol');
-    assert.ok(on(dxf, layer, 'POLYLINE').length >= 1);
+    assert.ok(on(dxf, layer, 'LWPOLYLINE').length >= 1);
   }
   assert.equal(on(dxf, OUTLET, 'SOLID').length, 1);
   const [x, y] = wgsToEgsa(...outlet);
@@ -438,8 +483,8 @@ test('electrical DXF opens on shared routes and retains the detailed layers', ()
     assert.ok(dxf.layers.get(layer).color < 0 && on(dxf, layer).length, layer);
   }
   const routes = (layer) => polylines(dxf).filter((entry) => entry.layer === layer).map(({ points }) => points);
-  for (const layer of [DC_ROUTES, AC_ROUTES]) for (const { g } of on(dxf, layer, 'POLYLINE')) {
-    assert.ok(Number(g[40][0]) > 0.05 && g[40][0] === g[41][0], 'routes have a width');
+  for (const layer of [DC_ROUTES, AC_ROUTES]) for (const { g } of on(dxf, layer, 'LWPOLYLINE')) {
+    assert.ok(Number(g[43][0]) > 0.05, 'routes have a width');
   }
   const [dc] = routes(DC_ROUTES);
   assert.ok(len(dc[0], wgsToEgsa(...string)) < 0.001);

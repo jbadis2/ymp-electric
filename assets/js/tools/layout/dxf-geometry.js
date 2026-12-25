@@ -234,6 +234,18 @@ function cutsOn(p, q, a, b, eps) {
  * polylines: [{ points, closed }].
  */
 export function unionOutline(rings, eps = 1e-9) {
+  let first = null;
+  for (const side of SIDES) {
+    const out = outlineOnce(rings, eps, side);
+    if (out.every(({ closed }) => closed)) return out;
+    first ??= out;
+  }
+  return first;
+}
+// How far beside an edge the union is looked for (metres): where two edges run closer than that, another one tells them apart.
+const SIDES = [1e-5, 1e-6, 1e-4, 1e-7, 1e-3];
+
+function outlineOnce(rings, eps, side) {
   const list = rings.map((r) => cleanRing(r, 1e-7)).filter((r) => r.length >= 3);
   if (!list.length) return [];
   const [ox, oy] = list[0][0];
@@ -264,7 +276,7 @@ export function unionOutline(rings, eps = 1e-9) {
       }
       ts.sort((x, y) => x - y);
       const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      const n = [-(q[1] - p[1]) / len, (q[0] - p[0]) / len], d = 1e-5;
+      const n = [-(q[1] - p[1]) / len, (q[0] - p[0]) / len], d = side;
       for (let k = 1; k < ts.length; k++) {
         if ((ts[k] - ts[k - 1]) * len < 1e-7) continue;
         const at = (t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];

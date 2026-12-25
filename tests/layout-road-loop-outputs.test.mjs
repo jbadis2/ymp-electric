@@ -168,11 +168,10 @@ for (const [name, item] of Object.entries(cases)) {
     let on = null;
     for (let i = 0; i + 1 < lines.length; i += 2) {
       const [code, value] = [lines[i].trim(), lines[i + 1]];
-      if (code === '0' && value === 'POLYLINE') on = { layer: null, points: [] };
-      else if (code === '0' && value === 'SEQEND') { if (on?.layer === DXF_LAYERS.ROADS) outlines.push(on.points); on = null; }
-      else if (code === '0' && value === 'VERTEX' && on) on.points.push([]);
-      else if (code === '8' && on && !on.points.length) on.layer = value;
-      else if ((code === '10' || code === '20') && on?.points.length) on.points.at(-1).push(Number(value));
+      if (code === '0') on = value === 'LWPOLYLINE' ? [] : null;
+      else if (code === '8' && on && value === DXF_LAYERS.ROADS) outlines.push(on);
+      else if (code === '10') on?.push([Number(value)]);
+      else if (code === '20') on?.at(-1).push(Number(value));
     }
     assert.equal(outlines.length, item.road.closed ? 2 : 1, 'one outline, and one for the hole of a loop');
     const ring = (points) => toLocal(points.map(([E, N]) => { const p = egsaToWgs(E, N); return Array.isArray(p) ? p : [p.lon, p.lat]; }));
@@ -334,8 +333,8 @@ test('roads without shift and closed give the same output as before those existe
     { points: [[-50, -10], [-10, -8], [12, 14], [50, 12]], width: 5, offset: 1 }, { points: [[-10, -8], [4, -30]], width: 3.5, offset: 0 },
   ]);
   const digests = Object.fromEntries(Object.entries(plainOutputs(app)).map(([key, text]) => [key, createHash('sha1').update(text).digest('hex').slice(0, 12)]));
-  // taken with the code of 292bed8; the KML since it leaves out zones and clearances
+  // taken with the code of 292bed8; the KML since it leaves out zones and clearances, the DXF since it is of AutoCAD 2000
   assert.deepEqual(digests, {
-    link: 'fa294132bff4', file: '5711aa86202d', panels: '19a4e6ff0f51', cables: 'bd135ffb3d38', dxf: 'ab1c17405947', kml: 'd66fbd97416b',
+    link: 'fa294132bff4', file: '5711aa86202d', panels: '19a4e6ff0f51', cables: 'bd135ffb3d38', dxf: '56ef704461bf', kml: 'd66fbd97416b',
   });
 });

@@ -314,7 +314,7 @@ test('the DXF has the bridge once on the DC routes and once on its own layer', (
     electrical: manualElectricalLayers(solution), cableOverview: true,
   });
   const entities = dxf.slice(dxf.indexOf('2\r\nENTITIES'));
-  const lines = (layer) => entities.split(`0\r\nPOLYLINE\r\n8\r\n${layer}\r\n`).length - 1;
+  const lines = (layer) => entities.split(`\r\n8\r\n${layer}\r\n100\r\nAcDbPolyline\r\n`).length - 1;
   assert.equal(lines('PV-DC-ROUTES'), 1);
   assert.equal(lines('PV-DC-BRIDGE'), 1);
   assert.equal(lines('PV-DC-STRING'), 2, 'the links of each table, not across the aisle');

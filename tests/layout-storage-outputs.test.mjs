@@ -213,7 +213,7 @@ function parseDxf(dxf) {
 }
 const plain = (s) => s.replace(/\\U\+([0-9A-F]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
 
-test('DXF R12: PV-STORAGE holds each outline at its exact place and scale and its name inside it', (context) => {
+test('DXF: PV-STORAGE holds each outline at its exact place and scale and its name inside it', (context) => {
   context.after(() => setLang('el'));
   setLang('el');
   const data = { sites, zones: [], roads: [], origin, modules: [] };
@@ -221,15 +221,15 @@ test('DXF R12: PV-STORAGE holds each outline at its exact place and scale and it
   assert.doesNotMatch(dxf, /[^\x00-\x7f]/);
   assert.doesNotMatch(dxf, /KEEPOUT/);
   const records = parseDxf(dxf);
-  assert.equal(records[0].g[1][0], 'AC1009');
+  assert.equal(records[0].g[1][0], 'AC1015');
   assert.equal(records.filter(({ type, g }) => type === 'LAYER' && g[2][0] === 'PV-STORAGE').length, 1);
   const own = records.filter(({ g }) => g[8]?.[0] === 'PV-STORAGE');
-  assert.deepEqual([...new Set(own.map(({ type }) => type))].sort(), ['POLYLINE', 'SEQEND', 'TEXT', 'VERTEX']);
-  const [corners, texts] = ['VERTEX', 'TEXT'].map((type) => own.filter((r) => r.type === type));
-  assert.equal(corners.length, 16);
-  const all = records.filter(({ type }) => type === 'VERTEX').map(({ g }) => Number(g[10][0]));
+  assert.deepEqual([...new Set(own.map(({ type }) => type))].sort(), ['LWPOLYLINE', 'TEXT']);
+  const [outlines, texts] = ['LWPOLYLINE', 'TEXT'].map((type) => own.filter((r) => r.type === type));
+  assert.deepEqual(outlines.map(({ g }) => g[90][0]), ['4', '4', '4', '4']);
+  const all = records.filter(({ type }) => type === 'LWPOLYLINE').flatMap(({ g }) => g[10].map(Number));
   SPEC.forEach((spec, i) => {
-    const ring = corners.slice(4 * i, 4 * i + 4).map(({ g }) => [Number(g[10][0]), Number(g[20][0])]);
+    const { g } = outlines[i], ring = g[10].map((x, k) => [Number(x), Number(g[20][k])]);
     const [E, N] = wgsToEgsa(...items[i].point);
     const side = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
     near2([(ring[0][0] + ring[2][0]) / 2, (ring[0][1] + ring[2][1]) / 2], [E, N], 1e-3);

@@ -13,8 +13,8 @@ const roads = [{ points: [[0, -20], [0, 20]].map(toLonLat), width: 6, offset: 2 
 test('DXF draws only the road with its fill; KML the road alone', () => {
   const project = { sites, zones: [], roads, origin, tables: [], modules: [], lines: [] };
   const dxf = buildLayoutDXF(project);
-  assert.ok(dxf.includes(`POLYLINE\r\n8\r\n${DXF_LAYERS.ROADS}\r\n`));
-  assert.ok(dxf.includes(`SOLID\r\n8\r\n${DXF_LAYERS.ROADS_FILL}\r\n`));
+  assert.ok(dxf.includes(`8\r\n${DXF_LAYERS.ROADS}\r\n100\r\nAcDbPolyline\r\n`));
+  assert.ok(dxf.includes(`8\r\n${DXF_LAYERS.ROADS_FILL}\r\n100\r\nAcDbHatch\r\n`));
   assert.ok(!dxf.includes('PV-ROAD-MARGIN'), 'no clearance band in CAD');
   const kml = buildLayoutKML({
     ...project, title: 'Road test',

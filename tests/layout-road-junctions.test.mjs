@@ -212,7 +212,7 @@ test('DXF, KML, sheet and 3D carry the same junction', () => {
 
   const project = { sites, zones: [], roads, origin, tables: [], modules: [], lines: [] };
   const dxf = buildLayoutDXF(project);
-  assert.equal(dxf.split(`POLYLINE\r\n8\r\n${DXF_LAYERS.ROADS}\r\n`).length - 1, 1, 'one outline for both roads');
+  assert.equal(dxf.split(`8\r\n${DXF_LAYERS.ROADS_FILL}\r\n100\r\nAcDbHatch\r\n`).length - 1, 2, 'one fill per road');
   const kml = buildLayoutKML({ ...project, title: 'T' });
   const polygons = kml.split('<styleUrl>#road</styleUrl>').slice(1).map((part) => part.split('</Placemark>')[0].split('<Polygon>').length - 1);
   assert.deepEqual(polygons, parts.map(({ body }) => body.length));
@@ -353,4 +353,14 @@ test('the outlines of a network close, also after the way to degrees and back', 
       for (const { closed } of unionOutline(body.map((ring) => ring.map((p) => frame.toLocal(...p))))) assert.ok(closed, `network ${k} is open`);
     }
   }
+});
+
+test('two edges a hundredth of a millimetre apart do not break the joined outline', () => {
+  const site = [[45.97437240337553, -8.94137900404382], [-8.009512232808166, 54.11394882093745], [-73.82857919977042, 19.64949058055912], [14.746103832418349, -31.995976476373716]];
+  const { surfaces } = roadNetwork([
+    { points: site, width: 4, offset: 0, shift: -2, closed: true },
+    { points: [[-57.48276842448253, 10.118698451014739], [-26.22326219337156, -8.107860795814032]], width: 6, offset: 0 },
+    { points: [[-37.14035708100469, 38.86033147450252], [-39.105600235568026, -0.5965231007342788]], width: 3, offset: 0 },
+  ], [site]);
+  assert.deepEqual(surfaces.map(({ outlined }) => outlined), [true]);
 });
