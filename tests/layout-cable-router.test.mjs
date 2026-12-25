@@ -71,7 +71,7 @@ test('a string exits through the facing table end when the inverter is beside it
   assert.equal(length([negative, ...run.negative, inverter]), 1.5);
 });
 
-test('equal-length routes follow the table edge before crossing the open aisle', () => {
+test('with the inverter beyond the end, a string leaves by the end of its table, not by the aisle', () => {
   const positive = [2, 3.5], negative = [3, 3.5], inverter = [8, 7];
   const run = routeStringCables({
     tables: [table('a', 0, 0)],
@@ -82,12 +82,11 @@ test('equal-length routes follow the table edge before crossing the open aisle',
     const points = [start, ...run[kind], inverter];
     assert.ok(orthogonal(points));
     assert.equal(length(points), inverter[0] - start[0] + inverter[1] - start[1]);
-    assert.ok(run[kind][0][1] > 4 && run[kind][0][1] < 4.2, 'run starts beside the table');
-    assert.ok(run[kind][1][1] === run[kind][0][1], 'run stays beside the table until it lines up with the inverter');
+    assert.ok(points.length <= 4, 'two corners at the most');
   }
 });
 
-test('a cable in a gap follows the edge of the tables instead of the centre of the gap', () => {
+test('a cable in a gap or an aisle runs in the middle of it', () => {
   const tables = field();
   const positive = [9.5, 2], negative = [9, 2], inverter = [10.5, 20];
   const run = routeStringCables({
@@ -99,8 +98,8 @@ test('a cable in a gap follows the edge of the tables instead of the centre of t
   assert.equal(length(points), 19);
   assert.ok(points.some(([x, y], i) => {
     const next = points[i + 1];
-    return x > 10 && x < 10.2 && next?.[0] === x && next[1] - y >= 12;
-  }), 'long run beside the left row ends');
+    return x === 10.5 && next?.[0] === x && next[1] - y >= 12;
+  }), 'long run in the middle of the gap');
 });
 
 const signedRoadOffset = ([x, y], slope) => x - slope * y;
@@ -193,9 +192,8 @@ test('staggered tables share one crossing per inverter, including across split s
       }
       assert.deepEqual(stations.map((values) => values.size), [1, 1]);
       assert.notEqual([...stations[0]][0], [...stations[1]][0]);
-      // The more oblique road adds some distance, but no trips around the far ends of the rows.
-      // (Cables leave by the table ends, under the modules, so the steep stagger costs a little more.)
-      const lengthLimit = slope === 0.3 ? 1.03 : 1.12;
+      // No cable squeezes through the 8 cm between a table and the road: some go round the far end instead.
+      const lengthLimit = 1.3;
       assert.ok(total <= unconstrainedTotal * lengthLimit, `${slope}: ${total.toFixed(2)} m vs ${unconstrainedTotal.toFixed(2)} m`);
     }
   }
@@ -240,8 +238,8 @@ const slantedField = (slope) => {
   }
   return { tables, strings, inverters: new Map([[0, [40 + slope * 47 - 2, 47]]]) };
 };
-// past the run on its own table: along the row, or across to the line of its other conductor and then along
-const clearOfTables = (points, tables) => points.slice(Math.abs(points[1][0] - points[0][0]) < 1e-6 && Math.abs(points[1][1] - points[0][1]) < 3.1 ? 3 : 2).every((p) => !tables.some((box) => crossesTable(points[points.indexOf(p) - 1], p, box)));
+// no table but its own
+const clearOfTables = (points, tables, own) => points.slice(1).every((p, i) => !tables.some((box) => box.id !== own && crossesTable(points[i], p, box)));
 
 test('beside a slanted trench the cables run straight in it, not in steps', () => {
   for (const slope of [-0.8, 0.6]) {
@@ -251,7 +249,7 @@ test('beside a slanted trench the cables run straight in it, not in steps', () =
     for (const string of strings) for (const kind of ['positive', 'negative']) {
       const points = pathFor(runs, string, kind, inverters);
       assert.ok(squareOrAlong(points, slope), `${slope} ${string.key} ${kind}`);
-      assert.ok(clearOfTables(points, tables), `${slope} ${string.key} ${kind} avoids the tables`);
+      assert.ok(clearOfTables(points, tables, string.key), `${slope} ${string.key} ${kind} avoids the tables`);
       assert.ok(points.length <= 7, `${string.key} ${kind}: ${points.length - 2} corners`);
     }
     const far = pathFor(runs, strings[0], 'positive', inverters);
@@ -273,7 +271,7 @@ test('without a trench the cables follow the slanted road or the site edge, clea
     for (const string of strings) for (const kind of ['positive', 'negative']) {
       const points = pathFor(runs, string, kind, inverters);
       assert.ok(squareOrAlong(points, slope));
-      assert.ok(clearOfTables(points, tables));
+      assert.ok(clearOfTables(points, tables, string.key));
       assert.ok(points.every((p) => side(p) < 0.52 / Math.hypot(1, slope) + 0.01), 'stays on its side');
     }
     const far = pathFor(runs, strings[0], 'positive', inverters);

@@ -9,9 +9,11 @@ const tables = [0, 1, 2].flatMap((row) => [0, 1, 2].map((col) => box(`${row}${co
 const index = tableIndex(tables);
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`);
 
-test('a cable may run along its own row, never under the tables of another', () => {
+test('a DC cable runs only under the tables of its own string', () => {
   const own = new Set(['00']);
-  near(foreignMetres([[2, 1], [32, 1], [32, 12]], index, own), 0);                 // on along the row, then down at its end
+  near(foreignMetres([[2, 1], [32, 1], [32, 12]], index, own), 20);                // on along the row: under the two next tables
+  near(foreignMetres([[2, 1], [32, 1], [32, 12]], index, new Set(['00', '01', '02'])), 0);   // all three are its own
+  near(foreignMetres([[2, 1], [32, 1], [32, 12]], index, new Set(), { along: true }), 0);    // AC on the structures of the row
   near(foreignMetres([[2, 1], [2, 5.5], [32, 5.5]], index, own), 0);                // off its own table into the aisle
   near(foreignMetres([[2, 1], [2, 13]], index, own), 4);                            // straight on under the row behind
   near(foreignMetres([[2, 1], [10.2, 1], [10.2, 5], [10.2, 20]], index, own), 0);  // through the gap between tables
@@ -22,6 +24,14 @@ test('the table that carries the inverter counts as its own', () => {
   const own = new Set(['00']);
   near(foreignMetres([[2, 1], [2, 5.5], [15, 5.5], [15, 8]], index, own), 0);
   near(foreignMetres([[2, 1], [2, 5.5], [15, 5.5], [15, 8]], tableIndex(tables.filter(({ id }) => id !== '11')), own), 0);
+});
+
+test('modules side by side in a continuous row are one table', () => {
+  const modules = Array.from({ length: 20 }, (_, i) => box(`m${i}`, i * 1.02, 0, 1, 4)).concat(box('next', 21.4, 0, 1, 4), box('back', 5, 7, 1, 4));
+  const line = [[0.5, 1], [21, 1], [21, 5.5], [5.5, 5.5], [5.5, 8]], own = new Set(['m0', 'm1']);
+  near(foreignMetres(line, tableIndex(modules, { continuous: true }), own), 0);                   // its own row, and the table of the inverter
+  assert.ok(foreignMetres(line, tableIndex(modules), own) > 17);
+  near(foreignMetres([[0.5, 1], [23, 1]], tableIndex(modules, { continuous: true }), own), 1);  // the row after a gap is another one
 });
 
 test('lanes are drawn in the free width: off the table edge, in order, never folded', () => {
@@ -72,17 +82,18 @@ test('no cable changes row through a 5 cm gap', () => {
     const points = runs.get('s')[side];
     for (let i = 1; i < points.length; i++) {
       const [a, b] = [points[i - 1], points[i]];
-      if (Math.abs(b[1] - a[1]) > 4) assert.ok(a[0] < 0 || a[0] > 30.1, `${side} crosses at x ${a[0]}`);
+      if (Math.max(a[1], b[1]) > 7.5 && Math.abs(b[1] - a[1]) > 4) assert.ok(a[0] < 0 || a[0] > 30.1, `${side} crosses at x ${a[0]}`);
     }
   }
 });
 
-test('+ and − of a U string leave on one line; each still ends at its own terminal', () => {
+test('+ and − of a U string each go back along their own line of modules and meet at the end of the table', () => {
   const run = routeStringCables({
     tables: [tables[0]], inverters: new Map([[0, [20, 6]]]),
     strings: [{ key: 's', inverter: 0, positive: { tableId: '00', point: [1, 1] }, negative: { tableId: '00', point: [1, 3] } }],
   }).get('s');
-  const exit = (line) => line.find(([x]) => x > 10)[1];
-  near(exit(run.positive), exit(run.negative));
-  for (const [kind, y] of [['positive', 1], ['negative', 3]]) assert.ok(Math.abs(run[kind][0][0] - 1) < 1e-6 || Math.abs(run[kind][0][1] - y) < 1e-6);
+  // beside the wires of the string itself: no loop is left open under the table
+  for (const [kind, y] of [['positive', 1], ['negative', 3]]) assert.ok(run[kind][0][0] > 10 && Math.abs(run[kind][0][1] - y) < 1e-6);
+  assert.deepEqual(run.positive.at(-1), run.negative.at(-1));
+  assert.ok(run.positive[0][0] <= 12 + 1e-6, 'they meet within 2 m of the end');
 });

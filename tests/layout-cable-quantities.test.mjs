@@ -53,21 +53,21 @@ test('E5: the router leaves a west-end terminal along its line to the table end 
   const inverter = [20, 6];
   const strings = [{ key: 's', inverter: 0, positive: { tableId: 'T1', point: [0.567, L0] }, negative: { tableId: 'T1', point: [0.567, L1] } }];
   const run = routeStringCables({ tables, strings, inverters: new Map([[0, inverter]]), ...GEOMETRY, trench: 0.7 }).get('s');
-  // + and − leave together on one line of modules: the one that joins goes across its own table first
+  // + and − each go along their own line of modules and meet beyond the end of the table
   for (const [kind, start] of [['positive', [0.567, L0]], ['negative', [0.567, L1]]]) {
     const first = run[kind].find(([x]) => x > W);
-    assert.ok(first[0] > W && Math.abs(first[1] - run.positive.find(([x]) => x > W)[1]) < 1e-6, `${kind} leaves by the east end along its line: ${first}`);
+    assert.ok(Math.abs(first[1] - start[1]) < 1e-6, `${kind} leaves by the east end along its line: ${first}`);
     const len = homeRunLength([start, ...run[kind], inverter], all, S).total;
     const e4 = homeRunLength([start, [0.567, 4.45], [17, 4.45], [17, 6], inverter], all, S).total;
     assert.ok(len < e4, `${kind}: ${len.toFixed(2)} < ${e4.toFixed(2)}`);
   }
-  // a terminal in the middle of a 2-row field: never out by the long edge into the aisle
+  // with a neighbour 0.5 m away in the row: out by the gap, never on under the neighbour
   const field = [T1, T3, { id: 'T2', corners: box(W + 0.5, 0, W, A) }];
   const mid = routeStringCables({
     tables: field, inverters: new Map([[0, [2 * W + 3, 6]]]), ...GEOMETRY,
     strings: [{ key: 'm', inverter: 0, positive: { tableId: 'T1', point: [0.567, L1] }, negative: { tableId: 'T1', point: [0.567, L0] } }],
   }).get('m');
-  assert.ok(mid.positive[0][0] > 2 * W, 'across the 0.5 m gap on the structure, to the end of the row');
+  assert.ok(mid.positive.every(([x, y]) => !(x > W + 0.5 && x < 2 * W + 0.5 && y > 0 && y < A)) && Math.abs(mid.positive[0][0] - W - 0.25) < 1e-6, 'into the middle of the gap');
 });
 
 test('E7: the bridge across the aisle', () => {

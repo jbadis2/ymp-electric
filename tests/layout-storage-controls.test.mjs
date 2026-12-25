@@ -358,10 +358,10 @@ test('a link keeps the names, also with its own separators in them, and opens wi
 
 test('no free place for a copy is said; the ids never run out; cables hear of the tables that give way', (context) => {
   const { app, state, press, click, toasts } = setup(context), heard = [];
-  app.electricalControls.followBlocked = (before) => heard.push([before.size, app.layout.blocked.size]);
+  app.electricalControls.followBlocked = () => heard.push(app.layout.blocked.size);
   press('container'); click(0, 0);
   assert.equal(heard.length, 1);
-  assert.ok(heard[0][0] === 0 && heard[0][1] > 0);
+  assert.ok(heard[0] > 0);
   app.insideAoi = () => false;
   toasts.length = 0;
   press('copy');

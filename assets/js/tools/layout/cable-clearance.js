@@ -1,9 +1,10 @@
 /**
  * PV Layout — what a cable may do near the tables, for every cable of the plan.
  *
- * On the structure a cable runs along its own table and, along the row, on to the next
- * tables across gaps of up to 1 m. It changes row in the ground, at a row end or through a
- * gap. Anything else would pass under the tables of others: foreignMetres() measures it.
+ * A DC cable runs only under the tables of its own string (a row of modules without gaps
+ * is one table) and under the one that carries its inverter, on the last stretch. An AC cable
+ * may also run on along the row, across gaps of up to 1 m. Anything else would pass under
+ * the tables of others: foreignMetres() measures it.
  * laneRoom() and conductorShape() keep the + and − lines, drawn side by side, in the free
  * width beside the measured route. Pure geometry in the local metric frame.
  */
@@ -12,6 +13,7 @@ import { laneShape } from './cable-graphics.js?v=__BUILD__';
 import { routeStringCables } from './cable-router.js?v=__BUILD__';
 
 const ALONG = 0.15;       // sine of the largest angle to the rows that still runs along them, from purlin to purlin
+const TOUCHING = 0.1;     // m: modules of a continuous row this close stand on one structure
 const REACH = 6;          // m beside a route in which tables matter for the drawing
 const MARGIN = 0.03;      // m kept between a drawn conductor and a table edge
 
@@ -21,10 +23,19 @@ const segmentDistance = (p, a, b) => {
   return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
 };
 
-/** The tables of a layout, ready to be asked for by place. */
-export function tableIndex(tables = []) {
-  const near = spatialIndex(tableFrames(tables));
-  return { near, at: (p) => near(p, p).find((f) => insideFrame(p, f)) || null };
+/** The tables of a layout, ready to be asked for by place; `continuous`: modules side by side in a row are one table. */
+export function tableIndex(tables = [], { continuous = false } = {}) {
+  const frames = tableFrames(tables), near = spatialIndex(frames), rows = new Map();
+  if (continuous) {
+    const ends = [];
+    for (const f of [...frames].sort((a, b) => a.v0 - b.v0 || a.u0 - b.u0)) {
+      const row = ends.find((r) => Math.abs(r.v0 - f.v0) < TOUCHING && Math.abs(r.v1 - f.v1) < TOUCHING && f.u0 - r.u1 < TOUCHING && f.u0 > r.u0);
+      if (row) row.u1 = Math.max(row.u1, f.u1);
+      else ends.push({ id: f.id, u0: f.u0, u1: f.u1, v0: f.v0, v1: f.v1 });
+      rows.set(f.id, (row || ends.at(-1)).id);
+    }
+  }
+  return { near, at: (p) => near(p, p).find((f) => insideFrame(p, f)) || null, structure: (id) => rows.get(id) ?? id };
 }
 
 const alongRow = ({ pieces }, { n }) => pieces.every(({ a, b }) => {
@@ -32,15 +43,15 @@ const alongRow = ({ pieces }, { n }) => pieces.every(({ a, b }) => {
   return Math.abs(dx * n[0] + dy * n[1]) <= ALONG * Math.hypot(dx, dy) + 1e-6;
 });
 
-/** Which runs lie on tables the cable may use, walking from its first point. */
-function allowedRuns(runs, own, host) {
+/** Which runs lie on tables the cable may use, walking from its first point; `along`: also on along the row. */
+function allowedRuns(runs, isOwn, along) {
   let row = null;                                    // the table whose structure carries the cable here
   return runs.map((run, i) => {
     if (!run.table) {
-      if (row && !(run.plan <= CABLE_CONSTANTS.structureGap + 1e-6 && alongRow(run, row))) row = null;
+      if (row && !(along && run.plan <= CABLE_CONSTANTS.structureGap + 1e-6 && alongRow(run, row))) row = null;
       return true;
     }
-    const allowed = own.has(run.table.id) || (i === 0 && run.table === host)
+    const allowed = isOwn(run.table) || (along && i === 0)
       || Boolean(row && alongRow({ pieces: run.pieces.slice(0, 1) }, row));
     row = allowed ? run.table : null;
     return allowed;
@@ -50,12 +61,21 @@ function allowedRuns(runs, own, host) {
 /**
  * Metres of a cable under tables it has no business under. `own`: ids of the tables of its
  * string; the tables that carry its two ends (an inverter on a table) count as its own there.
+ * `along`: it may run on along the row to the next tables (AC).
  */
-export function foreignMetres(points, index, own = new Set()) {
-  const runs = routeRuns(points, index.near);
-  if (!runs.some(({ table }) => table && !own.has(table.id))) return 0;
-  const there = allowedRuns(runs, own, index.at(points[0]));
-  const back = allowedRuns([...runs].reverse().map((run) => ({ ...run, pieces: [...run.pieces].reverse() })), own, index.at(points.at(-1))).reverse();
+export function foreignMetres(points, index, own = new Set(), { along = false } = {}) {
+  const runs = routeRuns(points, index.near), mine = new Set([...own].map(index.structure));
+  const isOwn = (table) => mine.has(index.structure(table.id));
+  if (!runs.some(({ table }) => table && !isOwn(table))) return 0;
+  // the table of the inverter, whole: in a continuous row it is many modules
+  const walk = (list, end) => {
+    const host = index.at(end), row = host && index.structure(host.id);
+    let on = Boolean(host);
+    const carried = list.map(({ table, plan }) => { on = on && (table ? index.structure(table.id) === row : plan < TOUCHING); return on; });
+    return allowedRuns(list, isOwn, along).map((ok, i) => ok || carried[i]);
+  };
+  const there = walk(runs, points[0]);
+  const back = walk([...runs].reverse().map((run) => ({ ...run, pieces: [...run.pieces].reverse() })), points.at(-1)).reverse();
   return runs.reduce((sum, run, i) => sum + (there[i] || back[i] ? 0 : run.plan), 0);
 }
 
@@ -145,6 +165,7 @@ function joinAt(way, line) {
 const planLength = (line) => line.slice(1).reduce((sum, [x, y], i) => sum + Math.hypot(x - line[i][0], y - line[i][1]), 0);
 const tidy = (line) => line.filter((p, i) => !i || Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) > 1e-6);
 
+const AC = { along: true };
 const legCache = new WeakMap();    // the tables of a layout → detours already found
 /**
  * AC routes [inverter, …trench…, panel] whose straight way to or from the trench passes under
@@ -155,8 +176,8 @@ export function aroundTables(routes, { tables, index, sites, trenches }) {
   const legs = [];
   routes.forEach(({ points }, i) => {
     if (points.length < 3) return;
-    if (foreignMetres(points.slice(0, 2), index) > 0.01) for (const from of [points[1], points.at(-1)]) legs.push({ i, end: 0, from, to: points[0] });
-    if (foreignMetres(points.slice(-2), index) > 0.01) for (const from of [points.at(-2), points[0]]) legs.push({ i, end: 1, from, to: points.at(-1) });
+    if (foreignMetres(points.slice(0, 2), index, undefined, AC) > 0.01) for (const from of [points[1], points.at(-1)]) legs.push({ i, end: 0, from, to: points[0] });
+    if (foreignMetres(points.slice(-2), index, undefined, AC) > 0.01) for (const from of [points.at(-2), points[0]]) legs.push({ i, end: 1, from, to: points.at(-1) });
   });
   if (!legs.length) return routes;
   const key = JSON.stringify([legs, sites, trenches]);
@@ -165,7 +186,7 @@ export function aroundTables(routes, { tables, index, sites, trenches }) {
     const xs = legs.flatMap(({ from, to }) => [from[0], to[0]]), ys = legs.flatMap(({ from, to }) => [from[1], to[1]]);
     const close = tables.filter(({ corners }) => corners.some(([x, y]) => x > Math.min(...xs) - 40 && x < Math.max(...xs) + 40 && y > Math.min(...ys) - 40 && y < Math.max(...ys) + 40));
     ways = routeStringCables({
-      tables: close, sites, trenches, trench: 0, mountHeight: 0,
+      tables: close, sites, trenches,
       strings: legs.map(({ from }, k) => ({ key: String(k), inverter: k, sides: ['positive'], positive: { ground: true, point: from }, negative: { point: from } })),
       inverters: new Map(legs.map(({ to }, k) => [k, to])),
     });
@@ -182,7 +203,7 @@ export function aroundTables(routes, { tables, index, sites, trenches }) {
     const way = tidy([to, ...[...found].reverse(), from]), rest = flip(old).slice(1), joined = joinAt(way, rest);
     if (!joined && from !== rest[0]) return;
     const points = tidy(flip(joined || [...way, ...rest.slice(1)])), metres = planLength(points);
-    const less = foreignMetres(points, index) - foreignMetres(out[i].points, index);
+    const less = foreignMetres(points, index, undefined, AC) - foreignMetres(out[i].points, index, undefined, AC);
     if (less < -0.01 || (less < 0.01 && out[i] !== base.get(leg) && metres < out[i].metres - 0.01)) out[i] = { ...out[i], points, metres };
   });
   return out;

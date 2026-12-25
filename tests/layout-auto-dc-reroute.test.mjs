@@ -21,7 +21,7 @@ const pointer = ([x, y], keys = {}) => {
 const same = (a, b) => a[0] === b[0] && a[1] === b[1];
 
 function setup(context, rects, { sites = [box(-4, -4, 33, 22)], inverters = [[11.5, 5], [25, 5]], legacy = [], acPoint = null } = {}) {
-  const confirmations = [];
+  const confirmations = [], toasts = [];
   let answer = false;
   const h = new Map();
   for (const [name, value] of Object.entries({
@@ -52,7 +52,7 @@ function setup(context, rects, { sites = [box(-4, -4, 33, 22)], inverters = [[11
   const mods = tables.flatMap(({ modules }) => modules);
   const layout = { frame, result: { tables }, mods, moduleByRef: new Map(mods.map((md) => [manualModuleKey(md.ref), md])) };
   const map = { lonLatToScreen: (...point) => local(point).map((v) => v * 20), screenToLonLat: (x, y) => geo([x / 20, y / 20]), redraw() {} };
-  const app = { $, map, layout, F: { plain: new Intl.NumberFormat('en') }, insideAoi: () => true, stale: false, toast() {} };
+  const app = { $, map, layout, F: { plain: new Intl.NumberFormat('en') }, insideAoi: () => true, stale: false, toast: (text) => toasts.push(text) };
   Object.assign(app, createStore(app));
   const { state } = app;
   Object.assign(state, { origin, sites: sites.map((ring) => ring.map(geo)) });
@@ -94,7 +94,7 @@ function setup(context, rects, { sites = [box(-4, -4, 33, 22)], inverters = [[11
     controls.finishDrag(pointer(to), true);
   };
   return {
-    app, controls, element, click, select, move, confirmations,
+    app, controls, element, click, select, move, confirmations, toasts,
     approveAuto() { answer = true; },
     project: () => state.manualElectrical,
     route: (string, kind = 'positive') => state.manualElectrical.routes.find((r) => r.string === string && r.kind === kind),
@@ -254,6 +254,38 @@ test('replacing a legacy route is explicit and automatic routes with unavailable
   assert.equal(route(0).pending, undefined);
   assert.equal(app.electricalSolution.dc[0].drawing.length, 3);
   assert.equal(element('route-warning').hidden, true);
+});
+
+test('a battery or a substation on the way of automatic cables sends them round it', (context) => {
+  const { app, controls, click, project } = setup(context, field);
+  click('auto-route');
+  const before = project().routes, [a, b] = app.electricalSolution.dc[1].drawing.find(({ kind }) => kind === 'positive').points.slice(-2).map(local);
+  const at = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], inside = ([x, y]) => Math.abs(x - at[0]) < 0.4 && Math.abs(y - at[1]) < 0.4;
+  assert.ok(Math.hypot(b[0] - a[0], b[1] - a[1]) > 1.2);
+  app.state.storage = [{ id: 0, type: 'cabinet', point: geo(at), rotation: 0, length: 0.8, width: 0.8, height: 2 }];
+  controls.followBlocked();
+  assert.notDeepEqual(project().routes, before);
+  for (const { drawing } of app.electricalSolution.dc) for (const { kind, points } of drawing) {
+    if (kind === 'links') continue;
+    const line = points.map(local);
+    line.slice(1).forEach((q, i) => { for (let k = 0; k <= 1; k += 0.01) assert.ok(!inside([line[i][0] + (q[0] - line[i][0]) * k, line[i][1] + (q[1] - line[i][1]) * k])); });
+  }
+  const now = project();
+  controls.followBlocked();
+  assert.equal(project(), now, 'nothing in the way: nothing changes');
+});
+
+test('a string without a clear way is named, and its cable waits', (context) => {
+  const shut = [
+    { corners: box(0, 0, 10, 2), points: [[2, 1], [6, 1]], inverter: 0 }, { corners: box(-3, 2.1, 16, 2), points: [[0, 3], [6, 3]], inverter: 0 },
+    { corners: box(-3, -2.1, 16, 2), points: [[0, -1], [6, -1]], inverter: 0 }, { corners: box(-3, -0.05, 2.9, 2.1), points: [[-2, 1], [-1, 1]], inverter: 0 },
+    { corners: box(10.1, -0.05, 2.9, 2.1), points: [[11, 1], [12, 1]], inverter: 0 },
+  ];
+  const { click, route, toasts } = setup(context, shut, { sites: [box(-8, -8, 40, 24)], inverters: [[20, 1]] });
+  click('auto-route');
+  assert.equal(toasts.at(-1), `${t('ly.manual.autoRouted', { n: 4 })} · ${t('ly.manual.autoMissing', { strings: 'STR 1' })}`);
+  assert.equal(route(0).pending, true);
+  assert.ok(!route(4).pending);
 });
 
 test('an out-of-site warning finds a narrow recess but accepts the union of adjacent parcels', (context) => {

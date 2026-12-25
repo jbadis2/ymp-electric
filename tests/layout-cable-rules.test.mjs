@@ -1,0 +1,98 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { routeStringCables } from '../assets/js/tools/layout/cable-router.js';
+import { foreignMetres, tableIndex } from '../assets/js/tools/layout/cable-clearance.js';
+
+/* The rules of the automatic DC cables: never under the table of another string, straight with
+   right angles, + and − together, around zones and buildings, no cable without a proper way. */
+
+const box = (id, x, y, w, h) => ({ id, corners: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] });
+const turn = (deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return ([x, y]) => [x * c - y * s, x * s + y * c]; };
+const size = (line) => line.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - line[i][0], p[1] - line[i][1]), 0);
+const inside = (ring, [x, y]) => ring.reduce((c, a, i) => { const b = ring[(i + 1) % ring.length]; return (a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0] ? !c : c; }, false);
+const along = (line, step = 0.1) => line.slice(1).flatMap((b, i) => { const a = line[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step); return Array.from({ length: n }, (_, k) => [a[0] + (b[0] - a[0]) * (k + 0.5) / n, a[1] + (b[1] - a[1]) * (k + 0.5) / n]); });
+
+/** Rows of tables 16 × 4 m, 0.5 m apart, two strings each; leapfrog ends both at the same side. */
+function park({ rows = 5, cols = 4, gap = 0.5, pitch = 8, leap = false, skip = () => false, place = (p) => p } = {}) {
+  const tables = [], strings = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    if (skip(r, c)) continue;
+    const id = `${r}-${c}`, x = c * (16 + gap), y = r * pitch, table = box(id, x, y, 16, 4);
+    tables.push({ ...table, corners: table.corners.map(place) });
+    for (const v of [1, 3]) strings.push({
+      key: `${id}/${v}`, inverter: 0, tables: [id],
+      positive: { tableId: id, point: place([x + 0.6, y + v]) }, negative: { tableId: id, point: place([x + (leap ? 1.7 : 15.4), y + v]) },
+    });
+  }
+  return { tables, strings };
+}
+function check({ tables, strings }, options, { back = (p) => p, slants = false } = {}) {
+  const inverters = options.inverters, runs = routeStringCables({ tables, strings, ...options }), index = tableIndex(tables, options), lines = [];
+  for (const string of strings) for (const kind of ['positive', 'negative']) {
+    assert.ok(runs.has(string.key), `${string.key} has a way`);
+    const line = [string[kind].point, ...runs.get(string.key)[kind], inverters.get(string.inverter)], flat = line.map(back);
+    assert.ok(foreignMetres(line, index, new Set(string.tables)) < 0.01, `${string.key} ${kind} under another table: ${JSON.stringify(flat)}`);
+    if (!slants) flat.slice(1).forEach((p, i) => assert.ok(Math.min(Math.abs(p[0] - flat[i][0]), Math.abs(p[1] - flat[i][1])) < 1e-5, `${string.key} ${kind} square to the rows`));
+    flat.slice(2, -1).forEach((p, i) => {                       // no step: a short piece between two runs the same way
+      const [a, b, c] = [flat[i], flat[i + 1], p], d = flat[i + 3];
+      if (Math.hypot(c[0] - b[0], c[1] - b[1]) < 1) assert.ok((b[0] - a[0]) * (d[0] - c[0]) + (b[1] - a[1]) * (d[1] - c[1]) <= 1e-6, `${string.key} ${kind} zigzags`);
+    });
+    lines.push({ string, kind, line, flat });
+  }
+  return lines;
+}
+
+test('no automatic cable under the table of another string, no zigzag: daisy chain and leapfrog, any inverter place, turned rows', () => {
+  for (const leap of [false, true]) for (const degrees of [0, 23]) for (const at of [[67, 13], [33, 14.5], [-3, 30], [40, 6], [24, 10]]) {
+    const place = turn(degrees), back = turn(-degrees);
+    check(park({ leap, place }), { inverters: new Map([[0, place(at)]]) }, { back });
+  }
+});
+
+test('gaps too narrow for a cable are passed round the row ends', () => {
+  const field = park({ gap: 0.05, rows: 4 });
+  for (const { line, string } of check(field, { inverters: new Map([[0, [28, 35]]]) })) for (const [x, y] of along(line)) {
+    const row = Math.floor(y / 8), between = x > 0 && x < 64.15 && y - 8 * row < 4 && row >= 0 && row < 4;
+    assert.ok(!between || row === Number(string.tables[0][0]), `${string.key} crosses a row at ${x}, ${y}`);
+  }
+});
+
+test('+ and − of a string share the way outside their table', () => {
+  for (const leap of [false, true]) {
+    const lines = check(park({ leap }), { inverters: new Map([[0, [67, 14]]]) });
+    for (let i = 0; i < lines.length; i += 2) {
+      const [plus, minus] = [lines[i], lines[i + 1]], table = [plus.string.positive.point[0] - 0.6, plus.string.positive.point[0] + 15.4];
+      const out = (line) => along(line).filter(([x, y]) => x < table[0] || x > table[1] || Math.abs(y - plus.string.positive.point[1]) > 4);
+      const near = (p, line) => line.slice(1).some((b, k) => { const a = line[k], l = Math.hypot(b[0] - a[0], b[1] - a[1]), t = Math.max(0, Math.min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / l / l)); return Math.hypot(p[0] - a[0] - t * (b[0] - a[0]), p[1] - a[1] - t * (b[1] - a[1])) < 1e-6; });
+      assert.ok(out(plus.line).every((p) => near(p, minus.line)), `${plus.string.key}: one pair`);
+      assert.ok(Math.abs(size(plus.line) - size(minus.line)) <= 15);
+    }
+  }
+});
+
+test('cables go round zones, substations and batteries', () => {
+  const zone = [[30, 6], [44, 6], [44, 18], [30, 18]], battery = [[67, 20], [70, 20], [70, 26], [67, 26]];
+  const lines = check(park({ skip: (r, c) => (r === 1 || r === 2) && (c === 1 || c === 2) }), { inverters: new Map([[0, [68.5, 30]]]), blocks: [zone, battery] });
+  for (const { line, string } of lines) for (const p of along(line)) assert.ok(!inside(zone, p) && !inside(battery, p), `${string.key} at ${p}`);
+});
+
+test('an inverter inside a zone or under a table is still reached', () => {
+  check(park(), { inverters: new Map([[0, [70, 14]]]), blocks: [[[68, 10], [72, 10], [72, 18], [68, 18]]] });
+  const field = park(), lines = check(field, { inverters: new Map([[0, [40, 19.5]]]) });    // under table 2-2, near its upper edge
+  for (const { line, string } of lines) if (string.tables[0] !== '2-2') assert.ok(line.at(-2)[1] > 20, `${string.key} comes in by the nearest side`);
+});
+
+test('a string closed in on every side is left without a cable, never sent under others', () => {
+  const tables = [box('in', 0, 0, 10, 4), box('n', -2, 4.1, 14, 4), box('s', -2, -4.1, 14, 4), box('w', -4.2, -4.1, 4.1, 12.2), box('e', 10.1, -4.1, 4.1, 12.2)];
+  const runs = routeStringCables({ tables, inverters: new Map([[0, [30, 2]]]), strings: [{ key: 's', inverter: 0, positive: { tableId: 'in', point: [1, 2] }, negative: { tableId: 'in', point: [9, 2] } }] });
+  assert.equal(runs.has('s'), false);
+});
+
+test('the modules of a continuous row are one structure', () => {
+  const tables = [0, 1, 2].flatMap((r) => Array.from({ length: 40 }, (_, i) => box(`${r}-${i}`, i * 1.02, r * 8, 1, 4)));
+  const strings = [0, 1, 2].flatMap((r) => [0, 20].map((i) => ({
+    key: `${r}-${i}`, inverter: 0, tables: Array.from({ length: 20 }, (_, k) => `${r}-${i + k}`),
+    positive: { tableId: `${r}-${i}`, point: [i * 1.02 + 0.5, r * 8 + 1] }, negative: { tableId: `${r}-${i + 19}`, point: [(i + 19) * 1.02 + 0.5, r * 8 + 1] },
+  })));
+  for (const { flat } of check({ tables, strings }, { continuous: true, inverters: new Map([[0, [44, 10]]]) })) assert.ok(flat.length <= 5, 'along the row, out at its end');
+});

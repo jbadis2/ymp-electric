@@ -61,7 +61,7 @@ export function createStorageControls(app) {
     app.pushHistory();
     state.storage = items;
     app.rebuildLayout();
-    app.electricalControls.followBlocked(before);
+    app.electricalControls.followBlocked();
     app.afterEdit();
     app.syncEditUi();
     const gone = [...(app.layout?.blocked || [])].filter((id) => !before.has(id)).length, item = on != null && byId(on);

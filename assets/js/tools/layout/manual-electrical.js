@@ -220,10 +220,10 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
   const toLocal = (point) => frame.toLocal(...point);
   const boundaries = frame ? sites.map((ring) => ring.map(toLocal)) : [];
   const tables = !stale && frame && layout?.result?.tables ? layout.result.tables : [];
-  const index = tables.length ? tableIndex(tables) : null;
-  // the tables of its own string carry a cable; others only along the row (cable-clearance.js)
+  const index = tables.length ? tableIndex(tables, { continuous: layout.params?.tableMode === 'row' }) : null;
+  // a DC cable runs only under the tables of its own string (cable-clearance.js)
   const tablesOfString = (id) => new Set((stringById.get(id)?.modules || []).map(({ tableId }) => tableId));
-  const crossesTable = (local, own) => Boolean(index) && foreignMetres(local, index, own) > 0.01;
+  const crossesTable = (local, own) => Boolean(index) && foreignMetres(local, index, own || undefined, { along: !own }) > 0.01;
   const dcRoutes = new Map(), ac = [], segmentRoutes = [];
   for (const route of project.routes) {
     if (route.pending) continue;
@@ -236,7 +236,7 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
     const metres = spans.reduce((sum, [x, y], i) => sum + Math.hypot(x - local[i][0], y - local[i][1]), 0);
     const outside = route.kind !== 'ac' && boundaries.length
       && spans.some((point, i) => !segmentWithinSites(local[i], point, boundaries));
-    const crosses = !outside && crossesTable(local, route.kind === 'ac' ? new Set() : tablesOfString(route.string));
+    const crosses = !outside && crossesTable(local, route.kind === 'ac' ? null : tablesOfString(route.string));
     const issue = outside ? 'outside-site' : crosses ? 'crosses-table' : null;
     const path = { ...route, points, metres, ...(issue && { issue }), ...(index && route.kind !== 'ac' && { room: laneRoom(local, index) }) };
     if (route.kind === 'ac') ac.push({ ...path, issue: crosses ? 'crosses-table' : null });
@@ -268,7 +268,7 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
         const route = found.find(({ inverter }) => inverter === entry.id);
         if (route && !route.issue && route.points.length >= 2) {
           const points = dedupeLine([entry.point, ...route.points.slice(1, -1).map((p) => frame.toLonLat(...p)), end]);
-          ac.push({ kind: 'ac', inverter: entry.id, points, metres: route.metres, automatic: true, issue: crossesTable(route.points, new Set()) ? 'crosses-table' : null });
+          ac.push({ kind: 'ac', inverter: entry.id, points, metres: route.metres, automatic: true, issue: crossesTable(route.points, null) ? 'crosses-table' : null });
         } else acMissing.push({ inverter: entry.id, points: [entry.point, end] });
       }
     }

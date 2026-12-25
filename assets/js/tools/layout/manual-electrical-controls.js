@@ -1,14 +1,14 @@
 import { t } from '../../i18n.js?v=__BUILD__';
 import { availableStringIds, manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
 import { groupTables, patternFits, planCopies, stringFromTables, stringFromTerminals } from './manual-stringing.js?v=__BUILD__';
-import { routeStringCables } from './cable-router.js?v=__BUILD__';
+import { hitsRing, insideRing, routeStringCables } from './cable-router.js?v=__BUILD__';
 import { quadHitsBox } from './edit.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
 import { alignCablePoint, cleanCableLine, limitRunShift, sharedRun, shiftRun } from './cable-run.js?v=__BUILD__';
 import { hasSmallTables, stringsForInverter, stringsOnTables } from './selection-rules.js?v=__BUILD__';
-import { newSubstation, normalAngle, substationGeometry, substationLoads, withKva } from './substation.js?v=__BUILD__';
+import { newSubstation, normalAngle, substationGeometry, substationLoads, substationRing, withKva } from './substation.js?v=__BUILD__';
 import { parseNum } from '../../i18n.js?v=__BUILD__';
-import { heightFromProject } from './terrain.js?v=__BUILD__';
+import { storageCorners } from './storage.js?v=__BUILD__';
 import { CABLE_DEFAULTS, parseCableSettings, scheduleLengths } from './cable-quantities.js?v=__BUILD__';
 
 const stringName = (id) => `STR ${id + 1}`;
@@ -133,6 +133,10 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   /** Strings on an inverter whose + and − are on the plan: the ones to cable. */
   const autoRouteTargets = () => project().strings.filter(({ id, inverter: owner }) => owner != null && solution().stringById.get(id)?.terminals);
 
+  /** What no DC cable passes, in local metres: the keep-out zones, the substations and the batteries. */
+  const cableBlocks = (data) => [...state.zones, ...(data.substations || []).map((station) => substationRing(station)), ...(state.storage || []).map((item) => storageCorners(item))]
+    .map((ring) => ring.map((p) => app.layout.frame.toLocal(...p)));
+
   /** Route the requested DC conductors through the aisles and shared crossings. */
   function automaticRoutes(data, targets) {
     const ends = new Map(liveLayout() ? targets.map((string) => [string.id, terminalsOf(string)]) : []);
@@ -143,17 +147,16 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     const terminal = (id, kind) => { const { tableId, point } = ends.get(id)[kind]; return { tableId, point: local(point) }; };
     const owners = new Set(targets.map(({ inverter: id }) => id));
     const runs = routeStringCables({
-      tables: app.layout.result.tables,
-      sites: state.sites.map((ring) => ring.map(local)),
+      tables: app.layout.result.tables, continuous: app.layout.params?.tableMode === 'row',
+      sites: state.sites.map((ring) => ring.map(local)), blocks: cableBlocks(data),
       roads: state.roads?.map((road) => ({ ...road, points: road.points.map(local) })),
       strings: targets.map((string) => ({
-        key: String(string.id), inverter: string.inverter, sides: string.sides,
+        key: String(string.id), inverter: string.inverter, sides: string.sides, tables: [...new Set(string.modules.map(({ tableId }) => tableId))],
         positive: terminal(string.id, 'positive'), negative: terminal(string.id, 'negative'),
       })),
       inverters: new Map(data.inverters.filter(({ id }) => owners.has(id)).map(({ id, point }) => [id, local(point)])),
-      // under the modules to the table end, then along the drawn trenches
+      devices: data.inverters.map(({ point }) => local(point)),
       trenches: data.trenches.map((line) => line.map(local)),
-      tilt: app.layout.params?.tilt ?? 0, mountHeight: heightFromProject(state.mountHeight), trench: data.cable?.trench ?? 0.7,
     });
     const routes = new Map();
     for (const { id: string, inverter: owner, sides = DC_SIDES } of targets) {
@@ -212,7 +215,9 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     if (!routes.size) return;
     commit({ ...data, routes: [...data.routes.filter((route) => !routes.has(manualRouteKey(route))), ...routes.values()] });
     const routed = new Set([...routes.values()].filter(({ pending }) => !pending).map(({ string }) => string)).size;
-    toast(t('ly.manual.autoRouted', { n: routed }));
+    const without = [...new Set([...routes.values()].filter(({ pending }) => pending).map(({ string }) => string))].sort((a, b) => a - b).map(stringName);
+    toast([routed && t('ly.manual.autoRouted', { n: routed }),
+      without.length && t('ly.manual.autoMissing', { strings: without.slice(0, 5).join(', ') + (without.length > 5 ? ` +${without.length - 5}` : '') })].filter(Boolean).join(' · '));
   }
   /** Draw the cables of these strings automatically, also where they were drawn by hand. */
   function routeStrings(ids) {
@@ -222,13 +227,17 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   }
   /** The automatic cables of an inverter's strings, drawn anew; the ones drawn by hand stay. */
   const routeInverter = (id) => commit(withCables(project(), new Set([id]), stringsOf(id)));
-  /** After tables moved or came: the automatic cables of their inverters follow, and those now under a table, in the same undo step. */
+  /** After tables moved or came: the automatic cables of their inverters follow, and those now under a table or through a building, in the same undo step. */
   function followTables(tableIds) {
     const moved = new Set(tableIds), owners = new Set(project().strings
       .filter(({ inverter: id, modules }) => id != null && modules.some(({ tableId }) => moved.has(tableId))).map(({ inverter: id }) => id));
     if (!liveLayout()) return;
+    const blocks = cableBlocks(project()), inTheWay = (line) => {
+      const points = line.map((p) => app.layout.frame.toLocal(...p));
+      return blocks.some((ring) => !insideRing(ring, points.at(-1)) && points.some((p, i) => i && hitsRing(points[i - 1], p, ring)));
+    };
     for (const { inverter: id, drawing } of app.electricalSolutionFor(project()).dc) {
-      if (id != null && drawing.some(({ automatic, issue }) => automatic && issue === 'crosses-table')) owners.add(id);
+      if (id != null && drawing.some(({ automatic, issue, points }) => automatic && (issue === 'crosses-table' || inTheWay(points)))) owners.add(id);
     }
     // cables that lost their string's tables for a while are drawn again once it is whole
     const strings = new Map(project().strings.map((string) => [string.id, string]));
@@ -238,11 +247,8 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     }
     if (owners.size) commit(withCables(project(), owners), false);
   }
-  /** After a battery or substation came, moved or left: the same, if tables gave way or came back (`before`: the ones out until now). */
-  function followBlocked(before) {
-    const now = app.layout?.blocked || new Set();
-    if (now.size !== before.size || [...now].some((id) => !before.has(id))) followTables([]);
-  }
+  /** After a battery or substation came, moved or left: the same. */
+  const followBlocked = () => followTables([]);
   /** After tables were deleted: the strings wholly on them go too, in the same undo step. Their count. */
   function dropStringsOn(tableIds) {
     const gone = stringsOnTables(project().strings, tableIds);
