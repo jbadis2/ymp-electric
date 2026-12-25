@@ -96,3 +96,24 @@ test('the modules of a continuous row are one structure', () => {
   })));
   for (const { flat } of check({ tables, strings }, { continuous: true, inverters: new Map([[0, [44, 10]]]) })) assert.ok(flat.length <= 5, 'along the row, out at its end');
 });
+
+test('the strings of a table leave it by the same end and share an aisle, also in the open', () => {
+  // the last row stops 30 m short of the inverter: into the aisle at the end of the table, not on in two lines
+  const field = park({ rows: 3, skip: (r, c) => r === 0 && c > 1 });
+  for (const inverter of [[67, 13], [67, 6]]) for (const { flat, string } of check(field, { inverters: new Map([[0, inverter]]) })) {
+    if (!string.key.startsWith('0-1')) continue;
+    const open = flat.slice(1).filter((p, i) => Math.abs(p[1] - flat[i][1]) < 1e-6 && Math.min(p[1], flat[i][1]) < 4).map((p) => Math.max(p[0]));
+    assert.ok(open.every((x) => x < 32.5 + 3), `${string.key} runs on in the open to ${open}`);
+  }
+  const leap = check(park({ leap: true, rows: 3, cols: 1 }), { inverters: new Map([[0, [8, 30]]]) });
+  const side = new Map();
+  for (const { flat, string } of leap) for (const [x] of flat) {
+    const out = x < 0 ? 'west' : x > 16 ? 'east' : null;
+    if (out) assert.equal(side.get(string.tables[0]) ?? out, out, `${string.key} by the other end`), side.set(string.tables[0], out);
+  }
+});
+
+test('beside a slanted site edge the cables stay square to the rows while that is not much longer', () => {
+  const field = park({ rows: 4, cols: 2 }), site = [[-6, -6], [44, -6], [52, 34], [-6, 34]];
+  check(field, { inverters: new Map([[0, [35, 14]]]), sites: [site] });       // check() fails on any oblique run
+});
