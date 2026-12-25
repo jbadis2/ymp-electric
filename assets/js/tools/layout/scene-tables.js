@@ -16,7 +16,7 @@ const add = (p, q, k = 1) => [p[0] + q[0] * k, p[1] + q[1] * k, p[2] + q[2] * k]
 const scaled = (p, k) => [p[0] * k, p[1] * k, p[2] * k];
 const unit = (p) => scaled(p, 1 / (Math.hypot(...p) || 1));
 
-/** PV Layout 3D: the tables with their panels, racks and contact shadows. */
+/** PV Layout 3D: the tables with their panels, racks and contact shadows. The glass is blue, or with `inverterColors` in the colour of its inverter. */
 export function addTables(kit, terrain, design, overlay) {
   const { face, color } = kit;
   const panel = rgbBytes(PANEL);
@@ -41,7 +41,7 @@ export function addTables(kit, terrain, design, overlay) {
 
     let glass = panel;
     active.forEach(({ key, corners }, index) => {
-      const inverter = design.assignments?.get(key)?.inverter;
+      const inverter = design.inverterColors ? design.assignments?.get(key)?.inverter : null;
       let rgb = panel;
       if (inverter != null && inverter >= 0) {
         if (!inverterColors.has(inverter)) {

@@ -7,12 +7,10 @@ export const SURFACE = {
   paint: 10, ribs: 11, louvre: 12, concrete: 13, metal: 14, fan: 15, screen: 16, label: 17, gravel: 18, doors: 19,
   mark: 30, light: 31, gloss: 32, plaster: 33, fins: 34,
 };
-/** The colour of each storage type, as on the map: its rails, and the strip of light under them. */
-const STORAGE = { container: [0.10, 0.47, 0.45], cabinet: [0.74, 0.77, 0.77], pcs: [0.27, 0.32, 0.62] };
-const STRIP = { container: [0.22, 0.86, 0.80], cabinet: [0.72, 0.90, 0.20], pcs: [0.45, 0.55, 1.00] };
-const WHITE = [0.90, 0.91, 0.905], PALE = [0.76, 0.775, 0.78], SEAM = [0.13, 0.14, 0.15], FRAME = [0.215, 0.235, 0.25];
-const GRAPHITE = [0.275, 0.30, 0.32], GRILLE = [0.33, 0.355, 0.37], ZINC = [0.70, 0.725, 0.735], SLAB = [0.69, 0.685, 0.66], GRAVEL = [0.62, 0.60, 0.565];
-const CABLE = [0.09, 0.10, 0.10], BLACK = [0.055, 0.06, 0.07], LAMP = [1, 0.86, 0.62], YELLOW = [0.93, 0.80, 0.12];
+// Signal white (RAL 9003) and light grey (RAL 7035), as makers paint cabinets, containers and PCS alike.
+const WHITE = [0.81, 0.825, 0.82], PALE = [0.68, 0.70, 0.70], VENT = [0.58, 0.60, 0.605], SEAM = [0.13, 0.14, 0.15], FRAME = [0.215, 0.235, 0.25];
+const GRILLE = [0.33, 0.355, 0.37], ZINC = [0.70, 0.725, 0.735], SLAB = [0.69, 0.685, 0.66], GRAVEL = [0.62, 0.60, 0.565];
+const CABLE = [0.09, 0.10, 0.10], BLACK = [0.055, 0.06, 0.07], LAMP = [1, 0.86, 0.62], YELLOW = [0.93, 0.80, 0.12], RED = [0.74, 0.07, 0.06];
 const FULL_DETAIL = { storage: 200, inverters: 150, substations: 40 };   // with more items, fewer small parts on each
 
 const tint = (rgb, k) => rgb.map((value) => value * k);
@@ -121,24 +119,24 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
     return stand(a, U, length, width);
   }
 
-  /** A string inverter on a galvanised frame, under a sunshade in the colour of its strings. */
+  /** A string inverter on a galvanised frame, under a sunshade: plain metal, or in the colour of its strings. */
   function inverter({ point, color: css }, detail) {
-    const L = 1.6, W = 1.05, s = around(point, L, W), own = cssColor(css);
+    const L = 1.6, W = 1.05, s = around(point, L, W), own = design.inverterColors ? cssColor(css) : null;
     for (const u of [0.24, L - 0.30]) {
       s.box(0, [u, u + 0.06], [-0.66, -0.60], [-0.3, 1.42], ZINC, metal);
       s.box(0, [u, u + 0.06], [-0.24, -0.18], [-0.3, 1.34], ZINC, metal);
       if (detail) s.box(0, [u - 0.09, u + 0.15], [-0.75, -0.09], [-0.2, 0.05], SLAB, concrete);
     }
     if (detail) for (const z of [0.62, 1.12]) s.box(0, [0.2, L - 0.2], [-0.60, -0.57], [z, z + 0.05], ZINC, metal);
-    // the body: fins at the back, a gloss black front with its display and a strip in its colour, a dark connection box below
+    // the body: fins at the back, a pale cover with a small dark display in front, a dark connection box below
     const u0 = 0.30, u1 = L - 0.30;
     s.body([u0, u1], [0.24, 0.55], [0.62, 1.24], WHITE, { cut: 0.035, foot: 0.92 });
     s.plate(2, [L - u1 + 0.05, L - u0 - 0.05], [0.67, 1.18], 0.556 - W, ZINC, SURFACE.fins, [24, 1]);
     s.box(0, [u0 + 0.05, u1 - 0.05], [-0.52, -0.27], [0.49, 0.62], FRAME);
-    s.plate(0, [u0 + 0.06, u1 - 0.06], [0.86, 1.17], -0.236, BLACK, SURFACE.gloss);
-    s.plate(0, [u0 + 0.06, u1 - 0.06], [0.835, 0.855], -0.235, mix(own, [1, 1, 1], 0.25), SURFACE.light);
+    s.box(0, [u0 + 0.06, u1 - 0.06], [-0.24, -0.225], [0.83, 1.17], own ? mix(own, [1, 1, 1], 0.1) : PALE, { back: false });
     if (detail) {
-      s.plate(0, [u0 + 0.36, u1 - 0.36], [0.94, 1.08], -0.232, BLACK, SURFACE.screen);
+      s.plate(0, [L / 2 - 0.13, L / 2 + 0.13], [1.03, 1.11], -0.222, BLACK, SURFACE.gloss);
+      s.plate(0, [L / 2 - 0.10, L / 2 - 0.08], [1.06, 1.08], -0.220, [0.25, 0.95, 0.35], SURFACE.light);
       s.plate(0, [u0 + 0.09, u0 + 0.21], [0.68, 0.80], -0.236, WHITE, SURFACE.mark);
       s.plate(0, [u1 - 0.18, u1 - 0.07], [0.68, 0.79], -0.236, WHITE, SURFACE.label);
       s.box(0, [L / 2 - 0.05, L / 2 + 0.05], [-0.27, -0.235], [0.515, 0.60], BLACK);     // the DC switch
@@ -155,21 +153,20 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
   }
   /** A thin sloping roof, lower at the front. */
   function sunshade(s, L, W, [z0, z1], rgb) {
-    const c = rgbBytes(mix(rgb, [0.5, 0.5, 0.5], 0.18)), under = rgbBytes(ZINC), ring = [[0, 0, z0], [L, 0, z0], [L, W, z1], [0, W, z1]];
+    const c = rgbBytes(rgb ? mix(rgb, [0.5, 0.5, 0.5], 0.18) : PALE), under = rgbBytes(ZINC), ring = [[0, 0, z0], [L, 0, z0], [L, W, z1], [0, W, z1]];
     const low = ring.map(([u, v, z]) => s.at(u, v, z)), high = ring.map(([u, v, z]) => s.at(u, v, z + 0.045));
     s.quad(high, [c, c, c, c], SURFACE.paint);
     s.quad(low, [under, under, under, under], SURFACE.metal);
     for (let i = 0; i < 4; i++) s.quad([low[i], low[(i + 1) % 4], high[(i + 1) % 4], high[i]], [c, c, c, c], SURFACE.paint);
   }
 
-  /** The AC outlet: a low distribution cabinet on a concrete base, with a cap in its colour. */
-  function outlet({ point, color: css }) {
+  /** The AC outlet: a low distribution cabinet on a concrete base, grey as those of the network. */
+  function outlet({ point }) {
     const L = 1.36, W = 0.72, s = around(point, L, W);
     s.border(0, 0.3, overlay, SLAB, SURFACE.concrete, 0.55);
     s.box(0, [0, L], [-W, 0], [-0.3, 0.16], SLAB, { ...concrete, foot: 0.8 });
     s.body([0.08, L - 0.08], [0.08, W - 0.08], [0.16, 1.24], WHITE, { foot: 0.88 });
-    s.body([0.02, L - 0.02], [0.02, W - 0.02], [1.24, 1.32], GRAPHITE, { cut: 0.02 });
-    s.plate(0, [0.12, L - 0.12], [1.185, 1.21], -0.068, mix(cssColor(css), [1, 1, 1], 0.2), SURFACE.light);
+    s.body([0.02, L - 0.02], [0.02, W - 0.02], [1.24, 1.32], PALE, { cut: 0.02 });
     for (const u of [0.12, L / 2 + 0.01]) {
       const w = L / 2 - 0.13;
       s.box(0, [u, u + w], [-0.08, -0.06], [0.22, 1.16], PALE, { back: false });
@@ -246,141 +243,183 @@ export function addEquipment({ vertex, triangles, color }, terrain, design, over
   }
 
   /**
-   * A battery container, cabinet or PCS of exactly its length, width and height. Roof and band carry the colour of the type.
+   * A battery container, cabinet or PCS of exactly its length, width and height, in the white of
+   * the real ones: sheet steel doors and grilles, a dark plinth, no colour of its own.
    */
   function storageBox({ type, corners, height }, detail) {
     const s = onCorners(corners);
     if (!s) return;
     if (!detail) simpleBox(s, type, height);
     else if (type === 'container') container(s, height);
-    else cabinet(s, type, height);
+    else cabinet(s, type === 'pcs', height);
     s.border(0, 0.45, overlay, SLAB, SURFACE.concrete, 0.5);
   }
 
   /** One box with the doors drawn by the shader: for parks with hundreds of them. */
-  function simpleBox({ length: L, width: W, box, plate, deck }, type, H) {
-    const base = Math.min(0.16, H * 0.08), band = H * (type === 'cabinet' ? 0.04 : 0.09), dark = type === 'pcs';
-    box(0, [0, L], [-W, 0], [H - band, H], STORAGE[type], { topKind: type === 'container' ? SURFACE.ribs : SURFACE.paint, topCount: [L / 0.3, 1] });
-    if (type === 'container') deck([0.12, L - 0.12], [0.12, W - 0.12], H + 0.003, PALE, SURFACE.ribs, [L / 0.3, 1]);
-    box(0, [0, L], [-W, 0], [base, H - band], dark ? GRAPHITE : WHITE, { kind: SURFACE.doors, count: [L / 0.85, 1], foot: 0.86 });
+  function simpleBox({ length: L, width: W, box, plate }, type, H) {
+    const base = Math.min(0.16, H * 0.08), band = Math.min(0.1, H * 0.05);
+    box(0, [0, L], [-W, 0], [H - band, H], PALE, { topKind: type === 'container' ? SURFACE.ribs : SURFACE.paint, topCount: [L / 0.3, 1] });
+    box(0, [0, L], [-W, 0], [base, H - band], WHITE, { kind: SURFACE.doors, count: [L / 0.85, 1], foot: 0.86 });
     box(0, [0, L], [-W, 0], [0, base], FRAME, { foot: 0.7 });
-    for (const side of [0, 2]) plate(side, [0.02, L - 0.02], [H - band - 0.035, H - band], 0.004, STRIP[type], SURFACE.light);
-    const grille = (side, s, z) => plate(side, s, z, 0.004, GRILLE, SURFACE.louvre, [1, (z[1] - z[0]) / 0.07]);
-    if (type === 'pcs') for (const side of [0, 1, 2, 3]) grille(side, (side % 2 ? [W * 0.14, W * 0.86] : [L * 0.1, L * 0.9]), [H * 0.12, H * (side % 2 ? 0.84 : 0.48)]);
-    if (type === 'cabinet') for (const side of [0, 2]) grille(side, [L * 0.1, L * 0.9], [H * 0.09, H * (side ? 0.84 : 0.26)]);
+    const grille = (side, s, z) => plate(side, s, z, 0.004, VENT, SURFACE.louvre, [1, (z[1] - z[0]) / 0.07]);
+    if (type === 'pcs') for (const side of [0, 1, 2, 3]) grille(side, (side % 2 ? [W * 0.14, W * 0.86] : [L * 0.1, L * 0.9]), [H * 0.12, H * (side === 2 ? 0.84 : 0.42)]);
+    if (type === 'cabinet') for (const side of [0, 2]) grille(side, side ? [L * 0.1, L * 0.9] : [L * 0.6, L * 0.92], [H * (side ? 0.12 : 0.42), H * (side ? 0.4 : 0.8)]);
     if (type !== 'container') return;
-    const cool = Math.min(0.9, L * 0.18), size = Math.min(W * 0.4, H * 0.36);
-    grille(0, [L - cool - 0.2, L - 0.2], [base + 0.12, H - band - 0.1]);
-    grille(2, [0.2, cool + 0.2], [base + 0.12, H - band - 0.1]);
-    grille(1, [W * 0.12, W * 0.88], [base + 0.12, H - band - 0.25 - size]);
-    for (const mid of [0.27, 0.73]) plate(1, [W * mid - size / 2, W * mid + size / 2], [H - band - 0.1 - size, H - band - 0.1], 0.004, WHITE, SURFACE.fan);
+    const size = Math.min(W * 0.34, H * 0.36);
+    for (const side of [0, 2]) grille(side, side ? [0.2, 0.2 + L * 0.09] : [L * 0.91 - 0.2, L - 0.2], [base + 0.12, H - band - 0.1]);
+    for (const z of [0.12, 0.52]) plate(1, [W * 0.56, W * 0.56 + size], [H * z, H * z + size], 0.004, VENT, SURFACE.fan);
   }
 
-  function container({ length: L, width: W, box, plate, deck }, H) {
-    const own = STORAGE.container, post = Math.min(0.15, L * 0.1, W * 0.1), base = Math.min(0.17, H * 0.1), band = Math.min(0.2, H * 0.09);
-    const cast = Math.min(0.13, base), z0 = base + 0.04, z1 = H - band - 0.03, tall = z1 - z0;
-    // roof: a pale ribbed sheet inside the coloured rails; half of it carries the fans of the cooling, the rest pressure relief panels
-    deck([post, L - post], [post, W - post], H - 0.035, PALE, SURFACE.ribs, [L / 0.28, 1]);
-    const bays = Math.min(12, Math.max(1, Math.floor((L - 2 * post) / 1.25))), bay = (L - 2 * post) / bays, half = Math.min(0.40, W * 0.18, bay * 0.42);
-    for (let i = 0; i < bays; i++) {
-      const mid = post + bay * (i + 0.5);
-      if (i >= bays - Math.ceil(bays / 2)) {
-        for (const v of [W * 0.29, W * 0.71]) {
-          box(0, [mid - half - 0.03, mid + half + 0.03], [-v - half - 0.03, -v + half + 0.03], [H - 0.035, H - 0.012], GRAPHITE);
-          deck([mid - half, mid + half], [v - half, v + half], H - 0.008, GRAPHITE, SURFACE.fan);
-        }
-      } else box(0, [mid - half * 0.8, mid + half * 0.8], [-W / 2 - half * 1.3, -W / 2 + half * 1.3], [H - 0.03, H - 0.010], WHITE);
+  /** The red button that stops it all, on its yellow plate. */
+  function stopButton({ plate, box }, side, s, z, out) {
+    plate(side, [s - 0.05, s + 0.05], [z - 0.05, z + 0.05], out + 0.003, YELLOW);
+    box(side, [s - 0.024, s + 0.024], [out, out + 0.03], [z - 0.024, z + 0.024], RED, { back: false });
+  }
+
+  /**
+   * A 20-foot container of liquid-cooled batteries: tall plain doors in pairs along both sides with
+   * their lock rods, an air grille beside the cooling unit in the right end, corrugated doors in the left.
+   */
+  function container(s, H) {
+    const { length: L, width: W, box, plate, deck } = s;
+    const post = Math.min(0.15, L * 0.1, W * 0.1), base = Math.min(0.17, H * 0.1), band = Math.min(0.13, H * 0.06);
+    const cast = Math.min(0.13, base), z0 = base + 0.03, z1 = H - band - 0.02, tall = z1 - z0;
+    // roof: a corrugated sheet inside the rails, with the panels that give way to pressure
+    deck([post, L - post], [post, W - post], H - 0.03, PALE, SURFACE.ribs, [L / 0.28, 1]);
+    const vents = Math.min(6, Math.max(1, Math.round(L / 2))), half = Math.min(0.42, W * 0.2, L * 0.3 / vents);
+    for (let i = 0; i < vents; i++) {
+      const mid = L * (i + 0.5) / vents;
+      box(0, [mid - half, mid + half], [-W / 2 - half * 0.8, -W / 2 + half * 0.8], [H - 0.03, H - 0.004], WHITE);
     }
-    box(0, [0.05, L - 0.05], [-W + 0.05, -0.05], [base, H - 0.06], SEAM);   // the dark inside that shows in the joints
-    // rails and corner posts, with a casting at every corner
+    box(0, [0.05, L - 0.05], [-W + 0.05, -0.05], [base, H - 0.05], SEAM);   // the dark inside that shows in the joints
+    // the frame: rails, corner posts and a casting at every corner, all in the same white
     for (let side = 0; side < 4; side++) {
-      const span = side % 2 ? W : L, other = side % 2 ? L : W;
-      box(side, [post, span - post], [-0.10, -0.012], [H - band, H], own);
-      box(side, [post, span - post], [-0.10, -0.012], [0, base], FRAME, { foot: 0.72 });
-      if (side % 2 === 0 && span > 2.5) for (const share of [0.3, 0.7]) {
+      const span = side % 2 ? W : L;
+      box(side, [post, span - post], [-0.10, -0.012], [H - band, H], WHITE);
+      box(side, [post, span - post], [-0.10, -0.012], [0, base], PALE, { foot: 0.72 });
+      if (side % 2 === 0 && span > 2.5) for (const share of [0.34, 0.66]) {
         plate(side, [span * share - 0.17, span * share + 0.17], [base * 0.25, base * 0.8], -0.008, tint(SEAM, 0.5));   // forklift pockets
       }
-      box(side, [0, post], [-post, 0], [cast, H - cast], GRAPHITE, { foot: 0.84 });
-      plate(side, [post, span - post], [H - band - 0.032, H - band - 0.004], 0.006, STRIP.container, SURFACE.light);
+      box(side, [0, post], [-post, 0], [cast, H - cast], WHITE, { foot: 0.84 });
       for (const z of [0, H - cast]) {
-        box(side, [0, post + 0.03], [-post - 0.03, 0], [z, z + cast], ZINC, metal);
-        for (const [face, from] of [[side, 0.3], [(side + 3) % 4, 0.7]]) {
-          const mid = face === side ? post * 0.55 : other - post * 0.55;
-          if (from) plate(face, [mid - post * 0.25, mid + post * 0.25], [z + cast * 0.25, z + cast * 0.75], 0.003, tint(SEAM, 0.45));
+        box(side, [0, post + 0.03], [-post - 0.03, 0], [z, z + cast], PALE);
+        const other = side % 2 ? L : W;
+        for (const [face, mid] of [[side, post * 0.55], [(side + 3) % 4, other - post * 0.55]]) {
+          plate(face, [mid - post * 0.25, mid + post * 0.25], [z + cast * 0.25, z + cast * 0.75], 0.003, tint(SEAM, 0.45));
         }
       }
     }
-    // the long sides: battery doors, and a bay with the cooling unit at the right end
-    const usable = L - 2 * post, cool = usable > 3 ? Math.min(1.1, usable * 0.2) : 0;
-    const doors = Math.max(1, Math.round((usable - cool) / 0.82)), w = (usable - cool) / doors;
+    // the long sides
+    const usable = L - 2 * post, air = usable > 3 ? Math.min(0.62, usable * 0.12) : 0;
+    const pairs = Math.max(1, Math.round((usable - air) / 1.75)), w = (usable - air) / pairs / 2;
+    const rod = (side, a, z = [z0 + 0.05, z1 - 0.05]) => {
+      box(side, [a, a + 0.026], [-0.008, 0.02], z, PALE, { back: false });
+      for (const k of [0.04, 0.5, 0.93]) box(side, [a - 0.015, a + 0.041], [-0.008, 0.026], [z[0] + (z[1] - z[0]) * k, z[0] + (z[1] - z[0]) * k + 0.05], ZINC, metal);
+    };
     for (const side of [0, 2]) {
-      const from = side ? post + cool : post;
-      for (let i = 0; i < doors; i++) {
-        const a = from + i * w + 0.014, b = from + (i + 1) * w - 0.014, right = i % 2 === 0 && i < doors - 1;
-        const grip = right ? b - 0.085 : a + 0.05, hinge = right ? a : b - 0.03;
-        box(side, [a, b], [-0.05, 0], [z0, z1], WHITE, { back: false, foot: 0.86 });
-        box(side, [grip, grip + 0.035], [0, 0.035], [z0 + tall * 0.30, z0 + tall * 0.62], FRAME, metal);
-        for (const z of [0.08, 0.36, 0.64, 0.9]) box(side, [hinge, hinge + 0.03], [0, 0.018], [z0 + tall * z, z0 + tall * z + 0.09], ZINC, metal);
-        plate(side, [a + w * 0.2, b - w * 0.2], [z0 + 0.1, z0 + 0.1 + tall * 0.13], 0.004, GRILLE, SURFACE.louvre, [1, tall * 0.13 / 0.05]);
-        if (i === 0 && w > 0.4) plate(side, [(a + b) / 2 - w * 0.26, (a + b) / 2 + w * 0.26], [z0 + tall * 0.68, z0 + tall * 0.68 + w * 0.52], 0.005, WHITE, SURFACE.mark);
-        if (i === 1) plate(side, [(a + b) / 2 - 0.1, (a + b) / 2 + 0.1], [z0 + tall * 0.66, z0 + tall * 0.66 + 0.18], 0.005, WHITE, SURFACE.label);
+      const from = side ? post + air : post;
+      for (let i = 0; i < pairs * 2; i++) {
+        const a = from + i * w + (i % 2 ? 0.007 : 0.016), b = from + (i + 1) * w - (i % 2 ? 0.016 : 0.007), left = i % 2 === 0;
+        box(side, [a, b], [-0.05, -0.008], [z0, z1], WHITE, { back: false, foot: 0.88 });
+        for (const z of [0.06, 0.35, 0.63, 0.91]) box(side, left ? [a, a + 0.035] : [b - 0.035, b], [-0.008, 0.012], [z0 + tall * z, z0 + tall * z + 0.09], PALE);
+        if (w < 0.3) continue;
+        rod(side, left ? b - 0.09 : a + 0.064);
+        if (!left) box(side, [a + 0.11, a + 0.31], [-0.008, 0.022], [z0 + tall * 0.42, z0 + tall * 0.42 + 0.03], FRAME, metal);   // the handle
+        const mid = (a + b) / 2, sign = Math.min(0.2, w * 0.3);
+        if (left) plate(side, [mid - sign / 2, mid + sign / 2], [z0 + tall * 0.60, z0 + tall * 0.60 + sign * 0.9], 0, WHITE, SURFACE.label);
+        if (i === 1) plate(side, [mid - w * 0.2, mid + w * 0.2], [z0 + tall * 0.70, z0 + tall * 0.70 + w * 0.4], 0, WHITE, SURFACE.mark);
       }
-      if (cool) {
-        const a = side ? post : L - post - cool;
-        box(side, [a + 0.014, a + cool - 0.014], [-0.05, -0.004], [z0, z1], GRAPHITE, { back: false, foot: 0.86 });
-        plate(side, [a + 0.09, a + cool - 0.09], [z0 + 0.1, z1 - 0.1], 0.001, GRILLE, SURFACE.louvre, [1, (tall - 0.2) / 0.075]);
-      }
+      if (!air) continue;
+      const a = side ? post : L - post - air;
+      box(side, [a + 0.012, a + air - 0.012], [-0.05, -0.008], [z0, z1], WHITE, { back: false, foot: 0.88 });
+      plate(side, [a + 0.07, a + air - 0.07], [z0 + 0.1, z1 - 0.1], -0.003, VENT, SURFACE.louvre, [1, (tall - 0.2) / 0.075]);
     }
-    // the right end: fans over a grille; the left end: a ribbed double door with its lock rods
-    const wide = W - 2 * post, fans = Math.max(1, Math.round(wide)), size = Math.min(wide / fans * 0.86, tall * 0.42);
-    box(1, [post + 0.014, W - post - 0.014], [-0.05, 0], [z0, z1], GRAPHITE, { back: false, foot: 0.86 });
-    for (let i = 0; i < fans; i++) {
-      const mid = post + wide * (i + 0.5) / fans;
-      plate(1, [mid - size / 2, mid + size / 2], [z1 - 0.1 - size, z1 - 0.1], 0.004, GRAPHITE, SURFACE.fan);
+    // the right end: the control panel in one door, the fans of the cooling unit in the other
+    const wide = (W - 2 * post) / 2, middle = post + wide;
+    for (const a of [post, middle]) box(1, [a + 0.01, a + wide - 0.01], [-0.05, -0.008], [z0, z1], WHITE, { back: false, foot: 0.88 });
+    const size = Math.min(wide * 0.8, tall * 0.36), fan = middle + wide / 2;
+    for (const k of [0.32, 0.74]) plate(1, [fan - size / 2, fan + size / 2], [z0 + tall * k - size / 2, z0 + tall * k + size / 2], -0.003, VENT, SURFACE.fan);
+    const panel = Math.min(0.17, wide * 0.24), mid = post + wide / 2;
+    plate(1, [mid - panel, mid + panel], [z0 + tall * 0.62, z0 + tall * 0.62 + panel * 1.3], -0.002, PALE, SURFACE.screen);
+    plate(1, [mid - panel, mid + panel], [z0 + tall * 0.1, z0 + tall * 0.34], -0.003, VENT, SURFACE.louvre, [1, tall * 0.24 / 0.055]);
+    if (wide > 0.5) {
+      stopButton(s, 1, mid, z0 + tall * 0.53, -0.008);
+      box(1, [middle - 0.08, middle - 0.05], [-0.008, 0.02], [z0 + tall * 0.42, z0 + tall * 0.54], FRAME, metal);
     }
-    plate(1, [post + 0.14, W - post - 0.14], [z0 + 0.12, z1 - 0.22 - size], 0.004, GRILLE, SURFACE.louvre, [1, (tall - 0.34 - size) / 0.075]);
+    // the left end: a corrugated double door with its lock rods
     for (let i = 0; i < 2; i++) {
-      const a = post + 0.014 + i * wide / 2, b = a + wide / 2 - 0.028;
-      box(3, [a, b], [-0.05, -0.02], [z0, z1], WHITE, { kind: SURFACE.ribs, count: [Math.max(2, wide / 2 / 0.2), 1], back: false, foot: 0.86 });
-      for (const k of [0.25, 0.72]) box(3, [a + (b - a) * k, a + (b - a) * k + 0.035], [-0.02, 0.03], [z0 + 0.04, z1 - 0.04], ZINC, metal);
+      const a = post + 0.01 + i * wide, b = a + wide - 0.02;
+      box(3, [a, b], [-0.05, -0.02], [z0, z1], WHITE, { kind: SURFACE.ribs, count: [Math.max(2, wide / 0.2), 1], back: false, foot: 0.86 });
+      for (const k of [0.25, 0.72]) box(3, [a + (b - a) * k, a + (b - a) * k + 0.035], [-0.02, 0.02], [z0 + 0.04, z1 - 0.04], PALE);
     }
   }
 
-  /** The battery cabinet, white with a gloss black window, and the PCS: graphite, large air grilles, a screen; each with its strip of light. */
-  function cabinet({ length: L, width: W, box, plate, deck }, type, H) {
-    const pcs = type === 'pcs', own = STORAGE[type], body = pcs ? GRAPHITE : WHITE, inset = 0.03;
-    const base = Math.min(0.12, H * 0.08), cap = Math.min(pcs ? 0.2 : 0.09, H * 0.12), z0 = base + 0.02, z1 = H - cap - 0.025, tall = z1 - z0;
-    // the roof: a tray in its colour with a raised rim, the fan in it
-    const rim = Math.min(0.03, L * 0.05, W * 0.05);
-    box(0, [rim, L - rim], [-W + rim, -rim], [H - cap, H - 0.012], own);
-    for (let side = 0; side < 4; side++) box(side, [0, side % 2 ? W : L], [-rim, 0], [H - cap, H], own);
-    const fan = Math.min(L, W) * 0.36;
-    if (fan > 0.15) {
-      deck([L / 2 - fan - 0.04, L / 2 + fan + 0.04], [W / 2 - fan - 0.04, W / 2 + fan + 0.04], H - 0.008, GRAPHITE);
-      deck([L / 2 - fan, L / 2 + fan], [W / 2 - fan, W / 2 + fan], H - 0.004, GRAPHITE, SURFACE.fan);
-    }
-    for (let side = 0; side < 4; side++) plate(side, [0.02, (side % 2 ? W : L) - 0.02], [H - cap - 0.028, H - cap - 0.002], 0.006, STRIP[type], SURFACE.light);
-    box(0, [inset, L - inset], [-W + inset, -inset], [base, H - cap], SEAM);
+  /**
+   * An outdoor cabinet under a roof that stands out over it, on a dark plinth with pockets for the forks.
+   * Batteries: the cooling unit hangs in the right door, the display in the left. PCS: perforated lower
+   * halves for the air, state lights at the top, exhaust at the back.
+   */
+  function cabinet(s, pcs, H) {
+    const { length: L, width: W, box, plate } = s;
+    const inset = Math.min(0.06, L * 0.08, W * 0.08), base = Math.min(0.13, H * 0.08);
+    const cap = Math.min(0.07, H * 0.05), gap = pcs ? 0.045 : 0.02, z0 = base + 0.02, z1 = H - cap - gap - 0.02, tall = z1 - z0;
+    const wall = -inset, face = wall + 0.018, u0 = inset + 0.012, u1 = L - u0;
+    box(0, [0, L], [-W, 0], [H - cap, H], PALE);
+    box(0, [inset + 0.02, L - inset - 0.02], [-W + inset + 0.02, -inset - 0.02], [z1, H - cap], SEAM);   // the air gap under the roof
+    box(0, [inset, L - inset], [-W + inset, -inset], [base, z1 + 0.02], WHITE, { foot: 0.88 });
     box(0, [0, L], [-W, 0], [0, base], FRAME, { foot: 0.7 });
-    const doors = Math.max(1, Math.round(L / 0.8)), w = L / doors;
-    for (const side of [0, 2]) for (let i = 0; i < doors; i++) {
-      const a = i * w + 0.008, b = (i + 1) * w - 0.008, right = doors > 1 && i % 2 === 0, mid = (a + b) / 2;
-      box(side, [a, b], [-inset, 0], [z0, z1], body, { back: false, foot: 0.87 });
-      if (side === 2) { plate(side, [a + 0.09, b - 0.09], [z0 + tall * 0.12, z0 + tall * 0.84], 0.004, GRILLE, SURFACE.louvre, [1, tall * 0.72 / 0.06]); continue; }
-      const grip = right ? b - 0.075 : a + 0.04, hinge = right ? a : b - 0.025, share = pcs ? 0.40 : 0.2, sign = Math.min(0.2, w * 0.3);
-      box(side, [grip, grip + 0.03], [0, 0.035], [z0 + tall * 0.50, z0 + tall * 0.64], FRAME, metal);
-      for (const z of [0.07, 0.48, 0.88]) box(side, [hinge, hinge + 0.025], [0, 0.014], [z0 + tall * z, z0 + tall * z + 0.07], ZINC, metal);
-      plate(side, [a + 0.09, b - 0.09], [z0 + 0.09, z0 + 0.09 + tall * share], 0.004, GRILLE, SURFACE.louvre, [1, tall * share / 0.055]);
-      // a gloss black visor across the top of every door, the display in the first
-      const visor = Math.min(0.26, tall * 0.16);
-      plate(side, [a + 0.05, b - 0.05], [z1 - 0.05 - visor, z1 - 0.05], 0.003, BLACK, SURFACE.gloss);
-      if (!pcs && i === 0 && w > 0.4) plate(side, [mid - w * 0.13, mid + w * 0.13], [z0 + tall * 0.34, z0 + tall * 0.34 + w * 0.26], 0.004, WHITE, SURFACE.mark);
-      if (pcs ? i === 0 : i % 3 === 0) plate(side, [mid - w * 0.2, mid + w * 0.2], [z1 - 0.05 - visor * 0.85, z1 - 0.05 - visor * 0.15], 0.006, BLACK, SURFACE.screen);
-      if (i % 3 === 0) plate(side, [mid - sign / 2, mid + sign / 2], [z0 + tall * 0.55, z0 + tall * 0.55 + sign * 0.9], 0.005, body, SURFACE.label);
+    if (L > 0.9) for (const side of [0, 2]) for (const share of [0.28, 0.72]) plate(side, [L * share - 0.09, L * share + 0.09], [base * 0.25, base * 0.78], 0.003, tint(SEAM, 0.5));
+    const grille = (side, span, z, out, pitch = 0.05) => plate(side, span, z, out, VENT, SURFACE.louvre, [1, (z[1] - z[0]) / pitch]);
+    const doors = Math.max(1, Math.round(L / 0.8)), w = (u1 - u0) / doors;
+    for (const side of [0, 2]) {
+      plate(side, [u0 - 0.006, u1 + 0.006], [z0 - 0.006, z1 + 0.006], wall + 0.002, SEAM);
+      for (let i = 0; i < doors; i++) {
+        const a = u0 + i * w + 0.003, b = u0 + (i + 1) * w - 0.003, mid = (a + b) / 2, right = doors > 1 && i % 2 === 0, sign = Math.min(0.17, w * 0.28);
+        box(side, [a, b], [wall, face], [z0, z1], WHITE, { back: false, foot: 0.9 });
+        if (side === 2) {
+          grille(2, [a + 0.08, b - 0.08], [z0 + tall * (pcs ? 0.5 : 0.08), z0 + tall * (pcs ? 0.92 : 0.28)], face + 0.002);
+          if (pcs) grille(2, [a + 0.08, b - 0.08], [z0 + tall * 0.07, z0 + tall * 0.38], face + 0.002);
+          continue;
+        }
+        const hinge = right ? a : b - 0.02;
+        for (const z of [0.08, 0.5, 0.88]) box(0, [hinge, hinge + 0.02], [face, face + 0.012], [z0 + tall * z, z0 + tall * z + 0.07], PALE);
+        // the swing handle in its dark recess
+        if (doors === 1 || !right || i === doors - 1) {
+          const grip = right ? b - 0.075 : a + 0.03;
+          box(0, [grip, grip + 0.036], [face, face + 0.022], [z0 + tall * 0.45, z0 + tall * 0.45 + 0.22], BLACK, metal);
+        }
+        const cooling = !pcs && (i % 2 === 1 || doors === 1);
+        if (cooling) {
+          // the cooling unit in the door: a fan over a grille in a frame of its own
+          const half = Math.min(w * 0.33, 0.27), low = z0 + tall * 0.32, high = Math.min(z1 - 0.08, low + half * 3.6), middle = mid + w * 0.05;
+          box(0, [middle - half, middle + half], [face, Math.max(face + 0.01, -0.004)], [low, high], PALE, { back: false });
+          const front = Math.max(face + 0.01, -0.004) + 0.002, blade = Math.min(half * 0.84, (high - low) * 0.26);
+          plate(0, [middle - blade, middle + blade], [high - half * 0.16 - blade * 2, high - half * 0.16], front, VENT, SURFACE.fan);
+          grille(0, [middle - half * 0.84, middle + half * 0.84], [low + half * 0.16, high - half * 0.4 - blade * 2], front);
+        } else {
+          const head = z0 + tall * 0.8;
+          if (pcs) {
+            grille(0, [a + 0.07, b - 0.07], [z0 + tall * 0.06, z0 + tall * 0.38], face + 0.002, 0.035);
+            if (i === 0) for (const [k, lamp] of [[-1, [0.25, 0.95, 0.35]], [0, YELLOW], [1, RED]]) {
+              const at = mid + k * w * 0.13;
+              plate(0, [at - 0.017, at + 0.017], [z1 - 0.13, z1 - 0.096], face + 0.004, k < 0 ? lamp : tint(lamp, 0.55), k < 0 ? SURFACE.light : SURFACE.paint);
+            }
+          }
+          if (i === 0 && w > 0.35) {
+            plate(0, [mid - w * 0.17, mid + w * 0.17], [head - w * 0.24, head], face + 0.003, PALE, SURFACE.screen);
+            stopButton(s, 0, mid, head - w * 0.24 - 0.12, face);
+          }
+          if (pcs && i === 1 && w > 0.4) plate(0, [mid - w * 0.13, mid + w * 0.13], [head - w * 0.22, head + w * 0.04], face + 0.003, WHITE, SURFACE.mark);
+          if (!pcs && i === 0 && w > 0.4) plate(0, [mid - w * 0.13, mid + w * 0.13], [z1 - 0.06 - w * 0.26, z1 - 0.06], face + 0.003, WHITE, SURFACE.mark);
+          plate(0, [mid - sign / 2, mid + sign / 2], [z0 + tall * (pcs ? 0.46 : 0.42), z0 + tall * (pcs ? 0.46 : 0.42) + sign * 0.9], face + 0.003, WHITE, SURFACE.label);
+        }
+      }
     }
+    // the ends: one plain sheet each, with a grille near the foot, on the PCS one near the roof too
     for (const side of [1, 3]) {
-      box(side, [0.02, W - 0.02], [-inset, 0], [z0, z1], body, { back: false, foot: 0.87 });
-      plate(side, [W * 0.14, W * 0.86], [z0 + tall * 0.1, z0 + tall * (pcs ? 0.9 : 0.62)], 0.004, GRILLE, SURFACE.louvre, [1, tall * (pcs ? 0.8 : 0.52) / 0.055]);
+      box(side, [u0, W - u0], [wall, wall + 0.012], [z0, z1], WHITE, { back: false, foot: 0.9 });
+      grille(side, [W * 0.22, W * 0.78], [z0 + tall * 0.07, z0 + tall * 0.24], wall + 0.014);
+      if (pcs) grille(side, [W * 0.22, W * 0.78], [z0 + tall * 0.74, z0 + tall * 0.92], wall + 0.014);
     }
   }
 }

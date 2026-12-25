@@ -1813,8 +1813,8 @@ html[data-tool="layout"] .toast {
 #tool-layout .ly-3d-controls .btn[aria-pressed="true"] { background: var(--brand-lime); color: var(--brand-black); }
 #tool-layout .ly-3d-controls .btn[aria-pressed="true"]:focus-visible { outline-color: #fff; }
 #tool-layout .ly-3d-controls .btn:disabled { opacity: .4; background: none; cursor: default; }
-#ly-3d-heights { position: relative; margin-right: 9px; }
-#ly-3d-heights::before { content: ''; position: absolute; inset: 7px -6px 7px auto; width: 1px; background: var(--ly-plate-line); }
+#ly-3d-colors { position: relative; margin-right: 9px; }
+#ly-3d-colors::before { content: ''; position: absolute; inset: 7px -6px 7px auto; width: 1px; background: var(--ly-plate-line); }
 
 /* 3D elevations: small plates and thin lines over the canvas, the same on a bright and on a dark ground */
 .ly-3d-stage.is-heights canvas { cursor: crosshair; }

@@ -102,3 +102,21 @@ test('3D: equipment rests on the ground: none of it comes through, on slopes, ri
     }
   }
 });
+
+test('3D: the panels are blue until the colours of the inverters are asked for', () => {
+  const design = designOf(), corners = [[-10, -2], [10, -2], [10, 2], [-10, 2]];
+  design.tables = [{ corners, modules: [0, 1].map((i) => ({ key: `m${i}`, corners: [[-10 + i * 10, -2], [i * 10, -2], [i * 10, 2], [-10 + i * 10, 2]] })) }];
+  design.assignments = new Map([['m0', { inverter: 0 }], ['m1', { inverter: 1 }]]);
+  // the colours are read off a canvas: here one that knows #rrggbb
+  const context = { fillRect() {}, clearRect() {}, getImageData: () => ({ data: [1, 3, 5].map((k) => parseInt(context.fillStyle.slice(k, k + 2), 16)).concat(255) }) };
+  globalThis.document = { createElement: () => ({ getContext: () => context }) };
+  const glass = (inverterColors) => {
+    const bytes = terrainScene(terrainOver(design.bounds), { ...design, inverterColors }).triangles, seen = new Set();
+    for (let i = 0; i < bytes.length; i += TERRAIN_VERTEX_BYTES) if ([2, 3].includes(bytes[i + 18])) seen.add([...bytes.subarray(i + 12, i + 14)].join());
+    return seen;
+  };
+  try {
+    assert.equal(glass(false).size, 1);
+    assert.equal(glass(true).size, 2);
+  } finally { delete globalThis.document; }
+});

@@ -104,7 +104,11 @@ test('3D: a box of the true size, turned about its centre, lying on the slope un
     }
     assert.equal(seen.size, 8, 'all eight corners');
   }
-  assert.equal(colours.size, 3, 'a colour per type');
+  // white or light grey, as the real ones are: batteries and PCS alike
+  for (const colour of colours) {
+    const rgb = String(colour).split(',').map(Number);
+    assert.ok(rgb.length >= 3 && Math.min(...rgb.slice(0, 3)) > 150 && Math.max(...rgb.slice(0, 3)) - Math.min(...rgb.slice(0, 3)) < 12, `roof ${colour}`);
+  }
 });
 
 test('3D: the bounds take in an item far from the plot, without any panels; none or undefined changes nothing', () => {

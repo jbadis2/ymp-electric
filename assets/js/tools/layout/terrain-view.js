@@ -16,7 +16,7 @@ export function createTerrainView(app) {
   const dialog = $('#ly-3d-dialog'), canvas = $('#ly-3d-canvas'), input = $('#ly-3d-height');
   const status = $('#ly-3d-status'), flat = $('#ly-3d-flat'), retry = $('#ly-3d-retry');
   const pending = $('#ly-3d-pending');
-  const compass = $('#ly-3d-compass');
+  const compass = $('#ly-3d-compass'), colors = $('#ly-3d-colors');
   const camera = { ...initialView };
   let renderer = null, design = null, terrain = null, world = null, request = null, cache = null, paint = 0, glide = 0;
   const pointers = new Map();
@@ -154,6 +154,8 @@ export function createTerrainView(app) {
     cleanup();
     frame = app.layout?.frame || localFrame(...(state.origin || state.sites[0][0]));
     design = terrainDesign(state, app.layout, app.electricalSolution, frame);
+    colors.disabled = !design.assignments?.size && !design.equipment.length;
+    design.inverterColors = !colors.disabled && colors.getAttribute('aria-pressed') === 'true';
     Object.assign(camera, initialView);
     opening = true;
     input.value = state.mountHeight;
@@ -191,6 +193,12 @@ export function createTerrainView(app) {
     event.preventDefault();
     event.stopPropagation();
   }, true);
+  colors.addEventListener('click', () => {
+    if (!design || !terrain) return;
+    design.inverterColors = !design.inverterColors;
+    colors.setAttribute('aria-pressed', String(design.inverterColors));
+    updateScene(terrain);
+  });
   retry.addEventListener('click', load);
   flat.addEventListener('click', () => {
     const active = request;
