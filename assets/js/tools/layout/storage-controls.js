@@ -1,9 +1,10 @@
 /**
  * PV Layout — placing and editing the battery storage items (storage.js): the section of the side
  * panel, the 'storage' map mode (placing several in a row, moving one), dragging, nudging, the
- * selected item and its part of the selection bar. Every edit is one undo step.
+ * selected item and its part of the selection bar. Every edit is one undo step, and none leaves an
+ * item standing on another.
  */
-import { STORAGE_LIMITS, STORAGE_TYPES, MAX_STORAGE, newStorageItem, nextStorageId, parseStorage, storageCorners } from './storage.js?v=__BUILD__';
+import { STORAGE_LIMITS, STORAGE_TYPES, MAX_STORAGE, newStorageItem, nextStorageId, parseStorage, parseStorageItem, storageCorners, storageUnder, freeStoragePoint } from './storage.js?v=__BUILD__';
 import { normalAngle } from './substation.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
@@ -67,10 +68,23 @@ export function createStorageControls(app) {
     if (gone && item) app.toast(t('ly.st.blocked', { name: nameOf(item), tables: app.countOf('table', gone) }));
     return true;
   }
+  const noRoom = (other) => app.toast(other ? t('ly.st.taken', { name: nameOf(other) }) : t('ly.st.noFit'));
+  /**
+   * The item in the way of an edit, or undefined. Where a saved project has two on one spot, a step
+   * apart or a smaller size is taken, so that they can be sorted out.
+   */
+  function inTheWay(item, next) {
+    const apart = (other, { point }) => Math.hypot(...localFrame(...other.point).toLocal(...point));
+    const smaller = next.length <= item.length && next.width <= item.width && next.rotation === item.rotation;
+    const before = new Set(storageUnder(item, state.storage));
+    return storageUnder(next, state.storage).find((other) => !before.has(other) || !smaller || (next.point !== item.point && apart(other, next) <= apart(other, item)));
+  }
   function update(id, patch) {
     const item = byId(id);
     if (!item) return;
-    const next = { ...item, ...patch };
+    const next = parseStorageItem({ ...item, ...patch });
+    const other = ['point', 'length', 'width', 'rotation'].some((name) => name in patch) && next && inTheWay(item, { ...next, point: patch.point || item.point });
+    if (other) { noRoom(other); return; }
     if (!commit(state.storage.map((entry) => (entry === item ? next : entry)), id)) return;
     last[item.type] = { id, size: sizeOf(byId(id)) };
     // turned while placing: the next ones follow
@@ -103,10 +117,15 @@ export function createStorageControls(app) {
     return known ? sizeOf(known) : last[type]?.size || {};
   }
   const rowsAt = (point) => app.electricalControls.stationAngle(point);
-  /** The item about to be placed or moved, with its centre at the point. */
+  /** The item with its centre at the point, or beside what stands there; null when it does not fit. */
+  function clear(item, point) {
+    const free = item && freeStoragePoint({ ...item, point }, state.storage);
+    return free && app.insideAoi(...free) ? { ...item, point: free } : null;
+  }
+  /** The item about to be placed or moved to the point. */
   function itemAt(point) {
-    if (action.kind === 'move') { const item = byId(action.id); return item && { ...item, point }; }
-    return newStorageItem(nextStorageId(state.storage), action.type, point, { ...sizeFor(action.type), rotation: rowsAt(point) + action.turn });
+    if (action.kind === 'move') return clear(byId(action.id), point);
+    return clear(newStorageItem(nextStorageId(state.storage), action.type, point, { ...sizeFor(action.type), rotation: rowsAt(point) + action.turn }), point);
   }
 
   /** A point `u` metres along the length and `v` across it from the centre of the item. */
@@ -119,15 +138,7 @@ export function createStorageControls(app) {
     const item = picked();
     if (!item) return;
     const [axis, gap] = BESIDE[item.type], step = item[axis] + gap;
-    const reach = (other) => Math.hypot(other.length, other.width) / 2;
-    const taken = (point) => state.storage.some((other) => {
-      const [x, y] = localFrame(...point).toLocal(...other.point), a = (item.rotation * Math.PI) / 180;
-      if (Math.hypot(x, y) > reach(item) + reach(other)) return false;
-      const u = x * Math.cos(a) + y * Math.sin(a), v = y * Math.cos(a) - x * Math.sin(a);
-      const b = ((other.rotation - item.rotation) * Math.PI) / 180, c = Math.abs(Math.cos(b)), s = Math.abs(Math.sin(b));
-      return Math.abs(u) < (item.length + other.length * c + other.width * s) / 2 - 0.01
-        && Math.abs(v) < (item.width + other.length * s + other.width * c) / 2 - 0.01;
-    });
+    const taken = (point) => storageUnder({ ...item, id: null, point }, state.storage).length > 0;
     for (const side of axis === 'width' ? [-1, 1] : [1, -1]) {
       for (let k = 1; k <= MAX_STORAGE; k++) {
         const point = axis === 'width' ? beside(item, 0, side * k * step) : beside(item, side * k * step, 0);
@@ -183,7 +194,8 @@ export function createStorageControls(app) {
   function dragTo(pt) {
     if (drag?.data !== state.storage) return;       // an undo came in between
     const point = map.screenToLonLat(pt.sx + drag.dx, pt.sy + drag.dy);
-    if (app.insideAoi(...point)) drag.point = point;
+    const item = app.insideAoi(...point) && clear(byId(drag.id), point);
+    if (item) drag.point = item.point;              // no room there: it waits where it last fitted
     map.redraw();
   }
   function finishDrag(pt, moved) {
@@ -219,15 +231,17 @@ export function createStorageControls(app) {
       if (!action || !app.insideAoi(pt.lon, pt.lat)) return;
       const point = [pt.lon, pt.lat];
       if (action.kind === 'move') {
-        const { id } = action;
+        const { id } = action, item = itemAt(point);
+        if (!item) { noRoom(); return; }
         stop();
-        update(id, { point });
+        update(id, { point: item.point });
         return;
       }
       const there = under(pt);                      // never two on one spot
       if (there != null) { app.select({ kind: 'storage', ids: new Set([there]) }); return; }
-      const { type, turn } = action;
-      add(type, point, sizeFor(type), rowsAt(point) + turn);
+      const item = itemAt(point);
+      if (item) add(item.type, item.point, sizeOf(item), item.rotation);
+      else noRoom();
     },
     dblclick(pt) { app.modes.storage.click(pt); return true; },
     context: () => stop(),

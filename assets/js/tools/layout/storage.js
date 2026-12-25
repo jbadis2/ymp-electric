@@ -66,6 +66,39 @@ export function storageCorners(item, grow = 0) {
   return [[-L, -W], [L, -W], [L, W], [-L, W]].map(([u, v]) => frame.toLonLat(u * c - v * s, u * s + v * c));
 }
 
+/**
+ * How far (metres [x, y], east and north) `item` has to go to stand clear of `other` by the shortest
+ * way, or null when they do not overlap. Side by side is fine, and so is a centimetre of rounding.
+ */
+function wayOut(item, other) {
+  const [ox, oy] = localFrame(...item.point).toLocal(...other.point), x = -ox, y = -oy;
+  if (Math.hypot(x, y) > (Math.hypot(item.length, item.width) + Math.hypot(other.length, other.width)) / 2) return null;
+  const axes = ({ rotation }) => { const a = (rotation * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a); return [[c, s], [-s, c]]; };
+  const mine = axes(item), its = axes(other), dot = ([a, b], [c, d]) => a * c + b * d;
+  const half = ([along, across], { length, width }, n) => (length * Math.abs(dot(along, n)) + width * Math.abs(dot(across, n))) / 2;
+  let best = null, least = Infinity;
+  for (const n of [...mine, ...its]) {
+    const d = dot([x, y], n), depth = half(mine, item, n) + half(its, other, n) - Math.abs(d);
+    if (depth <= 0.01) return null;
+    if (depth < least) { least = depth; best = n.map((v) => (d < 0 ? -v : v) * depth); }
+  }
+  return best;
+}
+
+/** The items that `item` stands on; its own entry in the list (same id) does not count. */
+export const storageUnder = (item, items) => items.filter((other) => other.id !== item.id && wayOut(item, other));
+
+/** The free place nearest to the item's own: there, or pushed beside what stands there. Null when it does not fit. */
+export function freeStoragePoint(item, items) {
+  let at = item;
+  for (let k = 0; k < 12; k++) {
+    const [other] = storageUnder(at, items);
+    if (!other) return at.point;
+    at = { ...at, point: localFrame(...at.point).toLonLat(...wayOut(at, other)) };
+  }
+  return null;
+}
+
 /** Ids of the tables (local metres, `frame` of the layout) that stand on an item; touching it is fine. */
 export function tablesOnStorage(tables, items = [], frame) {
   const out = new Set();

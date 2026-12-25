@@ -8,7 +8,7 @@ import { createSelection } from '../assets/js/tools/layout/selection.js';
 import { createEraseMode } from '../assets/js/tools/layout/modes/erase.js';
 import { createStorageControls, storageValue } from '../assets/js/tools/layout/storage-controls.js';
 import { drawStorage, drawStorageLabels } from '../assets/js/tools/layout/storage-overlay.js';
-import { newStorageItem, nextStorageId, STORAGE_SIZES } from '../assets/js/tools/layout/storage.js';
+import { freeStoragePoint, newStorageItem, nextStorageId, storageUnder, STORAGE_SIZES } from '../assets/js/tools/layout/storage.js';
 import { countDeleted } from '../assets/js/tools/layout/selection-rules.js';
 import { newSubstation, parseSubstation, withKva } from '../assets/js/tools/layout/substation.js';
 import { parseManualElectrical } from '../assets/js/tools/layout/manual-electrical.js';
@@ -188,6 +188,83 @@ test('duplicates line up in free places; arrows nudge; delete is one step', (con
   assert.equal(steps(), before + 1);
   assert.deepEqual(deleted, [{ containers: 1, cabinets: 0, pcs: 0 }]);
   assert.equal(app.storageControls.key({ key: 'ArrowUp' }), false, 'nothing selected: the arrows move the map');
+});
+
+/** Pairs of items that stand on each other. */
+const onEachOther = (items) => items.flatMap((item) => storageUnder(item, items).map(({ id }) => [item.id, id]));
+
+test('a battery never lands on another: a click beside one, Move and a drag put it next to it', (context) => {
+  const { app, state, press, click, local, at, steps } = setup(context), { width } = STORAGE_SIZES.container;
+  press('container');
+  click(0, 0); click(0, 1.5);
+  near(local(1)[1], width, 0.011); near(local(1)[0], 0);
+  click(30, 0); click(40, 0);
+  app.setMode('pan');
+  app.select({ kind: 'storage', ids: new Set([2]) });
+  press('move');
+  near(frame.toLocal(...(app.hoverPt = at(0, -1), app.storageControls.view().ghost.point))[1], -width, 0.011);
+  click(0, -1);
+  near(local(2)[1], -width, 0.011);
+  app.setMode('pan');
+  assert.ok(app.storageControls.startDrag(at(40, 0)));
+  for (let x = 39; x >= 0; x--) {
+    app.storageControls.dragTo(at(x, 0.4));
+    assert.deepEqual(onEachOther(app.storageControls.view().items), [], `on the way, at ${x} m`);
+  }
+  const before = steps();
+  app.storageControls.finishDrag(at(0, 0.4), true);
+  assert.deepEqual(onEachOther(state.storage), []);
+  assert.equal(steps(), before + 1);
+});
+
+test('arrows, size and angle stop at the next battery, with its name, and are no step', (context) => {
+  const { app, state, press, click, type, toasts, steps } = setup(context), { length, width } = STORAGE_SIZES.container;
+  press('container');
+  click(0, 0); click(0, 3);
+  app.setMode('pan');
+  app.select({ kind: 'storage', ids: new Set([0]) });
+  const before = steps(), item = structuredClone(state.storage[0]);
+  toasts.length = 0;
+  app.storageControls.key({ key: 'ArrowUp', shiftKey: true });
+  assert.equal(type('width', '4'), width);
+  press('rotate');
+  assert.deepEqual(state.storage[0], item);
+  assert.equal(steps(), before);
+  assert.equal(toasts.length, 3);
+  assert.ok(toasts.every((text) => text.includes('2')), toasts.join());
+  assert.equal(type('length', '7'), 7, 'what fits is taken');
+  assert.notEqual(length, 7);
+});
+
+test('a saved project with two on one spot opens as it was, and they can be taken apart', (context) => {
+  const { app, state, type, at, local } = setup(context);
+  state.storage = [0, 1].map((id) => newStorageItem(id, 'container', geo(0, 0)));
+  app.loadState(JSON.parse(JSON.stringify(app.snapshot())));
+  assert.equal(onEachOther(state.storage).length, 2);
+  app.select({ kind: 'storage', ids: new Set([1]) });
+  type('name', 'B'); type('height', '3'); type('length', '5');
+  assert.deepEqual([state.storage[1].name, state.storage[1].height, state.storage[1].length], ['B', 3, 5]);
+  app.storageControls.key({ key: 'ArrowUp' });
+  near(local(1)[1], 0.1);
+  app.storageControls.key({ key: 'ArrowDown' });
+  near(local(1)[1], 0.1);
+  app.storageControls.startDrag(at(0, 0.1));
+  app.storageControls.finishDrag(at(0, 1), true);
+  assert.deepEqual(onEachOther(state.storage), []);
+});
+
+test('the free place is beside, at any angle and between types; none in a gap too small', () => {
+  const box = (id, type, x, y, rotation = 0) => newStorageItem(id, type, geo(x, y), { rotation });
+  for (let angle = 0; angle < 180; angle += 15) for (const type of ['container', 'cabinet', 'pcs']) {
+    const others = [box(0, 'container', 0, 0, 20)], item = box(1, type, 0.7, 0.9, angle);
+    assert.equal(storageUnder(item, others).length, 1);
+    const point = freeStoragePoint(item, others);
+    assert.deepEqual(storageUnder({ ...item, point }, others), []);
+    assert.ok(Math.hypot(...frame.toLocal(...point)) < 6);
+  }
+  const free = box(1, 'pcs', 0, 2);
+  assert.equal(freeStoragePoint(free, [box(0, 'container', 0, 0)]), free.point, 'free already: it stays');
+  assert.equal(freeStoragePoint(box(2, 'container', 0, 0), [box(0, 'container', 0, 1.7), box(1, 'container', 0, -1.7)]), null);
 });
 
 test('Move puts the selected item where the click is', (context) => {
