@@ -971,7 +971,7 @@ html[data-tool="layout"] .footer { display: none; }
 #ly-src { margin: 8px 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); }
 .ly-src-sys { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink-3); }
 .ly-src-sys b { color: var(--ink); }
-.ly-src-sys select { flex: 0 1 auto; width: auto; height: 28px; font-size: 12px; }
+#tool-layout .ly-src-sys select { flex: 0 1 auto; width: auto; height: 30px; padding: 0 26px 0 10px; font-size: 12px; }
 .ly-src-sys i { font-style: normal; color: var(--ink); font-weight: 600; }
 .ly-src-sys .ly-zone-del { margin-left: auto; }
 .ly-src-notes { display: flex; align-items: flex-start; gap: 4px; padding: 6px 2px 6px 8px; border-left: 3px solid var(--danger); background: var(--surface); }
@@ -992,7 +992,7 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-ul-what { display: grid; gap: 2px; margin: 0; padding: 4px 6px 0; font-size: 12.5px; }
 .ly-ul-what b { overflow-wrap: anywhere; }
 .ly-ul-what span { font-family: var(--font-num); font-size: 12px; }
-.ly-ul-what em { font-style: normal; font-size: 12px; color: var(--ink-3); }
+.ly-ul-what em { font: inherit; font-size: 12px; color: var(--ink-3); }
 .ly-ul-what em.bad { color: var(--danger); font-weight: 600; }
 .ly-ul-do { display: flex; align-items: center; gap: 4px; }
 .ly-ul-do .btn[data-kind="cancel"] { margin-left: auto; }

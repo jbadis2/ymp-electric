@@ -795,7 +795,7 @@ registerStrings({
     'ly.err.export': 'Σχεδίασε πρώτα το οικόπεδο.',
     'ly.toast.saved': 'Το έργο αποθηκεύτηκε.',
     'ly.toast.opened': 'Το έργο άνοιξε.',
-    'ly.toast.site': 'Το περίγραμμα ορίστηκε: {a}.',
+    'ly.toast.site': 'Το περίγραμμα ορίστηκε: {a}',
 
     'ly.x.title': 'Χωροθέτηση Φ/Β',
     'ly.x.modules': 'Πάνελ',
@@ -1607,7 +1607,7 @@ registerStrings({
     'ly.err.export': 'Draw the site first.',
     'ly.toast.saved': 'Project saved.',
     'ly.toast.opened': 'Project opened.',
-    'ly.toast.site': 'Boundary set: {a}.',
+    'ly.toast.site': 'Boundary set: {a}',
 
     'ly.x.title': 'PV layout',
     'ly.x.modules': 'Modules',

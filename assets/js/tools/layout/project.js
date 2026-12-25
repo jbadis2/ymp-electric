@@ -81,10 +81,11 @@ export function createProject(app) {
     if (!file) return;
     const reading = ++fileRead;
     if (/\.(dxf|dwg)$/i.test(file.name)) { $('#ly-site-err').textContent = ''; underlay.importFile(file); return; }
-    const text = await file.text().catch(() => '');
+    const text = await file.text().catch(() => null);
     if (reading !== fileRead) return;
     const errEl = $('#ly-site-err');
-    errEl.textContent = '';
+    errEl.textContent = text === null ? t('ly.ul.err.read') : '';
+    if (text === null) return;
     let data;
     try { data = JSON.parse(text); } catch { /* may be KML */ }
     if (data?.ymp === 'layout') {
