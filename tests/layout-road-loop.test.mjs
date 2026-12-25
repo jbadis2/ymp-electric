@@ -133,7 +133,7 @@ test('a plot too small, a neck, a crossed ring and a bad ring', () => {
   const nothing = (points, width, shift) => {
     assert.deepEqual(roadCentreline({ points, width, shift, closed: true }).points, []);
     const network = roadNetwork([loop(points, width, shift, { offset: 1 })], [points]);
-    assert.deepEqual(network, { roads: [{ axis: [], width, body: [], clear: [], margin: [] }], surfaces: [] });
+    assert.deepEqual(network, { roads: [{ axis: [], width, body: [], clear: [], margin: [], against: [] }], surfaces: [] });
     assert.deepEqual(roadExclusions([loop(points, width, shift)], [points]), []);
   };
   nothing(box(-2, -2, 2, 2), 5, -2.5);

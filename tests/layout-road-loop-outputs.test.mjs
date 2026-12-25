@@ -333,8 +333,8 @@ test('roads without shift and closed give the same output as before those existe
     { points: [[-50, -10], [-10, -8], [12, 14], [50, 12]], width: 5, offset: 1 }, { points: [[-10, -8], [4, -30]], width: 3.5, offset: 0 },
   ]);
   const digests = Object.fromEntries(Object.entries(plainOutputs(app)).map(([key, text]) => [key, createHash('sha1').update(text).digest('hex').slice(0, 12)]));
-  // taken with the code of 292bed8; the KML since it leaves out zones and clearances, the DXF since it is of AutoCAD 2000
+  // taken with the code of 292bed8; the KML since it leaves out zones and clearances, the DXF since it is of AutoCAD 2000 and its fills overlap
   assert.deepEqual(digests, {
-    link: 'fa294132bff4', file: '5711aa86202d', panels: '19a4e6ff0f51', cables: 'bd135ffb3d38', dxf: '56ef704461bf', kml: 'd66fbd97416b',
+    link: 'fa294132bff4', file: '5711aa86202d', panels: '19a4e6ff0f51', cables: 'bd135ffb3d38', dxf: '420810769819', kml: 'd66fbd97416b',
   });
 });

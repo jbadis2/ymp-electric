@@ -5,8 +5,8 @@
  * (EPSG:2100), so the plan lands in place on a topographic drawing. Plain
  * line work with colour and linetype ByLayer:
  *   PV-BOUNDARY                 site boundary (dash-dot)
- *   PV-ROADS, PV-ROADS-FILL     per road its outline and one grey fill (solid HATCH), in the
- *                               group PV-ROAD-n: one click takes the whole road
+ *   PV-ROADS, PV-ROADS-FILL     per road its outline and one grey fill (a block, see Drawing.fill),
+ *                               in the group PV-ROAD-n: one click takes the whole road
  *   PV-MODULES[-INV-n]          one closed polyline per module, one layer per inverter
  *   PV-STRINGS                  the number of each string on one of its modules
  *   PV-DC-STRING-INV-n          string interconnections and returns under the tables
@@ -78,6 +78,7 @@ class Drawing {
   constructor(angle, pivot) {
     this.w = new Writer();
     this.handles = new Handles();
+    this.blocks = [];
     this.box = emptyBox();
     this.levelBox = emptyBox();
     this.angle = angle;
@@ -121,18 +122,39 @@ class Drawing {
     this.w.pt(a[0], a[1], 10).pt(b[0], b[1], 11).pt(d[0], d[1], 12).pt(c[0], c[1], 13);
     for (const p of [a, b, c, d]) this.grow(...p);
   }
-  /** One solid fill of closed paths; a path inside another is a hole. */
-  hatch(layer, rings) {
+  /**
+   * One solid fill of closed paths; a path inside another is a hole. It is one object, a block.
+   * AutoCAD draws a solid hatch in strips along its x axis, and where the page is turned a hairline
+   * shows between two of them. So the hatch lies in the block as the page does, over another one with
+   * its strips the other way: at any turn of the view each covers the hairlines of the other.
+   */
+  fill(layer, rings, name) {
     const paths = rings.map((ring) => simplifyPath(ring.map((p) => this.at(p)), true)).filter((ring) => ring.length > 2);
     if (!paths.length) return null;
-    const handle = this.add('HATCH', layer, 'AcDbHatch');
-    this.w.pt(0, 0).g(210, 0).g(220, 0).g(230, 1).g(2, 'SOLID').g(70, 1).g(71, 0).g(91, paths.length);
-    for (const ring of paths) {
-      this.w.g(92, 3).g(72, 0).g(73, 1).g(93, ring.length);
-      for (const [x, y] of ring) { this.w.g(10, x).g(20, y); this.grow(x, y); }
-      this.w.g(97, 0);
-    }
-    this.w.g(75, 0).g(76, 1).g(98, 0);
+    for (const ring of paths) for (const [x, y] of ring) this.grow(x, y);
+    const [[base]] = paths, across = Math.PI / 2;
+    const block = (blockName, angle, under) => {
+      const body = new Writer(), handle = this.handles.next(), cos = Math.cos(angle), sin = Math.sin(angle);
+      if (under) this.insert(layer, under, [0, 0], across, body, handle);
+      entity(body, this.handles, 'HATCH', layer, 'AcDbHatch', null, handle);
+      body.pt(0, 0).g(210, 0).g(220, 0).g(230, 1).g(2, 'SOLID').g(70, 1).g(71, 0).g(91, paths.length);
+      for (const ring of paths) {
+        body.g(92, 3).g(72, 0).g(73, 1).g(93, ring.length);
+        for (const [px, py] of ring) {
+          const x = px - base[0], y = py - base[1];
+          body.g(10, x * cos + y * sin).g(20, y * cos - x * sin);
+        }
+        body.g(97, 0);
+      }
+      body.g(75, 0).g(76, 1).g(98, 0);
+      this.blocks.push({ name: blockName, handle, body });
+      return blockName;
+    };
+    return this.insert(layer, block(name, this.angle, block(`${name}-UNDER`, this.angle + across)), base, this.angle);
+  }
+  insert(layer, name, [x, y], angle, w = this.w, owner = undefined) {
+    const handle = entity(w, this.handles, 'INSERT', layer, 'AcDbBlockReference', null, owner);
+    w.g(2, name).pt(x, y).g(50, ((angle * 180) / Math.PI + 360) % 360);
     return handle;
   }
   /**
@@ -523,7 +545,8 @@ export function buildLayoutDXF(d) {
   const cableWidth = Math.min(0.24, Math.max(0.06, 0.3 * u));
 
   // Draw order is file order: road fill, road outline, boundary, string wiring, modules, cables, equipment.
-  const fills = roads.map((road) => road.fills.map((paths) => dw.hatch(layer(L.ROADS_FILL, ACI.roadFill), paths)));
+  const fills = roads.map((road, i) => road.fills.map((paths, k) => dw.fill(layer(L.ROADS_FILL, ACI.roadFill), paths,
+    `PV-ROAD-${i + 1}${k ? `-${k + 1}` : ''}`)));
   const roadGroups = roads.map(({ outline }, i) => ({
     name: `PV-ROAD-${i + 1}`,
     members: [...fills[i], ...outline.map(({ points, closed }) => dw.poly(layer(L.ROADS, ACI.road), points, closed))].filter(Boolean),

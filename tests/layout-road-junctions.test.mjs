@@ -212,7 +212,7 @@ test('DXF, KML, sheet and 3D carry the same junction', () => {
 
   const project = { sites, zones: [], roads, origin, tables: [], modules: [], lines: [] };
   const dxf = buildLayoutDXF(project);
-  assert.equal(dxf.split(`8\r\n${DXF_LAYERS.ROADS_FILL}\r\n100\r\nAcDbHatch\r\n`).length - 1, 2, 'one fill per road');
+  assert.equal(dxf.split(`8\r\n${DXF_LAYERS.ROADS_FILL}\r\n100\r\nAcDbBlockReference\r\n2\r\nPV-ROAD-`).length - 1, 4, 'one fill per road, with its underside');
   const kml = buildLayoutKML({ ...project, title: 'T' });
   const polygons = kml.split('<styleUrl>#road</styleUrl>').slice(1).map((part) => part.split('</Placemark>')[0].split('<Polygon>').length - 1);
   assert.deepEqual(polygons, parts.map(({ body }) => body.length));

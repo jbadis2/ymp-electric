@@ -258,11 +258,12 @@ function outlineOnce(rings, eps, side) {
   const all = local.map((_, i) => i);
   const pieces = [];
   local.forEach((ring, ri) => {
+    const [bx0, by0, bx1, by1] = boxes[ri], around = all.filter((k) => bx1 >= boxes[k][0] && bx0 <= boxes[k][2] && by1 >= boxes[k][1] && by0 <= boxes[k][3]);
     ring.forEach((p, i) => {
       const q = ring[(i + 1) % ring.length];
       const ts = [0, 1];
       const x0 = Math.min(p[0], q[0]), x1 = Math.max(p[0], q[0]), y0 = Math.min(p[1], q[1]), y1 = Math.max(p[1], q[1]);
-      const near = all.filter((k) => x1 >= boxes[k][0] && x0 <= boxes[k][2] && y1 >= boxes[k][1] && y0 <= boxes[k][3]);
+      const near = around.filter((k) => x1 >= boxes[k][0] && x0 <= boxes[k][2] && y1 >= boxes[k][1] && y0 <= boxes[k][3]);
       const inUnion = (pt) => near.some((k) => insideRing(pt, local[k]));
       for (const oi of near) {
         const other = local[oi];
