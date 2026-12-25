@@ -1,5 +1,6 @@
 import { applyStatic, numberFormat, parseNum, t } from '../../i18n.js?v=__BUILD__';
-import { localFrame, parsePoint, parsePointList } from '../layout/geo.js?v=__BUILD__';
+import { localFrame } from '../layout/geo.js?v=__BUILD__';
+import { parsePoint, parsePointList } from '../layout/coord-text.js?v=__BUILD__';
 import { createMap, BASEMAPS } from '../layout/map.js?v=__BUILD__';
 import { area } from '../layout/fill.js?v=__BUILD__';
 import {
@@ -596,7 +597,7 @@ export function createEditor(root) {
 
   function pasteBoundary() {
     const parsed = parsePointList($('#be-coordinates').value);
-    if (parsed.bad || parsed.points.length < 3 || parsed.points.length > 5000) { notify('be.invalidSite'); return; }
+    if (parsed.broken.length || parsed.points.length < 3 || parsed.points.length > 5000) { notify('be.invalidSite'); return; }
     const first = parsed.points[0];
     const origin = project.located ? project.origin : [first.lon, first.lat];
     if (Math.abs(origin[1]) > 84) { notify('be.invalidLocation'); return; }

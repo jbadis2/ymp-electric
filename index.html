@@ -513,6 +513,7 @@
                 <input type="file" id="ly-file" accept=".kml,.geojson,.json,.dxf,.dwg,application/vnd.google-earth.kml+xml,application/geo+json,application/json" hidden>
               </div>
               <span class="err" id="ly-site-err" aria-live="polite"></span>
+              <div class="ly-src" id="ly-src" hidden></div>
               <span class="lbl ly-list-lbl" data-i18n="ly.sites">Οικόπεδα / στέγες</span>
               <ul class="ly-zones" id="ly-sites"></ul>
               <div class="ly-zones-head">
@@ -537,6 +538,7 @@
                   <button type="button" class="btn ly-mini" id="ly-ul-pick" aria-pressed="false" data-i18n-title="ly.ul.pick.tip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8.5-6.2 1.3L10 19z"/></svg><span data-i18n="ly.ul.pick">Επιλογή</span></button>
                   <button type="button" class="ly-zone-del" id="ly-ul-del" data-i18n-title="ly.ul.remove" data-i18n-aria="ly.ul.remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                 </div>
+                <div class="ly-src" id="ly-ul-src"></div>
                 <label class="ly-ul-opacity"><span data-i18n="ly.ul.opacity">Αδιαφάνεια</span><input type="range" id="ly-ul-opacity" min="20" max="100" step="5" value="80"></label>
                 <ul class="ly-ul-layers" id="ly-ul-layers"></ul>
               </div>

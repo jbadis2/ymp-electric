@@ -74,13 +74,16 @@ export function createLayoutTool({ root, toast, changed }) {
     Object.assign(F, {
       plain: numberFormat(0, 4), m1: numberFormat(1, 1), m2: numberFormat(2, 2), m0: numberFormat(0, 0),
       kwp: numberFormat(2, 2), int: new Intl.NumberFormat(numberFormat(0, 0).resolvedOptions().locale, { maximumFractionDigits: 0 }),
+      survey: new Intl.NumberFormat(numberFormat(0, 0).resolvedOptions().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
       deg: numberFormat(5, 5), egsa: numberFormat(2, 2), pct: numberFormat(0, 0),
     });
   };
   buildFormatters();
   const fmtLen = (m) => (m >= 100 ? `${F.m1.format(m)} m` : `${F.m2.format(m)} m`);
   const fmtArea = (a) => `${F.int.format(Math.round(a))} m² · ${F.m2.format(a / 1000)} ${t('ly.stremma')}`;
-  Object.assign(app, { $, F, fmtLen, fmtArea });
+  /** To compare with a survey: "12,524.99 m² · 12.52 str." */
+  const fmtSurvey = (a) => `${F.survey.format(a)} m² · ${F.m2.format(a / 1000)} ${t('ly.stremma')}`;
+  Object.assign(app, { $, F, fmtLen, fmtArea, fmtSurvey });
   Object.assign(app, createStore(app));
   const { state, save, pushHistory, syncHistory } = app;
 
@@ -134,7 +137,8 @@ export function createLayoutTool({ root, toast, changed }) {
   });
   // DXF underlay (topographic drawing): drawing, snapping, picking a polyline as a site / zone, its panel
   const underlay = createUnderlay({
-    root, map, mapEl, toast: app.toast,
+    root, map, mapEl, toast: app.toast, fmtArea: fmtSurvey,
+    onMove: (change) => app.moveOnto(change),
     getMeta: () => state.underlay,
     setMeta: (meta) => { state.underlay = meta; save(); },
     begin: () => app.setMode('pan'),
@@ -215,6 +219,7 @@ export function createLayoutTool({ root, toast, changed }) {
       app.setMode(app.mode);
       app.renderZones();
       underlay.refresh();
+      app.refreshSource();
       app.recompute();
       app.updateScale();
       app.refreshPreview();

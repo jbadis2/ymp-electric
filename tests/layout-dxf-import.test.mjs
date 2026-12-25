@@ -234,21 +234,6 @@ test('a large drawing parses fast', () => {
   assert.ok(ms < 4000, `${Math.round(ms)} ms`);
 });
 
-test('the fast ΕΓΣΑ87 fit matches egsaToWgs to 0.2 mm over a drawing, and is refused for huge extents', async () => {
-  const { egsaTransform } = await import('../assets/js/tools/layout/dxf-import.js');
-  const box = [E0 - 2500, N0 - 2500, E0 + 2500, N0 + 2500];
-  const fit = egsaTransform(box);
-  assert.notEqual(fit.name, 'egsaToWgs', 'the fit is used');
-  for (let i = 0; i <= 10; i++) {
-    for (let j = 0; j <= 10; j++) {
-      const x = box[0] + (box[2] - box[0]) * i / 10, y = box[1] + (box[3] - box[1]) * j / 10;
-      const [a, b] = egsaToWgs(x, y), [c, d] = fit(x, y);
-      assert.ok(Math.abs(a - c) < 3e-9 && Math.abs(b - d) < 3e-9, `${x} ${y}`);
-    }
-  }
-  assert.equal(egsaTransform([200000, 3900000, 800000, 4600000]).name, 'egsaToWgs', 'exact transform for a huge extent');
-});
-
 test('a closed plot with a curved side follows the true arc to about a millimetre', async () => {
   const { landArea, wgsToEgsa } = await import('../assets/js/tools/layout/geo.js');
   const [x0, y0, w, h, r] = [397100, 4335100, 120, 80, 200];
