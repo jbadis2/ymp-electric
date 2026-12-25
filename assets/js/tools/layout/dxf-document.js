@@ -1,6 +1,6 @@
 /**
- * PV Layout — the frame of the DXF file, AutoCAD 2000 (AC1015): header, tables, the two layout
- * blocks and the object dictionary. The entities themselves come from export.js.
+ * PV Layout — the frame of the DXF file, AutoCAD 2000 (AC1015): header, tables, blocks and the
+ * object dictionary. The entities themselves come from export.js.
  *
  * Every object has a handle and names its owner, as AutoCAD 2000 asks. A group makes several
  * entities one object to click: they are selected, moved and erased together.
@@ -33,10 +33,10 @@ export class Handles {
   next() { this.last++; return this.last.toString(16).toUpperCase(); }
 }
 
-/** The start of an entity in model space, up to its own data. */
-export function entity(w, handles, type, layer, subclass, color = null) {
+/** The start of an entity of model space, or of the block with this handle, up to its own data. */
+export function entity(w, handles, type, layer, subclass, color = null, owner = HANDLE.MODEL) {
   const handle = handles.next();
-  w.g(0, type).g(5, handle).g(330, HANDLE.MODEL).g(100, 'AcDbEntity').g(8, layer);
+  w.g(0, type).g(5, handle).g(330, owner).g(100, 'AcDbEntity').g(8, layer);
   if (color != null) w.g(62, color);
   w.g(100, subclass);
   return handle;
@@ -72,7 +72,7 @@ function writeHeader(w, [x0, y0, x1, y1], textHeight, seed) {
 const VIEW_ASPECT = 1.6;
 
 /** Linetypes are defined in drawing metres for the plot scale, so $LTSCALE stays 1. */
-function writeTables(w, handles, { levelBox: [x0, y0, x1, y1], angle, toDrawing }, layers, u) {
+function writeTables(w, handles, { levelBox: [x0, y0, x1, y1], angle, toDrawing, blocks }, layers, u) {
   let owner = '';
   const table = (name, count, subclass) => {
     owner = handles.next();
@@ -93,7 +93,7 @@ function writeTables(w, handles, { levelBox: [x0, y0, x1, y1], angle, toDrawing 
     .g(12, 0).g(22, 0)
     .g(13, 0).g(23, 0).g(14, 1).g(24, 1).g(15, 10).g(25, 10)
     .g(16, 0).g(26, 0).g(36, 1).g(17, tx).g(27, ty).g(37, 0)
-    .g(40, height).g(41, VIEW_ASPECT).g(42, 50).g(43, 0).g(44, 0).g(50, degrees).g(51, -degrees)
+    .g(40, height).g(41, VIEW_ASPECT).g(42, 50).g(43, 0).g(44, 0).g(50, (degrees + 360) % 360).g(51, -degrees)
     .g(71, 0).g(72, 1000).g(73, 1).g(74, 3).g(75, 0).g(76, 0).g(77, 0).g(78, 0);
   end();
   const types = [
@@ -126,17 +126,19 @@ function writeTables(w, handles, { levelBox: [x0, y0, x1, y1], angle, toDrawing 
   table('DIMSTYLE', 1, 'AcDbDimStyleTable');
   record('DIMSTYLE', 'AcDbDimStyleTableRecord', 'STANDARD').g(70, 0);
   end();
-  table('BLOCK_RECORD', 2);
+  table('BLOCK_RECORD', 2 + blocks.length);
   record('BLOCK_RECORD', 'AcDbBlockTableRecord', '*Model_Space', HANDLE.MODEL);
   record('BLOCK_RECORD', 'AcDbBlockTableRecord', '*Paper_Space', HANDLE.PAPER);
+  for (const { name, handle } of blocks) record('BLOCK_RECORD', 'AcDbBlockTableRecord', name, handle);
   end();
   w.g(0, 'ENDSEC');
 }
 
-/** Model and paper space are blocks too; the drawing has no others. */
-function writeBlocks(w, handles) {
+/** Model and paper space are blocks too. */
+function writeBlocks(w, handles, blocks) {
   w.g(0, 'SECTION').g(2, 'BLOCKS');
-  for (const [name, owner, paper] of [['*Model_Space', HANDLE.MODEL], ['*Paper_Space', HANDLE.PAPER, true]]) {
+  const spaces = [{ name: '*Model_Space', handle: HANDLE.MODEL }, { name: '*Paper_Space', handle: HANDLE.PAPER, paper: true }];
+  for (const { name, handle: owner, paper, body } of [...spaces, ...blocks]) {
     const common = (type) => {
       w.g(0, type).g(5, handles.next()).g(330, owner).g(100, 'AcDbEntity');
       if (paper) w.g(67, 1);
@@ -144,6 +146,7 @@ function writeBlocks(w, handles) {
     };
     common('BLOCK');
     w.g(100, 'AcDbBlockBegin').g(2, name).g(70, 0).pt(0, 0).g(3, name).g(1, '');
+    if (body) w.o.push(...body.o);
     common('ENDBLK');
     w.g(100, 'AcDbBlockEnd');
   }
@@ -172,7 +175,7 @@ function writeObjects(w, handles, groups) {
 
 /**
  * The whole file around the entities already written.
- * @param {object} drawing  { w, handles, box, levelBox, angle, toDrawing }
+ * @param {object} drawing  { w, handles, box, levelBox, angle, toDrawing, blocks: [{ name, handle, body: Writer }] }
  * @param {Map<string, {color, ltype, off}>} layers
  * @param {{ name: string, members: string[] }[]} groups  handles of the entities of each group
  * @param {number} u  drawing metres per paper millimetre
@@ -181,7 +184,7 @@ export function dxfDocument(drawing, layers, groups, u) {
   const { handles } = drawing, frame = new Writer(), tail = new Writer();
   const byName = ([a], [b]) => a.localeCompare(b, 'en', { numeric: true });
   writeTables(frame, handles, drawing, [...layers].sort(byName), u);
-  writeBlocks(frame, handles);
+  writeBlocks(frame, handles, drawing.blocks);
   frame.g(0, 'SECTION').g(2, 'ENTITIES');
   tail.g(0, 'ENDSEC');
   writeObjects(tail, handles, groups);

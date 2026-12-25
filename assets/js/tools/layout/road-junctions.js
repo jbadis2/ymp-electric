@@ -59,6 +59,10 @@ const cutAt = (end, inward, into) => {
   return { end, inward, extension: Math.min(10, Math.abs(cross(into, inward) / toward)) };
 };
 
+/** Of two roads that meet, the one that ends there: the asphalt round their corners is its own. */
+const endsOn = (a, b) => ['start', 'finish'].some((key) => a[key].onto === b);
+const cornerOwner = (a, b) => (endsOn(a, b) ? a : endsOn(b, a) ? b : a.index > b.index ? a : b);
+
 /** The pieces of a target an end may meet: of its own road, only those well away from it. */
 function targetPieces(shape, key, target) {
   if (target !== shape) return target.segments;
@@ -831,8 +835,7 @@ export function roadNetwork(roads, boundaries = []) {
     const painted = paintedSurface(outlinesOf(group, pavement, hubPieces(pavement)), corners);
     for (const { arc, sides, shapes: [a, b] } of corners) {
       // the asphalt between the arc and the corner, for the road that ends here
-      const owner = ['start', 'finish'].some((key) => a[key].onto === b) ? a : ['start', 'finish'].some((key) => b[key].onto === a) ? b
-        : a.index > b.index ? a : b;
+      const owner = cornerOwner(a, b);
       const body = triangulate(cornerRing(arc, sides));
       const room = a.offset < arc.r || b.offset < arc.r;
       const wide = a.offset > 0 || b.offset > 0, margin = wide && room ? triangulate(cornerRing(arc, sides, [a.offset, b.offset])) : [];
@@ -855,6 +858,15 @@ export function roadNetwork(roads, boundaries = []) {
       lines: group.flatMap((shape) => centreLines(shape, group, corners).map((points) => ({ points, width: shape.width }))),
     };
   });
+  // the roads each one is laid against: at a shared point the first road holds the asphalt between them
+  const sharesHub = (a, b) => hubs.find(({ ends }) => ends.some(({ shape }) => shape === a) && ends.some(({ shape }) => shape === b));
+  for (const a of shapes) {
+    out[a.index].against = !a.pieces ? [] : live.filter((b) => {
+      if (a === b) return false;
+      const first = sharesHub(a, b)?.ends[0].shape;
+      return (first === a || first === b ? first : cornerOwner(a, b)) === a;
+    }).map(({ index }) => index);
+  }
   return { roads: out, surfaces };
 }
 

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { egsaToWgs, localFrame, planFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
 import { buildLayoutDXF, DXF_ELECTRICAL_LAYERS, DXF_LAYERS } from '../assets/js/tools/layout/export.js';
 import { joinSegments, nearestAci, unionOutline } from '../assets/js/tools/layout/dxf-geometry.js';
-import { geographicRoads } from '../assets/js/tools/layout/road-junctions.js';
+import { drawnRoads } from '../assets/js/tools/layout/dxf-roads.js';
+import { geographicRoads, roadNetwork } from '../assets/js/tools/layout/road-junctions.js';
 import { DEFAULTS, fill, tableGeom } from '../assets/js/tools/layout/fill.js';
 import { conductorShape } from '../assets/js/tools/layout/cable-clearance.js';
 import { routeStringCables } from '../assets/js/tools/layout/cable-router.js';
@@ -109,6 +110,23 @@ function pathsOf({ g }) {
   const points = pointsOf({ g }).slice(1);                  // the first pair is its elevation point
   return g[93].map((count) => points.splice(0, Number(count)));
 }
+/** The hatches a road fill is made of, in drawing coordinates: its block, and the block turned the other way under it. */
+function hatchesOf(dxf, { g }, place = (p) => p) {
+  const from = dxf.blocks.findIndex(({ type, g: block }) => type === 'BLOCK' && block[2][0] === g[2][0]);
+  assert.ok(from >= 0, `block ${g[2][0]}`);
+  const inside = dxf.blocks.slice(from + 1, dxf.blocks.findIndex(({ type }, i) => i > from && type === 'ENDBLK'));
+  const angle = (Number(g[50][0]) * Math.PI) / 180, [ox, oy] = xy({ g });
+  const out = ([x, y]) => place([ox + x * Math.cos(angle) - y * Math.sin(angle), oy + x * Math.sin(angle) + y * Math.cos(angle)]);
+  return inside.flatMap((e) => (e.type === 'INSERT' ? hatchesOf(dxf, e, out) : [{ ...e, paths: pathsOf(e).map((ring) => ring.map(out)) }]));
+}
+/** The closed paths of a road fill: the same in both of its hatches. */
+function fillPaths(dxf, insert) {
+  const [under, top, ...rest] = hatchesOf(dxf, insert);
+  assert.equal(rest.length, 0);
+  for (const { type, g } of [under, top]) { assert.equal(type, 'HATCH'); assert.equal(g[2][0], 'SOLID'); assert.equal(g[8][0], DXF_LAYERS.ROADS_FILL); }
+  top.paths.forEach((ring, i) => ring.forEach((p, k) => assert.ok(len(p, under.paths[i][k]) < 1e-4)));
+  return top.paths;
+}
 
 test('DXF opens in model space with the active viewport on the plan', () => {
   const dxf = parse(buildLayoutDXF(project()));
@@ -153,7 +171,7 @@ test('a layout filled before the grid opens with level rows: the view, the curso
   assert.ok(Math.abs(row) > 0.5, 'grid and true north differ at the site');
   const vport = dxf.tables.find((r) => r.type === 'VPORT' && r.g[2][0] === '*ACTIVE');
   assert.ok(Math.abs(Number(vport.g[51][0]) + row) < 1e-3, 'view twist');
-  assert.ok(Math.abs(Number(vport.g[50][0]) - row) < 1e-3, 'cursor and ortho along the rows');
+  assert.ok(Math.abs(Number(vport.g[50][0]) - ((row + 360) % 360)) < 1e-3, 'cursor and ortho along the rows, from 0 to 360 as AutoCAD asks');
   for (const text of dxf.entities.filter(({ type }) => type === 'TEXT')) assert.ok(Math.abs(Number(text.g[50][0]) - row) < 1e-3);
   const [frame4] = polylines(dxf).filter(({ layer }) => layer === DXF_LAYERS.TITLE);
   const [c, e] = frame4.points;
@@ -199,7 +217,9 @@ test('DXF writes the number of each string inside one of its panels', () => {
 
 test('DXF is plain ByLayer line work on named PV layers, without zones, table outlines or module fill', () => {
   const dxf = parse(buildLayoutDXF(project()));
-  assert.deepEqual(dxf.blocks.map(({ type, g }) => g[2]?.[0] ?? type), ['*Model_Space', 'ENDBLK', '*Paper_Space', 'ENDBLK'], 'no blocks but the two layouts');
+  const names = dxf.blocks.filter(({ type }) => type === 'BLOCK').map(({ g }) => g[2][0]);
+  assert.deepEqual(names.slice(0, 2), ['*Model_Space', '*Paper_Space']);
+  assert.ok(names.slice(2).every((name) => /^PV-ROAD-\d+(-UNDER)?$/.test(name)), 'no blocks but the layouts and the road fills');
   assert.ok(!dxf.entities.some(({ g }) => g[67]), 'no paper-space entities');
   const layerTable = dxf.tables.find((r) => r.type === 'TABLE' && r.g[2]?.[0] === 'LAYER');
   assert.equal(Number(layerTable.g[70][0]), dxf.layers.size);
@@ -213,12 +233,12 @@ test('DXF is plain ByLayer line work on named PV layers, without zones, table ou
   for (const e of dxf.entities) {
     const layer = e.g[8]?.[0];
     assert.ok(layer?.startsWith('PV-') && dxf.layers.has(layer), `${e.type} on layer ${layer}`);
-    assert.ok(['LWPOLYLINE', 'HATCH', 'TEXT', 'SOLID', 'LINE'].includes(e.type), e.type);
+    assert.ok(['LWPOLYLINE', 'INSERT', 'TEXT', 'SOLID', 'LINE'].includes(e.type), e.type);
     assert.equal(e.g[62], undefined, 'colour ByLayer');
     assert.equal(e.g[6], undefined, 'linetype ByLayer');
     if (e.type === 'TEXT') assert.match(e.g[1][0], /^[\x20-\x7e]*$/, 'text is ASCII with \\U+ escapes');
     if (e.type === 'SOLID') assert.ok([DXF_LAYERS.NORTH, DXF_LAYERS.SCALE].includes(layer), `no fill on ${layer}`);
-    if (e.type === 'HATCH') assert.equal(layer, DXF_LAYERS.ROADS_FILL);
+    if (e.type === 'INSERT') assert.equal(layer, DXF_LAYERS.ROADS_FILL);
   }
   // Only the two site perimeters are drawn on the boundary layer.
   assert.equal(polylines(dxf).filter((p) => p.layer === DXF_LAYERS.BOUNDARY).length, 2);
@@ -262,10 +282,9 @@ test('DXF roads: one grey fill covering the road, its outline, no clearance band
     return s + x * y2 - x2 * y;
   }, 0)) / 2;
   const fills = on(dxf, DXF_LAYERS.ROADS_FILL);
-  assert.deepEqual(fills.map(({ type }) => type), ['HATCH']);
-  assert.equal(fills[0].g[2][0], 'SOLID');
-  assert.equal(pathsOf(fills[0]).length, 1);
-  const filled = area(pathsOf(fills[0])[0]);
+  assert.deepEqual(fills.map(({ type }) => type), ['INSERT']);
+  assert.equal(fillPaths(dxf, fills[0]).length, 1);
+  const filled = area(fillPaths(dxf, fills[0])[0]);
   assert.ok(Math.abs(filled - area(outline[0].points)) < 0.01, `${filled} vs ${area(outline[0].points)}`);
   assert.ok(Math.abs(area(outline[0].points) - 4 * 110) < 2, 'the 4 m road, not its clearance');
   const { color } = dxf.layers.get(DXF_LAYERS.ROADS_FILL);
@@ -279,7 +298,7 @@ test('DXF roads that meet: each is one fill and its own outline in a group, and 
   const dxf = parse(buildLayoutDXF(p));
   const fills = on(dxf, DXF_LAYERS.ROADS_FILL), lines = on(dxf, DXF_LAYERS.ROADS), groups = dxf.objects.filter(({ type }) => type === 'GROUP');
   assert.equal(fills.length, 5, 'one fill per road');
-  assert.equal(pathsOf(fills[0]).length, 2, 'the loop is empty in the middle');
+  assert.equal(fillPaths(dxf, fills[0]).length, 2, 'the loop is empty in the middle');
   const names = dxf.objects.find(({ g }) => g[3]?.[0] === 'PV-ROAD-1');
   assert.deepEqual(names.g[3], [1, 2, 3, 4, 5].map((n) => `PV-ROAD-${n}`));
   assert.deepEqual(names.g[350], groups.map(({ g }) => g[5][0]));
@@ -303,12 +322,41 @@ test('DXF roads that meet: each is one fill and its own outline in a group, and 
     return (y1 > y) !== (y2 > y) && x < ((x2 - x1) * (y - y1)) / (y2 - y1) + x1 ? !odd : odd;
   }, false);
   const odd = (q, rings) => rings.filter((ring) => inside(q, ring)).length % 2 === 1;
-  const paths = fills.map(pathsOf);
+  const paths = fills.map((fill) => fillPaths(dxf, fill));
   for (let x = -64.137; x < 86; x += 1.713) for (let y = -68.219; y < 68; y += 1.717) {     // off the seams between the fills
     const q = wgsToEgsa(...LL([[x, y]])[0]);
     if (Math.min(...outline.map((ring) => edgeDistance(q, ring))) < 0.01) continue;
     assert.equal(paths.some((rings) => odd(q, rings)), odd(q, outline), `fill at ${x}, ${y}`);
   }
+});
+
+test('DXF roads that meet: no fill ends in the middle of the asphalt without another one under it, so no hairline shows', () => {
+  const site = rect(-60, -65, 120, 130), road = (points, width, more = {}) => ({ points, width, offset: 1, ...more });
+  const roads = [road(site, 5, { shift: -2.5, closed: true }), road([[-60, 0], [0, 1], [60, 4]], 5), road([[0, 2], [10, 65]], 4),
+    road([[-30, -40], [-30, 40]], 4), road([[58, 30], [95, 42]], 6), road([[30, -65], [30, 3]], 4)];
+  const inside = ([x, y], ring) => ring.reduce((odd, [x1, y1], i) => {
+    const [x2, y2] = ring[(i + 1) % ring.length];
+    return (y1 > y) !== (y2 > y) && x < ((x2 - x1) * (y - y1)) / (y2 - y1) + x1 ? !odd : odd;
+  }, false);
+  const bodies = roadNetwork(roads, [site]).roads.flatMap(({ body }) => body), paved = (p) => bodies.some((ring) => inside(p, ring));
+  const frame = localFrame(...origin);
+  const drawn = drawnRoads(roads.map((r) => ({ ...r, points: r.points.map((p) => frame.toLonLat(...p)) })), [site.map((p) => frame.toLonLat(...p))], origin,
+    (p) => frame.toLocal(...p));
+  assert.deepEqual(drawn.map(({ fills }) => fills.length), roads.map(() => 1));
+  const fills = drawn.map(({ fills: [rings] }) => (p) => rings.filter((ring) => inside(p, ring)).length % 2 === 1);
+  let shared = 0;
+  drawn.forEach(({ fills: [rings] }, own) => rings.forEach((ring) => ring.forEach((a, i) => {
+    const b = ring[(i + 1) % ring.length], l = len(a, b);
+    if (l < 0.05) return;
+    for (const t of [0.1, 0.37, 0.63, 0.9]) {
+      const at = (d) => [a[0] + (b[0] - a[0]) * t + ((b[1] - a[1]) / l) * d, a[1] + (b[1] - a[1]) * t - ((b[0] - a[0]) / l) * d];
+      assert.ok(paved(at(-0.02)), 'a fill stays on the asphalt');
+      if (!paved(at(0.02))) continue;
+      shared++;
+      assert.ok(fills.some((fill, k) => k !== own && fill(at(0.02)) && fill(at(-0.02))), `road ${own} at ${at(0)}`);
+    }
+  })));
+  assert.ok(shared > 50);
 });
 
 test('DXF for AutoCAD 2000: every handle is its own, below the seed, and every owner and member exists', () => {
