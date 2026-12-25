@@ -1815,6 +1815,13 @@ html[data-tool="layout"] .toast {
 #tool-layout .ly-3d-controls .btn:disabled { opacity: .4; background: none; cursor: default; }
 #ly-3d-colors { position: relative; margin-right: 9px; }
 #ly-3d-colors::before { content: ''; position: absolute; inset: 7px -6px 7px auto; width: 1px; background: var(--ly-plate-line); }
+/* on a phone two fingers zoom: the bar keeps to one line without + and - */
+@media (max-width: 580px) {
+  #tool-layout :is(#ly-3d-plus, #ly-3d-minus) { display: none; }
+  #tool-layout .ly-3d-controls .btn { padding: 0 9px; }
+  #ly-3d-colors { margin-right: 0; }
+  #ly-3d-colors::before { content: none; }
+}
 
 /* 3D elevations: small plates and thin lines over the canvas, the same on a bright and on a dark ground */
 .ly-3d-stage.is-heights canvas { cursor: crosshair; }
