@@ -475,6 +475,24 @@ function stripFree(va, vb, outer, setback, zones, keepout) {
 }
 
 /* ── placement of tables along the free stretches ───────────────────── */
+/**
+ * Two stretches of a row with less than `gap` between them (a thin zone, a notch of the boundary) are
+ * placed separately, so the space that is missing comes off the one with more to spare. An end that
+ * stands at a road (p.roadAlign) stays; stretches shorter than the `least` table hold nothing.
+ */
+function keepGaps(stretches, { gap, step, least, onColumns }) {
+  const out = stretches.filter(({ a, b }) => b - a >= least - 1e-9).map((s) => ({ ...s }));
+  const spare = ({ a, b }) => (b - a + gap + 1e-9) % step;
+  for (let i = 1; i < out.length; i++) {
+    const A = out[i - 1], B = out[i], missing = gap - (B.a - A.b);
+    if (missing <= 1e-9 || (A.right && B.left)) continue;
+    if (onColumns && !A.left && !A.right && !B.left && !B.right) continue;   // common columns keep the gap
+    if (A.right || (!B.left && spare(B) > spare(A))) B.a += missing;
+    else A.b -= missing;
+  }
+  return out;
+}
+
 function placeRow(free, W, step, align, u0) {
   const out = [];
   for (const [a, b] of free) {
@@ -716,10 +734,15 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   const clearOfRoads = (open, v) => (roadParts.length && open.length ? subtractRoads(open, v, v + g.a, roadParts) : open);
   const freeAt = (v) => clearOfRoads(openAt(v), v);
   const fitsAt = (v) => (u1, u2) => boxFits([u1, v, u2, v + g.a], outer, p.setback, zs, p.keepout, roadParts);
+  const least = custom ? Math.min(...allowed.map((panels) => customWidth(panels, g, p))) : opt ? widthOf(g, p.gapMod, p.tableMode === 'row' ? 1 : minCols) : g.W;
+  const spaced = (stretches) => keepGaps(stretches, {
+    gap: p.tableMode === 'row' ? p.gapMod : p.gapTable, step: g.step, least, onColumns: !opt && p.align !== 'free',
+  });
+  const spacedAt = (v) => spaced(freeAt(v).map(([a, b]) => ({ a, b })));
   const rowsFrom = (v0) => {
     const rows = [];
     for (let v = v0; v + g.a <= vMax + 1e-9; v += p.pitch) {
-      const free = freeAt(v);
+      const free = spacedAt(v).map(({ a, b }) => [a, b]);
       if (free.length) rows.push({ v, free });
     }
     return rows;
@@ -728,7 +751,7 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   const toRoads = p.roadAlign && roadParts.length > 0, edges = toRoads ? edgesAlongRows(roadParts) : [];
   const stretchesAt = (v) => {
     const open = openAt(v);
-    return cutStretches(open, clearOfRoads(open, v), edges, v, g.a);
+    return spaced(cutStretches(open, clearOfRoads(open, v), edges, v, g.a));
   };
   if (p.terrainPitch) return onTerrain();
   if (toRoads) return alongRoads();
@@ -812,7 +835,7 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   /** The tables of the row at v by the alignment: without `exact` only by the free stretches. */
   function itemsAt(v, u0, exact) {
     if (toRoads) return stretchesAt(v).flatMap((stretch) => itemsIn(stretch, v, u0, exact));
-    return freeAt(v).flatMap(([a, b]) => itemsIn({ a, b }, v, u0, exact));
+    return spacedAt(v).flatMap((stretch) => itemsIn(stretch, v, u0, exact));
   }
   /** The tables of one stretch: from the road where one cuts it, else as the alignment puts them. */
   function itemsIn({ a, b, left, right }, v, u0, exact) {
@@ -834,10 +857,10 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
         width: (panels) => customWidth(panels, g, p), gap: p.gapTable, fits, shorter: (panels) => allowed.filter((other) => other < panels),
       }).map(({ u, size }) => ({ u, c: customCols(size, p), panels: size }));
     }
-    const least = p.tableMode === 'row' ? 1 : minCols;
+    const fewest = p.tableMode === 'row' ? 1 : minCols;
     return fromRoad({ a, b, left, right }, sizes, {
       width: (cols) => widthOf(g, p.gapMod, cols), gap: p.tableMode === 'row' ? p.gapMod : p.gapTable, fits,
-      shorter: (cols) => Array.from({ length: Math.max(0, cols - least) }, (_, i) => cols - 1 - i),
+      shorter: (cols) => Array.from({ length: Math.max(0, cols - fewest) }, (_, i) => cols - 1 - i),
     }).map(({ u, size }) => ({ u, c: size }));
   }
 
@@ -868,7 +891,6 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
     }
     const touchingAt = touchingStarts(edges, g.a, p.pitch);
     if (!touchingAt.length) return build(base.rows);
-    const least = custom ? Math.min(...allowed.map((panels) => customWidth(panels, g, p))) : opt ? widthOf(g, p.gapMod, p.tableMode === 'row' ? 1 : minCols) : g.W;
     const parts = siteParts(freeAt, vMin, vMax - g.a, least), perMetre = p.stack / (g.mw + p.gapMod);
     const byRow = new Map();
     for (let part = 0; part < Math.max(1, parts.count); part++) {

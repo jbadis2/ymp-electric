@@ -277,6 +277,37 @@ export function findConflicts(tables, edited, fits = null) {
   return out;
 }
 
+/**
+ * The smallest clear distances an edited table leaves, where they are under those of the fill:
+ * `side` to the next table of its row, `front` to the row before or behind it. Null: as asked.
+ * @param {object} p  parameters of the fill   @param {number} depth  of a table on plan (tableGeom().a)
+ */
+export function closeTables(tables, edited, p, depth) {
+  const out = { side: null, front: null };
+  if (!edited.size) return out;
+  const A = p.azimuth * D2R, cos = Math.cos(A), sin = Math.sin(A);
+  const boxes = tables.map((tb) => bbox(tb.corners.map(([x, y]) => [x * cos - y * sin, x * sin + y * cos])));
+  const least = (key, distance, asked) => {
+    if (distance > -0.01 && distance < asked - 0.01 && (out[key] === null || distance < out[key])) out[key] = Math.max(0, distance);
+  };
+  const gap = p.tableMode === 'row' ? p.gapMod : p.gapTable;
+  const pitchOf = (i) => tables[i].pitch ?? p.pitch;
+  const reach = tables.reduce((most, _, i) => Math.max(most, pitchOf(i)), 0) - depth;
+  // from the front rows to the back ones, so only the tables within reach are compared
+  const order = tables.map((_, i) => i).sort((i, j) => boxes[i][1] - boxes[j][1]);
+  order.forEach((i, at) => {
+    const a = boxes[i], moved = edited.has(tables[i].id);
+    for (let k = at + 1; k < order.length && boxes[order[k]][1] - a[3] < reach; k++) {
+      const j = order[k], b = boxes[j];
+      if (!moved && !edited.has(tables[j].id)) continue;
+      const along = Math.max(a[0], b[0]) - Math.min(a[2], b[2]), across = b[1] - Math.min(a[3], b[3]);
+      if (across < -0.01) least('side', along, gap);
+      else if (along < -0.01) least('front', across, pitchOf(j) - depth);
+    }
+  });
+  return out;
+}
+
 /* ── selection (screen or Mercator boxes) ────────────────────────────── */
 /** quad = Float64Array/array [x0, y0, … x3, y3]; box = [x0, y0, x1, y1] with x0 < x1, y0 < y1 */
 export const quadInBox = (q, [x0, y0, x1, y1]) => {

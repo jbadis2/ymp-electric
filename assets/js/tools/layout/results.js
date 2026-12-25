@@ -7,7 +7,7 @@ import {
   DEFAULTS, LIMITS, autoPitch, parseTableSizes, validate, tableGeom, selfIntersects, sitesOverlap, fill,
   carryRemoved, summary, tableBreakdown, edgeLengths,
 } from './fill.js?v=__BUILD__';
-import { assignIds, fitChecker, applyEdits, hasEdits, findConflicts, emptyEdits } from './edit.js?v=__BUILD__';
+import { assignIds, fitChecker, applyEdits, hasEdits, findConflicts, closeTables, emptyEdits } from './edit.js?v=__BUILD__';
 import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { parseRoad } from './roads.js?v=__BUILD__';
 import { designOfFill } from './design-inputs.js?v=__BUILD__';
@@ -207,6 +207,7 @@ export function createResults(app) {
     if (restoring && !app.layout && !awaitsGround) state.filled = false;   // a link stays filled while its heights load
     if (!state.filled) state.fill = null;
     if (doFill && lastError && app.layout) app.stale = true;
+    if (!lastError && app.layoutBase && app.layout && !app.stale && !app.layoutBase.tables.length) lastError = t('ly.err.none');
 
     const canFill = !!(lastParams && siteLocal);
     const fb = $('#ly-fill');
@@ -293,10 +294,11 @@ export function createResults(app) {
     if (!candidates.length && !lastError) lastError = t('ly.err.none');
     // On refill, keep removals on unchanged tables. On reopen, the saved layout owns the removals.
     const previous = app.layout ? app.layout.placed : state.filled ? null : lastTables;
-    const fits = fitChecker(sites, zones, p, roads);
+    // a substation that moved leaves its old place free; where it stands now, buildLayout sees to it
+    const own = zones.slice(0, source.zones.length), fits = fitChecker(sites, own, p, roads);
     const onRoad = new Set();
     if (!junctions && roads.length) {
-      const before = fitChecker(sites, zones, p, roads, false);
+      const before = fitChecker(sites, own, p, roads, false);
       for (const { id, corners } of candidates) if (!fits(corners) && before(corners)) onRoad.add(id);
     }
     app.layoutBase = { tables: candidates, geom, frame: f, params: p, fits, onRoad };
@@ -362,6 +364,7 @@ export function createResults(app) {
     return {
       placed: edited.tables,           // also those that give way to a substation
       result: { tables, geom: lb.geom }, mods, tabs, tq, frame: f, params: lb.params, moduleByRef, conflicts, blocked,
+      close: closeTables(tables, editedIds, lb.params, lb.geom.a),
     };
   }
   /** After an edit, undo or redo: the shown layout again from the same fill (no new fill). */
@@ -391,6 +394,7 @@ export function createResults(app) {
     if (lost) app.toastUndo(t('ly.refill.lost', { n: F.int.format(lost) }));
   }
   $('#ly-fill').addEventListener('click', async () => {
+    cancelCalc();                                 // a value just typed is read now, not after the fill
     if (!state.terrainPitch || await loadGround()) runFill();     // without heights nothing is filled as if level
   });
   $('#ly-unfill').addEventListener('click', () => {

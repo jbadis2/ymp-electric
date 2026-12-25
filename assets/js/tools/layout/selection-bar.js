@@ -149,7 +149,8 @@ export function createSelectionBar(app) {
       const tables = app.selectedTables();
       show('#ly-sel-string', ids.size > 1);
       return [count('table', ids.size), count('panel', tables.reduce((n, { modules }) => n + modules.filter(({ key }) => !state.removed.has(key)).length, 0)),
-        app.layout.conflicts.size ? t('ly.sel.conflicts', { n: F.int.format(app.layout.conflicts.size) }) : null];
+        app.layout.conflicts.size ? t('ly.sel.conflicts', { n: F.int.format(app.layout.conflicts.size) }) : null,
+        ...['side', 'front'].map((key) => (app.layout.close[key] === null ? null : t(`ly.sel.close.${key}`, { m: fmtLen(app.layout.close[key]) })))];
     },
     storage: () => app.storageControls.syncBar(),
     road([i]) {
