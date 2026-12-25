@@ -1842,6 +1842,7 @@ html[data-tool="layout"] .toast {
 @media (max-width: 580px) {
   #tool-layout :is(#ly-3d-plus, #ly-3d-minus) { display: none; }
   #tool-layout .ly-3d-controls .btn { padding: 0 9px; }
+  @media (max-width: 400px) { #tool-layout .ly-3d-controls .btn { padding: 0 5px; font-size: 12px; } }
   #ly-3d-colors { margin-right: 0; }
   #ly-3d-colors::before { content: none; }
 }

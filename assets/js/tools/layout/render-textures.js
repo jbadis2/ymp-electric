@@ -104,6 +104,8 @@ export function noiseTile(size = 256) {
   return data;
 }
 
+let painted = null;           // the pictures are the same in every opening of the view
+
 /** The textures on the graphics card. */
 export function sceneTextures(gl) {
   const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
@@ -120,9 +122,10 @@ export function sceneTextures(gl) {
     return texture;
   };
   const picture = (canvas) => make(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, canvas));
-  const noise = noiseTile();
+  painted ||= { meadow: meadowTile(), grit: gritTile(), noise: noiseTile() };
+  const { meadow, grit, noise } = painted;
   return {
-    meadow: picture(meadowTile()), grit: picture(gritTile()),
+    meadow: picture(meadow), grit: picture(grit),
     noise: make(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noise)),
   };
 }

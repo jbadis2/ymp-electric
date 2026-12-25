@@ -21,8 +21,16 @@ const clamp = (x, low, high) => Math.max(low, Math.min(high, x));
 function allowed(scene, span, camera) {
   const far = Math.hypot(...camera) / (span * FARTHEST);
   const [x, y, z] = clearOf(scene.things, far > 1 ? camera.map((value) => value / far) : camera, ROOM);
-  const over = Math.abs(x) <= scene.width / 2 && Math.abs(y) <= scene.height / 2 ? scene.groundAt?.(x, y) ?? 0 : scene.low;
-  return [x, y, Math.max(z, over + EYE_HEIGHT)];
+  return [x, y, Math.max(z, leastHeight(scene, x, y))];
+}
+function leastHeight(scene, x, y) {
+  return EYE_HEIGHT + (Math.abs(x) <= scene.width / 2 && Math.abs(y) <= scene.height / 2 ? scene.groundAt?.(x, y) ?? 0 : scene.low);
+}
+
+/** A view on the way to another one, lifted over a hill that stands between them. */
+export function overHill(scene, view, { camera: [x, y, z] }) {
+  const [tx, ty, tz] = view.target, lift = Math.max(0, leastHeight(scene, x, y) - z);
+  return { ...view, target: [tx, ty, tz + lift] };
 }
 
 const apart = (a, b) => Math.hypot(...add(a, b, -1));

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cameraFrame, pointOnCanvas } from '../assets/js/tools/layout/terrain-camera.js';
-import { approached, dragged, EYE_HEIGHT, gripped, landed, pointUnder, settled, shifted, turned, walked } from '../assets/js/tools/layout/terrain-moves.js';
+import { approached, dragged, EYE_HEIGHT, gripped, landed, overHill, pointUnder, settled, shifted, turned, walked } from '../assets/js/tools/layout/terrain-moves.js';
 
 const scene = { width: 200, height: 160, low: -8, high: 6, raisedHigh: 6, groundAt: (x, y) => 3 * Math.sin(x / 30) + 2 * Math.cos(y / 25) };
 const box = { corners: [[4, -12], [10, -12], [10, -8], [4, -8]], low: 0, high: 5 };
@@ -77,6 +77,14 @@ test('a double click lands before the point; other ground lifts the camera', () 
   const low = { ...view, pitch: 0.1, zoom: 12, target: [0, 0, 3] }, hill = { ...scene, groundAt: () => 40, high: 40 };
   assert.ok(cameraFrame(settled(hill, low, frameOf(low)), hill, 0.8, 1280, 800).camera[2] >= 40 + EYE_HEIGHT - 1e-6);
   assert.equal(settled(hill, view, frame), view);
+});
+
+test('on the way from one view to another a hill lifts the camera, flat ground does not', () => {
+  const hill = { ...scene, groundAt: () => 40, high: 40 }, low = { ...view, pitch: 0.1, zoom: 12, target: [0, 0, 3] };
+  const of = (v, over) => cameraFrame(v, over, 0.8, 1280, 800);
+  near(of(overHill(hill, low, of(low, hill)), hill).camera[2], 40 + EYE_HEIGHT, 1e-6);
+  const high = { ...view, target: [0, 0, 60] };
+  assert.deepEqual(overHill(scene, high, of(high, scene)), high);
 });
 
 test('the camera stops before the equipment and turns around what it is on', () => {

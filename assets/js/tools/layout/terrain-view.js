@@ -2,7 +2,7 @@ import { localFrame } from './geo.js?v=__BUILD__';
 import { createTerrain, fetchTerrain, MAX_MOUNT_HEIGHT } from './terrain.js?v=__BUILD__';
 import { terrainDesign, terrainScene } from './terrain-scene.js?v=__BUILD__';
 import { terrainRenderer } from './terrain-render.js?v=__BUILD__';
-import { approached, dragged, gripped, landed, settled, shifted, turned, walked } from './terrain-moves.js?v=__BUILD__';
+import { approached, dragged, gripped, landed, overHill, settled, shifted, turned, walked } from './terrain-moves.js?v=__BUILD__';
 import { createHeights } from './terrain-heights.js?v=__BUILD__';
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 
@@ -69,7 +69,9 @@ export function createTerrainView(app) {
         azimuth: from.azimuth + turn * k, pitch: mix(from.pitch, to.pitch), zoom: from.zoom * (to.zoom / from.zoom) ** k,
         target: from.target.map((value, i) => mix(value, to.target[i])),
       });
+      const passing = world && cameraNow();
       if (part >= 1) Object.assign(camera, view);
+      else if (passing) Object.assign(camera, overHill(world, camera, passing));
       draw();
       glide = part < 1 ? requestAnimationFrame(step) : 0;
       if (!glide) goal = null;
@@ -185,7 +187,7 @@ export function createTerrainView(app) {
     cleanup();
     flat.hidden = retry.hidden = true;
     input.disabled = true;
-    status.textContent = t('ly.3d.no3d');
+    status.textContent = t('ly.3d.lost');
   });
   // Escape first takes the pin away, then closes the dialog.
   document.addEventListener('keydown', (event) => {
