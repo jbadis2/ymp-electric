@@ -298,7 +298,7 @@ function cableSets(electrical, E, overview) {
 /**
  * The cable schedule on the drawing: a mark at each module jumper, a circle where a
  * cable drops from the structure to the trench, and the installed length of each
- * home run (off at first) and AC cable.
+ * home run (off at first) and AC cable. Returns the boxes of the AC lengths in the level frame.
  */
 function cableMarks(dw, layer, d, project, u) {
   const EL = DXF_ELECTRICAL_LAYERS, el = d.electrical || {};
@@ -306,17 +306,20 @@ function cableMarks(dw, layer, d, project, u) {
   for (const { point } of el.risers || []) dw.circle(layer(EL.DC_RISERS, ACI.dc), project(point), 0.15);
   const inverterName = (id) => d.labels?.inverter?.(id) || el.inverters?.find(({ inverter }) => inverter === id)?.name || `INV-${id + 1}`;
   const destination = (station) => (station == null ? d.labels?.outlet || 'AC' : d.labels?.station?.(station) || `SS-${station + 1}`);
-  const h = Math.max(0.25, 1.2 * u);
+  const h = Math.max(0.25, 1.2 * u), written = [];
   for (const tag of el.cableTags || []) {
     if (!tag.at) continue;
     const metres = `${tag.total.toFixed(1)} m`;
     if (tag.kind === 'ac') {
-      dw.text(layer(EL.AC_TAGS, ACI.ac), `${inverterName(tag.inverter)} → ${destination(tag.station)} AC ${metres}`, project(tag.at), h, { align: 1, middle: true });
+      const text = `${inverterName(tag.inverter)} → ${destination(tag.station)} AC ${metres}`, at = project(tag.at), [x, y] = dw.toLevel(at), half = textWidth(text, h, false) / 2;
+      dw.text(layer(EL.AC_TAGS, ACI.ac), text, at, h, { align: 1, middle: true });
+      written.push([x - half, y - h / 2, x + half, y + h / 2]);
     } else {
       dw.text(layer(EL.DC_TAGS, ACI.dc, 'CONTINUOUS', true), `${inverterName(tag.inverter)} STR ${tag.string + 1} ${tag.kind === 'dc+' ? '+' : '−'} ${metres}`,
         project(tag.at), h, { align: 1, middle: true, color: tag.kind === 'dc+' ? ACI.dcPos : ACI.dcNeg });
     }
   }
+  return written;
 }
 
 /** A shape in the frame of angle θ (radians) around centre c: local [u, v] → drawing [x, y]. */
@@ -493,7 +496,7 @@ function drawObjects(dw, layer, objects, project, taken, h) {
     let spot = insideSpot(item, plan.circles, lines, h, level);
     if (!spot) {
       const w = Math.max(...lines.map(({ s, bold }) => textWidth(s, h, bold))), tall = (1.6 * lines.length - 0.6) * h;
-      const { box: at } = besideSpot(taken, box, w, tall, 0.7 * h), middle = dw.toDrawing([(at[0] + at[2]) / 2, (at[1] + at[3]) / 2]);
+      const { box: at } = besideSpot(taken, box, w, tall, 0.7 * h, true), middle = dw.toDrawing([(at[0] + at[2]) / 2, (at[1] + at[3]) / 2]);
       taken.take(at);
       for (const [x, y] of [[at[0], at[1]], [at[2], at[1]], [at[2], at[3]], [at[0], at[3]]]) dw.grow(...dw.toDrawing([x, y]));
       const [dx, dy] = [middle[0] - centre[0], middle[1] - centre[1]], c = Math.cos(angle), s = Math.sin(angle);
@@ -671,6 +674,7 @@ export function buildLayoutDXF(d) {
     dw.poly(layer(name, color), corners);
   }
 
+  const written = [];     // the texts so far, that the names of the objects keep off
   // the substations: kiosk outline, its walls, the LV panel and the name with the rating
   for (const { ring, walls, lv, keep, name, kva, id } of stations) {
     const outline = layer(EL.SUBSTATION, ACI.equipment);
@@ -687,10 +691,12 @@ export function buildLayoutDXF(d) {
     dw.level = true;
     dw.text(outline, text, [lx, top + 0.6 * textH], Math.max(0.4, Math.min(textH, side)), { align: 1, bold: true });
     dw.level = false;
+    const high = Math.max(0.4, Math.min(textH, side)), half = textWidth(text, high, true) / 2;
+    written.push([lx - half, top + 0.6 * textH, lx + half, top + 0.6 * textH + high]);
   }
   for (const { ring, name } of storage) storageOutline(dw, layer(EL.STORAGE, ACI.storage), ring, name, textH);
   drawCables(false);
-  cableMarks(dw, layer, d, project, u);
+  written.push(...cableMarks(dw, layer, d, project, u));
   if (d.electrical?.stringLabels?.length) stringLabels(dw, layer(EL.STRINGS, ACI.text), d.electrical.stringLabels, pv.modules, project);
   for (const item of annotated) {
     if (item.leader) dw.line(layer(EL.LEADERS, ACI.grid), ...item.leader);
@@ -705,9 +711,12 @@ export function buildLayoutDXF(d) {
   if (objects.length) {
     // the names keep off everything that stands on the plan, and off the panels where they can
     const h = 1.6 * u, taken = takenCells(0.6 * h), level = (ring) => ring.map(dw.toLevel);
+    for (const { fills: areas } of roads) for (const paths of areas) taken.area(paths.map(level), 3);
+    for (const { paths, off } of cables) if (!off) for (const path of paths) taken.line(level(path), 4);
     for (const { corners } of pv.modules) taken.take(boxOf(level(corners)), 1);
     for (const ring of sites) taken.line(level([...ring, ring[0]]), 3);
     for (const { ring } of [...stations, ...storage]) taken.take(boxOf(level(ring)));
+    for (const box of written) taken.take(box);
     for (const { center, w, h: high, labelPoint, textW, textH: tall } of annotated) {
       const [x, y] = dw.toLevel(center), [lx, ly] = dw.toLevel(labelPoint);
       taken.take([x - w, y - high, x + w, y + high], BUSY);

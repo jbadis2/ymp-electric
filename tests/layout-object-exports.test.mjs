@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { BUSY, besideSpot, takenCells } from '../assets/js/tools/layout/label-spots.js';
 import assert from 'node:assert/strict';
 import { localFrame, wgsToEgsa } from '../assets/js/tools/layout/geo.js';
 import { buildLayoutDXF, buildLayoutKML } from '../assets/js/tools/layout/export.js';
@@ -122,4 +123,19 @@ test('Excel: the site equipment has its own sheet, with only the sizes each kind
   assert.deepEqual(row('control'), [8, 2.5, '', '', 2.8, '']);
   assert.deepEqual(row('gate').slice(0, 5), ['', '', '', 7, 2]);
   assert.deepEqual(row('fire'), ['', '', '', '', '', '']);
+});
+
+test('a name keeps off the roads and the cables, and goes a row further where all the near places are taken', () => {
+  const taken = takenCells(0.5), thing = [0, 0, 1, 1];
+  assert.deepEqual(besideSpot(taken, thing, 4, 1, 0.5).box, [1.5, 0, 5.5, 1]);
+  taken.area([[[1.2, -20], [8, -20], [8, 20], [1.2, 20]]], 3);                 // a road on the right
+  assert.ok(besideSpot(taken, thing, 4, 1, 0.5).box[2] < 0, 'on the left');
+  taken.area([[[-9, -2.4], [9, -2.4], [9, 2.6], [-9, 2.6]]], BUSY);             // and things all around
+  const near = besideSpot(taken, thing, 4, 1, 0.5), far = besideSpot(taken, thing, 4, 1, 0.5, true);
+  assert.ok(near.cost >= BUSY);
+  assert.ok(far.cost < BUSY && (far.box[1] > 2.6 || far.box[3] < -2.4));
+  const hole = takenCells(0.5);
+  hole.area([[[0, 0], [10, 0], [10, 10], [0, 10]], [[3, 3], [7, 3], [7, 7], [3, 7]]], 3);
+  assert.equal(hole.cost([4, 4, 6, 6]), 0);
+  assert.ok(hole.cost([1, 4, 2, 6]) > 0);
 });
