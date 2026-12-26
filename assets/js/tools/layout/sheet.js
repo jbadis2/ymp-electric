@@ -8,6 +8,8 @@ import { acCableShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__'
 import { conductorShape } from './cable-clearance.js?v=__BUILD__';
 import { COMPARTMENTS, substationRing } from './substation.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
+import { isObject, objectPlace, objectPlan } from './site-objects.js?v=__BUILD__';
+import { BUSY, besideSpot, boxOf, takenCells } from './label-spots.js?v=__BUILD__';
 
 export const PAPER = { A4: [297, 210], A3: [420, 297] };
 const RATIOS = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 25000, 50000, 100000];
@@ -26,6 +28,9 @@ const CABLE = {
 const SS = { concrete: '#d9dbd4', transformer: '#a9aea6', panel: '#ceadf3', keepout: '#e5483b', warn: '#b91c1c' };
 // Battery containers, cabinets and PCS
 const ST = { container: '#8fd3c8', cabinet: '#e3eae8', pcs: '#b5bdf5' };
+// The site equipment: what its plan is filled with
+const OB = { camera: '#f3a6d3', weather: '#3fb3a8', control: '#f3ecd8', gate: '#0f8a5f', light: '#ffdc4a', rod: '#c3adf5', fire: '#e03a3a', tank: '#6cb8ee' };
+const OB_MIN = { camera: 5, weather: 3.4, light: 4, rod: 3.2, fire: 3, tank: 2.4, control: 2.4, gate: 3.2 };   // mm on paper, or it cannot be read
 // + and − of a string 0.10 m apart and strings 0.25 m apart, as on the map and in the DXF; never under this on paper
 const PAIR_MIN_MM = 0.26;
 const SANS = 'Commissioner, Arial, sans-serif', MONO = "'JetBrains Mono', Consolas, monospace";
@@ -48,6 +53,76 @@ const brandMark = (cx, cy, diameter) => `<g transform="translate(${r2(cx)} ${r2(
 /** An inverter without an AC route: a loose end with an open ring beside it, never a line to the panel. */
 const looseEnd = (x, y) => cableStroke(`M${r2(x)} ${r2(y)}L${r2(x - 2)} ${r2(y + 1.7)}`, CABLE.ac)
   + `<circle cx="${r2(x - 2.4)}" cy="${r2(y + 2.05)}" r="0.55" fill="#fff" stroke="${SS.warn}" stroke-width="0.3"/>`;
+/** Everything the plan of an object covers, in its own axes: [u0, v0, u1, v1]. */
+const planBox = (item) => {
+  const { rings, circles, lines } = objectPlan(item);
+  return boxOf([...rings.flat(), ...lines.flat(), ...circles.flatMap(({ at: [u, v], r }) => [[u - r, v - r], [u + r, v + r]])]);
+};
+/**
+ * An object as its plan (objectPlan), `k` paper mm per metre; `place` turns a point of it, in those mm
+ * along and across the object, into one of the paper. Poles, posts and leaves have a least width.
+ */
+function objectSymbol(item, k, place) {
+  const { rings, circles, lines } = objectPlan(item), { type } = item, fill = OB[type], out = [];
+  const on = ([u, v]) => at(...place([u * k, v * k]));
+  const path = (points, closed) => points.map((p, i) => `${i ? 'L' : 'M'}${on(p)}`).join('') + (closed ? 'Z' : '');
+  const area = (points, colour, width = 0.18) => out.push(`<path d="${path(points, true)}" fill="${colour}" stroke="${INK}" stroke-width="${width}" stroke-linejoin="round"/>`);
+  const stroke = (points, colour = INK, width = 0.2) => out.push(`<path d="${path(points)}" fill="none" stroke="${colour}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`);
+  const disc = ({ at: p, r }, colour, least = 0, width = 0.18) => {
+    const [x, y] = place(p.map((c) => c * k));
+    out.push(`<circle cx="${r2(x)}" cy="${r2(y)}" r="${r2(Math.max(least, r * k))}" fill="${colour}"${width ? ` stroke="${INK}" stroke-width="${width}"` : ''}/>`);
+  };
+  switch (type) {
+    case 'camera': case 'light':
+      for (const line of lines) stroke(line, INK, 0.3);
+      for (const ring of rings) area(ring, fill);
+      disc(circles[0], INK, 0.5, 0);
+      break;
+    case 'rod':
+      disc(circles[1], fill);
+      for (const line of lines) stroke(line, INK, 0.15);
+      disc(circles[0], INK, 0.45, 0);
+      break;
+    case 'weather':
+      for (const line of lines) stroke(line, INK, 0.28);
+      disc(circles[1], fill, 0.55);
+      disc(circles[0], INK, 0.45, 0);
+      break;
+    case 'control':
+      area(rings[0], fill, 0.25);
+      if (0.12 * k >= 0.22) stroke([...rings[1], rings[1][0]], INK, 0.1);
+      for (const line of lines) stroke(line, INK, 0.12);
+      break;
+    case 'fire':
+      area(rings[0], fill);
+      for (const line of lines) stroke(line, '#fff', 0.15);
+      for (const circle of circles) disc(circle, '#fff', 0, 0.1);
+      break;
+    case 'tank':
+      disc(circles[0], fill, 0, 0.25);
+      if (0.12 * k >= 0.22) disc(circles[1], 'none', 0, 0.1);
+      if (circles[2].r * k >= 0.3) disc(circles[2], '#fff', 0, 0.12);
+      break;
+    case 'gate': {
+      const half = item.length / 2, [left, right, ...leaves] = rings;
+      for (const line of lines) stroke(line, fill, 0.18);
+      for (const leaf of leaves) { const [[u0, v0], [u1], [, v1]] = leaf; stroke([[u0, (v0 + v1) / 2], [u1, (v0 + v1) / 2]], fill, r2(Math.max(0.55, 0.08 * k))); }
+      for (const post of [left, right]) {
+        const side = Math.sign(post[0][0]), size = Math.max(0.35, 0.1 * k) / k;
+        area([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [side * (half + size) + a * size, b * size]), INK, 0.05);
+      }
+      break;
+    }
+    default:
+  }
+  return out.join('');
+}
+/** The symbol of an object in a box of the legend, w × h mm, lying along it. */
+function objectSample(item, w, h) {
+  const [u0, v0, u1, v1] = planBox(item), upright = v1 - v0 > u1 - u0, [long, short] = upright ? [v1 - v0, u1 - u0] : [u1 - u0, v1 - v0];
+  const k = Math.min(w / long, h / short), middle = [((u0 + u1) / 2) * k, ((v0 + v1) / 2) * k];
+  return objectSymbol(item, k, ([x, y]) => (upright ? [w / 2 + y - middle[1], h / 2 + x - middle[0]] : [w / 2 + x - middle[0], h / 2 - y + middle[1]]));
+}
 const outletMark = (x, y) => `<rect x="${r2(x - 1.65)}" y="${r2(y - 1.5)}" width="3.3" height="3" rx="0.25" fill="#fff" stroke="${CABLE.ac.colour}" stroke-width="0.42"/>`;
 
 /** Shorten a string to fit about `mm` millimetres at font size fs. */
@@ -173,7 +248,7 @@ export function sheetStationRows(rows = [], { m1, int }) {
  *   electrical visible inverters, AC outlet, trench centrelines, and DC/AC cable paths in WGS84; in the manual
  *     design (manual: true) dc holds the extensions ('bridge') and the + / − home runs with their lanes (m),
  *     acMissing the inverters without an AC route, substations the stations with { reach, label, over }
- *   storage the batteries, cabinets and PCS (storageObjects), with tx.storage (storageLines) for the legend
+ *   storage the batteries, cabinets, PCS and site equipment (storageObjects), with tx.storage (storageLines) for the legend
  *   underlay [{ xy: Mercator [x, y, …], box, closed }] (optional DXF drawing, thin grey lines)
  *   tx { sub, legend, legendHead, dataHead, rows, sourcesHead, sources, sourceNote, block, scaleLbl, stamp,
  *        cablesHead, cables (sheetCableRows), stationsHead, stationCols, stations (sheetStationRows), stationNote, … }
@@ -306,6 +381,54 @@ export function renderSheet(d) {
     out.push('</g>');
     return out.join('');
   };
+  /* the site equipment: its plan at true size, larger only where it could not be read; then the names */
+  const batteries = (d.storage || []).filter((item) => !isObject(item));
+  const objects = (d.storage || []).filter(isObject).map((item) => {
+    const place = objectPlace(item), centre = project(item.point), box = planBox(item);
+    const axis = (p) => { const [x, y] = project(place(p)), l = Math.hypot(x - centre[0], y - centre[1]); return [(x - centre[0]) / l, (y - centre[1]) / l]; };
+    const U = axis([1, 0]), V = axis([0, 1]), k = Math.max(1000 / ratio, OB_MIN[item.type] / Math.max(box[2] - box[0], box[3] - box[1]));
+    const on = ([x, y]) => [centre[0] + U[0] * x + V[0] * y, centre[1] + U[1] * x + V[1] * y];
+    const paper = boxOf([[0, 1], [2, 1], [2, 3], [0, 3]].map(([i, j]) => on([box[i] * k, box[j] * k])));
+    return { item, k, on, U, centre, paper };
+  }).filter(({ paper: [x0, y0, x1, y1] }) => x1 > clipX && x0 < clipRight && y1 > clipY && y0 < clipBottom);
+  const objectShape = ({ item, k, on }) => {
+    // the gate opens the fence: the boundary stops at its posts
+    const half = item.length / 2 * k, gap = item.type === 'gate' ? `<path d="M${at(...on([-half, 0]))}L${at(...on([half, 0]))}" stroke="#fff" stroke-width="0.9"/>` : '';
+    return `<g data-layer="object" data-object="${esc(item.id)}" data-type="${item.type}">${gap}${objectSymbol(item, k, on)}</g>`;
+  };
+  /** Each name inside its house or tank, else beside the object where it covers nothing that has to be read; left out without room. */
+  const objectLabels = () => {
+    if (!objects.length) return;
+    const taken = takenCells(0.5), size = fs * 0.72, high = size * 0.8, wide = (name) => 0.6 * size * String(name).length;
+    for (const { modules } of d.pvGroups || [{ modules: d.pv || [] }]) for (const q of modules) {
+      if (visible(q)) taken.take(boxOf([0, 2, 4, 6].map((i) => P(q[i], q[i + 1]))), 1);
+    }
+    for (const site of d.sites) taken.line([...site, site[0]].map(project), 3);
+    for (const { paper } of objects) taken.take(paper);
+    for (const { corners } of [...batteries, ...substations]) taken.take(boxOf(corners.map(project)));
+    for (const { corners, reach = 0, label } of substations) if (label) {
+      const [x0, y0, x1] = boxOf(corners.map(project)), half = 0.3 * fs * String(label).length, y = y0 - (reach * 1000) / ratio - 0.9;
+      taken.take([(x0 + x1) / 2 - half, y - fs * 0.6, (x0 + x1) / 2 + half, y]);
+    }
+    for (const { inverter, point: p, name } of equipment) { const [x, y] = project(p); taken.take([x - 1.3, y - 0.9, x + 1.9 + 0.48 * fs * String(name || `INV-${inverter + 1}`).length, y + 0.9]); }
+    if (outlet) { const [x, y] = project(outlet); taken.take([x - 1.7, y - 1.5, x + 1.9 + fs, y + 1.5]); }
+    taken.take([map.x + map.w - 16, map.y, map.x + map.w, map.y + 22]);                                   // the north arrow
+    taken.take([map.x, map.y + map.h - 5 - fs * 3.6, map.x + map.w * 0.3 + 14, map.y + map.h]);            // the scale bar
+    for (const { item: { type, name, length, width }, k, U, centre: [x, y], paper } of objects) {
+      const room = type === 'control' ? [Math.max(length, width), Math.min(length, width)] : type === 'tank' ? [length * 0.85, length * 0.5] : [0, 0];
+      if (room[0] * k * 0.9 > wide(name) && room[1] * k * 0.8 > high) {
+        let turn = type === 'tank' ? 0 : (Math.atan2(U[1], U[0]) * 180) / Math.PI + (width > length ? 90 : 0);
+        while (turn >= 80) turn -= 180;
+        while (turn < -100) turn += 180;
+        o.push(`<g transform="rotate(${r2(turn)} ${r2(x)} ${r2(y)})">${text(x, y + size * 0.35, name, { fs: size, bold: true, anchor: 'middle', halo: type === 'tank' })}</g>`);
+        continue;
+      }
+      const { box, cost } = besideSpot(taken, paper, wide(name), high, 0.7);
+      if (cost >= BUSY || box[0] < clipX || box[1] < clipY || box[2] > clipRight || box[3] > clipBottom) continue;
+      taken.take(box);
+      o.push(text(box[0], box[3], name, { fs: size, bold: true, halo: true }));
+    }
+  };
   const visible = (q) => Math.min(q[0], q[2], q[4], q[6]) < clipEast && Math.max(q[0], q[2], q[4], q[6]) > clipWest
     && Math.min(q[1], q[3], q[5], q[7]) < clipNorth && Math.max(q[1], q[3], q[5], q[7]) > clipSouth;
   const coord = ([x, y]) => at(x, y);
@@ -365,7 +488,8 @@ export function renderSheet(d) {
   for (const s of d.sites) o.push(`<path d="${ringPath(s)}" fill="none" stroke="${GREEN}" stroke-width="0.5" stroke-linejoin="round"/>`);
   // the substations under the cables and the equipment
   for (const station of substations) o.push(substationShape(station));
-  for (const item of d.storage || []) o.push(storageShape(item));
+  for (const item of batteries) o.push(storageShape(item));
+  for (const object of objects) o.push(objectShape(object));
   const halo = (path, width) => cableStroke(path, { colour: '#fff', width });
   const laneMm = Math.max(1000 / ratio, PAIR_MIN_MM / 0.10);     // paper mm per metre of lane offset
   for (const [key, , paths] of cableLayers) {
@@ -406,6 +530,7 @@ export function renderSheet(d) {
     const [x, y] = P(...lonLatToMerc(...outlet));
     o.push(outletMark(x, y), text(x + 1.9, y + 0.58, 'AC', { fs: fs * 0.78, mono: true, bold: true, halo: true }));
   }
+  objectLabels();
   o.push('</g>');
   o.push(`<rect x="${r2(map.x)}" y="${r2(map.y)}" width="${r2(map.w)}" height="${r2(map.h)}" fill="none" stroke="${INK}" stroke-width="0.35"/>`);
 
@@ -485,6 +610,17 @@ export function renderSheet(d) {
     if (d.tx.stationNote) { o.push(text(c.x + pad, y + fs * 0.8, d.tx.stationNote, { fs: fs * 0.78, fill: SS.warn, bold: true })); y += lh; }
     return y + 2;
   };
+  const objectRows = (d.tx.storage || []).filter(isObject);
+  /** The site equipment: the symbol of each type, how many and what size; in one or two columns, `k` of the usual lettering. */
+  const objectLegend = (c, y, k = 1, cols = 1) => {
+    const size = fs * 0.9 * k, sw = fs * 2.4 * (cols > 1 ? k : 1), h = fs * 1.2 * k, w = (c.w - 2 * pad - (cols - 1) * 1.5) / cols, tall = Math.ceil(objectRows.length / cols);
+    objectRows.forEach(({ sample, label, value }, i) => {
+      const x = c.x + pad + Math.floor(i / tall) * (w + 1.5), top = y + (i % tall) * lh * k;
+      o.push(`<g transform="translate(${r2(x)} ${r2(top + fs * 0.1 * k)})">${objectSample(sample, sw, h)}</g>`);
+      o.push(text(x + sw + (cols > 1 ? 1.5 : 2), top + fs * k, fit(`${label}: ${value}`, w - sw - 2, size), { fs: size }));
+    });
+    return y + tall * lh * k;
+  };
   const legend = (c, y) => {
     const sw = fs * 2.4, h = fs * 1.2;
     const items = [
@@ -500,7 +636,7 @@ export function renderSheet(d) {
     if (substations.some(({ reach, clearance }) => (reach ?? clearance) > 0) && d.tx.keepout) {
       items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="none" stroke="${SS.keepout}" stroke-width="0.25" stroke-dasharray="1.2 0.8"/>`, d.tx.keepout]);
     }
-    if (d.storage?.length) for (const { type, label, value } of d.tx.storage || []) {
+    if (d.storage?.length) for (const { type, label, value } of (d.tx.storage || []).filter((row) => !isObject(row))) {
       items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ST[type]}" stroke="${INK}" stroke-width="0.2"/>`,
         fit(`${label}: ${value}`, c.w - 2 * pad - sw - 2, fs * 0.9)]);
     }
@@ -559,6 +695,14 @@ export function renderSheet(d) {
     y = stationTable(c, cables(c, y));
     y = head(c, y, d.tx.legendHead);
     y = legend(c, y);
+    if (objectRows.length) {
+      // in the usual lettering when the rest leaves the room, else smaller or in two columns; the signature goes last
+      const measure = (draw) => { const kept = o.length, end = draw(); o.length = kept; return end; };
+      const limit = measure(() => block(c, panel.y + panel.h - pad)) - 1.5;
+      const looks = [[1, 1], [0.88, 1], [0.88, 2], [0.78, 2]], ends = looks.map((look) => measure(() => sources(c, objectLegend(c, y, ...look) + 3)));
+      const best = [limit - 19, limit].map((room) => looks.find((_, i) => ends[i] < room)).find(Boolean);
+      y = objectLegend(c, y, ...(best || [0.78, 2]));
+    }
     const ys = sources(c, y + 3);
     const yb = block(c, panel.y + panel.h - pad);
     const sh = Math.min(big ? 42 : 30, yb - ys - 6);
@@ -574,10 +718,15 @@ export function renderSheet(d) {
     y = head(cols[1], top, d.tx.dataHead);
     stationTable(cols[1], cables(cols[1], rows(cols[1], y, d.tx.rows) + 2));
     const c = cols[2], yb = block(c, panel.y + panel.h - pad);
-    const sh = yb - top - 2;
+    let signature = top;
+    if (objectRows.length) {                         // beside the other lists, over the signature
+      const heading = head(c, top, objectRows[0].section || ''), k = Math.min(1, (yb - heading - 1) / (objectRows.length * lh));
+      signature = objectLegend(c, heading, k) + 2;
+    }
+    const sh = yb - signature - 2;
     if (sh > 12) {
-      o.push(`<rect x="${r2(c.x + pad)}" y="${r2(top)}" width="${r2(c.w - 2 * pad)}" height="${r2(sh)}" fill="none" stroke="${INK}" stroke-width="0.2"/>`);
-      o.push(text(c.x + pad + 1.2, top + fs * 0.85, d.tx.stamp, { fs: fs * 0.62, fill: GREY }));
+      o.push(`<rect x="${r2(c.x + pad)}" y="${r2(signature)}" width="${r2(c.w - 2 * pad)}" height="${r2(sh)}" fill="none" stroke="${INK}" stroke-width="0.2"/>`);
+      o.push(text(c.x + pad + 1.2, signature + fs * 0.85, d.tx.stamp, { fs: fs * 0.62, fill: GREY }));
     }
   }
   return { svg: o.join(''), W, H, ratio };

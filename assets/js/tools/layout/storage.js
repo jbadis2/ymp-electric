@@ -1,13 +1,15 @@
 /**
  * PV Layout — battery storage as plain objects on the ground: battery container, battery
  * cabinet and PCS (power conversion system). Spatial only: no cables, no ratings and no
- * clearance; panels keep off the footprint itself. Pure functions, no DOM.
+ * clearance; panels keep off the footprint itself. The site equipment (site-objects.js) is in
+ * the same list. Pure functions, no DOM.
  *
  * An item is { id, type, point: [lon, lat] (centre), length, width, height (m),
  * rotation (degrees, the length axis counter-clockwise from east), name? }.
  */
 import { localFrame } from './geo.js?v=__BUILD__';
 import { normalAngle, ringDistance } from './substation.js?v=__BUILD__';
+import { OBJECT_SPECS, isObject, isRound, objectOutline, objectPlace, objectSize } from './site-objects.js?v=__BUILD__';
 
 export const STORAGE_TYPES = ['container', 'cabinet', 'pcs'];
 export const MAX_STORAGE = 1000;
@@ -25,12 +27,13 @@ const within = (value, [min, max], fallback) => (Number.isFinite(value) ? Math.m
 /** A saved item, or null. Out-of-range sizes are brought into range. */
 export function parseStorageItem(raw) {
   const { id, type, point } = raw || {};
-  if (!Number.isInteger(id) || id < 0 || id >= 1e9 || !STORAGE_TYPES.includes(type)) return null;
+  if (!Number.isInteger(id) || id < 0 || id >= 1e9 || !(STORAGE_TYPES.includes(type) || isObject({ type }))) return null;
   if (!Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite) || Math.abs(point[0]) > 180 || Math.abs(point[1]) > 90) return null;
-  const size = STORAGE_SIZES[type], name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 60) : '';
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 60) : '';
   return {
     id, type, point: [...point],
-    ...Object.fromEntries(Object.entries(STORAGE_LIMITS).map(([key, limits]) => [key, round(within(raw[key], limits, size[key]))])),
+    ...(isObject({ type }) ? objectSize(type, raw)
+      : Object.fromEntries(Object.entries(STORAGE_LIMITS).map(([key, limits]) => [key, round(within(raw[key], limits, STORAGE_SIZES[type][key]))]))),
     rotation: round(normalAngle(Number.isFinite(raw.rotation) ? raw.rotation : 0), 4),
     ...(name && { name }),
   };
@@ -54,7 +57,7 @@ export function nextStorageId(items) {
 }
 
 /** A new item with the usual size of its type, or with the given one. */
-export const newStorageItem = (id, type, point, size = {}) => parseStorageItem({ ...STORAGE_SIZES[type], ...size, id, type, point });
+export const newStorageItem = (id, type, point, size = {}) => parseStorageItem({ ...(STORAGE_SIZES[type] || OBJECT_SPECS[type]?.size), ...size, id, type, point });
 
 /** Its number among the items of its type, from 1: "Battery 2". */
 export const storageNumber = (items, item) => items.filter(({ type }) => type === item.type).findIndex(({ id }) => id === item.id) + 1;
@@ -66,6 +69,9 @@ export function storageCorners(item, grow = 0) {
   return [[-L, -W], [L, -W], [L, W], [-L, W]].map(([u, v]) => frame.toLonLat(u * c - v * s, u * s + v * c));
 }
 
+/** The ground it really takes (lon/lat ring): the corners, or the round of a tank. */
+export const storageFootprint = (item) => (isRound(item) ? objectOutline(item).map(objectPlace(item)) : storageCorners(item));
+
 /**
  * How far (metres [x, y], east and north) `item` has to go to stand clear of `other` by the shortest
  * way, or null when they do not overlap. Side by side is fine, and so is a centimetre of rounding.
@@ -75,9 +81,18 @@ function wayOut(item, other) {
   if (Math.hypot(x, y) > (Math.hypot(item.length, item.width) + Math.hypot(other.length, other.width)) / 2) return null;
   const axes = ({ rotation }) => { const a = (rotation * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a); return [[c, s], [-s, c]]; };
   const mine = axes(item), its = axes(other), dot = ([a, b], [c, d]) => a * c + b * d;
-  const half = ([along, across], { length, width }, n) => (length * Math.abs(dot(along, n)) + width * Math.abs(dot(across, n))) / 2;
+  const half = ([along, across], thing, n) => (isRound(thing) ? thing.length : thing.length * Math.abs(dot(along, n)) + thing.width * Math.abs(dot(across, n))) / 2;
+  const ways = [...(isRound(item) ? [] : mine), ...(isRound(other) ? [] : its)];
+  // a round one is nearest at the corner or the side that looks at its middle
+  for (const [ball, box, turn, from] of [[item, other, its, [x, y]], [other, item, mine, [-x, -y]]]) if (isRound(ball)) {
+    const near = isRound(box) ? [0, 0] : turn.map((n, i) => Math.max(-1, Math.min(1, dot(from, n) / ([box.length, box.width][i] / 2))) * [box.length, box.width][i] / 2)
+      .reduce((p, k, i) => [p[0] + turn[i][0] * k, p[1] + turn[i][1] * k], [0, 0]);
+    const n = [from[0] - near[0], from[1] - near[1]], size = Math.hypot(...n);
+    if (size > 1e-6) ways.push(n.map((v) => v / size));
+  }
+  if (!ways.length) ways.push([1, 0]);
   let best = null, least = Infinity;
-  for (const n of [...mine, ...its]) {
+  for (const n of ways) {
     const d = dot([x, y], n), depth = half(mine, item, n) + half(its, other, n) - Math.abs(d);
     if (depth <= 0.01) return null;
     if (depth < least) { least = depth; best = n.map((v) => (d < 0 ? -v : v) * depth); }
@@ -107,7 +122,7 @@ export function tablesOnStorage(tables, items = [], frame) {
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   };
   const rings = items.map((item) => {
-    const ring = storageCorners(item, -0.001).map((p) => frame.toLocal(...p));
+    const ring = (isRound(item) ? storageFootprint(item) : storageCorners(item, -0.001)).map((p) => frame.toLocal(...p));
     return { ring, b: box(ring) };
   });
   if (rings.length) for (const { id, corners } of tables) {

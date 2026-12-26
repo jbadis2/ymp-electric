@@ -1,6 +1,8 @@
 /** PVCollada 2.0 shading-scene export for PVsyst 8.1.5 and later. */
 import { restingPlane, tableSurface } from './terrain.js?v=__BUILD__';
 import { substationGeometry } from './substation.js?v=__BUILD__';
+import { isObject } from './site-objects.js?v=__BUILD__';
+import { footing, groundRing, objectMesh, standing } from './object-solids.js?v=__BUILD__';
 
 const COLLADA = 'http://www.collada.org/2008/03/COLLADASchema';
 const PVCOLLADA = 'https://pvcollada.org/2026/XMLSchema';
@@ -134,6 +136,29 @@ function storageBoxes(storage, frame, terrain, altitude, turn) {
   });
 }
 
+const OBJECT_COLORS = {
+  camera: '0.78 0.8 0.82 1', weather: '0.86 0.88 0.9 1', control: '0.93 0.92 0.88 1', gate: '0.3 0.42 0.34 1',
+  light: '0.66 0.69 0.72 1', rod: '0.55 0.58 0.62 1', fire: '0.78 0.12 0.12 1', tank: '0.36 0.6 0.78 1',
+};
+/**
+ * The site equipment (storageObjects) at its true size: a slim round pole stays a pole and a tank a
+ * round body, in one closed mesh per object, standing plumb with its floor on the ground.
+ */
+function siteObjects(objects, frame, terrain, altitude, turn) {
+  return objects.map((item, k) => {
+    const id = `object-${k + 1}`, material = `object-${item.type}`, { angle, centre: [x, y] } = standing(item, frame.toLocal);
+    const { floor, low } = footing(groundRing(item, frame.toLocal), terrain), { points, indices } = objectMesh(item, floor - low);
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    return {
+      geometry: mesh(id, points.map(([u, v, z]) => turn([u * cos - v * sin, u * sin + v * cos, z])), indices, material),
+      node: `<node id="${id}-node" name="${attr(item.name)}">
+  <translate>${coords(turn([x, y, floor - altitude]))}</translate>
+  <instance_geometry url="#${id}">${materialBinding(material)}</instance_geometry>
+</node>`,
+    };
+  });
+}
+
 /**
  * True north in the plane of the layout, whose axis is grid north in Greece, up to 2.6° off:
  * the angle clockwise from that axis, and the turn of a point (or a vector) to true east, true north, up.
@@ -145,7 +170,8 @@ function trueNorth(frame, lon, lat) {
 }
 
 /** PVCollada is true east/north/up in metres. `status`: what the DXF and the sheet say of a layout that is pending or in conflict. */
-export function buildPvsyst({ layout, removed, terrain, clearance, project, substations = [], storage = [], flat = false, status = [], now = new Date() }) {
+export function buildPvsyst({ layout, removed, terrain, clearance, project, substations = [], storage: all = [], flat = false, status = [], now = new Date() }) {
+  const storage = all.filter((item) => !isObject(item)), equipment = all.filter(isObject);
   const { frame, params, result } = layout;
   const { gapMod, modLen, modWid, wp, tilt, azimuth } = params;
   const [lon, lat] = frame.toLonLat(0, 0);
@@ -208,10 +234,11 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, subs
   <pv:depth>0</pv:depth>
 </pv:module></pv:modules></pv:components>`;
   const stations = substationObjects(substations, frame, terrain, altitude, turn), batteries = storageBoxes(storage, frame, terrain, altitude, turn);
-  const objects = [...stations, ...batteries];
+  const objects = [...stations, ...batteries, ...siteObjects(equipment, frame, terrain, altitude, turn)];
   const materials = [['modules', '0.12 0.26 0.48 1'], ['terrain', '0.42 0.51 0.31 1'],
     ...(stations.length ? [['substation', '0.8 0.79 0.74 1']] : []),
-    ...Object.entries(STORAGE_COLORS).filter(([type]) => storage.some((item) => item.type === type)).map(([type, color]) => [`storage-${type}`, color])];
+    ...Object.entries(STORAGE_COLORS).filter(([type]) => storage.some((item) => item.type === type)).map(([type, color]) => [`storage-${type}`, color]),
+    ...Object.entries(OBJECT_COLORS).filter(([type]) => equipment.some((item) => item.type === type)).map(([type, color]) => [`object-${type}`, color])];
   const after = (items) => items.map((item) => `\n${item}`).join('');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <COLLADA xmlns="${COLLADA}" xmlns:pv="${PVCOLLADA}" version="1.5.0">

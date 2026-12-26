@@ -80,7 +80,7 @@ export function createStore(app) {
     fill: null,              // geometry and parameters used by the last fill
     mountHeight: DEFAULT_MOUNT_HEIGHT,
     manualElectrical: parseManualElectrical(),
-    storage: [],             // batteries, cabinets and PCS (storage.js)
+    storage: [],             // batteries, cabinets and PCS (storage.js), and the site equipment (site-objects.js)
     legacyElectrical: null,
     removed: new Set(),
     edits: emptyEdits(),     // manual table edits on top of the fill (edit.js)
@@ -192,6 +192,13 @@ export function createStore(app) {
     syncHistory();
     app.onHistory?.();
   }
+  let plotsOf = '', plotsThen = null;
+  /** The plots as they were before the edit under way (its undo step); null without one. */
+  function sitesBefore() {
+    const last = undoStack.at(-1);
+    if (last !== plotsOf) { plotsOf = last; plotsThen = last ? JSON.parse(last).b : null; }
+    return plotsThen;
+  }
   function restoreGeom(from, to) {
     if (!from.length) return;
     const before = JSON.parse(geomState());
@@ -218,7 +225,7 @@ export function createStore(app) {
         || JSON.stringify(before.st) !== JSON.stringify(g.st)) app.rebuildLayout();
       if (JSON.stringify(before.b) === JSON.stringify(g.b) && JSON.stringify(before.z) === JSON.stringify(g.z)
         && JSON.stringify(before.roads) === JSON.stringify(g.roads)) app.afterEdit();
-      else app.siteChanged();
+      else app.siteChanged({ follow: false });       // the gates are back where they were
     }
     syncHistory();
     app.onHistory?.();
@@ -250,7 +257,7 @@ export function createStore(app) {
   $('#ly-redo').addEventListener('click', redo);
 
   return {
-    projectDefaults, state, loadState, snapshot, save, siteCentre, geomState, pushHistory, dropHistory, undo, redo, syncHistory,
+    projectDefaults, state, loadState, snapshot, save, siteCentre, geomState, sitesBefore, pushHistory, dropHistory, undo, redo, syncHistory,
     clearHistory,
   };
 }

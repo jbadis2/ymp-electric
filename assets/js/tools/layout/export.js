@@ -19,6 +19,11 @@
  *   PV-SUBSTATION               substation outline, compartment walls, LV panel and label
  *   PV-SUBSTATION-KEEPOUT       the ground kept free of panels around it (dashed)
  *   PV-STORAGE                  battery containers, cabinets and PCS: outline and name
+ *   PV-CAMERA-MAST, PV-WEATHER-STATION, PV-CONTROL-HOUSE, PV-GATE, PV-LIGHTING-MAST,
+ *   PV-LIGHTNING-ROD, PV-FIRE-POINT, PV-WATER-TANK
+ *                               site equipment: per object one block with its plan at true size and its
+ *                               name, inserted at its centre: one click takes it whole. The boundary runs
+ *                               on under a gate
  *   PV-EQUIPMENT-LEADERS       ties offset symbols to their installed positions
  *   PV-DC-TERMINALS             "+" / "−" at the terminal modules of each string
  *   PV-TITLE, PV-TITLE-GRID, PV-NORTH, PV-SCALE   info block, north arrow, scale bar
@@ -28,7 +33,8 @@
  * square to the ΕΓΣΑ87 grid the layout is filled on (see levelAngle).
  * Greek text as \U+XXXX escapes.
  * KML: WGS84, for Google Earth. What stands on the ground, and the site boundary. Folders:
- * sites, roads, modules (3D), substations and battery storage (boxes of their height), inverters.
+ * sites, roads, modules (3D), substations and battery storage (boxes of their height), site equipment
+ * (its simple bodies at true size), inverters.
  * No cables, trenches, keep-out zones or clearances.
  */
 import { localFrame, wgsToEgsa } from './geo.js?v=__BUILD__';
@@ -40,6 +46,9 @@ import { placeEquipment } from './dxf-annotation.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 import { keepoutOf, substationGeometry, substationRing } from './substation.js?v=__BUILD__';
 import { conductorShape } from './cable-clearance.js?v=__BUILD__';
+import { isObject, objectOutline, objectPlace, objectPlan, objectSolids } from './site-objects.js?v=__BUILD__';
+import { grounded, solidMesh, standing } from './object-solids.js?v=__BUILD__';
+import { BUSY, besideSpot, boxOf, takenCells } from './label-spots.js?v=__BUILD__';
 
 export const DXF_LAYERS = {
   BOUNDARY: 'PV-BOUNDARY', ROADS: 'PV-ROADS', ROADS_FILL: 'PV-ROADS-FILL', MODULES: 'PV-MODULES',
@@ -51,6 +60,11 @@ export const DXF_ELECTRICAL_LAYERS = {
   DC: 'PV-DC', DC_POS: 'PV-DC-POS', DC_NEG: 'PV-DC-NEG', DC_STRING: 'PV-DC-STRING', DC_BRIDGE: 'PV-DC-BRIDGE', TERMINALS: 'PV-DC-TERMINALS',
   DC_ROUTES: 'PV-DC-ROUTES', AC_ROUTES: 'PV-AC-ROUTES', STRINGS: 'PV-STRINGS',
   DC_TAGS: 'PV-DC-TAGS', AC_TAGS: 'PV-AC-TAGS', DC_JUMPER: 'PV-DC-JUMPER', DC_RISERS: 'PV-DC-RISERS',
+};
+/** The layer of each kind of site equipment, and its AutoCAD colour. */
+export const DXF_OBJECT_LAYERS = {
+  camera: ['PV-CAMERA-MAST', 6], weather: ['PV-WEATHER-STATION', 121], control: ['PV-CONTROL-HOUSE', 7], gate: ['PV-GATE', 3],
+  light: ['PV-LIGHTING-MAST', 51], rod: ['PV-LIGHTNING-ROD', 191], fire: ['PV-FIRE-POINT', 1], tank: ['PV-WATER-TANK', 4],
 };
 const perInverter = (base, inverter) => (Number.isInteger(inverter) && inverter >= 0 ? `${base}-INV-${inverter + 1}` : base);
 
@@ -88,12 +102,13 @@ class Drawing {
     this.toDrawing = ([x, y]) => [px + (x - px) * cos - (y - py) * sin, py + (x - px) * sin + (y - py) * cos];
   }
   at(p) { return this.level ? this.toDrawing(p) : p; }
-  grow(x, y) {
+  grow(px, py) {
+    const [x, y] = this.place ? this.place([px, py]) : [px, py];
     growBox(this.box, [x, y]);
     growBox(this.levelBox, this.toLevel([x, y]));
   }
   /** Starts an entity and returns its handle. */
-  add(type, layer, subclass, color) { return entity(this.w, this.handles, type, layer, subclass, color); }
+  add(type, layer, subclass, color) { return entity(this.w, this.handles, type, layer, subclass, color, this.owner); }
   /** flags 128: the linetype pattern runs on around the vertices. */
   poly(layer, points, closed = true, flags = 0, { width = 0, eps } = {}) {
     const pts = simplifyPath(points.map((p) => this.at(p)), closed, eps);
@@ -108,6 +123,13 @@ class Drawing {
     this.add('CIRCLE', layer, 'AcDbCircle');
     this.w.pt(x, y).g(40, r);
     this.grow(x - r, y - r); this.grow(x + r, y + r);
+  }
+  /** An arc drawn counter-clockwise between two angles (radians). */
+  arc(layer, centre, r, from, to) {
+    const [x, y] = this.at(centre), degrees = (a) => ((a * 180) / Math.PI + 360) % 360;
+    this.add('ARC', layer, 'AcDbCircle');
+    this.w.pt(x, y).g(40, r).g(100, 'AcDbArc').g(50, degrees(from)).g(51, degrees(to));
+    for (let k = 0; k <= 8; k++) { const a = from + ((to - from) * k) / 8; this.grow(x + r * Math.cos(a), y + r * Math.sin(a)); }
   }
   line(layer, from, to) {
     const a = this.at(from), b = this.at(to);
@@ -151,6 +173,15 @@ class Drawing {
       return blockName;
     };
     return this.insert(layer, block(name, this.angle, block(`${name}-UNDER`, this.angle + across)), base, this.angle);
+  }
+  /** What `draw` writes, in metres around the point `at` and along `angle`, as one block put there: a single object. */
+  block(layer, name, at, angle, draw) {
+    const body = new Writer(), handle = this.handles.next(), { w } = this;
+    Object.assign(this, { w: body, owner: handle, place: framed(at, angle) });
+    draw();
+    Object.assign(this, { w, owner: undefined, place: null });
+    this.blocks.push({ name, handle, body });
+    return this.insert(layer, name, at, angle);
   }
   insert(layer, name, [x, y], angle, w = this.w, owner = undefined) {
     const handle = entity(w, this.handles, 'INSERT', layer, 'AcDbBlockReference', null, owner);
@@ -417,6 +448,75 @@ function storageOutline(dw, name, corners, text, textH) {
   dw.text(name, text, [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2], h, { align: 1, middle: true, bold: true, turn: dw.angle + turn });
 }
 
+/** The arc that a run of points follows: { centre, r, from, to } (counter-clockwise), or null for a plain line. */
+function arcOf(points) {
+  if (points.length < 5) return null;
+  const [[ax, ay], [bx, by], [cx, cy]] = [points[0], points[points.length >> 1], points.at(-1)];
+  const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+  if (Math.abs(d) < 1e-9) return null;
+  const [a, b, c] = [ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy];
+  const x = (a * (by - cy) + b * (cy - ay) + c * (ay - by)) / d, y = (a * (cx - bx) + b * (ax - cx) + c * (bx - ax)) / d, r = Math.hypot(ax - x, ay - y);
+  if (points.some((p) => Math.abs(Math.hypot(p[0] - x, p[1] - y) - r) > 1e-6)) return null;
+  let [from, to] = [Math.atan2(ay - y, ax - x), Math.atan2(cy - y, cx - x)];
+  if (d < 0) [from, to] = [to, from];
+  return { centre: [x, y], r, from, to: to < from ? to + 2 * Math.PI : to };
+}
+
+/** Where the name of an object fits inside it: a house along its longer side, a tank clear of its manhole. Null where it would be small. */
+function insideSpot({ type, length: L, width: W }, circles, lines, h, level) {
+  const wide = Math.max(...lines.map(({ s, bold }) => textWidth(s, 1, bold))), tall = 1.6 * lines.length - 0.6;
+  if (type === 'control') {
+    const size = Math.min(h, (0.8 * (Math.max(L, W) - 0.24)) / wide, (0.7 * (Math.min(L, W) - 0.24)) / tall);
+    let turn = (W > L ? Math.PI / 2 : 0) + level;     // read from below or from the right
+    while (turn > (100 * Math.PI) / 180) turn -= Math.PI;
+    while (turn <= (-80 * Math.PI) / 180) turn += Math.PI;
+    return size >= 0.6 * h ? { size, turn: turn - level, at: [0, 0] } : null;
+  }
+  if (type !== 'tank' || Math.hypot(wide, tall) * h > 1.7 * (L / 2)) return null;
+  const { at: [u, v], r } = circles.at(-1), x = Math.abs(u * Math.cos(level) - v * Math.sin(level)), y = Math.abs(u * Math.sin(level) + v * Math.cos(level));
+  return x - r > (wide * h) / 2 + 0.3 * h || y - r > (tall * h) / 2 + 0.3 * h ? { size: h, turn: -level, at: [0, 0] } : null;
+}
+
+/** The site equipment: per object a block of its plan at true size, with its name and sizes inside it or beside it. */
+function drawObjects(dw, layer, objects, project, taken, h) {
+  const plans = objects.map((item) => {
+    const { angle, centre, place } = standing(item, (...p) => project(p)), plan = objectPlan(item);
+    const points = [...plan.rings.flat(), ...plan.lines.flat(), ...plan.circles.flatMap(({ at: [u, v], r }) => [[u - r, v - r], [u + r, v - r], [u + r, v + r], [u - r, v + r]])];
+    return { item, angle, centre, plan, box: boxOf(points.map((p) => dw.toLevel(place(p)))) };
+  });
+  for (const { box } of plans) taken.take(box);
+  const count = new Map();
+  for (const { item, angle, centre, plan, box } of plans) {
+    const [name, color] = DXF_OBJECT_LAYERS[item.type], own = layer(name, color), n = (count.get(item.type) || 0) + 1, level = angle - dw.angle;
+    count.set(item.type, n);
+    const lines = [{ s: item.name, bold: true }, ...(item.note ? [{ s: item.note, bold: false }] : [])];
+    let spot = insideSpot(item, plan.circles, lines, h, level);
+    if (!spot) {
+      const w = Math.max(...lines.map(({ s, bold }) => textWidth(s, h, bold))), tall = (1.6 * lines.length - 0.6) * h;
+      const { box: at } = besideSpot(taken, box, w, tall, 0.7 * h), middle = dw.toDrawing([(at[0] + at[2]) / 2, (at[1] + at[3]) / 2]);
+      taken.take(at);
+      for (const [x, y] of [[at[0], at[1]], [at[2], at[1]], [at[2], at[3]], [at[0], at[3]]]) dw.grow(...dw.toDrawing([x, y]));
+      const [dx, dy] = [middle[0] - centre[0], middle[1] - centre[1]], c = Math.cos(angle), s = Math.sin(angle);
+      spot = { size: h, turn: -level, at: [dx * c + dy * s, dy * c - dx * s] };
+    }
+    dw.block(own, `${name}-${n}`, centre, angle, () => {
+      for (const ring of plan.rings) dw.poly(own, ring);
+      for (const { at, r } of plan.circles) dw.circle(own, at, r);
+      for (const points of plan.lines) {
+        const arc = arcOf(points);
+        if (arc) dw.arc(own, arc.centre, arc.r, arc.from, arc.to);
+        else if (points.length === 2) dw.line(own, ...points);
+        else dw.poly(own, points, false);
+      }
+      const { size, turn, at: [u, v] } = spot;
+      lines.forEach(({ s, bold }, i) => {
+        const up = 1.6 * size * ((lines.length - 1) / 2 - i);
+        dw.text(own, s, [u - up * Math.sin(turn), v + up * Math.cos(turn)], size, { align: 1, middle: true, bold, turn });
+      });
+    });
+  }
+}
+
 /** Info block beside the plan: title, subtitle and label | value rows. */
 function infoBlock(dw, info, [x, top], u) {
   const L = DXF_LAYERS, pad = 3 * u, row = 6.5 * u, th = 2.5 * u, tt = 4.5 * u, ts = 2.5 * u;
@@ -489,7 +589,7 @@ function infoOf(d) {
  *   info         { title, subtitle, rows: [[label, value]] } (or lines: summary text)
  *   labels       { outlet, substation(station) → text } (optional labels)
  *   keepout      the clearance from keep-out zones, the least around a substation (m)
- *   storage      batteries, cabinets and PCS from storageObjects(): [{ name, corners }]
+ *   storage      batteries, cabinets, PCS and site equipment from storageObjects()
  */
 export function buildLayoutDXF(d) {
   const project = ([lon, lat]) => wgsToEgsa(lon, lat);
@@ -505,11 +605,12 @@ export function buildLayoutDXF(d) {
     keep: E(substationRing(station, keepoutOf(station, d.keepout))),
   }));
 
-  const storage = (d.storage || []).map(({ name, corners }) => ({ name, ring: E(corners) }));
+  const objects = (d.storage || []).filter(isObject);
+  const storage = (d.storage || []).filter((item) => !isObject(item)).map(({ name, corners }) => ({ name, ring: E(corners) }));
 
   // Plot scale from the plan's extent: u is drawing metres per paper millimetre.
   const plan = extentOf([...sites, ...roads.flatMap(({ fills }) => fills.flat()), ...pv.modules.map((m) => m.corners),
-    equipment.map(({ point }) => point), panel ? [panel] : [], ...stations.map(({ keep }) => keep), ...storage.map((item) => item.ring)]);
+    equipment.map(({ point }) => point), panel ? [panel] : [], ...stations.map(({ keep }) => keep), ...storage.map((item) => item.ring), ...objects.map(({ corners }) => E(corners))]);
   const need = Math.max((plan[2] - plan[0]) / 270, (plan[3] - plan[1]) / 250) * 1000;
   const ratio = RATIOS.find((r) => r >= need) || Math.ceil(need / 10000) * 10000;
   const u = ratio / 1000;
@@ -601,6 +702,19 @@ export function buildLayoutDXF(d) {
     const positive = polarity === 'positive';
     dw.text(name, positive ? '+' : '−', project(point), 1.2 * u, { align: 1, middle: true, color: positive ? ACI.dcPos : ACI.dcNeg });
   }
+  if (objects.length) {
+    // the names keep off everything that stands on the plan, and off the panels where they can
+    const h = 1.6 * u, taken = takenCells(0.6 * h), level = (ring) => ring.map(dw.toLevel);
+    for (const { corners } of pv.modules) taken.take(boxOf(level(corners)), 1);
+    for (const ring of sites) taken.line(level([...ring, ring[0]]), 3);
+    for (const { ring } of [...stations, ...storage]) taken.take(boxOf(level(ring)));
+    for (const { center, w, h: high, labelPoint, textW, textH: tall } of annotated) {
+      const [x, y] = dw.toLevel(center), [lx, ly] = dw.toLevel(labelPoint);
+      taken.take([x - w, y - high, x + w, y + high], BUSY);
+      taken.take([lx - textW / 2, ly, lx + textW / 2, ly + tall], BUSY);
+    }
+    drawObjects(dw, layer, objects, project, taken, h);
+  }
   // Info block, north arrow and scale bar in a column right of the plan, top-aligned with it.
   dw.level = true;
   const x = dw.levelBox[2] + 15 * u, top = extentOf([...sites, ...pv.modules.map((m) => m.corners)].map((ring) => ring.map(dw.toLevel)))[3];
@@ -643,6 +757,7 @@ const ICON = 'http://maps.google.com/mapfiles/kml/shapes/placemark_square.png';
 const KML_COLORS = {
   lime: '#c8f03c', ac: '#ceadf3', concrete: '#ced1c9', roof: '#171d19',
   container: '#579991', cabinet: '#d9e0de', pcs: '#6b78b3',
+  camera: '#d7dbde', weather: '#e4e9ec', control: '#ebe8df', gate: '#4d6b57', light: '#bfc6cc', rod: '#a4adb6', fire: '#c82323', tank: '#5b99c7',
 };
 
 const centroid = (pts) => [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
@@ -658,10 +773,13 @@ const folder = (name, items) => (items.length ? `<Folder><name>${esc(name)}</nam
 
 /** Default names (English, no i18n) for files built outside the app. */
 const KML_NAMES = {
-  folders: { sites: 'Sites', roads: 'Roads', modules: 'Modules', substations: 'Substations', storage: 'Storage', inverters: 'Inverters' },
+  folders: { sites: 'Sites', roads: 'Roads', modules: 'Modules', substations: 'Substations', storage: 'Storage', objects: 'Site equipment', inverters: 'Inverters' },
   fields: { kind: 'Kind', station: 'Substation', kva: 'kVA', size: 'L × W × H (m)', inverters: 'Inverters', strings: 'Strings' },
   site: (n) => `Site ${n}`, road: (n) => `Road ${n}`, modules: 'Modules', outlet: 'AC panel',
-  storageType: (type) => ({ container: 'Battery', cabinet: 'Cabinet', pcs: 'PCS' }[type] || type),
+  storageType: (type) => ({
+    container: 'Battery', cabinet: 'Cabinet', pcs: 'PCS', camera: 'Camera mast', weather: 'Weather station', control: 'Control house', gate: 'Gate',
+    light: 'Lighting mast', rod: 'Lightning rod', fire: 'Fire point', tank: 'Water tank',
+  }[type] || type),
 };
 
 /** The equipment of the solved electrical design: the stations as boxes of their real height, a point per inverter and the AC panel. */
@@ -715,9 +833,36 @@ function storageMarks(storage, N, roofOf) {
 }
 
 /**
+ * The site equipment (storageObjects) as its simple bodies: what stands on the ground with straight
+ * walls is one roof brought down to it, poles and what hangs on them are closed bodies in the air.
+ * `over(ring)` gives the height over the ground at a point of what is z metres over the floor there.
+ */
+function objectMarks(objects, N, over = () => (_, z) => z) {
+  return objects.map((item) => {
+    const place = objectPlace(item), height = over(objectOutline(item).map(place));
+    const at = ([u, v, z]) => { const p = place([u, v]); return [...p, height(p, z)]; };
+    const bodies = objectSolids(item).map((solid) => {
+      const { points, faces: [under, top, ...walls] } = solidMesh(solid), face = (f) => f.map((i) => at(points[i]));
+      if (grounded(solid) && (solid.size || solid.top === solid.r)) {
+        const heights = new Map(face(top).map((p) => [`${p[0]},${p[1]}`, p[2]]));
+        return extruded(face(top), ([lon, lat]) => heights.get(`${lon},${lat}`));
+      }
+      return [...(grounded(solid) ? [] : [under]), top, ...walls].map((f) => poly(face(f), true)).join('');
+    });
+    const { type, name, length, width, height: high, option } = item;
+    return placemark({
+      name, style: `ob-${type}`, rows: [[N.fields.kind, N.storageType(type)], ...(item.details || [])],
+      data: { name, type, ...(type === 'tank' ? { radius_m: length / 2 } : { length_m: length, width_m: width }), height_m: high, option },
+      geometry: `<MultiGeometry>${point(item.point, at([0, 0, high])[2])}${bodies.join('')}</MultiGeometry>`,
+    });
+  });
+}
+
+/**
  * KML document (Google Earth). Module corners can include metres above ground.
  * `d.electrical` is the solved manual design, `d.storage` the batteries, cabinets and
- * PCS (storageObjects), `d.roof(corners, height)` gives the roof over the ground at a point.
+ * PCS and the site equipment (storageObjects), `d.roof(corners, height)` gives the roof over the ground
+ * at a point, `d.over(ring)` the height over the ground of a level object.
  */
 export function buildLayoutKML(d) {
   const N = { ...KML_NAMES, ...(d.names || {}), folders: { ...KML_NAMES.folders, ...(d.names?.folders || {}) }, fields: { ...KML_NAMES.fields, ...(d.names?.fields || {}) } };
@@ -741,9 +886,15 @@ export function buildLayoutKML(d) {
     parts.push(`<Style id="outlet"><IconStyle><color>${kmlColor(C.ac)}</color><scale>0.9</scale><Icon><href>${ICON}</href></Icon></IconStyle><LabelStyle><scale>0.8</scale></LabelStyle></Style>`);
   }
 
-  const storage = d.storage || [];
+  const storage = (d.storage || []).filter((item) => !isObject(item)), objects = (d.storage || []).filter(isObject);
   for (const type of new Set(storage.map((item) => item.type))) {
     parts.push(`<Style id="st-${type}"><IconStyle><scale>0</scale></IconStyle><LabelStyle><color>${kmlColor(KML_COLORS.lime)}</color><scale>0.8</scale></LabelStyle><LineStyle><color>${kmlColor(KML_COLORS.roof)}</color><width>1.5</width></LineStyle><PolyStyle><color>${kmlColor(KML_COLORS[type], 0.95)}</color></PolyStyle></Style>`);
+  }
+
+  for (const type of new Set(objects.map((item) => item.type))) {
+    // edges in the colour of the body, so that a slim mast stays visible from afar without a black outline
+    const color = kmlColor(KML_COLORS[type]);
+    parts.push(`<Style id="ob-${type}"><IconStyle><scale>0</scale></IconStyle><LabelStyle><color>${kmlColor(KML_COLORS.lime)}</color><scale>0.8</scale></LabelStyle><LineStyle><color>${color}</color><width>1.5</width></LineStyle><PolyStyle><color>${color}</color></PolyStyle></Style>`);
   }
 
   const siteItems = [];
@@ -755,7 +906,8 @@ export function buildLayoutKML(d) {
     : [];
   parts.push(...[
     folder(N.folders.sites, siteItems), folder(N.folders.roads, roadItems), folder(N.folders.modules, moduleItems),
-    folder(N.folders.substations, el.substations), folder(N.folders.storage, storageMarks(storage, N, d.roof)), folder(N.folders.inverters, el.inverters),
+    folder(N.folders.substations, el.substations), folder(N.folders.storage, storageMarks(storage, N, d.roof)),
+    folder(N.folders.objects, objectMarks(objects, N, d.over)), folder(N.folders.inverters, el.inverters),
   ].filter(Boolean));
   parts.push('</Document></kml>');
   return parts.join('\n');

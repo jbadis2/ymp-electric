@@ -114,8 +114,8 @@ export function createProject(app) {
     if (app.mode === 'road') app.setMode('pan');
     app.drawing = null;
     app.renderZones();
-    app.siteChanged();
-    app.toastDeleted(gone);
+    const gates = app.siteChanged();
+    app.toastDeleted({ ...gone, ...(gates && { objects: { gate: gates } }) });
   });
   $('#ly-restore').addEventListener('click', () => { pushHistory(); state.removed.clear(); app.afterEdit(); });
 

@@ -1,4 +1,4 @@
-/** PV Layout 3D: Roads, gravel and markings (surface types 20-28), GLSL joined into the fragment shader of terrain-render.js. */
+/** PV Layout 3D: Roads, gravel and markings, and the wires of the fence (surface types 20-28), GLSL joined into the fragment shader of terrain-render.js. */
 export const ROAD_SURFACES = `
     // A thin line of this width: full up close, never thinner than a pixel but fainter instead.
     float thin(float width) {
@@ -42,19 +42,26 @@ export const ROAD_SURFACES = `
         if (cover < .02) discard;
         return tint * 1.9;
       }
-      if (kind < 27.5) {
-        cover = clamp(pixelsPerMetre * .09, .3, 1.);
-        return painted(tint, n, .45, .5);
+      float side = sqrt(max(0., 1. - eye.z * eye.z)), soft = .55 / pixelsPerMetre;
+      vec3 steel = tint * (skylight * .62 + sunlight * .27);
+      if (kind < 26.5) {
+        // three strands of barbed wire: each a thin line, with its barbs up close
+        float strand = uv.y * 3. - .5, off = abs(fract(strand) - .5) * .12, along = abs(fract(uv.x * 127.5) - .5) * .14;
+        float half_ = max(.003, soft), barb = 1. - smoothstep(half_ * .6, half_ * 1.4, abs(along - off * .6));
+        barb *= (1. - smoothstep(.016, .020, off)) * smoothstep(180., 420., pixelsPerMetre);
+        cover = max((1. - smoothstep(half_ * .6, half_ * 1.4, off)) * mix(.42, .95, thin(.012)), barb * .9);
+        if (cover < .02) discard;
+        return steel * .70;
       }
-      // welded mesh; from afar only a faint veil
-      float side = sqrt(max(0., 1. - eye.z * eye.z));
-      vec2 wire = abs(fract(vec2(uv.x * 127.5, uv.y * 20.)) - .5) * vec2(.20, .10);
-      float close = smoothstep(3., 9., pixelsPerMetre * .10 * side);
-      float half_ = max(.004, .55 / pixelsPerMetre);
-      float mesh = max(1. - smoothstep(half_ * .6, half_ * 1.4, .10 - wire.x), 1. - smoothstep(half_ * .6, half_ * 1.4, .05 - wire.y));
-      float rail = step(.975, uv.y) * thin(.05);
-      cover = max(mix(.09, mesh * .62, close), rail * .8);
+      // welded mesh: upright wires every 5 cm, level ones every 20 cm and closer in the folds that stiffen it
+      float z = uv.y * 1.95, half_ = max(.0026, soft), fold = abs(fract(z / .6 + .25) - .5) * .6;
+      float upright = 1. - smoothstep(half_ * .6, half_ * 1.4, .025 - abs(fract(uv.x * 127.5) - .5) * .05);
+      float folded_ = 1. - smoothstep(.045, .055, .3 - fold), level = min(.10 - abs(fract(z / .2) - .5) * .2, mix(1., abs(.3 - fold - .05), step(.2, fold)));
+      level = 1. - smoothstep(half_ * .6, half_ * 1.4, level);
+      float near_ = smoothstep(2.5, 7., pixelsPerMetre * .05 * side), middle = smoothstep(2., 6., pixelsPerMetre * .2);
+      cover = max(mix(.13 + .06 * folded_, upright * .80, near_), level * mix(.0, mix(.34, .85, near_), middle));
+      cover = max(cover, step(.985, uv.y) * thin(.03) * .8);
       if (cover < .02) discard;
-      return tint * (skylight * .7 + sunlight * .32);
+      return steel * (1. + .22 * folded_ * (fract(z / .6 + .25) - .5 > 0. ? 1. : -1.));
     }
 `;

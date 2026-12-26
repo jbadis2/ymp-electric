@@ -44,6 +44,8 @@ test('a box takes strings before tables before an inverter, and adds only the sa
   assert.deepEqual(afterBox(sel('inverter', 3), found, true), sel('inverter', 3));
   assert.deepEqual(afterBox(null, { tables: ['a'], inverters: [7] }, false), sel('tables', 'a'));
   assert.deepEqual(afterBox(null, { inverters: [7, 8] }, false), sel('inverter', 7));
+  assert.deepEqual(afterBox(null, { inverters: [7], storage: [2] }, false), sel('inverter', 7));
+  assert.deepEqual(afterBox(null, { storage: [2, 3] }, false), sel('storage', 2));
   assert.equal(afterBox(sel('strings', 1), {}, false), null);
 });
 

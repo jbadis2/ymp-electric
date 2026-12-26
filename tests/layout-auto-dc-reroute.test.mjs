@@ -275,6 +275,28 @@ test('a battery or a substation on the way of automatic cables sends them round 
   assert.equal(project(), now, 'nothing in the way: nothing changes');
 });
 
+test('the site equipment is no obstacle to the cables, and its equipment is placed clear of it', (context) => {
+  const { app, controls, click, project } = setup(context, field);
+  click('auto-route');
+  const before = project().routes, [a, b] = app.electricalSolution.dc[1].drawing.find(({ kind }) => kind === 'positive').points.slice(-2).map(local);
+  app.state.storage = [{ id: 0, type: 'camera', point: geo([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), rotation: 0, length: 0.6, width: 0.6, height: 6, option: 2 }];
+  controls.followBlocked();
+  assert.deepEqual(project().routes, before);
+  click('auto-route');
+  assert.deepEqual(project().routes, before, 'drawn anew: the same');
+  // an inverter that would stand on it is not placed
+  const asked = [], count = project().inverters.length;
+  let answer = true;
+  app.storageControls = { refuses: (...args) => { asked.push(args); return answer; } };
+  controls.placeInverter();
+  controls.registerPoint(geo([25, 10]));
+  assert.equal(project().inverters.length, count);
+  assert.deepEqual(asked.map(([kind, , point]) => [kind, point]), [['inverter', geo([25, 10])]]);
+  answer = false;
+  controls.registerPoint(geo([25, 10]));
+  assert.equal(project().inverters.length, count + 1);
+});
+
 test('a string without a clear way is named, and its cable waits', (context) => {
   const shut = [
     { corners: box(0, 0, 10, 2), points: [[2, 1], [6, 1]], inverter: 0 }, { corners: box(-3, 2.1, 16, 2), points: [[0, 3], [6, 3]], inverter: 0 },

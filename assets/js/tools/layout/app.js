@@ -19,7 +19,8 @@
  *   selection.js    what is selected, for every tool; rules in selection-rules.js
  *   selection-bar.js      the bar on the map with the actions of the selection
  *   selection-overlay.js  how the selection and the eraser's target look on the map
- *   storage-controls.js   batteries, cabinets and PCS: placing, editing, their section and bar fields; storage-overlay.js draws them
+ *   storage-controls.js   batteries, cabinets, PCS and site equipment: placing, editing, their sections and bar fields;
+ *                         object-placement.js says where the equipment may stand; storage-overlay.js and object-overlay.js draw them
  *   undo-toast.js   "240 strings deleted · Undo"
  *   sidebar.js      sites / zones / roads lists, inputs (syncControls)
  *   project.js      search, coordinates dialog, file open / import, clear, new project
@@ -106,7 +107,7 @@ export function createLayoutTool({ root, toast, changed }) {
   app.selectedZone = -1;
   app.selectedVertex = null;  // { ring: 's<i>' (site) | 'r<i>' (road) | zone index, index }
   app.selectedSite = -1;
-  app.selectedStorage = null;  // id of the selected battery, cabinet or PCS
+  app.selectedStorage = null;  // id of the selected battery, cabinet, PCS or piece of site equipment
   app.selectedRoad = -1;
   app.stale = false;         // inputs changed since the last fill
   app.layout = null;         // { result, mods: [{ key, m: Float64Array(8) }], tabs: [Float64Array(8)], frame }

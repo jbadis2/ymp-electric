@@ -110,9 +110,12 @@ export function createResults(app) {
     app.invalidateSingleLineExport?.();
     if (now) recompute(); else calcTimer = setTimeout(recompute, 120);
   }
-  function siteChanged() {
+  /** After an edit of the plots, the zones or the roads. How many gates left with their boundary. */
+  function siteChanged({ follow = true } = {}) {
+    const gone = (follow && app.storageControls?.followBoundary()) || 0;
     app.renderZones();
     recompute();
+    return gone;
   }
   function afterEdit() {
     renderResults();

@@ -6,9 +6,10 @@ import { quadHitsBox } from './edit.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
 import { alignCablePoint, cleanCableLine, limitRunShift, sharedRun, shiftRun } from './cable-run.js?v=__BUILD__';
 import { hasSmallTables, stringsForInverter, stringsOnTables } from './selection-rules.js?v=__BUILD__';
-import { newSubstation, normalAngle, substationGeometry, substationLoads, substationRing, withKva } from './substation.js?v=__BUILD__';
+import { newSubstation, normalAngle, substationGeometry, substationLoads, substationRing, parseSubstation, withKva } from './substation.js?v=__BUILD__';
 import { parseNum } from '../../i18n.js?v=__BUILD__';
 import { storageCorners } from './storage.js?v=__BUILD__';
+import { isObject } from './site-objects.js?v=__BUILD__';
 import { CABLE_DEFAULTS, parseCableSettings, scheduleLengths } from './cable-quantities.js?v=__BUILD__';
 
 const stringName = (id) => `STR ${id + 1}`;
@@ -134,7 +135,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   const autoRouteTargets = () => project().strings.filter(({ id, inverter: owner }) => owner != null && solution().stringById.get(id)?.terminals);
 
   /** What no DC cable passes, in local metres: the keep-out zones, the substations and the batteries. */
-  const cableBlocks = (data) => [...state.zones, ...(data.substations || []).map((station) => substationRing(station)), ...(state.storage || []).map((item) => storageCorners(item))]
+  const cableBlocks = (data) => [...state.zones, ...(data.substations || []).map((station) => substationRing(station)), ...(state.storage || []).filter((item) => !isObject(item)).map((item) => storageCorners(item))]
     .map((ring) => ring.map((p) => app.layout.frame.toLocal(...p)));
 
   /** Route the requested DC conductors through the aisles and shared crossings. */
@@ -898,7 +899,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
         return points ? { ...route, automatic: false, waypoints: points.slice(1, -1) } : route;   // moved by hand: it stays there
       }) };
       now = { kind: 'cable', ids: cablesOf(done.run) };
-    } else if (done?.point) {
+    } else if (done?.point && !app.storageControls?.refuses(done.type, done.id, done.point)) {
       next = done.type === 'inverter' ? moveInverter(done.id, done.point) : dragPreview();
       now = { kind: done.type, ids: new Set([done.id]) };
     }
@@ -1021,7 +1022,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   }
 
   function registerPoint(point) {
-    if (!action) return;
+    if (!action || app.storageControls?.refuses(action.type, action.id, point)) return;
     const data = project();
     if (action.type === 'inverter') {
       const id = data.nextInverter;
@@ -1284,6 +1285,8 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     if (!item) return;
     const next = patch.kva != null ? { ...withKva(item, patch.kva), ...(({ kva: _, ...rest }) => rest)(patch) } : { ...item, ...patch };
     if (patch.rotation != null) next.rotation = normalAngle(patch.rotation);
+    const taken = parseSubstation(next) || next;      // its sizes as they will be, in range
+    if (['length', 'width', 'rotation'].some((name) => taken[name] !== item[name]) && app.storageControls?.refuses('substation', item.id, item.point, taken)) return;
     commit(substationAt(project(), item.id, next));
   }
   const rotateSubstation = (by) => { const item = substation(); if (item) updateSubstation({ rotation: item.rotation + by }); };

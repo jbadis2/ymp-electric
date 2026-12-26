@@ -1,10 +1,13 @@
 import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { boundsOf } from './terrain.js?v=__BUILD__';
 import { storageCorners } from './storage.js?v=__BUILD__';
+import { gateLines, isObject } from './site-objects.js?v=__BUILD__';
 import { MATERIAL, rgbBytes, sceneKit } from './scene-kit.js?v=__BUILD__';
 import { addTables } from './scene-tables.js?v=__BUILD__';
 import { addEquipment } from './scene-equipment.js?v=__BUILD__';
-import { addFence, addRoads, addSites } from './scene-roads.js?v=__BUILD__';
+import { addObjects, objectBlock } from './scene-objects.js?v=__BUILD__';
+import { addRoads, addSites } from './scene-roads.js?v=__BUILD__';
+import { addFence } from './scene-fence.js?v=__BUILD__';
 
 export { TERRAIN_VERTEX_BYTES } from './scene-kit.js?v=__BUILD__';
 
@@ -24,12 +27,18 @@ export function terrainDesign(state, layout, electrical, frame) {
     ? [...inverters, { point: frame.toLocal(...electrical.outlet), color: '#c8f03c' }]
     : inverters;
   const substations = (electrical?.substations || []).map(({ corners, height }) => ({ corners: local(corners), height }));
-  const storage = (state.storage || []).map((item) => ({ type: item.type, corners: local(storageCorners(item)), height: item.height }));
+  const all = state.storage || [];
+  const storage = all.filter((item) => !isObject(item)).map((item) => ({ type: item.type, corners: local(storageCorners(item)), height: item.height }));
+  // the site equipment (site-objects.js), and the two ends of each gate for the fence
+  const objects = all.filter(isObject).map((item) => ({
+    type: item.type, corners: local(storageCorners(item)), length: item.length, width: item.width, height: item.height, ...(item.option && { option: item.option }),
+  }));
+  const gates = gateLines(all, frame.toLocal);
   const [w, s, e, n] = boundsOf([...sites, ...roads, equipment.map(({ point }) => point), ...tables.map(({ corners }) => corners),
-    ...substations.map(({ corners }) => corners), ...storage.map(({ corners }) => corners)]);
+    ...substations.map(({ corners }) => corners), ...storage.map(({ corners }) => corners), ...objects.map(({ corners }) => corners)]);
   const pad = Math.max(5, Math.max(e - w, n - s) * 0.10);
   return {
-    sites, roads, roadSurfaces, roadEnds, equipment, tables, substations, storage, bounds: [w - pad, s - pad, e + pad, n + pad],
+    sites, roads, roadSurfaces, roadEnds, equipment, tables, substations, storage, objects, gates, bounds: [w - pad, s - pad, e + pad, n + pad],
     projectBounds: [w, s, e, n], tilt: layout?.params.tilt ?? 0,
     latitude: frame.toLonLat(0, 0)[1], azimuth: layout?.params.azimuth ?? 0,
     removed: state.removed, assignments: layout?.manualAssignments,
@@ -60,8 +69,8 @@ function groundGrid({ bounds: [w, s], columns, rows, dx, dy, point }, [x, y, z])
 }
 
 /** The equipment one cannot walk through, as upright blocks from the middle of the scene. */
-function thingsOf({ storage = [], substations = [] }, terrain, [x, y, z]) {
-  return [...storage, ...substations].map(({ corners, height }) => {
+function thingsOf({ storage = [], substations = [], objects = [] }, terrain, [x, y, z]) {
+  return [...storage, ...substations, ...objects.map(objectBlock)].map(({ corners, height }) => {
     const ground = corners.map((corner) => terrain.height(corner) - z);
     const turn = corners.reduce((sum, [a, b], i) => { const [u, v] = corners[(i + 1) % corners.length]; return sum + a * v - u * b; }, 0);
     const outline = corners.map(([a, b]) => [a - x, b - y]);
@@ -106,7 +115,8 @@ export function terrainScene(terrain, design) {
   addSites(kit, terrain, design, overlay);
   addTables(kit, terrain, design, overlay);
   addEquipment(kit, terrain, design, overlay);
-  addFence(kit, terrain, design, overlay);
+  addObjects(kit, terrain, design, overlay);
+  addFence(kit, terrain, design);
   return {
     triangles: kit.triangles.data(), lines: kit.lines.data(),
     width: e - w, height: n - s, ...kit.bounds(),

@@ -39,8 +39,8 @@ export function createSidebar(app) {
     app.boundaryDeleted(...state.sites.splice(i, 1));
     if (!state.sites.length) { state.origin = null; app.layout = null; state.filled = false; state.removed.clear(); state.edits = emptyEdits(); }
     app.select(null);
-    app.siteChanged();
-    app.toastDeleted({ sites: 1 });
+    const gates = app.siteChanged();
+    app.toastDeleted({ sites: 1, ...(gates && { objects: { gate: gates } }) });
   }
   function deleteZone(i) {
     pushHistory();

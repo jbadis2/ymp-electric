@@ -48,15 +48,15 @@ export function createShare(app) {
     const [lon, lat, length, width, rotation, kva, clearance, height] = item.split(',').map(Number);
     return { id, point: [lon, lat], length, width, rotation, kva, clearance, height };
   });
-  // a battery, cabinet or PCS: "type,lon,lat,length,width,height,rotation[,name]"
-  const storageStr = ({ type, point, length, width, height, rotation, name }) =>
+  // a battery, cabinet, PCS or site equipment: "type,lon,lat,length,width,height,rotation[,name[,option]]"
+  const storageStr = ({ type, point, length, width, height, rotation, name, option }) =>
     [type, point[0].toFixed(10), point[1].toFixed(10), length, width, height, rotation,
-      ...(name ? [name.replace(/[%,|]/g, encodeURIComponent)] : [])].join(',');
+      ...(name || option ? [(name || '').replace(/[%,|]/g, encodeURIComponent)] : []), ...(option ? [option] : [])].join(',');
   const decoded = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
   const parseSharedStorage = (s) => parseStorage(String(s || '').split('|').map((item, id) => {
     const [type, ...values] = item.split(',');
     const [lon, lat, length, width, height, rotation] = values.slice(0, 6).map((v) => (v.trim() ? Number(v) : NaN));
-    return { id, type, point: [lon, lat], length, width, height, rotation, ...(values[6] && { name: decoded(values[6]) }) };
+    return { id, type, point: [lon, lat], length, width, height, rotation, ...(values[6] && { name: decoded(values[6]) }), ...(values[7] && { option: Number(values[7]) }) };
   }));
   // moved, copied and deleted tables (ids and metres of the plane at `o`) and erased panels
   const editsText = () => {

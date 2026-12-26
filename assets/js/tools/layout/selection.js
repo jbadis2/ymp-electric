@@ -83,7 +83,7 @@ export function createSelection(app) {
   /** A box touches what it overlaps, whichever way it was drawn. */
   function pickBox({ x0, y0, x1, y1, add }) {
     const box = { x0: Math.max(x0, x1) + 0.01, x1: Math.min(x0, x1), y0, y1 };
-    const found = { strings: controls().stringsIn(box), inverters: controls().invertersIn(box), tables: app.layout ? tablesInBox(box) : [] };
+    const found = { strings: controls().stringsIn(box), inverters: controls().invertersIn(box), tables: app.layout ? tablesInBox(box) : [], storage: [...(app.storageControls?.inBox(box) || [])] };
     select(afterBox(selected(), found, add));
   }
 

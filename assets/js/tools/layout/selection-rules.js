@@ -29,15 +29,16 @@ export function afterClick(current, hit, add) {
 
 /**
  * The selection after a box over `strings`, `tables` and `inverters` (ids):
- * the strings it touches, else the tables, else an inverter. With `add` it adds
+ * the strings it touches, else the tables, else an inverter, else an item of the storage. With `add` it adds
  * objects of the selected kind only.
  */
-export function afterBox(current, { strings = [], tables = [], inverters = [] }, add) {
+export function afterBox(current, { strings = [], tables = [], inverters = [], storage = [] }, add) {
   if (add && current) {
     const found = { strings, tables }[current.kind];
     return found ? some(current.kind, new Set([...current.ids, ...found])) : current;
   }
-  return some('strings', new Set(strings)) || some('tables', new Set(tables)) || some('inverter', new Set(inverters.slice(0, 1)));
+  return some('strings', new Set(strings)) || some('tables', new Set(tables)) || some('inverter', new Set(inverters.slice(0, 1)))
+    || some('storage', new Set(storage.slice(0, 1)));
 }
 
 /**
@@ -66,8 +67,8 @@ export function stringsOnTables(strings, tableIds) {
   return new Set(strings.filter(({ modules }) => modules.every(({ tableId }) => gone.has(tableId))).map(({ id }) => id));
 }
 
-/** [[kind, count]] of what a deletion takes, largest things first; the empty kinds left out. */
-export function countDeleted({ inverters = 0, strings = 0, cables = 0, trenches = 0, outlets = 0, tables = 0, panels = 0, zones = 0, sites = 0, roads = 0, substations = 0, containers = 0, cabinets = 0, pcs = 0 }) {
-  return Object.entries({ site: sites, zone: zones, road: roads, substation: substations, container: containers, cabinet: cabinets, pcs, inverter: inverters, outlet: outlets, string: strings, cable: cables, trench: trenches, table: tables, panel: panels })
+/** [[kind, count]] of what a deletion takes, largest things first; the empty kinds left out. `objects`: site equipment, type → count. */
+export function countDeleted({ inverters = 0, strings = 0, cables = 0, trenches = 0, outlets = 0, tables = 0, panels = 0, zones = 0, sites = 0, roads = 0, substations = 0, containers = 0, cabinets = 0, pcs = 0, objects = {} }) {
+  return Object.entries({ site: sites, zone: zones, road: roads, substation: substations, container: containers, cabinet: cabinets, pcs, ...objects, inverter: inverters, outlet: outlets, string: strings, cable: cables, trench: trenches, table: tables, panel: panels })
     .filter(([, n]) => n > 0);
 }

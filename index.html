@@ -731,8 +731,12 @@
                   <button type="button" class="ly-bar-btn" id="ly-ss-move" data-i18n="ly.el.move" data-i18n-title="ly.ss.hint.move">Μετακίνηση</button>
                 </div>
                 <div class="ly-bar-group" data-bar="storage" hidden>
-                  <label class="ly-bar-field" data-i18n-title="ly.ss.size"><input id="ly-st-length" type="number" min="0.3" max="40" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.length"><span>×</span><input id="ly-st-width" type="number" min="0.3" max="15" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.width"><span>×</span><input id="ly-st-height" type="number" min="0.3" max="12" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.height"><span>m</span></label>
-                  <label class="ly-bar-field" data-i18n-title="ly.ss.rotation"><input id="ly-st-rotation" type="number" min="-180" max="180" step="1" inputmode="decimal" data-i18n-aria="ly.ss.rotation"><span>°</span></label>
+                  <label class="ly-bar-field" id="ly-st-size" data-i18n-title="ly.ss.size"><input id="ly-st-length" type="number" min="0.3" max="40" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.length"><span>×</span><input id="ly-st-width" type="number" min="0.3" max="15" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.width"><span>×</span><input id="ly-st-height" type="number" min="0.3" max="12" step="0.01" inputmode="decimal" data-i18n-aria="ly.ss.height"><span>m</span></label>
+                  <label class="ly-bar-field" id="ly-ob-span-field" hidden><span id="ly-ob-span-name"></span><input id="ly-ob-span" type="number" step="0.1" inputmode="decimal"></label>
+                  <label class="ly-bar-field" id="ly-ob-height-field" hidden><span data-i18n="ly.ob.height">Ύψος (m)</span><input id="ly-ob-height" type="number" step="0.1" inputmode="decimal"></label>
+                  <label class="ly-bar-field ly-bar-pick" id="ly-ob-heads-field" hidden><span id="ly-ob-heads-name"></span><select id="ly-ob-heads"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+                  <select id="ly-ob-kind" data-i18n-aria="ly.ob.gate.kind" data-i18n-title="ly.ob.gate.kind" hidden><option value="1" data-i18n="ly.ob.gate.1">Συρόμενη</option><option value="2" data-i18n="ly.ob.gate.2">Δίφυλλη</option></select>
+                  <label class="ly-bar-field" id="ly-st-rotation-field" data-i18n-title="ly.ss.rotation"><input id="ly-st-rotation" type="number" min="-180" max="180" step="1" inputmode="decimal" data-i18n-aria="ly.ss.rotation"><span>°</span></label>
                   <button type="button" class="ly-bar-btn" id="ly-st-rotate" data-i18n-title="ly.ss.rotate.title">↻ 90°</button>
                   <button type="button" class="ly-bar-btn" id="ly-st-move" data-i18n="ly.el.move">Μετακίνηση</button>
                   <button type="button" class="ly-bar-btn" id="ly-st-copy" data-i18n="ly.st.copy" data-i18n-title="ly.st.copy.title">Αντίγραφο</button>
@@ -882,6 +886,19 @@
               <button type="button" class="btn" id="ly-st-container" data-i18n="ly.st.container" aria-pressed="false">Μπαταρία</button>
               <button type="button" class="btn" id="ly-st-cabinet" data-i18n="ly.st.cabinet" aria-pressed="false">Καμπίνα</button>
               <button type="button" class="btn" id="ly-st-pcs" data-i18n="ly.st.pcs" aria-pressed="false">PCS</button>
+            </div>
+          </details>
+          <details class="ly-electrical" id="ly-objects">
+            <summary data-i18n="ly.ob.section">Εξοπλισμός χώρου</summary>
+            <div class="ly-electrical-fields ly-objects">
+              <button type="button" class="btn" id="ly-st-gate" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V6M20 21V6M4 8.5h16M4 18h16M8 8.5V18M12 8.5V18M16 8.5V18"/></svg><span data-i18n="ly.st.gate">Πύλη</span></button>
+              <button type="button" class="btn" id="ly-st-control" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18M4.5 7v13h15V7M8 20v-8.5h4V20M15 11h2.5M15 14h2.5"/></svg><span data-i18n="ly.st.control">Οικίσκος ελέγχου</span></button>
+              <button type="button" class="btn" id="ly-st-camera" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21V5.5M5 21h6M8 5.5h2.5M10.5 3h6.5v5h-6.5zM17 4.7l3.5-1.4v4.4L17 6.3"/></svg><span data-i18n="ly.st.camera">Ιστός καμερών</span></button>
+              <button type="button" class="btn" id="ly-st-light" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V7M9 21h6M7 7h10M4 3.5h5V7H4zM15 3.5h5V7h-5zM5 10.5l-1.5 3M19 10.5l1.5 3"/></svg><span data-i18n="ly.st.light">Ιστός φωτισμού</span></button>
+              <button type="button" class="btn" id="ly-st-weather" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V8.5M9 21h6M5 8.5h14M5 8.5V6M2.5 4h5a2.5 2 0 0 1-5 0zM19 8.5v-5M15.5 3.5H22M20 1.8l2 1.7-2 1.7"/></svg><span data-i18n="ly.st.weather">Μετεωρολογικός σταθμός</span></button>
+              <button type="button" class="btn" id="ly-st-rod" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 21V8M5.5 21h6M8.5 8V2.5M17.5 5L14 11h4.5L15 17"/></svg><span data-i18n="ly.st.rod">Αλεξικέραυνο</span></button>
+              <button type="button" class="btn" id="ly-st-tank" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6.5v11c0 1.7 3.6 3 8 3s8-1.3 8-3v-11M8 15c1.3-1 2.7-1 4 0s2.7 1 4 0"/></svg><span data-i18n="ly.st.tank">Δεξαμενή νερού</span></button>
+              <button type="button" class="btn" id="ly-st-fire" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 10h6a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM12 10V6.5M9.5 6.5h5L18 4M9.5 6.5C7 6.5 5.3 8 5.3 12M8 14.5h8"/></svg><span data-i18n="ly.st.fire">Πυροσβεστικό σημείο</span></button>
             </div>
           </details>
           <div class="ly-hero">

@@ -1,15 +1,15 @@
 import { clipGround, lerpPoint } from './terrain.js?v=__BUILD__';
 import { unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import { rgbBytes, UV } from './scene-kit.js?v=__BUILD__';
+import { gateGaps } from './site-objects.js?v=__BUILD__';
 
 /** Surface types of shader-roads.js. */
-const ROAD_KIND = { asphalt: 20, cut: 21, shoulder: 22, paint: 23, boundary: 24, post: 27, mesh: 28 };
+const ROAD_KIND = { asphalt: 20, cut: 21, shoulder: 22, paint: 23, boundary: 24 };
 const ASPHALT = [0.315, 0.325, 0.33], PAINT = [0.84, 0.85, 0.82], CUT = [0.235, 0.24, 0.24];
-const EDGE = [0.78, 0.94, 0.24], ZINC = [0.60, 0.635, 0.635];
+const EDGE = [0.78, 0.94, 0.24];
 const THICKNESS = 0.03;                       // m, asphalt above its shoulder
 const PAINTED_WIDTH = 3.5, TWO_LANES = 5;     // m, road width from which there are edge lines and a centre line
 const DASH = 2.5, GAP = 1.8;                  // m, the centre line as on the map
-const FENCE_HEIGHT = 2, BAY = 2.8, MAX_POSTS = 3000;
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
@@ -155,52 +155,73 @@ function onAsphalt(a, dir, length, roads) {
   return joined;
 }
 
+/** Stretches of a plot's edge from a to b with asphalt on both sides of it, in metres from a and in order. */
+function openings(a, b, roads) {
+  const length = dist(a, b), touch = 0.1;
+  const dir = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], n = [-dir[1], dir[0]];
+  const [left, right] = [touch, -touch].map((d) => onAsphalt(add(a, n, d), dir, length, roads));
+  return left.flatMap(([l0, l1]) => right.map(([r0, r1]) => [Math.max(l0, r0), Math.min(l1, r1)])).filter(([low, high]) => high - low > 0.01)
+    .sort((p, q) => p[0] - q[0]);
+}
+
 /**
  * The stretches of a plot's edge from a to b that carry a fence, in metres from a: not where there is
  * asphalt on both sides of it. Along a road whose edge lies on it, the fence stands.
  */
 export function fenceSpans(a, b, roads) {
-  const length = dist(a, b), touch = 0.1, free = [];
+  const length = dist(a, b), free = [];
   if (!(length > 0.01)) return free;
-  const dir = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], n = [-dir[1], dir[0]];
-  const [left, right] = [touch, -touch].map((d) => onAsphalt(add(a, n, d), dir, length, roads));
-  const covered = left.flatMap(([l0, l1]) => right.map(([r0, r1]) => [Math.max(l0, r0), Math.min(l1, r1)])).filter(([low, high]) => high - low > 0.01);
   let at = 0;
-  for (const [low, high] of [...covered.sort((p, q) => p[0] - q[0]), [length + 0.25, length + 0.25]]) {
+  for (const [low, high] of [...openings(a, b, roads), [length + 0.25, length + 0.25]]) {
     if (low - 0.25 - at > 0.6) free.push([at, low - 0.25]);
     at = Math.max(at, high + 0.25);
   }
   return free;
 }
 
-/** PV Layout 3D: the fence along the plots, open where a road passes; last, its mesh is see-through. */
-export function addFence({ vertex, triangles }, terrain, design) {
-  const sides = design.sites.flatMap((ring) => ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length] })))
-    .flatMap(({ a, b }) => fenceSpans(a, b, design.roads).map(([from, to]) => {
-      const length = dist(a, b);
-      return { a: lerpPoint(a, b, from / length), b: lerpPoint(a, b, to / length), length: to - from, open: [from > 0, to < length] };
-    }));
-  const bay = Math.max(BAY, sides.reduce((sum, { length }) => sum + length, 0) / MAX_POSTS);
-  const zinc = rgbBytes(ZINC), quad = (points, kind, uv) => { for (const i of [0, 1, 2, 0, 2, 3]) vertex(triangles, points[i], zinc, false, uv[i], kind); };
-  const stand = (p, over) => [...p, terrain.height(p) + over];
-  const bays = [];
-  for (const { a, b, length, open } of sides) {
-    const count = Math.max(1, Math.round(length / bay)), dir = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], n = [-dir[1], dir[0]];
-    for (let i = 0; i <= count; i++) {
-      const p = lerpPoint(a, b, i / count), gate = (i === 0 && open[0]) || (i === count && open[1]);
-      const half = gate ? 0.06 : 0.03, high = FENCE_HEIGHT + (gate ? 0.18 : 0.06);
-      const ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => add(add(p, dir, u * half), n, v * half)), ground = terrain.height(p);
-      quad(ring.map((q) => [...q, ground + high]), ROAD_KIND.post, UV);
-      for (let k = 0; k < 4; k++) {
-        const q = ring[k], r = ring[(k + 1) % 4];
-        quad([[...q, ground - 0.2], [...r, ground - 0.2], [...r, ground + high], [...q, ground + high]], ROAD_KIND.post, UV);
-      }
-      if (i) bays.push([lerpPoint(a, b, (i - 1) / count), p, length / count]);
+const BESIDE = 12;                            // m: the most of a road opening that a fence closes beside a gate in it
+
+/**
+ * The fence of a whole plot with gates ({ a, b }) in its edge: [{ a, b, length, ends }], per end 'gate',
+ * 'open' at the asphalt of a road, or null at a corner. A gate closes the opening of the road it stands
+ * on: the fence comes up to its posts from both sides, over the edge of the asphalt where the gate is
+ * the narrower one, and none stands in front of it.
+ */
+export function gatedFence(ring, roads, gates) {
+  const sides = [];
+  let whole = 0;
+  ring.forEach((a, i) => {
+    const b = ring[(i + 1) % ring.length], length = dist(a, b);
+    if (length > 0.01) { sides.push({ a, b, length, from: whole }); whole += length; }
+  });
+  // stretches along the whole edge; one that goes on around a corner, or past the first point, is one
+  const join = (list, near) => {
+    const out = [];
+    for (const [low, high] of list.sort((p, q) => p[0] - q[0])) {
+      if (out.length && low <= out.at(-1)[1] + near) out.at(-1)[1] = Math.max(out.at(-1)[1], high); else out.push([low, high]);
+    }
+    if (out.length > 1 && out[0][0] + whole <= out.at(-1)[1] + near) { const [, high] = out.shift(); out.at(-1)[1] = high + whole; }
+    return out;
+  };
+  const stretches = (of) => sides.flatMap((side) => of(side).map(([low, high]) => [side.from + low, side.from + high]));
+  const doors = gates.flatMap((gate) => join(stretches(({ a, b }) => gateGaps(a, b, [gate])), 0.05));
+  let open = join(stretches(({ a, b }) => openings(a, b, roads)), 0.05).map(([low, high]) => [low - 0.25, high + 0.25]);
+  for (const [g0, g1] of doors) open = open.flatMap(([low, high]) => {
+    const shift = [-whole, 0, whole].find((k) => low + k < g1 + 0.6 && high + k > g0 - 0.6);
+    if (shift === undefined) return [[low, high]];
+    const left = g0 - low - shift, right = high + shift - g1;
+    return [...(left > BESIDE ? [[low, g0 - shift]] : []), ...(right > BESIDE ? [[g1 - shift, high]] : [])];
+  });
+  const out = [], taken = [...doors.map((span) => ({ span, kind: 'gate' })), ...open.map((span) => ({ span, kind: 'open' }))];
+  for (const { a, b, length, from } of sides) {
+    const here = taken.flatMap(({ span: [low, high], kind }) => [-whole, 0, whole].map((k) => ({ low: low + k - from, high: high + k - from, kind })))
+      .filter(({ low, high }) => high > 0 && low < length).sort((p, q) => p.low - q.low);
+    let at = 0, before = null;
+    for (const { low, high, kind } of [...here, { low: length, high: length, kind: null }]) {
+      // no stub beside a road, but no hole beside a gate or at a corner either
+      if (low - at > (before === 'open' || kind === 'open' ? 0.6 : 0.02)) out.push({ a: lerpPoint(a, b, at / length), b: lerpPoint(a, b, low / length), length: low - at, ends: [before, kind] });
+      if (high > at) { at = high; before = kind; }
     }
   }
-  // welded mesh: U counts its wires, 20 cm apart, V runs over its height
-  for (const [a, b, length] of bays) {
-    const wires = Math.min(127, Math.max(1, Math.round(length / 0.2))) * 2;
-    quad([stand(a, 0.04), stand(b, 0.04), stand(b, FENCE_HEIGHT), stand(a, FENCE_HEIGHT)], ROAD_KIND.mesh, [[0, 0], [wires, 0], [wires, 255], [0, 255]]);
-  }
+  return out;
 }

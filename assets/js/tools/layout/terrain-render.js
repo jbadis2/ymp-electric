@@ -9,6 +9,7 @@ import { LIGHTING, LIGHT_UNIFORMS, MEADOW, MOODS, NOISE, SKY } from './shader-co
 import { GROUND_SURFACES } from './shader-ground.js?v=__BUILD__';
 import { PANEL_SURFACES } from './shader-panels.js?v=__BUILD__';
 import { EQUIPMENT_SURFACES } from './shader-equipment.js?v=__BUILD__';
+import { SHAPE_SURFACES } from './shader-shapes.js?v=__BUILD__';
 import { ROAD_SURFACES } from './shader-roads.js?v=__BUILD__';
 import { BACKDROP_SHADERS, PANORAMA_SHADERS } from './shader-sky.js?v=__BUILD__';
 import { BLADES, TAKEN_SHADERS, TUFT_SHADERS } from './shader-nature.js?v=__BUILD__';
@@ -88,7 +89,7 @@ const SHADERS = (modern, lit, film) => [`${VERTEX_HEAD(modern)}
       ${lit ? `vec3 n = normalize(cross(dFdx(world), dFdy(world)));
       return dot(n, eye) < 0. ? -n : n;` : 'return vec3(0., 0., 1.);'}
     }
-${PANEL_SURFACES}${GROUND_SURFACES}${EQUIPMENT_SURFACES}${ROAD_SURFACES}
+${PANEL_SURFACES}${GROUND_SURFACES}${EQUIPMENT_SURFACES}${SHAPE_SURFACES}${ROAD_SURFACES}
     // Lines of equal height, every fifth one stronger.
     vec3 contoured(vec3 colour) {
       ${modern ? `float level = (world.z + contours.y) / contours.x, wide = max(fwidth(level), 1e-5);
@@ -114,8 +115,10 @@ ${PANEL_SURFACES}${GROUND_SURFACES}${EQUIPMENT_SURFACES}${ROAD_SURFACES}
       } else if (lineMode < .5) {
         bool ground = kind > .5 && kind < 1.5;
         vec3 n = ground ? normalize(vec3(surface.xy * 2. - 1., 1.)) : facing();
+        if (isRound(kind)) { vec3 smooth_ = roundNormal(kind, surface.xy); n = dot(smooth_, n) < 0. ? -smooth_ : smooth_; }
         ${modern ? 'findShadows(world, n);' : ''}
-        if (kind > 29.5) shaded = equipmentSurface(kind, surface.xy, n);
+        if (kind > 34.5) shaded = shapeSurface(kind, surface.xy, n);
+        else if (kind > 29.5) shaded = equipmentSurface(kind, surface.xy, n);
         else if (kind > 28.5) shaded = sectionSurface(surface.y, n);
         else if (kind > 19.5) shaded = roadSurface(kind, surface.xy, n);
         else if (kind > 9.5) shaded = equipmentSurface(kind, surface.xy, n);

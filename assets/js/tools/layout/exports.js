@@ -12,6 +12,7 @@ import { summary, tableBreakdown, tableGeom } from './fill.js?v=__BUILD__';
 import { createTerrain, heightFromProject, restingRoof, tableSurface } from './terrain.js?v=__BUILD__';
 import { terrainDesign } from './terrain-scene.js?v=__BUILD__';
 import { storageLines, storageObjects } from './storage-report.js?v=__BUILD__';
+import { footing } from './object-solids.js?v=__BUILD__';
 import { spacingText } from './terrain-pitch.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
@@ -97,7 +98,7 @@ export function createExports(app) {
         inverter: (id) => app.electricalControls.names.inverter(app.electricalSolution.inverterById.get(id) || { id }),
         station: (id) => app.electricalControls.names.substation(app.electricalSolution.substationById?.get(id) || { id }),
       },
-      keepout: app.layout?.params.keepout, storage: storageObjects(state.storage),
+      keepout: app.layout?.params.keepout, storage: storageObjects(state.storage, (v) => F.plain.format(v)),
     });
     download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
   });
@@ -171,7 +172,7 @@ export function createExports(app) {
       site: (n) => t('ly.site.n', { n }), road: (n) => t('ly.x.roadName', { n }), modules: t('ly.x.modules'),
       folders: {
         sites: t('ly.x.kml.sites'), roads: t('ly.roads'), modules: t('ly.x.modules'), substations: t('ly.x.kml.substations'),
-        storage: t('ly.st.section'), inverters: t('ly.x.kml.inverters'),
+        storage: t('ly.st.section'), objects: t('ly.ob.section'), inverters: t('ly.x.kml.inverters'),
       },
       fields: {
         kind: t('ly.el.xlsx.col.kind'), station: t('ly.ss'), kva: t('ly.ss.kva.title'), size: t('ly.x.kml.size'),
@@ -190,7 +191,7 @@ export function createExports(app) {
     const data = {
       ...structuredClone({ sites, roads, origin }),
       title: t('ly.x.title'), lines: [...app.summaryLines(), ...layoutNotes()], modules: [],
-      names: kmlNames(), electrical: app.electricalSolution, storage: storageObjects(state.storage),
+      names: kmlNames(), electrical: app.electricalSolution, storage: storageObjects(state.storage, (v) => F.plain.format(v)),
     };
     const removed = new Set(state.removed);
     if (layout?.result.tables.some(({ modules }) => modules.some(({ key }) => !removed.has(key)))) {
@@ -214,6 +215,11 @@ export function createExports(app) {
         data.roof = (corners, height) => {
           const top = restingRoof(corners.map((p) => frame.toLocal(...p)), height, terrain);
           return (p) => { const q = frame.toLocal(...p); return Math.max(0, top(q) - terrain.height(q)); };
+        };
+        // the site equipment stands level instead, its floor on the highest ground under it
+        data.over = (ring) => {
+          const { floor } = footing(ring.map((p) => frame.toLocal(...p)), terrain);
+          return (p, z) => Math.max(0, floor + z - terrain.height(frame.toLocal(...p)));
         };
         for (const table of tables) {
           const modules = table.modules.filter(({ key }) => !removed.has(key));
