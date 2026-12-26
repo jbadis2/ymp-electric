@@ -1,6 +1,7 @@
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { acCableShape, laneShape, trenchCableLanes } from './cable-graphics.js?v=__BUILD__';
 import { conductorShape } from './cable-clearance.js?v=__BUILD__';
+import { besideStrings } from './string-lines.js?v=__BUILD__';
 import { sharedManualSegments } from './manual-route-overview.js?v=__BUILD__';
 
 /*
@@ -171,21 +172,10 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
   strokeAll(trenches.filter(onScreen).map((line) => line.map(project)), [[JACKET, 9 * slim], [TRENCH, 7.4 * slim], [DITCH, 5.4 * slim]]);
   ctx.globalAlpha = 1;
 
+  // the string lines through the middle of the modules, the home runs that go back over them just below
+  const beside = besideStrings(data.dc);
   /**
-   * A string line moves off the home runs, a third of the module's other side up the screen, while
-   * a module is wide enough: { module (px along the row), along (its direction), shift(point) }.
-   */
-  const liftOf = (points) => {
-    let module = Infinity, along = [1, 0];
-    for (let i = 1; i < points.length; i++) {
-      const dx = points[i][0] - points[i - 1][0], dy = points[i][1] - points[i - 1][1], step = Math.hypot(dx, dy);
-      if (step < module && step > 0) { module = step; along = [dx / step, dy / step]; }
-    }
-    const side = module < 9 || module === Infinity ? 0 : (0.8 / (module * mpp)) / mpp * (along[0] < 0 ? -1 : 1);
-    return { module, along, shift: ([x, y]) => [x + along[1] * side, y - along[0] * side] };
-  };
-  /**
-   * A selected string as drawn: its modules in order, lifted off the home runs, and its two ends,
+   * A selected string as drawn: its modules in order and its two ends,
    * kept apart where they stand on neighbouring modules.
    */
   const chainOf = ({ routes, positive, negative }) => {
@@ -193,12 +183,16 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     if (!pieces.length || !pieces.some(({ points }) => onScreen(points))) return null;
     const centres = moduleOrder(pieces, positive || pieces[0].points[0]);
     const raw = centres.map(project), away = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-    const { module, along, shift } = liftOf(raw);
+    let module = Infinity, along = [1, 0];             // a module: px along the row, and its direction
+    raw.slice(1).forEach((b, i) => {
+      const step = away(b, raw[i]);
+      if (step > 0 && step < module) { module = step; along = [(b[0] - raw[i][0]) / step, (b[1] - raw[i][1]) / step]; }
+    });
     const lines = pieces.filter(({ kind }) => kind === 'bridge').map(({ points }) => points);
     const bridged = centres.slice(1).map((b, i) => lines.some((line) => [line[0], line.at(-1)].includes(b) && [line[0], line.at(-1)].includes(centres[i])));
     const ends = {};
-    if (positive) ends.positive = shift(project(positive));
-    if (negative) ends.negative = shift(project(negative));
+    if (positive) ends.positive = project(positive);
+    if (negative) ends.negative = project(negative);
     if (few && positive && negative) {
       const { positive: a, negative: b } = ends, gap = away(a, b), short = (18 - gap) / 2;
       if (short > 0 && gap > 0.1) {
@@ -208,7 +202,7 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
       }
     }
     const drawn = pieces.map(({ points }) => points.map(project));
-    return { lines: drawn, points: raw.map(shift), module, along, bridged, bridges: lines.map((line) => line.map(project).map(shift)), ends };
+    return { lines: drawn, points: raw, module, along, bridged, bridges: lines.map((line) => line.map(project)), ends };
   };
   const keyOf = ({ inverter, string }) => `${inverter}:${string}`;
   const isRun = ({ kind }) => kind === 'positive' || kind === 'negative';
@@ -217,14 +211,15 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     ctx.globalAlpha = hasSelection ? REST : 1;
     const acRuns = data.acBundles || data.ac.filter((route) => !acActive(route));
     cables(acRuns, widths.ac, widths.casing, AC, AC_JACKET);
-    cables(data.bundles || [], widths.dc, widths.casing, DC, JACKET);
+    const bundles = beside.any ? sharedRuns(data.dc, 'beside', 0, () => data.dc.filter((route) => isRun(route) || route.kind === 'bridge').map(beside.of)) : data.bundles;
+    cables(bundles || [], widths.dc, widths.casing, DC, JACKET);
     // the core of the AC goes over the DC too: where both take the same way, both are seen
     strokeAll(acRuns.filter(({ points }) => onScreen(points)).map(({ points }) => points.map(project)), [[AC_CORE, widths.acCore]]);
     // a route to look at keeps its warning whatever is selected
     ctx.globalAlpha = 1;
     const width = widths.dc(1) + 0.8;
     // as shared runs: the dashes of + and − over one another would fill the line
-    const alerts = [data.ac, data.dc].flatMap((all) => sharedRuns(all, 'alerts', 0, () => all.filter(needsReview)));
+    const alerts = [data.ac, data.dc].flatMap((all) => sharedRuns(all, 'alerts', 0, () => all.filter(needsReview).map(beside.of)));
     strokeAll(alerts.filter(({ points }) => onScreen(points)).map(({ points }) => points.map(project)), [[JACKET, width + 2.4], [EDGE, width], [ALERT, width, [6, 6]]]);
   }
 
@@ -237,9 +232,9 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
       ctx.globalAlpha = (hasSelection ? 0.4 : 0.9) * fade;
       const dash = [3 * wire, 2.2 * wire];
       strokeAll(data.dc.filter((route) => route.kind !== 'bridge' && !isRun(route) && !selected(route.inverter, route.string) && onScreen(route.points)).map((route) => {
-        const points = route.points.map(project), { shift } = liftOf(points);
+        const points = route.points.map(project);
         wires.set(keyOf(route), [...(wires.get(keyOf(route)) || []), points]);
-        return points.map(shift);
+        return points;
       }),
         [['rgba(12, 16, 13, 0.5)', wire + 1.4], [data.manual ? LIME : DC, wire, dash]]);
       ctx.globalAlpha = 1;
@@ -252,7 +247,7 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     ctx.fillStyle = JACKET;
     stroke(DC, 1.2);
     ctx.beginPath();
-    for (const { point } of data.risers) {
+    for (const point of beside.rings(data.risers)) {
       const [x, y] = project(point);
       if (!near([x, y])) continue;
       ctx.moveTo(x + radius, y);
@@ -301,10 +296,10 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     }
 
     if (!apart) {
-      const bundle = sharedRuns(data.dc, 'selected', [...strings.keys()].join(), () => active.filter((route) => isRun(route) || route.kind === 'bridge'));
+      const bundle = sharedRuns(data.dc, 'selected', [...strings.keys()].join(), () => active.filter((route) => isRun(route) || route.kind === 'bridge').map(beside.of));
       cables(bundle, (level) => widths.dc(Math.min(level, 2)), widths.casing, LIME, JACKET);
     } else {
-      const shown = runs.filter(({ points }) => onScreen(points));
+      const shown = runs.map(beside.of).filter(({ points }) => onScreen(points));
       const conductors = shown.map((route) => {
         const raw = (route.centre || route.points).map(project);
         return [route.lanes ? laneShape(raw, laneOffsets(route.lanes, mpp), 3) : raw, route];
@@ -314,7 +309,7 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
         const ranks = [...new Set(runs.map(({ lane }) => lane))].filter((lane) => lane != null).sort((a, b) => a - b);
         const half = (ranks.length - 1) / 2, step = 0.1;
         for (const entry of conductors) {
-          const { lane, spread, room } = entry[1];
+          const { lane, spread } = entry[1], room = beside.room(entry[1], detail);
           if (lane == null || entry[0].length < 2) continue;
           entry[0] = detail
             ? conductorShape(entry[0], { lane, spread, room }, 1 / mpp, { wide: Math.max(1, (1.5 / step) * mpp), down: true })
@@ -334,7 +329,7 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
         strokeAll(shapes('negative'), [[MINUS, width]]);
       } else {
         // the warning of a selected string is a dashed band under its + and −
-        const band = sharedRuns(data.dc, 'warned', [...strings.keys()].join(), () => runs.filter(needsReview)).filter(({ points }) => onScreen(points));
+        const band = sharedRuns(data.dc, 'warned', [...strings.keys()].join(), () => runs.filter(needsReview).map(beside.of)).filter(({ points }) => onScreen(points));
         const wide = 2 * strings.size * pitch + 7;
         strokeAll(band.map(({ points }) => points.map(project)), [[JACKET, wide + 2.4], [EDGE, wide], [ALERT, wide, [8, 8]]]);
         strokeAll(shapes(), [[JACKET, widths.core + 5], [EDGE, widths.core + 3]]);
@@ -362,7 +357,7 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     ctx.fillText(positive ? '+' : '−', x, y + 0.5);
   };
 
-  // The selected strings module by module, in the upper part of the modules, beside their home runs
+  // The selected strings module by module, through the middle of the modules
   if (!detail) for (const { chain } of strings.values()) if (chain) {
     const { points, module, bridges, bridged, along } = chain, fine = module >= (few ? 6 : 16);
     ctx.beginPath();
@@ -484,10 +479,10 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
     if (hasSelection) names.sort((a, b) => Number(b.on) - Number(a.on));
     for (const { inverter, string, at: [x, y], on } of names) {
       const text = `STR ${string + 1}`, half = text.length * 3.2 + 4;
-      // in the lower half of its modules when it would stand on its own line and home runs
-      const lower = Math.min(0.7 / mpp, 40), lines = wires.get(keyOf({ inverter, string })) || strings.get(keyOf({ inverter, string }))?.chain?.lines || [];
-      const own = lower > 7 && lines.some((line) => line.some((b, i) => i && crossesBox(line[i - 1], b, [x - 2, y - 7, x + 2, y + 7])));
-      const spots = [own ? [x, y + lower] : [x, y]];
+      // in the upper half of its modules when it would stand on its own line: a home run may pass below it
+      const upper = Math.min(0.7 / mpp, 40), lines = wires.get(keyOf({ inverter, string })) || strings.get(keyOf({ inverter, string }))?.chain?.lines || [];
+      const own = upper > 7 && lines.some((line) => line.some((b, i) => i && crossesBox(line[i - 1], b, [x - 2, y - 7, x + 2, y + 7])));
+      const spots = [own ? [x, y - upper] : [x, y]];
       if (on && few) spots.push([x, y + 19], [x, y - 19], [x, y + 34], [x, y - 34]);
       const spot = spots.find(([px, py]) => place(px, py, half, 7)) || (on && few && spots[0]);
       if (spot) pill(text, ...spot, half, on ? { fill: LIME, ink: INK } : quiet);
