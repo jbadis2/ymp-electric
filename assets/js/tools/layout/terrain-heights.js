@@ -1,0 +1,273 @@
+import { pointInPolygon } from './fill.js?v=__BUILD__';
+import { pointOnCanvas, rayThrough } from './terrain-camera.js?v=__BUILD__';
+import { groundHit, inSight } from './terrain-ray.js?v=__BUILD__';
+import { boundsOf } from './terrain.js?v=__BUILD__';
+
+const svgEl = (name, attributes, parent) => {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+  for (const [key, value] of Object.entries(attributes)) el.setAttribute(key, value);
+  return parent.appendChild(el);
+};
+
+const STEPS = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500];
+const MOST_LINES = 14;
+
+export const contourStep = (relief) => STEPS.find((step) => relief / step <= MOST_LINES) ?? STEPS.at(-1);
+
+export function heightMarks(plots, groundAt, count = 26) {
+  const rings = plots.filter((ring) => ring.length > 2);
+  if (!rings.length) return [];
+  const [w, s, e, n] = boundsOf(rings), span = Math.max(e - w, n - s), cell = span / 56;
+  const inside = (x, y) => rings.some((ring) => pointInPolygon(x, y, ring));
+  const point = (x, y, kind = 'spot') => ({ kind, point: [x, y, groundAt(x, y)] });
+  const samples = [];
+  for (let y = s + cell / 2; y < n; y += cell) for (let x = w + cell / 2; x < e; x += cell) if (inside(x, y)) samples.push(point(x, y));
+  const edge = rings.flatMap((ring) => ring.flatMap(([x, y], i) => {
+    const [u, v] = ring[(i + 1) % ring.length], parts = Math.max(1, Math.ceil(Math.hypot(u - x, v - y) / cell));
+    return Array.from({ length: parts }, (_, k) => point(x + (u - x) * k / parts, y + (v - y) * k / parts));
+  }));
+  const extreme = (kind, sign) => {
+    let best = [...samples, ...edge].reduce((a, b) => (sign * (b.point[2] - a.point[2]) > 0 ? b : a)).point;
+    for (let step = cell / 2; step > cell / 40; step /= 2) for (let k = 0; k < 8; k++) {
+      const x = best[0] + step * Math.cos(k * Math.PI / 4), y = best[1] + step * Math.sin(k * Math.PI / 4);
+      if (inside(x, y) && sign * (groundAt(x, y) - best[2]) > 0) best = point(x, y).point;
+    }
+    return { kind, point: best };
+  };
+  const marks = [extreme('high', 1), extreme('low', -1)];
+  const reach = samples.map(() => Infinity);
+  while (marks.length < count && samples.length) {
+    const [x, y] = marks.at(-1).point, [u, v] = marks[0].point;
+    let far = 0;
+    samples.forEach(({ point: p }, i) => {
+      reach[i] = Math.min(reach[i], Math.hypot(p[0] - x, p[1] - y), Math.hypot(p[0] - u, p[1] - v));
+      if (reach[i] > reach[far]) far = i;
+    });
+    if (reach[far] < span * 0.05) break;
+    marks.push(samples[far]);
+  }
+  return marks;
+}
+
+const apart = (a, b, gap = 0) => a[0] >= b[2] + gap || b[0] >= a[2] + gap || a[1] >= b[3] + gap || b[1] >= a[3] + gap;
+
+export function thinned(boxes, { gap = 0, taken = [], most = Infinity } = {}) {
+  const kept = [];
+  boxes.forEach((box, i) => {
+    if (kept.length < most && taken.every((other) => apart(box, other, 6)) && kept.every((k) => apart(box, boxes[k], gap))) kept.push(i);
+  });
+  return kept;
+}
+
+export function besidePoint([x, y], [w, h], [width, height], taken = [], off = 16) {
+  const sides = [[x + off, y - off - h], [x - off - w, y - off - h], [x + off, y + off], [x - off - w, y + off]];
+  const fits = ([left, top], others) => left >= 6 && top >= 6 && left + w <= width - 6 && top + h <= height - 6
+    && others.every((other) => apart([left, top, left + w, top + h], other, 4));
+  const free = sides.find((side) => fits(side, taken)) || sides.find((side) => fits(side, []));
+  return free || [Math.max(6, Math.min(width - w - 6, x + off)), Math.max(6, Math.min(height - h - 6, y - off - h))];
+}
+
+export function comparison(from, to, base = 0) {
+  const shown = (z) => Math.round((base + z) * 10) / 10;
+  const across = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  return { rise: Math.round((shown(to[2]) - shown(from[2])) * 10) / 10, across, slope: across ? Math.abs(to[2] - from[2]) / across * 100 : 0 };
+}
+
+const STEM = 20, SPOT_GAP = 34, MOST_MARKS = 10, CLICK = 4;
+
+export function createHeights({ F }, { canvas, button, changed }) {
+  const stage = canvas.parentElement;
+  const layer = document.createElement('div');
+  layer.className = 'ly-3d-heights';
+  layer.setAttribute('aria-hidden', 'true');
+  layer.hidden = true;
+  const drawing = svgEl('svg', { width: '100%', height: '100%' }, layer);
+  const line = (name) => {
+    const group = svgEl('g', { class: name }, drawing), paths = [svgEl('path', {}, group), svgEl('path', {}, group)];
+    return {
+      hide() { group.style.display = 'none'; },
+      fade(behind) { group.classList.toggle('is-behind', behind); },
+      draw(d) { group.style.display = ''; for (const el of paths) el.setAttribute('d', d); },
+    };
+  };
+  const stems = line('ly-3d-stems'), link = line('ly-3d-link'), pinned = line('ly-3d-pin'), ring = line('ly-3d-ring');
+  const plate = (name) => {
+    const el = document.createElement('div');
+    el.className = `ly-3d-plate ${name}`;
+    layer.append(el);
+    let size = [0, 0], shown = '';
+    return {
+      el,
+      text(...rows) {
+        if (rows.join('\n') === shown) return size;
+        shown = rows.join('\n');
+        el.replaceChildren(...rows.map((row, i) => Object.assign(document.createElement(i ? 'span' : 'b'), { textContent: row })));
+        size = [el.offsetWidth, el.offsetHeight];
+        return size;
+      },
+      show(at) { el.classList.toggle('is-on', !!at); if (at) el.style.transform = `translate(${Math.round(at[0])}px, ${Math.round(at[1])}px)`; },
+    };
+  };
+  const pinPlate = plate('is-pin'), probePlate = plate('is-probe');
+  canvas.after(layer);
+
+  let on = false, scene = null, frame = null, marks = [], taken = [], pin = null, probe = null;
+  let pointer = null, press = null;
+  const metres = (value) => `${F.m1.format(value)}\u00a0m`;
+  const signed = (value) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${metres(Math.abs(value))}`;
+  const elevation = ([, , z]) => metres(scene.origin[2] + z);
+
+  const seen = (point) => (point && point.reduce((sum, value, i) => sum + (frame.camera[i] - value) * frame.eye[i], 0) > frame.near ? pointOnCanvas(frame, point) : null);
+  const path = (points, closed) => {
+    const spots = points.map(seen);
+    return spots.map((spot, i) => (spot ? `${i && spots[i - 1] ? 'L' : 'M'}${spot[0].toFixed(1)} ${spot[1].toFixed(1)}` : '')).join('') + (closed ? 'Z' : '');
+  };
+  const onGround = (x, y) => [x, y, scene.groundAt(x, y)];
+  const reach = (point, pixels) => {
+    const [a, b] = [seen(point), seen(point.map((value, i) => value + frame.right[i]))];
+    return a && b ? pixels / Math.max(1e-6, Math.hypot(a[0] - b[0], a[1] - b[1])) : 0;
+  };
+  const circle = ([x, y], r) => path(Array.from({ length: 33 }, (_, i) => onGround(x + r * Math.cos(i * Math.PI / 16), y + r * Math.sin(i * Math.PI / 16))), true);
+  const cross = ([x, y], from, to) => [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([u, v]) => path([onGround(x + u * from, y + v * from), onGround(x + u * to, y + v * to)])).join('');
+  const dot = ([x, y]) => `M${(x - 2.5).toFixed(1)} ${y.toFixed(1)}a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0`;
+  const nearPin = (at, within) => { const spot = pin && seen(pin); return !!spot && Math.hypot(spot[0] - at[0], spot[1] - at[1]) < within; };
+  const groundUnder = (at) => groundHit(scene, frame.camera, rayThrough(frame, at));
+
+  function drawMarks() {
+    for (const mark of marks) {
+      const at = seen(mark.point), [w, h] = mark.size;
+      mark.at = at;
+      mark.box = at && [at[0] - w / 2, at[1] - STEM - h, at[0] + w / 2, at[1] + 4];
+    }
+    const inside = (box) => box && box[0] >= 4 && box[1] >= 4 && box[2] <= frame.width - 4 && box[3] <= frame.height - 4;
+    const order = marks.filter(({ point, box }) => inside(box) && inSight(scene, point, frame.camera)).sort((a, b) => (a.kind === 'spot') - (b.kind === 'spot') || b.shown - a.shown);
+    const kept = new Set(thinned(order.map(({ box }) => box), { gap: SPOT_GAP, taken, most: MOST_MARKS }).map((i) => order[i]));
+    for (const mark of marks) mark.shown = kept.has(mark);
+  }
+  function drawProbe() {
+    if (pointer && !press?.moved) probe = nearPin(pointer, 12) ? null : groundUnder(pointer);
+    canvas.classList.toggle('is-on-pin', !!pointer && nearPin(pointer, 12));
+    const pinAt = pin && seen(pin), at = probe && !(pointer && press?.moved) && seen(probe);
+    let pinBox = null, probeBox = null;
+    if (pinAt) {
+      const [w, h] = pinPlate.text(elevation(pin)), top = [pinAt[0] - w / 2, pinAt[1] - STEM - h];
+      pinBox = [...top, top[0] + w, pinAt[1]];
+      pinPlate.show(top);
+      const r = reach(pin, 7);
+      const behind = !inSight(scene, pin, frame.camera);
+      pinPlate.el.classList.toggle('is-behind', behind);
+      pinned.fade(behind);
+      pinned.draw(`${circle(pin, r)}${circle(pin, r * 0.3)}M${pinAt[0]} ${pinAt[1]}V${pinAt[1] - STEM}`);
+    } else { pinPlate.show(null); pinned.hide(); }
+    if (at) {
+      const rows = [elevation(probe)];
+      if (pin) {
+        const { rise, across: far, slope } = comparison(pin, probe, scene.origin[2]);
+        rows.push(signed(rise), `${far < 10 ? F.m1.format(far) : F.m0.format(far)}\u00a0m · ${F.m1.format(slope)}%`);
+      }
+      const size = probePlate.text(...rows);
+      const corner = besidePoint(at, size, [frame.width, frame.height], [...taken, ...(pinBox ? [pinBox] : [])]);
+      probeBox = [...corner, corner[0] + size[0], corner[1] + size[1]];
+      probePlate.show(corner);
+      const r = reach(probe, 9);
+      ring.draw(circle(probe, r) + cross(probe, r, r * 1.8) + dot(at));
+    } else { probePlate.show(null); ring.hide(); }
+    if (at && pin) {
+      const points = Array.from({ length: 61 }, (_, i) => onGround(...[0, 1].map((k) => pin[k] + (probe[k] - pin[k]) * i / 60)));
+      link.draw(path(points.map((point) => (inSight(scene, point, frame.camera) ? point : null))));
+    }
+    else link.hide();
+    let d = '';
+    for (const { plate: tag, box, at: foot, shown, size } of marks) {
+      const free = shown && [pinBox, probeBox].every((other) => !other || apart(box, other, 4));
+      tag.show(free ? [box[0], box[1]] : null);
+      if (free) d += `M${foot[0].toFixed(1)} ${foot[1].toFixed(1)}V${(box[1] + size[1]).toFixed(1)}${dot(foot)}`;
+    }
+    if (d) stems.draw(d); else stems.hide();
+  }
+
+  function findTaken() {
+    const box = stage.getBoundingClientRect();
+    taken = [...stage.querySelectorAll('.ly-3d-controls, .ly-3d-compass')].map((el) => el.getBoundingClientRect())
+      .map((r) => [r.left - box.left, r.top - box.top, r.right - box.left, r.bottom - box.top]);
+  }
+
+  function update(next) {
+    const resized = next?.width !== frame?.width || next?.height !== frame?.height;
+    frame = next;
+    if (!on || !frame) return;
+    if (resized) findTaken();
+    drawMarks();
+    drawProbe();
+  }
+  const refresh = () => { if (on && frame) drawProbe(); };
+  function unpin() {
+    if (!pin) return false;
+    pin = probe = null;
+    refresh();
+    return true;
+  }
+  function turn(value) {
+    on = value && !!scene;
+    pin = probe = press = null;
+    button.setAttribute('aria-pressed', String(on));
+    stage.classList.toggle('is-heights', on);
+    canvas.classList.remove('is-on-pin');
+    layer.hidden = !on;
+    if (on) {
+      findTaken();
+      const lowest = marks.find(({ kind }) => kind === 'low')?.point;
+      for (const mark of marks) {
+        const { rise } = comparison(lowest, mark.point, scene.origin[2]);
+        const sign = { high: '▲\u00a0', low: '▼\u00a0', spot: '' }[mark.kind];
+        mark.size = mark.plate.text(sign + elevation(mark.point), ...(rise > 0 ? [signed(rise)] : []));
+        mark.shown = false;
+      }
+    }
+    changed(on ? { step: contourStep(scene.relief), base: scene.origin[2] } : null);
+  }
+  function setGround(next, plots = []) {
+    for (const mark of marks) mark.plate.el.remove();
+    scene = next;
+    frame = null;
+    marks = !next ? [] : heightMarks(plots.map((corners) => corners.map(([x, y]) => [x - next.origin[0], y - next.origin[1]])), next.groundAt)
+      .map((mark) => ({ ...mark, plate: plate(`is-${mark.kind}`) }));
+    button.disabled = !next;
+    if (on || !next) turn(false);
+  }
+
+  button.addEventListener('click', () => turn(!on));
+  const spotOf = (event) => { const box = canvas.getBoundingClientRect(); return [event.clientX - box.left, event.clientY - box.top]; };
+  canvas.addEventListener('pointerdown', (event) => {
+    if (!on) return;
+    press = { id: event.pointerId, at: spotOf(event), moved: (!!press && press.id !== event.pointerId) || event.button > 0 || event.shiftKey };
+    if (press.moved) refresh();
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (!on) return;
+    const at = spotOf(event);
+    if (event.pointerType !== 'touch') pointer = at;
+    if (press?.id === event.pointerId && Math.hypot(at[0] - press.at[0], at[1] - press.at[1]) >= CLICK) press.moved = true;
+    refresh();
+  });
+  canvas.addEventListener('pointerup', (event) => {
+    if (!on || !press) return;
+    const at = spotOf(event), touch = event.pointerType === 'touch', click = frame && press.id === event.pointerId && !press.moved;
+    press = null;
+    if (click) {
+      const point = groundUnder(at);
+      if (nearPin(at, touch ? 22 : 12)) pin = probe = null;
+      else if (point && touch && pin) probe = point;
+      else if (point) pin = point;
+    }
+    refresh();
+  });
+  canvas.addEventListener('pointercancel', () => { press = null; refresh(); });
+  canvas.addEventListener('pointerleave', (event) => {
+    if (event.pointerType === 'touch') return;
+    pointer = probe = null;
+    refresh();
+  });
+  setGround(null);
+  return { update, setGround, unpin, isOn: () => on };
+}

@@ -1,0 +1,47 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir _site
+          cp -r index.html login.html 404.html manifest.webmanifest assets _site/
+      - run: |
+          VERSION="${GITHUB_SHA::8}"
+          find _site -type f \( -name '*.html' -o -name '*.js' \) -not -path '*/vendor/*' -exec sed -i "s/__BUILD__/${VERSION}/g" {} +
+          ! grep -rq "__BUILD__" _site --include='*.html' --include='*.js'
+          echo "$VERSION" > _site/version.txt
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

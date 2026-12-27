@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="el" data-build="__BUILD__" data-theme="dark" class="auth-checking">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Σύνδεση · YMP Electric</title>
+  <meta name="description" content="Εργαλεία μελέτης φωτοβολταϊκών της YMP Electric.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; base-uri 'self'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0a0b0a">
+  <link rel="icon" href="assets/img/icon.svg?v=__BUILD__" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png?v=__BUILD__">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+  <link rel="stylesheet" href="assets/css/styles.css?v=__BUILD__">
+  <link rel="stylesheet" href="assets/css/auth.css?v=__BUILD__">
+  <script src="assets/js/login-theme.js?v=__BUILD__"></script>
+  <script src="assets/js/firebase-config.js?v=__BUILD__"></script>
+  <script src="assets/js/access-key.js?v=__BUILD__"></script>
+  <script type="module" src="assets/js/login.js?v=__BUILD__"></script>
+  <script type="module" src="assets/js/login-film.js?v=__BUILD__"></script>
+</head>
+<body class="auth-page">
+  <div class="auth-film" aria-hidden="true">
+    <div class="auth-scene is-dusk"><video muted loop playsinline autoplay preload="none" disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true"></video></div>
+    <div class="auth-scene is-day"><video muted loop playsinline autoplay preload="none" disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true"></video></div>
+  </div>
+
+  <header class="auth-top">
+    <div class="lang-switch" role="group" data-i18n-aria="lang.aria">
+      <button type="button" data-lang="el" lang="el">EL</button>
+      <button type="button" data-lang="en" lang="en">EN</button>
+    </div>
+    <button type="button" class="btn icon" id="btn-theme" data-i18n-aria="theme.aria">
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="i-moon"><path d="M19 15.8A8.5 8.5 0 1 1 10.2 3.6A9.6 9.6 0 0 0 19 15.8z"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="i-sun"><path d="M12 4.6V2M18.4 8.3l2.3-1.3M18.4 15.7l2.3 1.3M12 19.4V22M5.6 15.7l-2.3 1.3M5.6 8.3L3.3 7M7.8 12a4.2 4.2 0 1 0 8.4 0a4.2 4.2 0 1 0-8.4 0z"/></svg>
+    </button>
+  </header>
+
+  <main id="main" class="auth-main">
+    <div class="auth-wrap">
+      <div class="auth-brand" role="img" aria-label="YMP Electric">
+        <svg class="auth-brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <defs><linearGradient id="ympStringGrad" gradientUnits="userSpaceOnUse" x1="0" y1="-26" x2="0" y2="26"><stop offset=".25"/><stop offset=".62"/><stop offset="1"/></linearGradient></defs>
+          <path class="mark-line" transform="translate(32 32) rotate(-20)" d="M-12.5 -22.8H12.5A26 26 0 0 1 23.37 -11.4H-23.37A26 26 0 0 0 -26 0H26A26 26 0 0 1 23.37 11.4H-23.37A26 26 0 0 0 -12.5 22.8H12.5"/>
+        </svg>
+        <span class="wordmark auth-wordmark" aria-hidden="true"><b>YMP</b>electric</span>
+      </div>
+
+      <section class="auth card" aria-labelledby="auth-title">
+        <div class="auth-tabs" role="tablist">
+          <button type="button" role="tab" data-auth-tab="signin" aria-selected="true" data-i18n="auth.tab.signin">Σύνδεση</button>
+          <button type="button" role="tab" data-auth-tab="signup" aria-selected="false" data-i18n="auth.tab.signup">Νέος λογαριασμός</button>
+        </div>
+
+        <h1 class="auth-title" id="auth-title">Σύνδεση στον λογαριασμό σου</h1>
+
+        <form id="auth-form" novalidate>
+          <div class="field">
+            <label for="f-email" id="f-email-label">Email</label>
+            <input type="email" id="f-email" name="email" autocomplete="email" inputmode="email" spellcheck="false" autocapitalize="off" required>
+            <span class="field-msg" aria-live="polite"></span>
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label for="f-password" data-i18n="auth.password">Κωδικός</label>
+              <button type="button" class="link-btn auth-forgot" id="btn-forgot" data-only="signin" data-i18n="auth.forgot">Ξέχασες τον κωδικό;</button>
+            </div>
+            <span class="auth-pass">
+              <input type="password" id="f-password" name="password" autocomplete="current-password" required>
+              <button type="button" class="auth-eye" id="btn-show" aria-pressed="false" data-i18n-aria="auth.show">
+                <svg viewBox="0 0 24 24" aria-hidden="true" class="i-eye"><path d="M2.5 12Q12 2.5 21.5 12Q12 21.5 2.5 12zM9.6 12a2.4 2.4 0 1 0 4.8 0a2.4 2.4 0 1 0-4.8 0z"/></svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true" class="i-eye-off"><path d="M2.5 12Q12 2.5 21.5 12Q12 21.5 2.5 12zM6 20L18 4"/></svg>
+              </button>
+            </span>
+            <span class="field-msg" aria-live="polite"></span>
+          </div>
+
+          <div class="field" data-only="signup" hidden>
+            <label for="f-password2" data-i18n="auth.password2">Επανάληψη κωδικού</label>
+            <input type="password" id="f-password2" name="password2" autocomplete="new-password">
+            <span class="field-msg" aria-live="polite"></span>
+          </div>
+
+          <p class="auth-error" id="auth-error" role="alert" hidden></p>
+
+          <button type="submit" class="auth-submit" id="auth-submit">Σύνδεση</button>
+
+        </form>
+
+        <form id="reset-form" novalidate hidden>
+          <div class="field">
+            <label for="f-reset-email" data-i18n="auth.email">Email</label>
+            <input type="email" id="f-reset-email" name="email" autocomplete="email" inputmode="email" spellcheck="false" autocapitalize="off" required>
+            <span class="field-msg" aria-live="polite"></span>
+          </div>
+          <p class="auth-error" id="reset-error" role="alert" hidden></p>
+          <p class="auth-done" id="reset-done" role="status" hidden></p>
+          <button type="submit" class="auth-submit" data-i18n="auth.reset.submit">Αποστολή συνδέσμου</button>
+          <button type="button" class="link-btn auth-back" id="btn-back" data-i18n="auth.back">Πίσω στη σύνδεση</button>
+        </form>
+
+        <div id="verify-view" class="auth-verify" hidden>
+          <svg class="auth-mail" viewBox="0 0 48 48" aria-hidden="true"><rect x="5" y="11" width="38" height="27" rx="4"/><path d="M6 13l18 13 18-13"/></svg>
+          <p><span data-i18n="auth.verify.sent">Στείλαμε σύνδεσμο επιβεβαίωσης στο</span> <b id="verify-email"></b></p>
+          <p class="auth-muted" data-i18n="auth.verify.spam">Δεν το βρίσκεις; Κοίτα και στα ανεπιθύμητα.</p>
+          <p class="auth-error" id="verify-error" role="alert" hidden></p>
+          <p class="auth-done" id="verify-msg" role="status" hidden></p>
+          <button type="button" class="auth-submit" id="btn-verified" data-i18n="auth.verify.continue">Συνέχεια</button>
+          <div class="auth-links">
+            <button type="button" class="link-btn" id="btn-resend" data-i18n="auth.verify.resend">Αποστολή ξανά</button>
+            <button type="button" class="link-btn" id="btn-other" data-i18n="auth.other">Σύνδεση με άλλο λογαριασμό</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer auth-footer">
+    <p>© <span id="year"></span> YMP Electric</p>
+  </footer>
+</body>
+</html>

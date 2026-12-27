@@ -1,0 +1,280 @@
+import { LIMITS } from './layout/fill.js?v=__BUILD__';
+
+export const MAX_PLAN_INVERTERS = 10_000;
+export const MAX_PLAN_MODULES = 1_000_000;
+export const { min: MIN_PLAN_MODULE_WP, max: MAX_PLAN_MODULE_WP } = LIMITS.wp;
+
+const FORMAT = 'pv-inverter-plan';
+const VERSION = 1;
+const PALETTE = ['#3878dc', '#dc4d58', '#31aa66', '#efc947', '#9966d8', '#339eb4', '#d4539b', '#8d9d36'];
+const EPS = 1e-9;
+const TOUCH = 0.01;
+
+export function parseInverterPlan(value) {
+  if (value?.ymp !== FORMAT || value.v !== VERSION) return null;
+  const { moduleWp, inverters } = value;
+  if (!Number.isFinite(moduleWp) || moduleWp < MIN_PLAN_MODULE_WP || moduleWp > MAX_PLAN_MODULE_WP) return null;
+  if (!Array.isArray(inverters) || !inverters.length || inverters.length > MAX_PLAN_INVERTERS) return null;
+
+  const normalized = [];
+  let panels = 0;
+  for (const inverter of inverters) {
+    const strings = inverter?.strings;
+    if (!Array.isArray(strings) || !strings.length || strings.length > MAX_PLAN_MODULES - panels) return null;
+    for (const count of strings) {
+      if (!Number.isSafeInteger(count) || count < 1 || count > MAX_PLAN_MODULES - panels) return null;
+      panels += count;
+    }
+    normalized.push({ strings: [...strings] });
+  }
+  return { ymp: FORMAT, v: VERSION, moduleWp, inverters: normalized };
+}
+
+export function inverterPlanPanelCount(plan) {
+  let count = 0;
+  for (const { strings } of plan.inverters) {
+    for (const panels of strings) count += panels;
+  }
+  return count;
+}
+
+export function assignInverterPlan(tables, plan) {
+  const { assignments, target } = allocate(tables, plan);
+  return { tables: keepAssigned(tables, assignments), assignments, target, placed: assignments.size };
+}
+
+export function inverterColor(index) {
+  if (index < PALETTE.length) return PALETTE[index];
+  const hue = ((index * 137.507764) % 360).toFixed(2);
+  return `hsl(${hue} 62% ${index % 2 ? 55 : 44}%)`;
+}
+
+function allocate(tables, plan) {
+  const target = inverterPlanPanelCount(plan);
+  const memberships = plan.inverters.map(({ strings }, inverter) => strings.map((_, string) => ({ inverter, string })));
+  const frame = rowFrame(tables);
+  const units = structureUnits(tables, frame, modalSize(plan));
+  const route = sweep(units, target / plan.inverters.length);
+  const assignments = new Map();
+  const slots = route.map(({ unit, dir }) => ({ order: serpentine(unit.levels, dir), used: 0 }));
+  const free = (slot) => slot.order.length - slot.used;
+  const place = (slot, membership, count) => {
+    for (let i = 0; i < count; i++) assignments.set(slot.order[slot.used++].key, membership);
+  };
+
+  let cursor = 0;
+  for (const [inverter, { strings }] of plan.inverters.entries()) {
+    while (cursor < slots.length && !free(slots[cursor])) cursor++;
+    if (cursor === slots.length) break;
+    const need = strings.reduce((sum, n) => sum + n, 0);
+    let end = cursor, room = 0;
+    while (end < slots.length && room < need) room += free(slots[end++]);
+    const whole = room <= need ? end : end - 1;
+    const pending = stringClasses(strings);
+    for (let k = cursor; k < whole; k++) {
+      const picked = exactFill(free(slots[k]), pending);
+      if (picked) for (const string of picked) place(slots[k], memberships[inverter][string], strings[string]);
+    }
+    let k = cursor;
+    for (const string of pending.flatMap(({ list, next }) => list.slice(next)).sort((a, b) => a - b)) {
+      let left = strings[string];
+      while (left && k < slots.length) {
+        const count = Math.min(left, free(slots[k]));
+        place(slots[k], memberships[inverter][string], count);
+        left -= count;
+        if (!free(slots[k])) k++;
+      }
+    }
+  }
+  return { assignments, target };
+}
+
+const keepAssigned = (tables, assignments) => tables.flatMap((table) => {
+  const modules = table.modules.filter(({ key }) => assignments.has(key));
+  return modules.length ? [{ ...table, modules }] : [];
+});
+
+function stringClasses(strings) {
+  const bySize = new Map();
+  strings.forEach((size, i) => {
+    if (!bySize.has(size)) bySize.set(size, []);
+    bySize.get(size).push(i);
+  });
+  return [...bySize].sort((a, b) => b[0] - a[0]).map(([size, list]) => ({ size, list, next: 0 }));
+}
+
+function exactFill(room, classes) {
+  if (room <= 0) return null;
+  const reach = new Uint8Array(room + 1), from = new Int32Array(room + 1), used = new Int32Array(room + 1);
+  reach[0] = 1;
+  for (let c = 0; c < classes.length && !reach[room]; c++) {
+    const { size, list, next } = classes[c], available = list.length - next;
+    if (!available || size > room) continue;
+    used.fill(0);
+    for (let x = size; x <= room; x++) {
+      if (!reach[x] && reach[x - size] && used[x - size] < available) {
+        reach[x] = 1; used[x] = used[x - size] + 1; from[x] = c;
+      }
+    }
+  }
+  if (!reach[room]) return null;
+  const picked = [];
+  for (let x = room; x > 0;) {
+    const cls = classes[from[x]];
+    picked.push(cls.list[cls.next++]);
+    x -= cls.size;
+  }
+  return picked.sort((a, b) => a - b);
+}
+
+function rowFrame(tables) {
+  for (const { corners: c } of tables) {
+    if (!c || c.length < 4) continue;
+    const dx = c[1][0] - c[0][0], dy = c[1][1] - c[0][1], n = Math.hypot(dx, dy);
+    if (!(n > EPS)) continue;
+    const r = [dx / n, dy / n];
+    const up = (c[3][0] - c[0][0]) * -r[1] + (c[3][1] - c[0][1]) * r[0];
+    return { r, b: up < 0 ? [r[1], -r[0]] : [-r[1], r[0]] };
+  }
+  return { r: [1, 0], b: [0, 1] };
+}
+
+const moduleCentre = ({ corners: c }) => [(c[0][0] + c[2][0]) / 2, (c[0][1] + c[2][1]) / 2];
+
+function tableCentre({ corners: c, modules }) {
+  const points = c?.length ? c : modules.map(moduleCentre);
+  let x = 0, y = 0;
+  for (const p of points) { x += p[0]; y += p[1]; }
+  return [x / points.length, y / points.length];
+}
+
+function tableLevels({ modules, cols, levels: known }) {
+  if (known) return known;
+  const n = Number.isInteger(cols) && cols > 0 && modules.length % cols === 0 ? cols : modules.length;
+  const levels = [];
+  for (let i = 0; i < modules.length; i += n) levels.push(modules.slice(i, i + n));
+  return levels;
+}
+
+function serpentine(levels, dir) {
+  const order = [];
+  levels.forEach((level, s) => {
+    if ((s % 2 === 0) === (dir > 0)) order.push(...level);
+    else for (let i = level.length - 1; i >= 0; i--) order.push(level[i]);
+  });
+  return order;
+}
+
+function measure(table, frame) {
+  const [x, y] = tableCentre(table);
+  const c = table.corners;
+  const width = c?.length >= 4 ? Math.hypot(c[1][0] - c[0][0], c[1][1] - c[0][1]) : 0;
+  const depth = c?.length >= 4 ? Math.hypot(c[3][0] - c[0][0], c[3][1] - c[0][1]) : 0;
+  return { u: x * frame.r[0] + y * frame.r[1], v: x * frame.b[0] + y * frame.b[1], width, depth };
+}
+
+function structureUnits(tables, frame, segment) {
+  const units = [];
+  const rowMode = tables.length > 1 && tables.every(({ cols }) => cols === 1);
+  for (const table of tables) {
+    if (!table.modules.length) continue;
+    units.push({ ...measure(table, frame), levels: tableLevels(table), size: table.modules.length });
+  }
+  if (!rowMode || !units.length) return units;
+
+  const rows = clusterRows(units, median(units.map(({ depth }) => depth)) / 2);
+  const gaps = rows.flatMap(({ units: row }) => row.slice(1).map((unit, i) => gapBetween(row[i], unit)));
+  const touch = (gaps.length ? Math.min(...gaps) : 0) + TOUCH;
+  const merged = [];
+  for (const { units: row } of rows) {
+    let run = [row[0]];
+    const flush = () => {
+      for (let i = 0; i < run.length; i += segment) merged.push(joinColumns(run.slice(i, i + segment)));
+    };
+    for (let i = 1; i < row.length; i++) {
+      if (gapBetween(row[i - 1], row[i]) <= touch) run.push(row[i]);
+      else { flush(); run = [row[i]]; }
+    }
+    flush();
+  }
+  return merged;
+}
+
+const gapBetween = (a, b) => (b.u - b.width / 2) - (a.u + a.width / 2);
+
+function joinColumns(columns) {
+  const first = columns[0], last = columns.at(-1);
+  const height = Math.max(...columns.map(({ levels }) => levels.length));
+  const levels = Array.from({ length: height }, (_, s) => columns.flatMap(({ levels: l }) => l[s] || []));
+  return {
+    u: (first.u + last.u) / 2, v: first.v, depth: first.depth,
+    width: last.u - first.u + (first.width + last.width) / 2,
+    levels, size: columns.reduce((sum, { size }) => sum + size, 0),
+  };
+}
+
+function clusterRows(units, tolerance) {
+  const sorted = [...units].sort((a, b) => a.v - b.v || a.u - b.u);
+  const rows = [];
+  for (const unit of sorted) {
+    const row = rows.at(-1);
+    if (row && unit.v - row.v <= tolerance) row.units.push(unit);
+    else rows.push({ v: unit.v, units: [unit] });
+  }
+  for (const row of rows) row.units.sort((a, b) => a.u - b.u);
+  return rows;
+}
+
+function median(values) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
+
+function modalSize(plan) {
+  const counts = new Map();
+  for (const { strings } of plan.inverters) for (const n of strings) counts.set(n, (counts.get(n) || 0) + 1);
+  let best = 1, most = 0;
+  for (const [n, count] of counts) if (count > most || (count === most && n > best)) { best = n; most = count; }
+  return best;
+}
+
+function sweep(units, perInverter) {
+  if (!units.length) return [];
+  const rows = clusterRows(units, median(units.map(({ depth }) => depth)) / 2);
+  const route = [];
+  const visit = (row, dir) => {
+    if (dir > 0) for (const unit of row) route.push({ unit, dir });
+    else for (let i = row.length - 1; i >= 0; i--) route.push({ unit: row[i], dir });
+  };
+
+  const gaps = rows.flatMap(({ units: row }) => row.slice(1).map((unit, i) => gapBetween(row[i], unit)))
+    .filter((gap) => gap >= -EPS);
+  const width = median(units.map((unit) => unit.width));
+  const step = Math.max(width + median(gaps.filter((gap) => gap < width)), EPS);
+  let uMin = Infinity, uMax = -Infinity, capacity = 0;
+  for (const { u, size } of units) { uMin = Math.min(uMin, u); uMax = Math.max(uMax, u); capacity += size; }
+  const columns = (uMax - uMin) / step + 1;
+  const perBlock = perInverter / (capacity / units.length);
+  const pitch = rows.length > 1 ? median(rows.slice(1).map(({ v }, i) => v - rows[i].v)) : median(units.map(({ depth }) => depth));
+  const blockColumns = Math.sqrt((perBlock * pitch) / step);
+  const count = Math.min(Math.ceil(columns), Math.max(1, Math.round(columns / Math.max(1, blockColumns))));
+  const bandWidth = (columns * step) / count;
+  const bands = Array.from({ length: count }, () => []);
+  for (const { v, units: row } of rows) {
+    let current = -1;
+    for (const unit of row) {
+      const band = Math.min(count - 1, Math.max(0, Math.floor((unit.u - uMin + step / 2) / bandWidth)));
+      if (band !== current) { bands[band].push({ v, units: [] }); current = band; }
+      bands[band].at(-1).units.push(unit);
+    }
+  }
+  let last = -Infinity;
+  for (const band of bands) {
+    if (!band.length) continue;
+    const upwards = Math.abs(band[0].v - last) <= Math.abs(band.at(-1).v - last);
+    (upwards ? band : [...band].reverse()).forEach(({ units: row }, i) => visit(row, i % 2 ? -1 : 1));
+    last = upwards ? band.at(-1).v : band[0].v;
+  }
+  return route;
+}
