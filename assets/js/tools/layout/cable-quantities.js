@@ -263,7 +263,7 @@ function groundOutsideTrenches(pieces, trenches, band) {
 
 function wiringOf(centres, frame, { modLen, modWid, orient, gapMod, tilt }) {
   const [first, second] = centres, last = centres.at(-1);
-  if (!frame || !first || !last) return 'daisy';
+  if (!frame || !first || !second) return 'daisy';
   const delta = [last[0] - first[0], last[1] - first[1]];
   const du = Math.abs(dot(delta, frame.d)), dv = Math.abs(dot(delta, frame.n));
   const along = (orient === 'L' ? modLen : modWid) + gapMod;
