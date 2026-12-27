@@ -84,6 +84,9 @@ export function createSelectionBar(app) {
       syncInverters(strings);
       show('#ly-el-detach', strings.some(({ inverter }) => inverter != null));
       show('#ly-bar-cable', single && one.inverter != null);
+      const copies = controls.canCopy();
+      show('#ly-bar-copy-similar', copies);
+      show('#ly-bar-copy-tables', copies);
       return [single ? controls.names.string(one.id) : count('string', strings.length), count('panel', panelsOf(strings)), owner && controls.names.inverter(owner)];
     },
     inverter() {
@@ -202,6 +205,8 @@ export function createSelectionBar(app) {
   list.addEventListener('change', () => { if (list.value !== '') { controls.connect(Number(list.value)); mapEl.focus(); } });
   on('#ly-el-detach', () => controls.connect(null));
   on('#ly-bar-cable', () => app.select({ kind: 'cable', ids: new Set(controls.dcKeys(first('strings'))) }));
+  on('#ly-bar-copy-similar', controls.copyToSimilar);
+  on('#ly-bar-copy-tables', controls.copyToTables);
   on('#ly-bar-inverter-strings', () => app.select({ kind: 'strings', ids: controls.stringsOf(first('inverter')) }));
   on('#ly-bar-inverter-route', () => controls.routeInverter(first('inverter')));
   on('#ly-bar-inverter-ac', () => {

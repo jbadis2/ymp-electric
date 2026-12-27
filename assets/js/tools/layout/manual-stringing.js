@@ -43,6 +43,7 @@ function skipping(cells) {
 
 const ROW_GAP = 1;
 const ROW_OFFSET = 0.3;
+const ROW_JOINT = 0.1;
 const EPS = 1e-6;
 const parallel = (a, b) => dot(tableAxes(a.corners).d, tableAxes(b.corners).d) > 0.999;
 
@@ -191,6 +192,9 @@ export function bridgeFinder(tables) {
     const paths = [];
     if (gap > -EPS) {
       if (gap < ROW_GAP + EPS && Math.abs(A.v0 - B.v0) < ROW_OFFSET && mr.u0 - ml.u1 < gap + 1.4 * width) return null;
+      const between = (box) => Math.abs(box.v0 - left.v0) < ROW_JOINT && Math.abs(box.v1 - left.v1) < ROW_JOINT && box.u1 - box.u0 < 1.4 * width
+        && Math.abs(box.u0 - left.u1) < ROW_JOINT && Math.abs(right.u0 - box.u1) < ROW_JOINT;
+      if (Math.abs(A.v0 - B.v0) < ROW_JOINT && ml.u1 > left.u1 - EPS && mr.u0 < right.u0 + EPS && Math.abs(p[1] - q[1]) < ROW_JOINT && near.some(between)) return null;
       const middle = (left.u1 + right.u0) / 2;
       if (left.u1 - ml.u1 < 1.4 * width && mr.u0 - right.u0 < 1.4 * width) paths.push([p, [middle, p[1]], [middle, q[1]], q]);
     }

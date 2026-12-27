@@ -666,6 +666,7 @@
                 <div class="ly-bar-group" data-bar="draft" hidden>
                   <span class="ly-bar-title" id="ly-el-draft-info" aria-live="polite"></span>
                   <button type="button" class="ly-bar-btn ly-bar-main" id="ly-el-finish" data-i18n="ly.el.finish">Ολοκλήρωση</button>
+                  <button type="button" class="ly-bar-btn ly-bar-main" id="ly-el-copy" data-i18n="ly.manual.copy" hidden>Αντιγραφή</button>
                   <button type="button" class="ly-bar-btn" id="ly-el-cancel" data-i18n="ly.dlg.cancel">Άκυρο</button>
                 </div>
                 <div class="ly-bar-group" data-bar="command" hidden>
@@ -679,6 +680,8 @@
                   </span>
                   <button type="button" class="ly-bar-btn" id="ly-el-detach" data-i18n="ly.manual.detach" data-i18n-title="ly.manual.detach.title">Αποσύνδεση</button>
                   <button type="button" class="ly-bar-btn" id="ly-bar-cable" data-i18n="ly.manual.cable">Καλώδιο</button>
+                  <button type="button" class="ly-bar-btn" id="ly-bar-copy-similar" data-i18n="ly.manual.copy.similar">Αντιγραφή σε όλα τα όμοια</button>
+                  <button type="button" class="ly-bar-btn" id="ly-bar-copy-tables" data-i18n="ly.manual.copy.tables">Αντιγραφή σε τραπέζια</button>
                 </div>
                 <div class="ly-bar-group" data-bar="inverter" hidden>
                   <button type="button" class="ly-bar-btn" id="ly-bar-inverter-strings" data-i18n="ly.bar.pickStrings">Επιλογή των strings του</button>
@@ -797,6 +800,8 @@
             <div class="ly-electrical-fields">
               <label class="ly-el-wide ly-el-inline"><span data-i18n="ly.manual.size">Πάνελ ανά string</span><input id="ly-el-size" type="number" min="2" max="200" step="1" inputmode="numeric"></label>
               <button type="button" class="btn ly-el-wide" id="ly-el-auto-strings" data-i18n="ly.strings.auto" data-i18n-title="ly.strings.auto.title">Αυτόματα strings</button>
+              <button type="button" class="btn" id="ly-el-new-string" data-i18n="ly.manual.new-string" aria-pressed="false">Νέο string</button>
+              <input class="ly-el-count" id="ly-el-new-size" type="number" min="2" max="200" step="1" inputmode="numeric" data-i18n-aria="ly.manual.newString.size" aria-label="Πάνελ του νέου string">
             </div>
             <div class="ly-electrical-fields" id="ly-el-join-tools" hidden>
               <button type="button" class="btn" id="ly-el-join" data-i18n="ly.manual.join" aria-pressed="false">Ένωση τραπεζιών</button>

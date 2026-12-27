@@ -69,10 +69,10 @@ export function createHitTest(app) {
     return now?.kind === (site ? 'site' : 'zone') && now.ids.has(site ? Number(handle.ring.slice(1)) : handle.ring) ? handle : null;
   }
   const inQuad = (mx, my, q) => ringHolds([0, 2, 4, 6].map((i) => [q[i], q[i + 1]]), mx, my);
-  function moduleAt(pt) {
+  function moduleAt(pt, among) {
     if (!app.layout) return null;
     const [mx, my] = map.screenToMerc(pt.sx, pt.sy);
-    for (const md of app.layout.mods) if (!state.removed.has(md.key) && inQuad(mx, my, md.m)) return md;
+    for (const md of among || app.layout.mods) if (!state.removed.has(md.key) && inQuad(mx, my, md.m)) return md;
     return null;
   }
   function removedAt(pt) {

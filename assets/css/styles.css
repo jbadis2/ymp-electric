@@ -1394,6 +1394,7 @@ html[data-tool="layout"] .footer { display: none; }
 .ly-electrical > .ly-objects > .btn { flex-direction: column; gap: 5px; height: auto; min-height: 62px; padding: 8px 4px 7px; font-size: 12px; line-height: 1.2; white-space: normal; }
 .ly-app .ly-objects .btn svg { width: 22px; height: 22px; stroke-width: 1.5; }
 .ly-electrical-fields .ly-el-inline input { height: 34px; text-align: right; }
+.ly-electrical > .ly-electrical-fields > .ly-el-count { flex: 0 0 84px; width: 84px; height: 34px; text-align: right; }
 .ly-app :is(.ly-electrical .err, .ly-msg) {
   margin: 2px 0 0; padding: 7px 10px; border: 0; border-radius: 8px; font-size: 12px; font-weight: 550; line-height: 1.4;
   background: color-mix(in srgb, var(--danger) 9%, transparent);

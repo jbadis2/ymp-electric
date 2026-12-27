@@ -5,6 +5,8 @@ const LIME = '#c8f03c', RED = '#ff4d4d', HALO = 'rgba(10, 11, 10, 0.78)';
 const LOOK = {
   lime: { line: LIME, fill: 'rgba(255, 255, 255, 0.26)', glow: 'rgba(200, 240, 60, 0.45)' },
   red: { line: RED, fill: 'rgba(255, 60, 60, 0.42)', glow: 'rgba(255, 77, 77, 0.75)' },
+  end: { line: 'rgba(200, 240, 60, 0.75)', fill: 'rgba(200, 240, 60, 0.2)' },
+  aimed: { line: LIME, fill: 'rgba(200, 240, 60, 0.5)' },
 };
 
 export function createSelectionOverlay(app) {
@@ -28,6 +30,29 @@ export function createSelectionOverlay(app) {
     ctx.fillStyle = fill; ctx.fill(path);
     ctx.lineWidth = 3; ctx.strokeStyle = HALO; ctx.stroke(path);
     ctx.lineWidth = 1.5; ctx.strokeStyle = line; ctx.stroke(path);
+    ctx.restore();
+  }
+  function drawStringEnds(ctx, m, ends) {
+    drawPanels(ctx, m, ends.filter(({ hover }) => !hover).map(({ module }) => module), LOOK.end);
+    drawPanels(ctx, m, ends.filter(({ hover }) => hover).map(({ module }) => module), LOOK.aimed);
+  }
+  function drawTablePicks(ctx, m, { picked, open }) {
+    const [west, north] = m.screenToMerc(-4, -4), [east, south] = m.screenToMerc(m.width + 4, m.height + 4);
+    const chosen = new Path2D(), quiet = new Path2D();
+    for (const { id, q, box } of app.layout?.tq || []) {
+      const path = picked.has(id) ? chosen : open.has(id) ? quiet : null;
+      if (!path || box[2] < west || box[0] > east || box[3] < south || box[1] > north) continue;
+      path.moveTo(...m.mercToScreen(q[0], q[1]));
+      for (let i = 2; i < 8; i += 2) path.lineTo(...m.mercToScreen(q[i], q[i + 1]));
+      path.closePath();
+    }
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(200, 240, 60, 0.45)'; ctx.stroke(quiet);
+    ctx.fillStyle = 'rgba(200, 240, 60, 0.18)'; ctx.fill(chosen);
+    ctx.lineWidth = 4.5; ctx.strokeStyle = HALO; ctx.stroke(chosen);
+    ctx.lineWidth = 2.2; ctx.strokeStyle = LIME; ctx.stroke(chosen);
     ctx.restore();
   }
   function drawLines(ctx, m, lines, { glow }, width) {
@@ -76,5 +101,5 @@ export function createSelectionOverlay(app) {
     else if (next?.panels) drawPanels(ctx, m, next.panels, next.restore ? LOOK.lime : LOOK.red);
   }
 
-  return { drawPanels, drawSelection, drawEraseTarget };
+  return { drawPanels, drawStringEnds, drawTablePicks, drawSelection, drawEraseTarget };
 }

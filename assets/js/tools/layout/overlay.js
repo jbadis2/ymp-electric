@@ -469,6 +469,8 @@ export function createOverlay(app) {
     const elHover = drawing ? electricalControls.drawingPoint(app.hoverPt) : null;
     if (elHover) drawSnap(ctx, elHover);
     const draft = drawing ? electricalControls.preview(elHover, insideAoi) : null;
+    if (draft?.tables) app.drawTablePicks(ctx, m, draft.tables);
+    if (draft?.ends) app.drawStringEnds(ctx, m, draft.ends);
     if (draft?.modules) app.drawPanels(ctx, m, draft.modules);
     const previewProject = !forExport && electricalControls.dragPreview();
     const data = previewProject

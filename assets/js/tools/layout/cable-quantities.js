@@ -261,7 +261,8 @@ function groundOutsideTrenches(pieces, trenches, band) {
   return total;
 }
 
-function wiringOf(first, last, frame, { modLen, modWid, orient, gapMod, tilt }) {
+function wiringOf(centres, frame, { modLen, modWid, orient, gapMod, tilt }) {
+  const [first, second] = centres, last = centres.at(-1);
   if (!frame || !first || !last) return 'daisy';
   const delta = [last[0] - first[0], last[1] - first[1]];
   const du = Math.abs(dot(delta, frame.d)), dv = Math.abs(dot(delta, frame.n));
@@ -269,6 +270,8 @@ function wiringOf(first, last, frame, { modLen, modWid, orient, gapMod, tilt }) 
   const across = (orient === 'L' ? modWid : modLen) * Math.cos(tilt * D2R) + gapMod;
   if (dv < 0.5 * across && du > 0.5 * along && du <= along + 1.05) return 'leapfrog';
   if (du < 0.5 * along && dv >= 0.5 * across) return 'u';
+  const step = Math.abs(dot([second[0] - first[0], second[1] - first[1]], frame.d));
+  if (dv >= 0.5 * across && du <= 1.5 * along && step > 1.5 * along) return 'leapfrog';
   return 'daisy';
 }
 
@@ -325,7 +328,7 @@ export function cableSchedule({ solution, frame = null, tables = [], geometry = 
     if (!frame || !source.points || source.pending) continue;
     const centres = source.points.map(local);
     const tableOf = (i) => frameById.get(source.modules[i]?.tableId);
-    item.wiring = wiringOf(centres[0], centres.at(-1), tableOf(0), g);
+    item.wiring = wiringOf(centres, tableOf(0), g);
     const bridgeAfter = new Set((run.drawing || []).filter(({ kind }) => kind === 'bridge').map(({ after }) => after));
     const shortSide = g.modWid;
     let jumperIndex = 0;

@@ -81,6 +81,25 @@ function moduleOrder(pieces, start) {
   return order;
 }
 
+const touches = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+function labelSpots(items, taken, sides) {
+  const boxes = [...taken], spots = [];
+  for (const { text, box: [x0, y0, x1, y1], half, hover } of [...items].sort((a, b) => Number(b.hover) - Number(a.hover))) {
+    if (!hover && Math.min(x1 - x0, y1 - y0) < 8) continue;
+    const mid = (x0 + x1) / 2, inside = x1 - x0 > 2 * half + 4 && y1 - y0 > 18, shift = half + 2 - (x1 - x0) / 2;
+    const places = inside ? [[mid, (y0 + y1) / 2]] : [y0 - 10, y1 + 10].flatMap((y) => sides.map((side) => [mid + side * shift, y]));
+    const around = ([x, y]) => [x - half - 2, y - 8, x + half + 2, y + 8];
+    const place = places.find((at) => !boxes.some((box) => touches(around(at), box))) ?? (hover ? places[0] : null);
+    if (!place) continue;
+    boxes.push(around(place));
+    spots.push({ text, x: place[0], y: place[1], half, hover });
+  }
+  return spots;
+}
+export function endLabelSpots(items, taken = []) {
+  return [[0], [-1, 1], [1, -1]].map((sides) => labelSpots(items, taken, sides)).reduce((best, next) => (next.length > best.length ? next : best));
+}
+
 export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, trenches = [], detail = false, terminals: allTerminals = false }) {
   const project = (point) => map.lonLatToScreen(...point);
   const trace = (points, newPath = true) => {
@@ -477,6 +496,18 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
         ctx.arc(...project(point), 7, 0, Math.PI * 2);
         ctx.stroke();
       }
+    }
+    if (draft.plus) {
+      const [px, py] = project(draft.plus);
+      ctx.font = '600 10px "JetBrains Mono", monospace';
+      const items = draft.ends.map(({ module: { m: q }, text, hover }) => {
+        const corners = [0, 2, 4, 6].map((i) => map.mercToScreen(q[i], q[i + 1])), xs = corners.map(([x]) => x), ys = corners.map(([, y]) => y);
+        return { text, hover, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], half: ctx.measureText(text).width / 2 + 6 };
+      });
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const { text, x, y, half, hover } of endLabelSpots(items, [[px - 9, py - 9, px + 9, py + 9]])) pill(text, x, y, half, hover ? { fill: LIME, ink: INK } : {});
+      badge(px, py, true, 7.5);
     }
   }
   ctx.restore();
