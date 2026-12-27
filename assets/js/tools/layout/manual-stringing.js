@@ -75,6 +75,7 @@ function blockRoutes(lines, wiring) {
   const orders = lines.length > 1 ? [lines, [...lines].reverse()] : [lines];
   const alternate = (rows, flip) => rows.flatMap((row, i) => (flip !== Boolean(i % 2) ? [...row].reverse() : row));
   if (wiring !== 'leapfrog') return orders.flatMap((rows) => [false, true].map((flip) => ({ cells: alternate(rows, flip) })));
+  if (lines.length % 2 === 0) return orders.flatMap((rows) => [false, true].map((far) => ({ cells: alternate(rows, far), far })));
   return [false, true].flatMap((far) => orders.flatMap((rows) => {
     const loops = rows.map((row) => skipping(far ? [...row].reverse() : row));
     return [true, false].map((flip) => ({ cells: alternate(loops, flip), far }));

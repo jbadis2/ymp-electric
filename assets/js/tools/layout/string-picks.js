@@ -67,7 +67,7 @@ export function stringEnds({ table, size, start, live = () => true, free = () =>
     const wide = size / count, steps = closed(-1, wide) && !closed(1, wide) ? [-1, 1] : [1, -1];
     const found = steps.flatMap((step) => [up, down].map((rows) => rows.length === count && acrossRows(rows, step)).filter(Boolean));
     for (const blocks of found) offer(blocks.flatMap((cells, i) => (i % 2 ? [...cells].reverse() : cells)), 'daisy');
-    if (wide > 2) for (const blocks of found) offer(blocks.flatMap(everySecond), 'leapfrog');
+    if (wide > 2 && count % 2) for (const blocks of found) offer(blocks.flatMap(everySecond), 'leapfrog');
   }
   return [...ends.values()];
 }
