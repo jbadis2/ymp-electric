@@ -1,7 +1,7 @@
 import { manualModuleKey } from './manual-electrical.js?v=__BUILD__';
 
 const SIDES = ['positive', 'negative'];
-const ROUTE_WARNINGS = ['outside-site', 'crosses-table'];
+const ROUTE_WARNINGS = ['outside-site', 'crosses-block', 'crosses-table'];
 const PROJECT_FIELDS = ['name', 'client', 'location', 'designer', 'model', 'dwg', 'rev', 'date'];
 const list = (value) => Array.isArray(value) ? value : [];
 const idValid = (id) => Number.isInteger(id) && id >= 0;

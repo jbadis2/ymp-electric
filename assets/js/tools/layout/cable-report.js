@@ -31,7 +31,7 @@ const zebra = (i) => (i % 2 ? 'zebra' : 'data');
 const DC_ISSUES = ['incomplete', 'no-inverter', 'lead-too-short', 'manual-unrouted', 'outside-site', 'crosses-table'];
 const dcStatus = (issues) => (issues.length
   ? issues.map((code) => t(DC_ISSUES.includes(code) ? `ly.el.xlsx.dc.${code}` : 'ly.el.xlsx.check')).join(', ') : t('ly.el.xlsx.ok'));
-const inverterStatus = ({ status, issue }) => (status === 'ok' ? (issue ? t('ly.el.xlsx.inv.crosses-table') : t('ly.el.xlsx.ok')) : t(`ly.el.xlsx.inv.${status}`));
+const inverterStatus = ({ status, issue }) => (status === 'ok' ? t(issue ? `ly.el.xlsx.inv.${issue}` : 'ly.el.xlsx.ok') : t(`ly.el.xlsx.inv.${status}`));
 const inverterOk = ({ status, issue }) => status === 'ok' && !issue;
 
 const sum = (values) => values.reduce((total, v) => total + (Number.isFinite(v) ? v : 0), 0);

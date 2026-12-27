@@ -6,7 +6,7 @@ import { sharedManualSegments } from './manual-route-overview.js?v=__BUILD__';
 import { bridgeFinder } from './manual-stringing.js?v=__BUILD__';
 import { buildACRoutes } from './ac-routes.js?v=__BUILD__';
 import { cableSchedule, conductorLanes, parseCableSettings } from './cable-quantities.js?v=__BUILD__';
-import { aroundTables, foreignMetres, laneRoom, tableIndex } from './cable-clearance.js?v=__BUILD__';
+import { acIssue, aroundTables, clearOf, foreignMetres, laneRoom, tableIndex } from './cable-clearance.js?v=__BUILD__';
 import { MAX_SUBSTATIONS, SUBSTATION_LIMITS, parseSubstation, substationGeometry, substationOwners } from './substation.js?v=__BUILD__';
 
 const SIDES = ['positive', 'negative'];
@@ -165,7 +165,7 @@ function stringWiring(layout, modules, points) {
   return { links: links.filter((line) => line.length >= 2).map((line) => ({ kind: 'links', points: line })), bridges };
 }
 
-export function solveManualElectrical({ project = parseManualElectrical(), layout = null, removed = new Set(), origin = null, stale = false, sites = [], geometry = null } = {}) {
+export function solveManualElectrical({ project = parseManualElectrical(), layout = null, removed = new Set(), origin = null, stale = false, sites = [], blocks = [], geometry = null } = {}) {
   const inverters = project.inverters.map((entry) => ({ ...entry, inverter: entry.id, color: inverterColor(entry.id) }));
   const inverterById = new Map(inverters.map((entry) => [entry.id, entry]));
   const stringByModule = new Map();
@@ -205,7 +205,10 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
   const tables = !stale && frame && layout?.result?.tables ? layout.result.tables : [];
   const index = tables.length ? tableIndex(tables, { continuous: layout.params?.tableMode === 'row' }) : null;
   const tablesOfString = (id) => new Set((stringById.get(id)?.modules || []).map(({ tableId }) => tableId));
-  const crossesTable = (local, own) => Boolean(index) && foreignMetres(local, index, own || undefined, { along: !own }) > 0.01;
+  const crossesTable = (local, own) => Boolean(index) && foreignMetres(local, index, own) > 0.01;
+  const rings = frame ? [...blocks, ...substations.map(({ corners }) => corners)].map((ring) => ring.map(toLocal)) : [];
+  const barriers = (id) => { const station = substationById.get(owners.get(id)); return clearOf(rings, station ? [toLocal(station.point)] : []); };
+  const issueOf = (id, local) => (index ? acIssue(local, { index, sites: boundaries, blocks: barriers(id) }) : null);
   const dcRoutes = new Map(), ac = [], segmentRoutes = [];
   for (const route of project.routes) {
     if (route.pending) continue;
@@ -218,10 +221,9 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
     const metres = spans.reduce((sum, [x, y], i) => sum + Math.hypot(x - local[i][0], y - local[i][1]), 0);
     const outside = route.kind !== 'ac' && boundaries.length
       && spans.some((point, i) => !segmentWithinSites(local[i], point, boundaries));
-    const crosses = !outside && crossesTable(local, route.kind === 'ac' ? null : tablesOfString(route.string));
-    const issue = outside ? 'outside-site' : crosses ? 'crosses-table' : null;
+    const issue = route.kind === 'ac' ? issueOf(route.inverter, local) : outside ? 'outside-site' : crossesTable(local, tablesOfString(route.string)) ? 'crosses-table' : null;
     const path = { ...route, points, metres, ...(issue && { issue }), ...(index && route.kind !== 'ac' && { room: laneRoom(local, index) }) };
-    if (route.kind === 'ac') ac.push({ ...path, issue: crosses ? 'crosses-table' : null });
+    if (route.kind === 'ac') ac.push({ ...path, issue });
     else {
       if (!dcRoutes.has(route.string)) dcRoutes.set(route.string, []);
       dcRoutes.get(route.string).push(path);
@@ -244,12 +246,14 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
       let found = trenches.length ? buildACRoutes({
         trenches, inverters: group.map(({ id, point }) => ({ inverter: id, point: toLocal(point) })), acPoint: toLocal(end), approaches: true,
       }) : [];
-      if (index) found = aroundTables(found, { tables, index, sites: boundaries, trenches });
+      if (index) found = aroundTables(found, {
+        tables, index, sites: boundaries, trenches, blocks: barriers(group[0].id), continuous: layout.params?.tableMode === 'row',
+      });
       for (const entry of group) {
         const route = found.find(({ inverter }) => inverter === entry.id);
         if (route && !route.issue && route.points.length >= 2) {
           const points = dedupeLine([entry.point, ...route.points.slice(1, -1).map((p) => frame.toLonLat(...p)), end]);
-          ac.push({ kind: 'ac', inverter: entry.id, points, metres: route.metres, automatic: true, issue: crossesTable(route.points, null) ? 'crosses-table' : null });
+          ac.push({ kind: 'ac', inverter: entry.id, points, metres: route.metres, automatic: true, issue: issueOf(entry.id, route.points) });
         } else acMissing.push({ inverter: entry.id, points: [entry.point, end] });
       }
     }

@@ -1,6 +1,6 @@
 import { STORAGE_LIMITS, STORAGE_TYPES, MAX_STORAGE, newStorageItem, nextStorageId, parseStorage, parseStorageItem, storageCorners, storageUnder } from './storage.js?v=__BUILD__';
 import { newSubstation, normalAngle } from './substation.js?v=__BUILD__';
-import { OBJECT_SPECS, OBJECT_TYPES, isObject, isRound } from './site-objects.js?v=__BUILD__';
+import { OBJECT_SPECS, OBJECT_TYPES, blocksCables, isObject, isRound } from './site-objects.js?v=__BUILD__';
 import { electricalObstacles, followGates, gateBeside, ground, onRoad, placeGate, placeItem } from './object-placement.js?v=__BUILD__';
 import { onObject } from './object-overlay.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
@@ -50,8 +50,8 @@ export function createStorageControls(app) {
   function commit(next, on = null) {
     const items = parseStorage(next);
     if (JSON.stringify(items) === JSON.stringify(state.storage)) return false;
-    const before = new Set(app.layout?.blocked), batteries = (list) => JSON.stringify(list.filter((item) => !isObject(item)));
-    const same = batteries(items) === batteries(state.storage);
+    const before = new Set(app.layout?.blocked), solid = (list) => JSON.stringify(list.filter(blocksCables));
+    const same = solid(items) === solid(state.storage);
     app.pushHistory();
     state.storage = items;
     app.rebuildLayout();

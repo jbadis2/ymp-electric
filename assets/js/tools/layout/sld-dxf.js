@@ -130,6 +130,7 @@ function frame(sheet, model, number, count, heading) {
   sheet.text(L.NOTES, 'One DC + and - home run per string. Cable sections are not modelled.', 12, 265, 2.6, { width: 396 });
   const warningLabels = {
     'outside-site': 'routes outside site',
+    'crosses-block': 'routes through zones or equipment',
     'crosses-table': 'routes crossing PV tables',
     'empty-substations': 'substations without connected inverters',
   };

@@ -10,7 +10,8 @@ import { designOfFill } from './design-inputs.js?v=__BUILD__';
 import { manualElectricalLayers, manualModuleKey, solveManualElectrical } from './manual-electrical.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { blockedTables, fillKeepouts, keepoutOf } from './substation.js?v=__BUILD__';
-import { tablesOnStorage } from './storage.js?v=__BUILD__';
+import { storageFootprint, tablesOnStorage } from './storage.js?v=__BUILD__';
+import { blocksCables } from './site-objects.js?v=__BUILD__';
 import { storageLines, storageObjects } from './storage-report.js?v=__BUILD__';
 import { parseNum, t } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS } from './state.js?v=__BUILD__';
@@ -30,7 +31,7 @@ export function createResults(app) {
 
   const electricalSolutionFor = (project) => solveManualElectrical({
     project, layout: app.layout, removed: state.removed, origin: state.origin, stale: app.stale,
-    sites: project === state.manualElectrical ? state.sites : [],
+    sites: project === state.manualElectrical ? state.sites : [], blocks: [...state.zones, ...(state.storage || []).filter(blocksCables).map((item) => storageFootprint(item))],
     geometry: { mountHeight: heightFromProject(state.mountHeight) },
   });
 

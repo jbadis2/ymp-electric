@@ -12,6 +12,7 @@ export const OBJECT_SPECS = {
   tank: { size: { length: 4, width: 4, height: 3 }, limits: { length: [1, 24], height: [1, 12] } },
 };
 export const isObject = ({ type }) => typeof type === 'string' && Object.hasOwn(OBJECT_SPECS, type);
+export const blocksCables = ({ type }) => !isObject({ type }) || ['control', 'tank', 'fire'].includes(type);
 export const isRound = ({ type }) => type === 'tank';
 export const GATE = { sliding: 1, double: 2 };
 export const GATE_POST = 0.2;

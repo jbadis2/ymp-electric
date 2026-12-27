@@ -123,7 +123,7 @@ export function createSelectionBar(app) {
       part.value = ids.size > 1 ? 'both' : one?.kind || 'both';
       if (!one) return [strings.size ? t('ly.bar.cables', { n: F.int.format(strings.size) }) : count('cable', ids.size)];
       const inverter = project().inverters.find(({ id }) => id === one.inverter);
-      const state = ['pending', 'none', 'outside', 'crosses', 'saved', 'automatic', 'trench'].find((value) => parts.some((item) => item.state === value));
+      const state = ['pending', 'none', 'outside', 'blocked', 'crosses', 'saved', 'automatic', 'trench'].find((value) => parts.some((item) => item.state === value));
       const installed = parts.map((item) => item.installed).filter(Number.isFinite);
       const routes = parts.map((item) => item.route).filter(Number.isFinite);
       const total = (values) => values.reduce((sum, m) => sum + m, 0);

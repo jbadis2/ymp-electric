@@ -1,6 +1,7 @@
 const BESIDE = 0.8;
 const CELL = 0.5;
 const SIDE = [0.3, 6];
+const AHEAD = 3;
 const isRun = ({ kind }) => kind === 'positive' || kind === 'negative';
 const keyOf = ({ inverter, string }) => `${inverter}:${string}`;
 const cellOf = (x, y) => Math.round(x / CELL) * 0x4000000 + Math.round(y / CELL);
@@ -71,7 +72,7 @@ export function besideStrings(dc) {
     const along = [(line[1][0] - line[0][0]) / leg, (line[1][1] - line[0][1]) / leg];
     const head = { line, along, by: [0, 0] };
     heads.push(head);
-    if (!modules.near([line[0][0] + along[0] * side, line[0][1] + along[1] * side], 0.25).length) { over.set(route, 0); continue; }
+    if (![1, AHEAD].every((k) => modules.near([line[0][0] + along[0] * k * side, line[0][1] + along[1] * k * side], 0.25).length)) { over.set(route, 0); continue; }
     const down = Math.abs(along[0]) < 1e-3 ? -Math.sign(along[1]) : -Math.sign(along[0]);
     head.by = [-along[1] * down * (BESIDE / side), along[0] * down * (BESIDE / side)];
     const { line: points, from: k, back } = lowered(line, head.by, along);

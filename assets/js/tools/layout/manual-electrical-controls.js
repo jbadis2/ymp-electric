@@ -6,12 +6,12 @@ import { assignInverterPlan } from '../inverter-plan.js?v=__BUILD__';
 import { hitsRing, insideRing, routeStringCables } from './cable-router.js?v=__BUILD__';
 import { quadHitsBox } from './edit.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
-import { alignCablePoint, cleanCableLine, limitRunShift, sharedRun, shiftRun } from './cable-run.js?v=__BUILD__';
+import { alignCablePoint, cleanCableLine, followCorner, limitRunShift, rightAngled, sharedRun, shiftRun } from './cable-run.js?v=__BUILD__';
 import { hasSmallTables, stringsOnTables } from './selection-rules.js?v=__BUILD__';
-import { newSubstation, normalAngle, substationGeometry, substationLoads, substationRing, parseSubstation, withKva } from './substation.js?v=__BUILD__';
+import { newSubstation, normalAngle, substationGeometry, substationLoads, substationOwners, substationRing, parseSubstation, withKva } from './substation.js?v=__BUILD__';
 import { parseNum } from '../../i18n.js?v=__BUILD__';
-import { storageCorners } from './storage.js?v=__BUILD__';
-import { isObject } from './site-objects.js?v=__BUILD__';
+import { storageFootprint } from './storage.js?v=__BUILD__';
+import { blocksCables } from './site-objects.js?v=__BUILD__';
 import { CABLE_DEFAULTS, parseCableSettings, scheduleLengths } from './cable-quantities.js?v=__BUILD__';
 import { ringHolds } from './ring.js?v=__BUILD__';
 
@@ -22,7 +22,7 @@ const samePoint = (a, b) => a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-
 const DC_SIDES = ['positive', 'negative'];
 const CABLE_KEYS = ['lead', 'trench', 'reserve', 'dcType', 'acType'];
 
-export function createManualElectricalControls(app, { commit, begin, end }) {
+export function createManualElectricalControls(app, { commit: keep, begin, end }) {
   const { $, root, state, map, toast } = app;
   const el = (name) => $(`#ly-el-${name}`);
   const panel = $('#ly-electrical');
@@ -108,8 +108,48 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
   }
   const autoRouteTargets = () => project().strings.filter(({ id, inverter: owner }) => owner != null && solution().stringById.get(id)?.terminals);
 
-  const cableBlocks = (data) => [...state.zones, ...(data.substations || []).map((station) => substationRing(station)), ...(state.storage || []).filter((item) => !isObject(item)).map((item) => storageCorners(item))]
+  const cableBlocks = (data) => [...state.zones, ...(data.substations || []).map((station) => substationRing(station)), ...(state.storage || []).filter(blocksCables).map((item) => storageFootprint(item))]
     .map((ring) => ring.map((p) => app.layout.frame.toLocal(...p)));
+
+  const acEnds = (data) => {
+    const stations = (data.substations || []).map(parseSubstation).filter(Boolean), owners = substationOwners(data.inverters, stations);
+    return (id) => {
+      const owner = owners.get(id) ?? null, station = stations.find((entry) => entry.id === owner);
+      return { owner, start: data.inverters.find((entry) => entry.id === id)?.point, end: station ? substationGeometry(station).panel : data.acPoint };
+    };
+  };
+  function followAc(next) {
+    const rehomed = [];
+    if (!project().routes.some(({ kind }) => kind === 'ac')) return { next, rehomed };
+    const before = acEnds(project()), after = acEnds(next), frame = metric(), angle = rowAngle() * Math.PI / 180;
+    const local = (p) => frame.toLocal(...p);
+    const routes = next.routes.map((route) => {
+      const from = route.kind === 'ac' && before(route.inverter), to = from && after(route.inverter);
+      if (!from?.start || !from.end || !to.end) return route;
+      if (from.owner !== to.owner) rehomed.push(route.inverter);
+      else if (samePoint(from.start, to.start) && samePoint(from.end, to.end)) return route;
+      let line = [from.start, ...route.waypoints, from.end];
+      for (const end of ['end', 'start']) {
+        line.reverse();
+        if (samePoint(from[end], to[end])) continue;
+        const corner = followCorner(line.map(local), local(to[end]), angle);
+        line = [to[end], ...(corner ? [frame.toLonLat(...corner)] : []), ...line.slice(line.length > 2 ? 2 : 1)];
+      }
+      return { ...route, waypoints: routeLine(to, line.slice(1, -1)).slice(1, -1) };
+    });
+    return { next: routes.some((route, i) => route !== next.routes[i]) ? { ...next, routes } : next, rehomed };
+  }
+  function commit(raw, history) {
+    const { next, rehomed } = followAc(raw);
+    keep(next, history);
+    if (!rehomed.length) return;
+    const angle = rowAngle() * Math.PI / 180, frame = metric();
+    const lost = new Set(rehomed.filter((id) => {
+      const run = solution().ac.find(({ inverter: owner, automatic }) => owner === id && !automatic);
+      return !run || run.issue || !rightAngled(run.points.map((p) => frame.toLocal(...p)), angle);
+    }));
+    if (lost.size) keep({ ...project(), routes: project().routes.filter(({ kind, inverter: id }) => kind !== 'ac' || !lost.has(id)) }, false);
+  }
 
   function automaticRoutes(data, targets) {
     const ends = new Map(liveLayout() ? targets.map((string) => [string.id, terminalsOf(string)]) : []);
@@ -283,6 +323,10 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     const crossing = solution().dc.reduce((n, { drawing: lines }) => n + lines.filter(({ issue }) => issue === 'crosses-table').length, 0)
       + solution().ac.filter(({ issue }) => issue === 'crosses-table').length;
     if (crossing) warnings.push(t('ly.manual.crossingRoutes', { n: crossing }));
+    for (const [issue, text] of [['outside-site', 'ly.manual.outsideAc'], ['crosses-block', 'ly.manual.blockedAc']]) {
+      const n = solution().ac.filter((route) => route.issue === issue).length;
+      if (n) warnings.push(t(text, { n }));
+    }
     const noAc = solution().acMissing?.length || 0;
     if (noAc) warnings.push(t('ly.manual.acMissing', { n: noAc }));
     if (unrouted) warnings.push(t('ly.manual.unroutedConductors', { n: unrouted }));
@@ -730,13 +774,13 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
     const { data, id, corner, from, point } = drag, d = [point[0] - from[0], point[1] - from[1]];
     return data.trenches.map((line, i) => (i !== id ? line : line.map((p, k) => (corner < 0 || k === corner ? [p[0] + d[0], p[1] + d[1]] : p))));
   }
-  function dragPreview() {
-    if (!liveDrag() || !drag.point) return null;
+  function dragged() {
     if (drag.type === 'inverter') return inverterAt(drag.id, drag.point);
     if (drag.type === 'outlet') return { ...drag.data, acPoint: drag.point };
     if (drag.type === 'substation') return substationAt(drag.data, drag.id, { point: drag.point });
     return { ...drag.data, trenches: movedTrenches() };
   }
+  const dragPreview = () => (liveDrag() && drag.point ? followAc(dragged()).next : null);
   const cablePreview = () => (liveDrag() && drag.type === 'cable' && drag.shift ? [...movedCables().values()] : []);
 
   function finishDrag(pt, moved) {
@@ -751,7 +795,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       }) };
       now = { kind: 'cable', ids: cablesOf(done.run) };
     } else if (done?.point && !app.storageControls?.refuses(done.type, done.id, done.point)) {
-      next = done.type === 'inverter' ? moveInverter(done.id, done.point) : dragPreview();
+      next = done.type === 'inverter' ? moveInverter(done.id, done.point) : dragged();
       now = { kind: done.type, ids: new Set([done.id]) };
     }
     drag = null;
@@ -1147,7 +1191,7 @@ export function createManualElectricalControls(app, { commit, begin, end }) {
       return {
         key: keys[i], ...route, metres: run?.metres ?? null, installed: lengths?.total ?? null, route: lengths?.route ?? null,
         state: !saved ? (run?.automatic ? 'trench' : 'none') : saved.pending || !manualRouteAnchors(solution(), route) ? 'pending'
-          : run?.issue === 'outside-site' ? 'outside' : run?.issue === 'crosses-table' ? 'crosses' : saved.automatic ? 'automatic' : 'saved',
+          : run?.issue === 'outside-site' ? 'outside' : run?.issue === 'crosses-block' ? 'blocked' : run?.issue === 'crosses-table' ? 'crosses' : saved.automatic ? 'automatic' : 'saved',
       };
     });
   }

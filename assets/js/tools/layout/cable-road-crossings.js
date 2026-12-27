@@ -181,6 +181,15 @@ function throughLoop(crossings) {
   return [...lines.values()].filter(({ links }) => links.length > 1);
 }
 
+export function addCrossing(bridges, grid, [a, b]) {
+  const open = [...grid.crossings.values()].flat().filter(({ loop }) => !loop).flatMap(({ links }) => links);
+  const link = open.find((one) => (one.a === a && one.b === b) || (one.a === b && one.b === a));
+  if (!link) return null;
+  const links = new Map([...bridges].map(([id, list]) => [id, [...list]]));
+  for (const [from, to] of [[a, b], [b, a]]) links.set(from, [...(links.get(from) || []), { to, length: link.length }]);
+  return links;
+}
+
 export function roadBridgeOptions(grid, source, inverter, through = false, every = false) {
   if (!grid.crossings) return [null];
   const ingress = grid.ingress.get(source) || new Map();

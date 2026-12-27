@@ -35,6 +35,23 @@ export function cleanCableLine(points) {
   return clean;
 }
 
+const turn = (a, b, c, d) => {
+  const [ux, uy, vx, vy] = [b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]], size = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+  return size ? (ux * vy - uy * vx) / size : 0;
+};
+
+export function followCorner(line, end, angle) {
+  const [a, b] = line.length > 2 ? line.slice(1) : line;
+  if (line.length === 2 && !alignCablePoint(a, b, angle, 0.3)) return null;
+  const v = [b[0] - a[0], b[1] - a[1]], keeps = Math.abs(turn(line[0], line[1], a, b)) > 0.5;
+  const u = keeps ? [line[1][0] - line[0][0], line[1][1] - line[0][1]] : [-v[1], v[0]];
+  const s = ((end[0] - a[0]) * u[1] - (end[1] - a[1]) * u[0]) / (v[0] * u[1] - v[1] * u[0]);
+  return Number.isFinite(s) ? [a[0] + v[0] * s, a[1] + v[1] * s] : null;
+}
+
+export const rightAngled = (line, angle) => (line.length === 2 ? Boolean(alignCablePoint(...line, angle, 0.3))
+  : line.every((p, i) => i < 2 || Math.abs(turn(line[i - 2], line[i - 1], line[i - 1], p)) > 0.998));
+
 export function limitRunShift(points, index, normal, shift) {
   for (const [edge, adjacent] of [[index - 1, index - 2], [index, index + 1]]) {
     if (!points[adjacent]) continue;

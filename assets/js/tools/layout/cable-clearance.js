@@ -1,6 +1,7 @@
 import { CABLE_CONSTANTS, insideFrame, routeRuns, spatialIndex, tableFrames } from './cable-quantities.js?v=__BUILD__';
 import { laneShape } from './cable-graphics.js?v=__BUILD__';
-import { continuousRows, routeStringCables } from './cable-router.js?v=__BUILD__';
+import { continuousRows, insideRing, routeStringCables } from './cable-router.js?v=__BUILD__';
+import { cleanCableLine } from './cable-run.js?v=__BUILD__';
 
 const ALONG = 0.15;
 const TOUCHING = 0.1;
@@ -118,48 +119,129 @@ function joinAt(way, line) {
         if (!first || t < first.t - 1e-9 || (t < first.t + 1e-9 && k > first.k)) first = { t, k, p };
       }
     }
-    if (first) return [...way.slice(0, i), first.p, ...line.slice(first.k)];
+    if (first) return { way: [...way.slice(0, i), first.p], rest: line.slice(first.k) };
   }
   return null;
+}
+function stopAt({ way, rest }, end) {
+  const k = way.findIndex((p, i) => i && segmentDistance(end, way[i - 1], p) < 1);
+  if (k < 0) return { way, rest };
+  const a = way[k - 1], b = way[k], dx = b[0] - a[0], dy = b[1] - a[1];
+  const t = Math.max(0, Math.min(1, ((end[0] - a[0]) * dx + (end[1] - a[1]) * dy) / (dx * dx + dy * dy)));
+  return { way: [...way.slice(0, k), [a[0] + dx * t, a[1] + dy * t]], rest: [end] };
 }
 const planLength = (line) => line.slice(1).reduce((sum, [x, y], i) => sum + Math.hypot(x - line[i][0], y - line[i][1]), 0);
 const tidy = (line) => line.filter((p, i) => !i || Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) > 1e-6);
 
-const AC = { along: true };
-const legCache = new WeakMap();
-export function aroundTables(routes, { tables, index, sites, trenches }) {
-  const legs = [];
-  routes.forEach(({ points }, i) => {
-    if (points.length < 3) return;
-    if (foreignMetres(points.slice(0, 2), index, undefined, AC) > 0.01) for (const from of [points[1], points.at(-1)]) legs.push({ i, end: 0, from, to: points[0] });
-    if (foreignMetres(points.slice(-2), index, undefined, AC) > 0.01) for (const from of [points.at(-2), points[0]]) legs.push({ i, end: 1, from, to: points.at(-1) });
-  });
-  if (!legs.length) return routes;
-  const key = JSON.stringify([legs, sites, trenches]);
-  let ways = legCache.get(tables)?.get(key);
-  if (!ways) {
-    const xs = legs.flatMap(({ from, to }) => [from[0], to[0]]), ys = legs.flatMap(({ from, to }) => [from[1], to[1]]);
-    const close = tables.filter(({ corners }) => corners.some(([x, y]) => x > Math.min(...xs) - 40 && x < Math.max(...xs) + 40 && y > Math.min(...ys) - 40 && y < Math.max(...ys) + 40));
-    ways = routeStringCables({
-      tables: close, sites, trenches,
-      strings: legs.map(({ from }, k) => ({ key: String(k), inverter: k, sides: ['positive'], positive: { ground: true, point: from }, negative: { point: from } })),
-      inverters: new Map(legs.map(({ to }, k) => [k, to])),
+export const clearOf = (rings, points) => rings.filter((ring) => !points.some((p) => insideRing(ring, p)));
+const edgeGap = (ring, p) => ring.reduce((gap, q, i) => Math.min(gap, segmentDistance(p, q, ring[(i + 1) % ring.length])), Infinity);
+const holds = (ring, p) => insideRing(ring, p) || edgeGap(ring, p) <= TOUCHING;
+const within = (ring, p) => insideRing(ring, p) && edgeGap(ring, p) > TOUCHING;
+
+function pieces(points, rings) {
+  return points.slice(1).flatMap((b, i) => {
+    const a = points[i], stops = [0, 1], size = Math.hypot(b[0] - a[0], b[1] - a[1]), at = (t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    for (const ring of rings) ring.forEach((p, k) => {
+      const q = ring[(k + 1) % ring.length], from = cross(p, q, a), to = cross(p, q, b);
+      if ((from < 0) !== (to < 0)) stops.push(from / (from - to));
     });
-    if (!legCache.has(tables) || legCache.get(tables).size > 20) legCache.set(tables, new Map());
-    legCache.get(tables).set(key, ways);
-  }
-  const out = [...routes], base = new Map();
-  legs.forEach(({ i, end, from, to }, k) => {
-    const found = ways.get(String(k))?.positive, leg = `${i}|${end}`;
-    if (!found) return;
-    if (!base.has(leg)) base.set(leg, out[i]);
-    const { points: old } = base.get(leg);
-    const flip = (line) => (end ? [...line].reverse() : line);
-    const way = tidy([to, ...[...found].reverse(), from]), rest = flip(old).slice(1), joined = joinAt(way, rest);
-    if (!joined && from !== rest[0]) return;
-    const points = tidy(flip(joined || [...way, ...rest.slice(1)])), metres = planLength(points);
-    const less = foreignMetres(points, index, undefined, AC) - foreignMetres(out[i].points, index, undefined, AC);
-    if (less < -0.01 || (less < 0.01 && out[i] !== base.get(leg) && metres < out[i].metres - 0.01)) out[i] = { ...out[i], points, metres };
+    stops.sort((s, t) => s - t);
+    return stops.slice(1).map((t, k) => ({ a: at(stops[k]), b: at(t), middle: at((t + stops[k]) / 2), metres: (t - stops[k]) * size })).filter(({ metres }) => metres > 1e-6);
   });
-  return out;
+}
+
+function outsideMetres(points, sites) {
+  if (!sites.length) return 0;
+  const stretches = [];
+  let open = null;
+  for (const { a, b, middle, metres } of pieces(points, sites)) {
+    if (sites.some((ring) => holds(ring, middle))) { open = null; continue; }
+    if (!open) stretches.push(open = { a, metres: 0 });
+    open.b = b;
+    open.metres += metres;
+  }
+  const crossing = ({ a, b, metres }) => sites.some((from) => holds(from, a) && sites.some((to) => to !== from && holds(to, b)
+    && metres <= 2 * Math.max(edgeGap(to, a), edgeGap(from, b))));
+  return stretches.reduce((sum, stretch) => sum + (crossing(stretch) ? 0 : stretch.metres), 0);
+}
+
+function underMetres(points, index, ends) {
+  const runs = routeRuns(points, index.near), own = new Set();
+  const leave = (list, from) => {
+    const host = index.at(from), run = [];
+    if (!host) return;
+    for (const entry of list) {
+      if (entry.table ? index.structure(entry.table.id) !== index.structure(host.id) : entry.plan >= TOUCHING) break;
+      run.push(entry);
+    }
+    const reach = Math.max(...run.flatMap(({ pieces: parts }) => parts.flatMap(({ a, b }) => [a, b])).map((p) => Math.abs((p[0] - from[0]) * host.d[0] + (p[1] - from[1]) * host.d[1])));
+    if (reach <= host.v1 - host.v0 || run.every(({ table }) => !table || table === host)) for (const entry of run) own.add(entry);
+  };
+  leave(runs, points[0]);
+  if (ends > 1) leave([...runs].reverse(), points.at(-1));
+  return runs.reduce((sum, run) => sum + (run.table && !own.has(run) ? run.plan : 0), 0);
+}
+
+const insideMetres = (points, blocks) => pieces(points, blocks).reduce((sum, { middle, metres }) => sum + (blocks.some((ring) => within(ring, middle)) ? metres : 0), 0);
+
+export function acIssue(points, { index, sites, blocks }) {
+  const line = cleanCableLine(points);
+  if (outsideMetres(line, sites) > 0.01) return 'outside-site';
+  if (insideMetres(line, clearOf(blocks, [points[0], points.at(-1)])) > 0.01) return 'crosses-block';
+  return underMetres(line, index, 2) > 0.01 ? 'crosses-table' : null;
+}
+
+const wayCache = new WeakMap();
+function wayBetween(from, to, { tables, continuous, sites, trenches, blocks, reach }) {
+  const key = JSON.stringify([from, to, continuous, sites, trenches, blocks, reach]);
+  if (!wayCache.has(tables) || wayCache.get(tables).size > 2000) wayCache.set(tables, new Map());
+  const known = wayCache.get(tables);
+  if (!known.has(key)) {
+    const near = (k, side) => (side < 0 ? Math.min(from[k], to[k]) - reach : Math.max(from[k], to[k]) + reach);
+    const close = tables.filter(({ corners }) => corners.some(([x, y]) => x > near(0, -1) && x < near(0, 1) && y > near(1, -1) && y < near(1, 1)));
+    known.set(key, routeStringCables({
+      tables: close.length ? close : tables.slice(0, 1), continuous, sites, trenches, blocks, inverters: new Map([[0, from]]),
+      strings: [{ key: 'ac', inverter: 0, sides: ['positive'], positive: { ground: true, point: to }, negative: { point: to } }],
+    }).get('ac')?.positive || null);
+  }
+  const found = known.get(key);
+  return found && tidy([from, ...[...found].reverse(), to]);
+}
+
+export function aroundTables(routes, { tables, index, sites, trenches, blocks = [], continuous = false }) {
+  return routes.map((route) => {
+    if (route.points.length < 2) return route;
+    const own = clearOf(blocks, [route.points[0], route.points.at(-1)]);
+    const open = (p) => !index.at(p) && !own.some((ring) => insideRing(ring, p)) && (!sites.length || sites.some((ring) => holds(ring, p)));
+    const inTrench = ([a, b]) => trenches.some((line) => line.some((q, k) => k && [a, b].every((p) => segmentDistance(p, line[k - 1], q) < 0.3)));
+    let out = route;
+    for (const end of route.points.length > 2 ? [0, 1] : [0]) {
+      const flip = (line) => (end ? [...line].reverse() : line);
+      const line = flip(out.points), leg = line.slice(0, 2), rest = line.slice(1);
+      const direct = foreignMetres(leg, index, undefined, { along: true }) > 0.01;
+      if (!direct && inTrench(leg)) continue;
+      const targets = direct || line.length < 3 ? new Set([line[1], line.at(-1)]) : line.slice(1, -1).filter((p, i) => !i || open(p));
+      const under = (way) => underMetres(way, index, planLength([way.at(-1), line.at(-1)]) < 1e-6 ? 2 : 1);
+      const bad = (way, whole) => outsideMetres(way, sites) + insideMetres(way, own) + under(direct ? whole : way);
+      let least = bad(leg, line), best = null, wider = true;
+      for (const reach of [40, Infinity]) {
+        if (least <= 0.01 || !wider) break;
+        wider = false;
+        for (const to of targets) {
+          if (!direct && least <= 0.01) break;
+          const way = wayBetween(line[0], to, { tables, continuous, sites, trenches, blocks: own, reach });
+          if (!way) continue;
+          wider ||= under(tidy(way)) > 0.01;
+          const met = joinAt(way, rest) || (to === rest[0] && { way, rest: rest.slice(1) });
+          for (const joined of [met && (direct ? met : stopAt(met, line.at(-1))), direct && to === line.at(-1) && { way, rest: [] }]) {
+            if (!joined) continue;
+            const points = tidy([...joined.way, ...joined.rest]), metres = planLength(points), faults = bad(tidy(joined.way), points);
+            if (faults < least - 0.01 || (joined.rest.length && direct && best && faults < least + 0.01 && metres < best.metres - 0.01)) { best = { points, metres }; least = faults; }
+          }
+        }
+      }
+      if (best) out = { ...out, points: flip(best.points), metres: best.metres };
+    }
+    return out;
+  });
 }

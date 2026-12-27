@@ -200,7 +200,7 @@ export function drawElectricalOverlay(ctx, map, { data, focus, axis, draft, tren
   };
   const keyOf = ({ inverter, string }) => `${inverter}:${string}`;
   const isRun = ({ kind }) => kind === 'positive' || kind === 'negative';
-  const needsReview = ({ issue }) => issue === 'outside-site' || issue === 'crosses-table';
+  const needsReview = ({ issue }) => ['outside-site', 'crosses-block', 'crosses-table'].includes(issue);
   if (!detail) {
     ctx.globalAlpha = hasSelection ? REST : 1;
     const acRuns = data.acBundles || data.ac.filter((route) => !acActive(route));
