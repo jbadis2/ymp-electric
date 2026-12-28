@@ -111,7 +111,7 @@ export function drawSheet(dw, names, { info, legend, ratio, u, gridColor }) {
   const stamp = EDGE + BLOCK + STAMP;
   dw.line(names.FRAME, at(COLUMN_X, stamp), at(COLUMN_X + COLUMN, stamp));
   dw.text(names.TITLE, labels.stamp, at(COLUMN_X + 2, stamp - 3.1), 1.6 * u);
-  titleBlock(dw, names, at, u, { ...info, title: info.subtitle, project: info.title, scale: `1:${ratio}`, paper: 'A3', brand: 'YMP electric' }, labels);
+  titleBlock(dw, names, at, u, { ...info, title: info.subtitle, project: info.title, scale: `1:${ratio}`, paper: 'A3', brand: 'PlotVolt' }, labels);
   dw.members = null;
   groups.push({ name: names.FRAME, members });
 

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Σύνδεση · YMP Electric</title>
-  <meta name="description" content="Εργαλεία μελέτης φωτοβολταϊκών της YMP Electric.">
+  <title>Σύνδεση · PlotVolt</title>
+  <meta name="description" content="Εργαλεία μελέτης φωτοβολταϊκών του PlotVolt.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex">
@@ -42,12 +42,18 @@
 
   <main id="main" class="auth-main">
     <div class="auth-wrap">
-      <div class="auth-brand" role="img" aria-label="YMP Electric">
+      <div class="auth-brand" role="img" aria-label="PlotVolt">
         <svg class="auth-brand-mark" viewBox="0 0 64 64" aria-hidden="true">
           <defs><linearGradient id="ympStringGrad" gradientUnits="userSpaceOnUse" x1="0" y1="-26" x2="0" y2="26"><stop offset=".25"/><stop offset=".62"/><stop offset="1"/></linearGradient></defs>
           <path class="mark-line" transform="translate(32 32) rotate(-20)" d="M-12.5 -22.8H12.5A26 26 0 0 1 23.37 -11.4H-23.37A26 26 0 0 0 -26 0H26A26 26 0 0 1 23.37 11.4H-23.37A26 26 0 0 0 -12.5 22.8H12.5"/>
         </svg>
-        <span class="wordmark auth-wordmark" aria-hidden="true"><b>YMP</b>electric</span>
+        <span class="wordmark auth-wordmark" aria-hidden="true">
+          <svg class="wordmark-svg" viewBox="220 28 712 146" aria-hidden="true">
+            <defs><linearGradient id="plotvoltGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0"/><stop offset=".5"/><stop offset="1"/></linearGradient></defs>
+            <path fill="url(#plotvoltGrad)" d="M578 47.5A12 12 0 0 1 600 37.5L641 144.5L678.5 51C682 42 690 38 704 31.6Q709.5 29.5 707.5 35L657.5 160Q653 171.5 641 171.5T624.5 160Z"/>
+            <path fill="currentColor" d="M246.5 124.5V154c0 10-8.5 15-21 16.5q-3 .2-3-3V44a13 13 0 0 1 13-13H283a46.75 46.75 0 0 1 0 93.5ZM246.5 52.5V103H283a25.25 25.25 0 0 0 0-50.5ZM343.5 48c0-9 8-12.5 21-16.7q3.5-1.2 3.5 2.5V159a12.25 12.25 0 0 1-24.5 0ZM382.3 120a52.7 52.7 0 1 1 105.4 0a52.7 52.7 0 1 1 -105.4 0ZM404.8 120a30.2 30.2 0 1 0 60.4 0a30.2 30.2 0 1 0 -60.4 0ZM511 54c0-10 8.5-13 20-16.7q3.5-1.2 3.5 2.5V67.5h21.5a10 10 0 0 1 0 20h-21.5V134q0 15 14.5 15h10a11 11 0 0 1 0 22h-6c-27 0-42-14-42-40V87.5h-3.5a10 10 0 0 1 0-20h3.5ZM685.8 120a52.7 52.7 0 1 1 105.4 0a52.7 52.7 0 1 1 -105.4 0ZM708.3 120a30.2 30.2 0 1 0 60.4 0a30.2 30.2 0 1 0 -60.4 0ZM805.5 48c0-9 8-12.5 21-16.7q3.5-1.2 3.5 2.5V159a12.25 12.25 0 0 1-24.5 0ZM870.5 54c0-10 8.5-13 20-16.7q3.5-1.2 3.5 2.5V67.5h21.5a10 10 0 0 1 0 20h-21.5V134q0 15 14.5 15h10a11 11 0 0 1 0 22h-6c-27 0-42-14-42-40V87.5h-3.5a10 10 0 0 1 0-20h3.5Z"/>
+          </svg>
+        </span>
       </div>
 
       <section class="auth card" aria-labelledby="auth-title">
@@ -121,7 +127,7 @@
   </main>
 
   <footer class="footer auth-footer">
-    <p>© <span id="year"></span> YMP Electric</p>
+    <p>© <span id="year"></span> PlotVolt</p>
   </footer>
 </body>
 </html>

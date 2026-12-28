@@ -288,7 +288,7 @@ export function buildXlsx({ sheets, title = '', creator = '', date = new Date(),
 
   const app = XML_HEAD + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"'
     + ' xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
-    + `<Application>${xmlEscape(creator || 'YMP Electric')}</Application>`
+    + `<Application>${xmlEscape(creator || 'PlotVolt')}</Application>`
     + '<HeadingPairs><vt:vector size="2" baseType="variant"><vt:variant><vt:lpstr>Worksheets</vt:lpstr></vt:variant>'
     + `<vt:variant><vt:i4>${named.length}</vt:i4></vt:variant></vt:vector></HeadingPairs>`
     + `<TitlesOfParts><vt:vector size="${named.length}" baseType="lpstr">${named.map((s) => `<vt:lpstr>${xmlEscape(s.name)}</vt:lpstr>`).join('')}</vt:vector></TitlesOfParts>`

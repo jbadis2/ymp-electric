@@ -41,6 +41,9 @@ const stationMark = (w, h) => `<rect width="${r2(w)}" height="${r2(h)}" fill="${
   + `<rect x="${r2(w * COMPARTMENTS[0])}" width="${r2(w * COMPARTMENTS[1])}" height="${r2(h)}" fill="${SS.transformer}" stroke="${INK}" stroke-width="0.12"/>`;
 const brandMark = (cx, cy, diameter) => `<g transform="translate(${r2(cx)} ${r2(cy)}) scale(${(diameter / 59).toFixed(4)})">`
   + '<path transform="rotate(-20)" fill="none" stroke="url(#lySheetString)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" d="M-12.5 -22.8H12.5A26 26 0 0 1 23.37 -11.4H-23.37A26 26 0 0 0 -26 0H26A26 26 0 0 1 23.37 11.4H-23.37A26 26 0 0 0 -12.5 22.8H12.5"/></g>';
+const wordMark = (x, y, height) => `<g transform="translate(${r2(x)} ${r2(y)}) scale(${(height / 146).toFixed(5)}) translate(-220 -28)">`
+  + '<path fill="url(#lySheetVolt)" d="M578 47.5A12 12 0 0 1 600 37.5L641 144.5L678.5 51C682 42 690 38 704 31.6Q709.5 29.5 707.5 35L657.5 160Q653 171.5 641 171.5T624.5 160Z"/>'
+  + `<path fill="${INK}" d="M246.5 124.5V154c0 10-8.5 15-21 16.5q-3 .2-3-3V44a13 13 0 0 1 13-13H283a46.75 46.75 0 0 1 0 93.5ZM246.5 52.5V103H283a25.25 25.25 0 0 0 0-50.5ZM343.5 48c0-9 8-12.5 21-16.7q3.5-1.2 3.5 2.5V159a12.25 12.25 0 0 1-24.5 0ZM382.3 120a52.7 52.7 0 1 1 105.4 0a52.7 52.7 0 1 1 -105.4 0ZM404.8 120a30.2 30.2 0 1 0 60.4 0a30.2 30.2 0 1 0 -60.4 0ZM511 54c0-10 8.5-13 20-16.7q3.5-1.2 3.5 2.5V67.5h21.5a10 10 0 0 1 0 20h-21.5V134q0 15 14.5 15h10a11 11 0 0 1 0 22h-6c-27 0-42-14-42-40V87.5h-3.5a10 10 0 0 1 0-20h3.5ZM685.8 120a52.7 52.7 0 1 1 105.4 0a52.7 52.7 0 1 1 -105.4 0ZM708.3 120a30.2 30.2 0 1 0 60.4 0a30.2 30.2 0 1 0 -60.4 0ZM805.5 48c0-9 8-12.5 21-16.7q3.5-1.2 3.5 2.5V159a12.25 12.25 0 0 1-24.5 0ZM870.5 54c0-10 8.5-13 20-16.7q3.5-1.2 3.5 2.5V67.5h21.5a10 10 0 0 1 0 20h-21.5V134q0 15 14.5 15h10a11 11 0 0 1 0 22h-6c-27 0-42-14-42-40V87.5h-3.5a10 10 0 0 1 0-20h3.5Z"/></g>`;
 const looseEnd = (x, y) => cableStroke(`M${r2(x)} ${r2(y)}L${r2(x - 2)} ${r2(y + 1.7)}`, CABLE.ac)
   + `<circle cx="${r2(x - 2.4)}" cy="${r2(y + 2.05)}" r="0.55" fill="#fff" stroke="${SS.warn}" stroke-width="0.3"/>`;
 const planBox = (item) => {
@@ -250,7 +253,8 @@ export function renderSheet(d) {
   const clipRight = Math.min(map.x + map.w, P(clipEast, centreY)[0]), clipBottom = Math.min(map.y + map.h, P(centreX, clipSouth)[1]);
 
   o.push(`<defs><clipPath id="lyMapClip"><rect x="${r2(clipX)}" y="${r2(clipY)}" width="${r2(clipRight - clipX)}" height="${r2(clipBottom - clipY)}"/></clipPath>`
-    + '<linearGradient id="lySheetString" gradientUnits="userSpaceOnUse" x1="0" y1="-26" x2="0" y2="26"><stop offset=".25" stop-color="#a3d614"/><stop offset=".62" stop-color="#22b08c"/><stop offset="1" stop-color="#2a63d4"/></linearGradient></defs>');
+    + '<linearGradient id="lySheetString" gradientUnits="userSpaceOnUse" x1="0" y1="-26" x2="0" y2="26"><stop offset=".25" stop-color="#a3d614"/><stop offset=".62" stop-color="#22b08c"/><stop offset="1" stop-color="#2a63d4"/></linearGradient>'
+    + '<linearGradient id="lySheetVolt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a3d614"/><stop offset=".5" stop-color="#22b08c"/><stop offset="1" stop-color="#2a63d4"/></linearGradient></defs>');
   o.push(`<rect width="${W}" height="${H}" fill="#fff"/>`);
 
   o.push('<g clip-path="url(#lyMapClip)">');
@@ -499,7 +503,7 @@ export function renderSheet(d) {
     const mark = fs * 3.2;
     o.push(brandMark(c.x + pad + mark / 2, y + fs * 2.4, mark));
     const tx = c.x + pad + mark + fs * 1.1;
-    o.push(`<text x="${r2(tx)}" y="${r2(y + s * 0.52)}" font-family="${SANS}" font-size="${r2(fs * 1.75)}" fill="${INK}"><tspan font-weight="800">YMP</tspan><tspan font-weight="400">electric</tspan></text>`);
+    o.push(wordMark(tx, y + fs * 0.6, fs * 1.75));
     o.push(text(tx, y + s * 0.92, d.tx.sub, { fs: fs * 0.9, fill: GREY }));
     const y2 = y + s + 3;
     o.push(`<rect x="${r2(c.x + pad)}" y="${r2(y2)}" width="${r2(c.w - 2 * pad)}" height="0.9" fill="${LIME}"/>`);

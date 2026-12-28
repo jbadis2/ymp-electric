@@ -9,7 +9,7 @@ export function registerStrings(dict) {
 
 registerStrings({
   el: {
-    'meta.description': 'Εργαλεία μελέτης φωτοβολταϊκών της YMP Electric: απόσταση σειρών χωρίς σκίαση (pitch), διαστασιολόγηση πλαισίων, inverters και strings, και μονογραμμικό σχέδιο με εξαγωγή PDF και DXF.',
+    'meta.description': 'Εργαλεία μελέτης φωτοβολταϊκών του PlotVolt: απόσταση σειρών χωρίς σκίαση (pitch), διαστασιολόγηση πλαισίων, inverters και strings, και μονογραμμικό σχέδιο με εξαγωγή PDF και DXF.',
     'skip': 'Μετάβαση στο περιεχόμενο',
     'lang.aria': 'Γλώσσα',
     'tools.aria': 'Εργαλείο',
@@ -39,7 +39,7 @@ registerStrings({
     'auth.signout': 'Αποσύνδεση',
   },
   en: {
-    'meta.description': 'YMP Electric PV design tools: shade-free row spacing (pitch), sizing of modules, inverters and strings, and single-line diagrams with PDF and DXF export.',
+    'meta.description': 'PlotVolt PV design tools: shade-free row spacing (pitch), sizing of modules, inverters and strings, and single-line diagrams with PDF and DXF export.',
     'skip': 'Skip to content',
     'lang.aria': 'Language',
     'tools.aria': 'Tool',

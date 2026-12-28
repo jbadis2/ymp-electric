@@ -81,7 +81,7 @@ for (const sec of sections) {
 }
 
 const toolTitle = (id) => (id === HOME ? t('tool.home') : t(`tool.${id}`));
-const pageTitle = (id) => (id === HOME ? 'YMP Electric' : `${t(`tool.${id}`)} · YMP Electric`);
+const pageTitle = (id) => (id === HOME ? 'PlotVolt' : `${t(`tool.${id}`)} · PlotVolt`);
 
 function showTool(id) {
   if (id !== HOME && !(id in tools)) id = HOME;

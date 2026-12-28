@@ -1,6 +1,6 @@
 {
-  "name": "YMP Electric",
-  "short_name": "YMP Electric",
+  "name": "PlotVolt",
+  "short_name": "PlotVolt",
   "description": "PV design tools: row pitch and PV sizing.",
   "lang": "el",
   "start_url": "./",

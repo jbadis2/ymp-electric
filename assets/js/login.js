@@ -72,7 +72,7 @@ function renderTexts() {
   $('#auth-submit').textContent = t(view === 'signup' ? 'auth.submit.signup' : 'auth.submit.signin');
   const takesName = view === 'signin' && keyEnabled;
   $('#f-email-label').textContent = t(takesName ? 'auth.login' : 'auth.email');
-  document.title = `${t('auth.page')} · YMP Electric`;
+  document.title = `${t('auth.page')} · PlotVolt`;
 }
 
 function fieldError(input, key) {

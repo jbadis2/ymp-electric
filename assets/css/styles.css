@@ -133,13 +133,13 @@ html[data-tool="home"] .home-btn, html:not([data-tool]) .home-btn { display: non
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; color: inherit; text-decoration: none; }
 .brand-mark { width: 34px; height: 34px; flex: none; }
 .mark-line { fill: none; stroke: url(#ympStringGrad); stroke-width: 7; stroke-linejoin: round; stroke-linecap: round; }
-#ympStringGrad stop { stop-color: var(--mark-1); }
-#ympStringGrad stop:nth-child(2) { stop-color: var(--mark-2); }
-#ympStringGrad stop:nth-child(3) { stop-color: var(--mark-3); }
+#ympStringGrad stop, #plotvoltGrad stop { stop-color: var(--mark-1); }
+#ympStringGrad stop:nth-child(2), #plotvoltGrad stop:nth-child(2) { stop-color: var(--mark-2); }
+#ympStringGrad stop:nth-child(3), #plotvoltGrad stop:nth-child(3) { stop-color: var(--mark-3); }
 ::selection { background: var(--pop); color: var(--on-pop); }
 .brand-text { display: flex; flex-direction: column; min-width: 0; }
-.wordmark { font-size: 22px; font-weight: 300; letter-spacing: -0.02em; line-height: 1.1; color: var(--ink-2); }
-.wordmark b { font-weight: 700; letter-spacing: 0.01em; color: var(--ink); }
+.wordmark { display: flex; font-size: 22px; line-height: 1.1; color: var(--ink); }
+.wordmark-svg { display: block; height: 1em; width: 4.877em; }
 .brand-tag { font-size: 13px; color: var(--ink-3); }
 
 .top-actions { display: flex; gap: 8px; flex: none; margin-left: auto; }

@@ -224,12 +224,12 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, subs
   return `<?xml version="1.0" encoding="UTF-8"?>
 <COLLADA xmlns="${COLLADA}" xmlns:pv="${PVCOLLADA}" version="1.5.0">
 <asset>
-  <contributor><authoring_tool>YMP Electric PV Layout</authoring_tool><comments>${comments}</comments></contributor>
+  <contributor><authoring_tool>PlotVolt PV Layout</authoring_tool><comments>${comments}</comments></contributor>
   <coverage><geographic_location><longitude>${degrees(lon)}</longitude><latitude>${degrees(lat)}</latitude>
     <altitude mode="absolute">${scalar(altitude)}</altitude>
   </geographic_location></coverage>
   <created>${time}</created><modified>${time}</modified><unit meter="1" name="meter"/><up_axis>Z_UP</up_axis>
-  ${technique(`<pv:software><pv:source>YMP Electric PV Layout</pv:source><pv:target>PVsyst</pv:target></pv:software>
+  ${technique(`<pv:software><pv:source>PlotVolt PV Layout</pv:source><pv:target>PVsyst</pv:target></pv:software>
   <pv:project><pv:name>${name}</pv:name><pv:module_count>${moduleCount}</pv:module_count>
     <pv:table_count>${scene.length}</pv:table_count><pv:capacity_dc>${scalar(moduleCount * wp)}</pv:capacity_dc>
   </pv:project>

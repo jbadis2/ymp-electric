@@ -378,7 +378,7 @@ export function cableReportWorkbook(solution, project = {}) {
   }
   const stations = substationSheet(project.substations, footer, cable), storage = storageSheet(project.storage, footer), objects = objectSheet(project.storage, footer);
   return {
-    title, creator: 'YMP Electric', date,
+    title, creator: 'PlotVolt', date,
     sheets: [summary, dc.sheet, cables.sheet, inverters.sheet, ...(stations ? [stations] : []), ...(storage ? [storage] : []), ...(objects ? [objects] : []), trenches.sheet, assumptionSheet(schedule, footer)],
   };
 }
