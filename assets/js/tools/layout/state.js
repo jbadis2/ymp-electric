@@ -25,7 +25,7 @@ function ring(r) {
 }
 
 function parseSavedFill(value) {
-  const { origin, sites, zones, roads, params, stale, keep = [], junctions, grid, ground } = value || {};
+  const { origin, sites, zones, roads, params, stale, keep = [], junctions, grid, rules, ground } = value || {};
   const centre = point(origin);
   if (!centre || !Array.isArray(sites) || !sites.length || !Array.isArray(zones) || !Array.isArray(roads) || !params) return null;
   const boundaries = sites.map(ring), exclusions = zones.map(ring), access = roads.map(parseRoad);
@@ -46,6 +46,7 @@ function parseSavedFill(value) {
     ...(stations.length && { keep: stations }),
     ...(junctions === true && { junctions }),
     ...([true, 1, 2].includes(grid) && { grid }),
+    ...(rules === 2 && { rules }),
     ...(heights && { ground: heights }),
   };
 }
@@ -167,8 +168,8 @@ export function createStore(app) {
   }
 
   const undoStack = [], redoStack = [];
-  const fillState = ({ origin, sites, zones, roads, params, keep, junctions, grid, ground }) => ({
-    origin, sites, zones, roads, params, ...(keep && { keep }), ...(junctions && { junctions }), ...(grid && { grid }), ...(ground && { ground }),
+  const fillState = ({ origin, sites, zones, roads, params, keep, junctions, grid, rules, ground }) => ({
+    origin, sites, zones, roads, params, ...(keep && { keep }), ...(junctions && { junctions }), ...(grid && { grid }), ...(rules && { rules }), ...(ground && { ground }),
   });
   const geomState = (design = designOf(state)) => JSON.stringify({
     b: state.sites, z: state.zones, roads: state.roads, o: state.origin,

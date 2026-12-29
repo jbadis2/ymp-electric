@@ -237,6 +237,11 @@ export function renderSheet(d) {
     ...(d.electrical?.substations || []).filter(({ point }) => point).map((station) => substationRing(station, station.reach ?? station.clearance ?? 0)),
     ...(d.storage || []).map(({ corners }) => corners),
   ];
+  const sitesBox = mergeBounds(d.sites.flat().map(([lon, lat]) => { const [x, y] = lonLatToMerc(lon, lat); return [x, y, x, y]; }));
+  for (const quad of d.pv || []) {
+    const ring = [0, 2, 4, 6].map((i) => [quad[i], quad[i + 1]]);
+    if (sitesBox && ring.some(([x, y]) => x < sitesBox[0] || y < sitesBox[1] || x > sitesBox[2] || y > sitesBox[3])) extent.push(ring.map((point) => mercToLonLat(...point)));
+  }
   const [minX, minY, maxX, maxY] = projectBounds(extent, d.viewport, d.workArea);
   const centreX = (minX + maxX) / 2, centreY = (minY + maxY) / 2;
   const { east, north, toPlane } = planeAbout(centreX, centreY, d.origin);

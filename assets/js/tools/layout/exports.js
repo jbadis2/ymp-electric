@@ -9,7 +9,6 @@ import { createTerrain, heightFromProject, restingRoof, tableSurface } from './t
 import { terrainDesign } from './terrain-scene.js?v=__BUILD__';
 import { storageObjects } from './storage-report.js?v=__BUILD__';
 import { footing } from './object-solids.js?v=__BUILD__';
-import { spacingText } from './terrain-pitch.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
@@ -57,7 +56,7 @@ export function createExports(app) {
     if (s && p) {
       const g = tableGeom(p), fmt = (n) => F.int.format(n);
       add('ly.power', `${F.kwp.format(s.kwp)} kWp`);
-      add('ly.m.modules', `${fmt(s.modules)} × ${F.m0.format(p.wp)} Wp`);
+      add('ly.m.modules', `${fmt(s.modules)} × ${F.plain.format(p.wp)} Wp`);
       for (const status of app.layoutStatus()) add('ly.p.layoutStatus', status);
       add('ly.p.model', pr.model);
       const sizes = p.tableMode === 'row' ? [] : s.tableSizes;
@@ -66,7 +65,7 @@ export function createExports(app) {
       add('ly.x.layout', `${p.stack}${p.orient} · ${parts[0] ?? (p.tableMode === 'row' ? t('ly.rows') : '—')}${parts.length > 1 ? ' +' : ''}`);
       parts.slice(1).forEach((part, i) => add('', `${part}${i < parts.length - 2 ? ' +' : ''}`));
       add('ly.p.tiltaz', `${F.plain.format(p.tilt)}° / ${F.plain.format(p.azimuth)}°`);
-      const spacing = spacingText(p, g, app.layoutBase?.tables, F, app.fmtLen);
+      const spacing = app.spacingOf(p);
       add('ly.p.pitchgap', `${spacing.pitch} / ${spacing.gap}`);
       add('ly.m.gcr', spacing.gcr);
     }

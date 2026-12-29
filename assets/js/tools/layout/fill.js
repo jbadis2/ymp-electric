@@ -5,6 +5,7 @@ import { ringHolds } from './ring.js?v=__BUILD__';
 
 const D2R = Math.PI / 180;
 const EPS = 1e-7;
+export const HAIR = 2e-6;
 
 export const DEFAULTS = {
   modLen: 2.278,
@@ -585,7 +586,7 @@ function placeCustomRun({ a, b, sizes }, g, p, allowed, fits) {
   return best;
 }
 
-export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary], junctions = true, ground = null) {
+export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary], junctions = true, ground = null, { start = null, rules = 2 } = {}) {
   const g = tableGeom(p);
   const A = p.azimuth * D2R;
   const r = [Math.cos(A), -Math.sin(A)];
@@ -612,12 +613,15 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   const opt = p.align === 'opt' || p.align === 'custom';
   const packCustom = custom ? customPacker(allowed, g, p) : null;
   const minCols = minTableCols(p);
-  const phases = Math.min(24, Math.max(1, Math.ceil(p.pitch / 0.25)));
+  const offset = start === null ? 0 : (((start - vMin) % p.pitch) + p.pitch) % p.pitch;
+  const phases = start === null ? Math.min(24, Math.max(1, Math.ceil(p.pitch / 0.25))) : 1;
+  const phase = (k) => vMin + (start === null ? (p.pitch * k) / phases : p.pitch - offset < 1e-9 ? 0 : offset);
   const cands = [];
   const openAt = (v) => stripFree(v, v + g.a, outer, p.setback, zs, p.keepout);
   const clearOfRoads = (open, v) => (roadParts.length && open.length ? subtractRoads(open, v, v + g.a, roadParts) : open);
   const freeAt = (v) => clearOfRoads(openAt(v), v);
-  const fitsAt = (v) => (u1, u2) => boxFits([u1, v, u2, v + g.a], outer, p.setback, zs, p.keepout, roadParts);
+  const hair = rules < 2 ? 0 : HAIR;
+  const fitsAt = (v) => (u1, u2) => boxFits([u1 + hair, v + hair, u2 - hair, v + g.a - hair], outer, p.setback, zs, p.keepout, roadParts);
   const least = custom ? Math.min(...allowed.map((panels) => customWidth(panels, g, p))) : opt ? widthOf(g, p.gapMod, p.tableMode === 'row' ? 1 : minCols) : g.W;
   const spaced = (stretches) => keepGaps(stretches, {
     gap: p.tableMode === 'row' ? p.gapMod : p.gapTable, step: g.step, least, onColumns: !opt && p.align !== 'free',
@@ -641,7 +645,7 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   if (p.terrainPitch) return onTerrain();
   if (toRoads) return alongRoads();
   for (let k = 0; k < phases; k++) {
-    const v0 = vMin + (p.pitch * k) / phases;
+    const v0 = phase(k);
     const rows = rowsFrom(v0);
     let rough = 0;
     if (opt) {
@@ -655,7 +659,7 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
         }
         return { v: row.v, runs };
       });
-      cands.push({ rough, placed });
+      cands.push({ v0, rough, placed });
     } else {
       const u0 = p.align === 'free' ? 0 : bestColumnOffset(rows, g.W, g.step);
       const placed = rows.map((row) => {
@@ -663,7 +667,7 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
         rough += us.length;
         return { v: row.v, us };
       });
-      cands.push({ rough, placed });
+      cands.push({ v0, rough, placed });
     }
     if (p.pitch / phases < 1e-9) break;
   }
@@ -685,10 +689,10 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
       }
       return { v: row.v, items };
     });
-    if (!best || count > best.count) best = { count, placed };
+    if (!best || count > best.count) best = { count, placed, v0: c.v0 };
   }
 
-  return build(best.placed);
+  return { ...build(best.placed), start: best.v0 };
 
   function build(placedRows) {
     const tables = [];
@@ -759,7 +763,7 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
     const columnsFrom = (v0) => (opt || p.align === 'free' ? 0 : bestColumnOffset(rowsFrom(v0), g.W, g.step));
     let base = null;
     const starts = Array.from({ length: phases }, (_, k) => {
-      const v0 = vMin + (p.pitch * k) / phases, u0 = columnsFrom(v0);
+      const v0 = phase(k), u0 = columnsFrom(v0);
       return { v0, u0, rough: total(rowsAt(v0, u0, false)) };
     }).sort((x, y) => y.rough - x.rough);
     for (const { v0, u0 } of starts.slice(0, 3)) {
@@ -814,14 +818,14 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   }
 
   function onTerrain() {
-    const spacing = ground && terrainSpacing(ground, p, g, toXY);
+    const spacing = ground && terrainSpacing(ground, p, g, toXY, rules);
     if (!spacing) return empty;
     const place = ({ v0, u0 }, exact) => {
       const placed = spacing({ v0, vMax, exact, itemsAt: (v, precise) => itemsAt(v, u0, precise), width: ({ c }) => widthOf(g, p.gapMod, c) });
       return { placed, count: placed.reduce((sum, { items }) => sum + panelsOf(items), 0) };
     };
     const starts = Array.from({ length: phases }, (_, k) => {
-      const v0 = vMin + (p.pitch * k) / phases;
+      const v0 = phase(k);
       const start = { v0, u0: opt || p.align === 'free' ? 0 : bestColumnOffset(rowsFrom(v0), g.W, g.step) };
       return { ...start, rough: place(start, false).count };
     }).sort((x, y) => y.rough - x.rough);
@@ -830,7 +834,11 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
       const result = place(start, true);
       if (!top || result.count > top.count) top = result;
     }
-    return build(top.placed);
+    const placed = build(top.placed);
+    if (rules < 2 || p.align !== 'opt') return placed;
+    const columns = fill(boundary, zones, { ...p, align: 'grid' }, roads, roadBoundaries, junctions, ground, { rules });
+    const panels = ({ tables }) => tables.reduce((sum, { modules }) => sum + modules.length, 0);
+    return panels(columns) > panels(placed) ? columns : placed;
   }
 }
 

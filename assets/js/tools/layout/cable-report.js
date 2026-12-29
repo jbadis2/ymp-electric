@@ -235,7 +235,7 @@ function assumptionSheet(schedule, footer) {
   line('ly.el.xlsx.a.acType', text(s.acType || '—'), 'ly.el.xlsx.a.type.x');
   section('ly.el.xlsx.sec.project');
   line('ly.el.xlsx.a.h0', metres(g.mountHeight), 'ly.el.xlsx.a.project.x');
-  line('ly.el.xlsx.a.tilt', { v: g.tilt, s: cellStyle('data', 'text', { numFmt: '0.#"°"', h: 'right' }) }, 'ly.el.xlsx.a.project.x');
+  line('ly.el.xlsx.a.tilt', { v: g.tilt, s: cellStyle('data', 'text', { numFmt: 'General"°"', h: 'right' }) }, 'ly.el.xlsx.a.project.x');
   section('ly.el.xlsx.sec.constants');
   line('ly.el.xlsx.a.snake', { v: c.snake, s: cellStyle('data', 'pct', { h: 'right' }) });
   line('ly.el.xlsx.a.boxEdge', metres(c.boxEdge));

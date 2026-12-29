@@ -58,7 +58,7 @@ export function addTables(kit, terrain, design, overlay) {
       if (detailed) skirt(kit, surface, plane.up, rgb);
     });
 
-    const complete = active.length === table.modules.length;
+    const complete = active.length === table.modules.length && active.length % table.cols === 0;
     if (complete) {
       const outline = table.corners.map(onTable);
       if (!detailed) skirt(kit, outline, plane.up, glass);

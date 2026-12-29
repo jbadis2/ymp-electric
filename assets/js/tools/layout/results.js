@@ -1,8 +1,9 @@
 import { landArea, localFrame, lonLatToMerc, planFrame, mercToLonLat, wgsToEgsa } from './geo.js?v=__BUILD__';
 import {
-  DEFAULTS, LIMITS, autoPitch, parseTableSizes, validate, tableGeom, selfIntersects, sitesOverlap, fill,
+  DEFAULTS, LIMITS, autoPitch, parseTableSizes, validate, tableGeom, selfIntersects, sitesOverlap,
   carryRemoved, summary, tableBreakdown, edgeLengths,
 } from './fill.js?v=__BUILD__';
+import { fillSites } from './fill-sites.js?v=__BUILD__';
 import { assignIds, fitChecker, applyEdits, hasEdits, findConflicts, closeTables, emptyEdits } from './edit.js?v=__BUILD__';
 import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { parseRoad } from './roads.js?v=__BUILD__';
@@ -107,6 +108,7 @@ export function createResults(app) {
     return gone;
   }
   function afterEdit() {
+    checkEdits();
     renderResults();
     map.redraw();
     save();
@@ -146,8 +148,8 @@ export function createResults(app) {
     if (lastParams) {
       const g = tableGeom(p);
       let dimensions = fmtLen(g.a);
-      if (p.align === 'custom') dimensions = t('ly.tableSizes.dims', { sizes: formatSizes(p.tableSizes), wp: F.m0.format(p.wp), depth: fmtLen(g.a) });
-      else if (p.tableMode === 'table') dimensions = `${g.cols * p.stack} × ${F.m0.format(p.wp)} Wp · ${F.m2.format(g.W)} × ${F.m2.format(g.a)} m`;
+      if (p.align === 'custom') dimensions = t('ly.tableSizes.dims', { sizes: formatSizes(p.tableSizes), wp: F.plain.format(p.wp), depth: fmtLen(g.a) });
+      else if (p.tableMode === 'table') dimensions = `${g.cols * p.stack} × ${F.plain.format(p.wp)} Wp · ${F.m2.format(g.W)} × ${F.m2.format(g.a)} m`;
       out.dims.textContent = `${p.stack}${p.orient} · ${dimensions}`;
       if (p.pitch < g.a - 1e-9) lastError = t('ly.err.pitch', { a: fmtLen(g.a) });
     } else out.dims.textContent = '—';
@@ -172,7 +174,8 @@ export function createResults(app) {
       const keep = fillKeepouts(state.manualElectrical.substations, p.keepout);
       const junctions = !restoring || app.linkJunctions === true;
       const grid = !restoring || app.linkGrid === true ? 2 : null;
-      const source = { ...fillGeometry(state), ...(grid && { grid }), params: p, ...(keep.length && { keep }) };
+      const rules = !restoring || app.linkRules === true ? 2 : null;
+      const source = { ...fillGeometry(state), ...(grid && { grid }), ...(rules && { rules }), params: p, ...(keep.length && { keep }) };
       if (!p.terrainPitch) placeTables(source, grid ? siteLocal : localSites(source), junctions);
       else if (ground?.key === groundPlace()?.key) placeTables({ ...source, grid: 2, ground: { ...ground.value, latitude: lat } }, siteLocal, true);
       else awaitsGround = restoring;
@@ -184,7 +187,7 @@ export function createResults(app) {
       if (ok) recompute(true);
       else if (ok === false) { state.filled = false; save(); changed(); }
     });
-    if (restoring) app.linkJunctions = app.linkGrid = false;
+    if (restoring) app.linkJunctions = app.linkGrid = app.linkRules = false;
     if (restoring && !app.layout && !awaitsGround) state.filled = false;
     if (!state.filled) state.fill = null;
     if (doFill && lastError && app.layout) app.stale = true;
@@ -236,8 +239,7 @@ export function createResults(app) {
     const heights = source.ground ? { terrain: unpackGround(source.ground), latitude: source.ground.latitude } : null;
     const candidates = [];
     let geom = null;
-    sites.forEach((site, si) => {
-      const r = fill(site, zones, p, roads, sites, junctions, heights);
+    fillSites(sites, zones, p, roads, junctions, heights, source.rules ?? 1).forEach((r, si) => {
       geom = r.geom;
       for (const tb of r.tables) candidates.push({ ...tb, row: `${si}:${tb.row}` });
     });
@@ -275,6 +277,7 @@ export function createResults(app) {
     app.layoutBase = { tables: candidates, geom, frame: f, params: p, fits, onRoad };
     app.layout = buildLayout(app.layoutBase);
     state.removed = carryRemoved(state.removed, app.layout.placed, previous);
+    checkEdits();
     lastTables = app.layout.placed;
     state.fill = { ...structuredClone(source), ...(roads.length && junctions && { junctions: true }) };
     state.filled = true;
@@ -323,13 +326,21 @@ export function createResults(app) {
         moduleByRef.set(manualModuleKey(ref), mod);
       }
     }
-    const conflicts = findConflicts(tables, editedIds, lb.fits);
-    for (const { id } of tables) if (lb.onRoad.has(id) && !editedIds.has(id)) conflicts.add(id);
     return {
       placed: edited.tables,
-      result: { tables, geom: lb.geom }, mods, tabs, tq, frame: f, params: lb.params, moduleByRef, conflicts, blocked,
-      close: closeTables(tables, editedIds, lb.params, lb.geom.a),
+      result: { tables, geom: lb.geom }, mods, tabs, tq, frame: f, params: lb.params, moduleByRef, blocked,
+      ...editIssues(lb, tables, editedIds), editedIds,
     };
+  }
+  const shown = (tables) => (state.removed.size ? tables.filter(({ modules }) => modules.some(({ key }) => !state.removed.has(key))) : tables);
+  function editIssues(lb, tables, editedIds) {
+    const present = shown(tables), conflicts = findConflicts(present, editedIds, lb.fits);
+    for (const { id } of present) if (lb.onRoad.has(id) && !editedIds.has(id)) conflicts.add(id);
+    return { conflicts, close: closeTables(present, editedIds, lb.params, lb.geom.a) };
+  }
+  function checkEdits() {
+    const { layout, layoutBase } = app;
+    if (layout && layoutBase) Object.assign(layout, editIssues(layoutBase, layout.result.tables, layout.editedIds));
   }
   function rebuildLayout() {
     if (!app.layout || !app.layoutBase) return;
@@ -396,7 +407,7 @@ export function createResults(app) {
   function spacingOf(p) {
     if (!p.terrainPitch) return spacingText(p, tableGeom(p), [], F, fmtLen);
     const fillParams = app.layout?.params;
-    return fillParams?.terrainPitch ? spacingText(fillParams, app.layout.result.geom, app.layoutBase.tables, F, fmtLen) : spacingText(p, tableGeom(p), [], F, fmtLen);
+    return fillParams?.terrainPitch ? spacingText(fillParams, app.layout.result.geom, shown(app.layout.result.tables), F, fmtLen) : spacingText(p, tableGeom(p), [], F, fmtLen);
   }
   const pitchRange = () => (state.terrainPitch && app.layout?.params.terrainPitch ? spacingOf(app.layout.params).range : '');
 
@@ -412,7 +423,7 @@ export function createResults(app) {
     const tableCapacity = !sizes ? '' : s.tableSizes.length === 1 ? ` × ${F.int.format(s.tableSizes[0][0])}` : ` (${sizes})`;
     return [
       t('ly.x.title'),
-      `${F.kwp.format(s.kwp)} kWp · ${F.int.format(s.modules)} × ${F.m0.format(p.wp)} Wp`,
+      `${F.kwp.format(s.kwp)} kWp · ${F.int.format(s.modules)} × ${F.plain.format(p.wp)} Wp`,
       `${t('ly.x.layout')}: ${p.stack}${p.orient} · ${p.tableMode === 'row' ? t('ly.rows') : tableCount + tableCapacity} · β ${F.plain.format(p.tilt)}° · ${t('ly.azimuth')} ${F.plain.format(p.azimuth)}°`,
       `${t('ly.x.pitch')} ${spacingOf(p).pitch} · GCR ${spacingOf(p).gcr} · ${t('ly.x.site')} ${siteLocal ? fmtArea(siteLocal.area) : '—'}`,
       app.stamp(),
@@ -453,7 +464,7 @@ export function createResults(app) {
     if (state.zones.length) rows.push([t('ly.x.zones'), F.int.format(state.zones.length)]);
     if (state.roads.length) rows.push([t('ly.p.roads'), F.int.format(state.roads.length)]);
     rows.push([t('ly.power'), s ? `${F.kwp.format(s.kwp)} kWp` : dash]);
-    rows.push([t('ly.m.modules'), s && p ? `${F.int.format(s.modules)} × ${F.m0.format(p.wp)} Wp` : dash]);
+    rows.push([t('ly.m.modules'), s && p ? `${F.int.format(s.modules)} × ${F.plain.format(p.wp)} Wp` : dash]);
     for (const status of layoutStatus()) rows.push([t('ly.p.layoutStatus'), status]);
     if (pr.model) rows.push([t('ly.p.model'), pr.model]);
     if (p) {
@@ -525,6 +536,6 @@ export function createResults(app) {
 
   return {
     refreshElectrical, electricalSolutionFor, roadSnapsWithout, cancelCalc, schedule, siteChanged, afterEdit, recompute,
-    pitchRange, restoreLayout, rebuildLayout, summaryLines, layoutStatus, sheetData, substationRows,
+    spacingOf, pitchRange, restoreLayout, rebuildLayout, summaryLines, layoutStatus, sheetData, substationRows,
   };
 }

@@ -15,7 +15,7 @@ const EDITS_MAX = 6000;
 export function createShare(app) {
   const { $, F, projectDefaults, state, siteCentre } = app;
 
-  const ringStr = (r) => r.map(([lon, lat]) => `${lon.toFixed(10)},${lat.toFixed(10)}`).join(';');
+  const ringStr = (r) => r.map(([lon, lat]) => `${lon},${lat}`).join(';');
   const sameSites = (a, b) => a.length === b.length && a.every((r, i) => r.length === b[i].length
     && r.every((p, j) => p.every((v, k) => Math.abs(v - b[i][j][k]) < 1.01e-7)));
   const parseRing = (s) => {
@@ -34,13 +34,13 @@ export function createShare(app) {
     return parseRoad({ points, width, offset, ...(shift !== undefined && { shift }), ...(dims.length === 4 && { closed: true }) });
   };
   const stationStr = ({ point, length, width, rotation, kva, clearance, height }) =>
-    [point[0].toFixed(10), point[1].toFixed(10), length, width, rotation, kva, clearance, height].join(',');
+    [point[0], point[1], length, width, rotation, kva, clearance, height].join(',');
   const parseStations = (s) => String(s || '').split('|').map((item, id) => {
     const [lon, lat, length, width, rotation, kva, clearance, height] = item.split(',').map(Number);
     return { id, point: [lon, lat], length, width, rotation, kva, clearance, height };
   });
   const storageStr = ({ type, point, length, width, height, rotation, name, option }) =>
-    [type, point[0].toFixed(10), point[1].toFixed(10), length, width, height, rotation,
+    [type, point[0], point[1], length, width, height, rotation,
       ...(name || option ? [(name || '').replace(/[%,|]/g, encodeURIComponent)] : []), ...(option ? [option] : [])].join(',');
   const decoded = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
   const parseSharedStorage = (s) => parseStorage(String(s || '').split('|').map((item, id) => {
@@ -85,18 +85,16 @@ export function createShare(app) {
     if (state.zones.length) p.set('zones', state.zones.map(ringStr).join('|'));
     if (state.roads.length) p.set('roads', state.roads.map(roadStr).join('|'));
     if (state.filled && state.fill?.junctions) p.set('rj', '1');
-    if (state.filled && state.fill?.grid) p.set('g', '1');
+    if (state.filled && state.fill?.grid) p.set('g', state.fill.rules === 2 ? '2' : '1');
+    if (state.filled && state.origin) p.set('o', state.origin.join(','));
     if (state.manualElectrical.substations.length) p.set('ss', state.manualElectrical.substations.map(stationStr).join('|'));
     if (state.storage.length) p.set('st', state.storage.map(storageStr).join('|'));
     const edits = editsText();
-    if (edits && edits.length <= EDITS_MAX) {
-      p.set('ed', edits);
-      p.set('o', state.origin.map((v) => v.toFixed(12)).join(','));
-    }
+    if (edits && edits.length <= EDITS_MAX) p.set('ed', edits);
     return p;
   }
-  const design = (p) => [...p].filter(([key]) => !['tool', 'lang', 'v', 'bm', 'site', 'sites', 'rj', 'g'].includes(key))
-    .map((pair) => pair.join('=')).sort().join('&');
+  const design = (p) => [...p].filter(([key]) => !['tool', 'lang', 'v', 'bm', 'site', 'sites', 'rj', 'g', 'o'].includes(key))
+    .map(([key, text]) => `${key}=${text.replace(/-?\d+\.\d{10,}/g, (n) => Number(n).toFixed(10))}`).sort().join('&');
   const linkDialog = $?.('#ly-link-dialog');
   let linked = null;
   linkDialog?.addEventListener('close', () => {
@@ -159,19 +157,21 @@ export function createShare(app) {
     state.mountHeight = heightFromProject(parseNum(p.get('h3d')));
     state.origin = siteCentre(sites[0]);
     const origin = (p.get('o') || '').split(',').map(Number);
-    if (p.has('ed') && origin.length === 2 && Math.abs(origin[0]) <= 180 && Math.abs(origin[1]) <= 85) {
+    const placed = origin.length === 2 && Math.abs(origin[0]) <= 180 && Math.abs(origin[1]) <= 85;
+    if (placed) state.origin = origin;
+    if (p.has('ed') && placed) {
       try {
         const { removed, ...edits } = JSON.parse(p.get('ed'));
         state.edits = parseEdits(edits);
         state.removed = new Set(Array.isArray(removed) ? removed.filter((key) => typeof key === 'string') : []);
-        state.origin = origin;
       } catch { }
     }
     const roads = p.has('roads') ? p.get('roads').split('|').map(parseSharedRoad) : [];
     state.roads = roads.filter(Boolean);
     state.filled = p.get('f') === '1' && state.roads.length === roads.length;
     app.linkJunctions = p.get('rj') === '1';
-    app.linkGrid = p.get('g') === '1';
+    app.linkGrid = ['1', '2'].includes(p.get('g'));
+    app.linkRules = p.get('g') === '2';
     if (p.has('zones')) state.zones = (p.get('zones') || '').split('|').map(parseRing).filter(Boolean);
     if (p.has('ss')) state.manualElectrical = parseManualElectrical({ v: 1, substations: parseStations(p.get('ss')) });
     if (p.has('st')) state.storage = parseSharedStorage(p.get('st'));

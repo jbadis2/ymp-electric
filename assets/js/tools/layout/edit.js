@@ -1,4 +1,4 @@
-import { boxFits } from './fill.js?v=__BUILD__';
+import { HAIR, boxFits } from './fill.js?v=__BUILD__';
 import { roadExclusions } from './road-junctions.js?v=__BUILD__';
 
 const D2R = Math.PI / 180;
@@ -187,7 +187,7 @@ export function fitChecker(sites, zones, p, roads = [], junctions = true) {
   });
   return (corners) => {
     const box = bbox(corners.map(toUV));
-    const e = 1e-6;
+    const e = HAIR;
     const inner = [box[0] + e, box[1] + e, box[2] - e, box[3] - e];
     return outers.some((o) => boxFits(inner, o, p.setback, zs, p.keepout, roadParts));
   };
