@@ -1,6 +1,6 @@
 import { TERRAIN_VERTEX_BYTES } from './scene-kit.js?v=__BUILD__';
 import { cameraFrame, fitted, seenBlock, shadowFrame } from './terrain-camera.js?v=__BUILD__';
-import { LIGHTING, LIGHT_UNIFORMS, MEADOW, MOODS, NOISE, SKY } from './shader-common.js?v=__BUILD__';
+import { LIGHTING, LIGHT_UNIFORMS, MEADOW, MOOD, NOISE, SKY } from './shader-common.js?v=__BUILD__';
 import { GROUND_SURFACES } from './shader-ground.js?v=__BUILD__';
 import { PANEL_SURFACES } from './shader-panels.js?v=__BUILD__';
 import { EQUIPMENT_SURFACES } from './shader-equipment.js?v=__BUILD__';
@@ -181,7 +181,7 @@ export function terrainRenderer(canvas) {
   };
   const faces = gl.createBuffer(), edges = gl.createBuffer();
   let meadow = null;
-  let shadow = null, scene = null, mood = MOODS.dark, painted = null, contours = null;
+  let shadow = null, scene = null, painted = null, contours = null;
   let last = null, part = BASE_PART, busy = null;
   let { width, height } = canvas.getBoundingClientRect();
   function resize(w, h) { width = w; height = h; }
@@ -231,7 +231,7 @@ export function terrainRenderer(canvas) {
   }
 
   function paintSky() {
-    if (!film || (painted?.mood === mood && painted.sun === scene.sun)) return;
+    if (!film || (painted && painted.sun === scene.sun)) return;
     const W = 2048, H = 1024, pass = nature.sky;
     if (!painted) {
       painted = { texture: gl.createTexture(), target: gl.createFramebuffer() };
@@ -241,13 +241,13 @@ export function terrainRenderer(canvas) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, painted.target);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, painted.texture, 0);
     }
-    Object.assign(painted, { mood, sun: scene.sun });
+    Object.assign(painted, { sun: scene.sun });
     gl.bindFramebuffer(gl.FRAMEBUFFER, painted.target);
     gl.viewport(0, 0, W, H);
     gl.useProgram(pass.program);
     lightOf(pass);
-    gl.uniform3fv(pass.at('clouds'), mood.clouds);
-    gl.uniform3fv(pass.at('shade'), mood.shade);
+    gl.uniform3fv(pass.at('clouds'), MOOD.clouds);
+    gl.uniform3fv(pass.at('shade'), MOOD.shade);
     whole(() => gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, 1));
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     bind('panorama', painted.texture);
@@ -262,7 +262,7 @@ export function terrainRenderer(canvas) {
   }
   function lightOf(pass) {
     gl.uniform3fv(pass.at('sun'), scene.sunNow || scene.sun);
-    for (const name of ['sunlight', 'skylight', 'bounce', 'horizon', 'zenith', 'glow']) gl.uniform3fv(pass.at(name), mood[name]);
+    for (const name of ['sunlight', 'skylight', 'bounce', 'horizon', 'zenith', 'glow']) gl.uniform3fv(pass.at(name), MOOD[name]);
   }
 
   function dropMeadow() {
@@ -374,9 +374,9 @@ export function terrainRenderer(canvas) {
     lightOf(pass);
     shadowsOf(pass, skyward);
     gl.uniform3fv(pass.at('camera'), camera);
-    gl.uniform3fv(pass.at('floor_'), mood.floor);
-    gl.uniform3fv(pass.at('wall'), mood.wall);
-    gl.uniform3fv(pass.at('above'), mood.above);
+    gl.uniform3fv(pass.at('floor_'), MOOD.floor);
+    gl.uniform3fv(pass.at('wall'), MOOD.wall);
+    gl.uniform3fv(pass.at('above'), MOOD.above);
     gl.uniform4f(pass.at('block'), scene.width / 2, scene.height / 2, scene.low, Math.hypot(scene.width, scene.height) / 2);
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
@@ -451,7 +451,7 @@ export function terrainRenderer(canvas) {
     if (film && film.openMoving(...size)) {
       paint(frame, clearance, size);
       film.closeMoving();
-      film.show(w, h, mood.exposure, 0);
+      film.show(w, h, MOOD.exposure, 0);
       last = { view: { ...view }, clearance, w, h };
     } else {
       gl.viewport(0, 0, w, h);
@@ -477,7 +477,7 @@ export function terrainRenderer(canvas) {
     paint(frame, clearance, [w, h], [(ju * 2 - 1) / w, (jv * 2 - 1) / h], skyward);
     film.closeStill();
     scene.sunNow = null;
-    film.show(w, h, mood.exposure, Math.min(1, film.count / 14) ** 1.5);
+    film.show(w, h, MOOD.exposure, Math.min(1, film.count / 14) ** 1.5);
     busy = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     return film.count < PASSES;
@@ -488,7 +488,6 @@ export function terrainRenderer(canvas) {
   }
   const fit = (view, clearance) => (scene ? fitted(view, scene, clearance, width, height, scene.plot) : view);
   const frameOf = (view, clearance) => (scene && width && height ? cameraFrame(view, scene, clearance, width, height) : null);
-  function setTheme(name) { mood = MOODS[name] || MOODS.dark; }
   function setContours(lines) { contours = lines; }
   function destroy() {
     last = null;
@@ -505,5 +504,5 @@ export function terrainRenderer(canvas) {
     for (const texture of Object.values(textures)) gl.deleteTexture(texture);
     for (const pass of Object.values(passes)) gl.deleteProgram(pass.program);
   }
-  return { setScene, setTheme, setContours, resize, draw, refine, pace, fit, frameOf, destroy };
+  return { setScene, setContours, resize, draw, refine, pace, fit, frameOf, destroy };
 }

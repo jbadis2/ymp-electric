@@ -1,9 +1,7 @@
 const PARK = 'park';
 const root = document.documentElement;
-const dark = matchMedia('(prefers-color-scheme: dark)');
 const hover = matchMedia('(hover: hover)');
-const light = () => (root.dataset.theme || (dark.matches ? 'dark' : 'light')) === 'light';
-const src = (name) => `assets/img/home/${name}-${light() ? 'day' : 'dusk'}.webp?v=${root.dataset.build}`;
+const src = (name) => `assets/img/home/${name}-dusk.webp?v=${root.dataset.build}`;
 
 export function initHome() {
   try { sessionStorage.removeItem('ymp:menu'); } catch { }
@@ -27,7 +25,6 @@ export function initHome() {
   };
   pics.get(PARK).addEventListener('load', views);
   const sync = () => {
-    if (root.classList.contains('is-light') !== light()) root.classList.toggle('is-light', light());
     if (root.dataset.tool === 'home') { load(PARK); load(shown); }
   };
 
@@ -44,10 +41,10 @@ export function initHome() {
     c.addEventListener('pointerleave', () => point(PARK, 160));
     c.addEventListener('blur', () => point(PARK, 160));
   }
-  new MutationObserver((changes) => {
-    if (changes.some((m) => m.attributeName === 'data-tool')) { clearTimeout(timer); show(PARK); }
+  new MutationObserver(() => {
+    clearTimeout(timer);
+    show(PARK);
     sync();
-  }).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-tool'] });
-  dark.addEventListener('change', sync);
+  }).observe(root, { attributes: true, attributeFilter: ['data-tool'] });
   sync();
 }

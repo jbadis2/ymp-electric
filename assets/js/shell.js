@@ -6,7 +6,6 @@ import { createLayoutTool } from './tools/layout/app.js?v=__BUILD__';
 import { initHome } from './home.js?v=__BUILD__';
 
 const LANG_KEY = 'ymp:lang';
-const THEME_KEY = 'ymp:theme';
 const HOME = 'home';
 
 const FACTORIES = {
@@ -37,19 +36,6 @@ function initialLang() {
   return (navigator.language || '').toLowerCase().startsWith('el') ? 'el' : 'en';
 }
 setLang(initialLang());
-
-function applyTheme(th) {
-  if (th === 'light' || th === 'dark') document.documentElement.dataset.theme = th;
-  else delete document.documentElement.dataset.theme;
-}
-const currentTheme = () => document.documentElement.dataset.theme
-  || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-try { applyTheme(localStorage.getItem(THEME_KEY)); } catch { }
-$('#btn-theme').addEventListener('click', () => {
-  const next = currentTheme() === 'dark' ? 'light' : 'dark';
-  applyTheme(next);
-  try { localStorage.setItem(THEME_KEY, next); } catch { }
-});
 
 const sections = [...document.querySelectorAll('.tool[data-tool]')];
 const tools = {};

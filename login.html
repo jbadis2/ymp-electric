@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="el" data-build="__BUILD__" data-theme="dark" class="auth-checking">
+<html lang="el" data-build="__BUILD__" class="auth-checking">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,7 +17,6 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
   <link rel="stylesheet" href="assets/css/styles.css?v=__BUILD__">
   <link rel="stylesheet" href="assets/css/auth.css?v=__BUILD__">
-  <script src="assets/js/login-theme.js?v=__BUILD__"></script>
   <script src="assets/js/firebase-config.js?v=__BUILD__"></script>
   <script src="assets/js/access-key.js?v=__BUILD__"></script>
   <script type="module" src="assets/js/login.js?v=__BUILD__"></script>
@@ -25,8 +24,7 @@
 </head>
 <body class="auth-page">
   <div class="auth-film" aria-hidden="true">
-    <div class="auth-scene is-dusk"><video muted loop playsinline autoplay preload="none" disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true"></video></div>
-    <div class="auth-scene is-day"><video muted loop playsinline autoplay preload="none" disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true"></video></div>
+    <div class="auth-scene"><video muted loop playsinline autoplay preload="none" disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true"></video></div>
   </div>
 
   <header class="auth-top">
@@ -34,10 +32,6 @@
       <button type="button" data-lang="el" lang="el">EL</button>
       <button type="button" data-lang="en" lang="en">EN</button>
     </div>
-    <button type="button" class="btn icon" id="btn-theme" data-i18n-aria="theme.aria">
-      <svg viewBox="0 0 24 24" aria-hidden="true" class="i-moon"><path d="M19 15.8A8.5 8.5 0 1 1 10.2 3.6A9.6 9.6 0 0 0 19 15.8z"/></svg>
-      <svg viewBox="0 0 24 24" aria-hidden="true" class="i-sun"><path d="M12 4.6V2M18.4 8.3l2.3-1.3M18.4 15.7l2.3 1.3M12 19.4V22M5.6 15.7l-2.3 1.3M5.6 8.3L3.3 7M7.8 12a4.2 4.2 0 1 0 8.4 0a4.2 4.2 0 1 0-8.4 0z"/></svg>
-    </button>
   </header>
 
   <main id="main" class="auth-main">

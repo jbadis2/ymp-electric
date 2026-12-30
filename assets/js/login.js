@@ -7,7 +7,6 @@ import {
 import { createFartPlayer } from './fart-sound.js?v=__BUILD__';
 
 const LANG_KEY = 'ymp:lang';
-const THEME_KEY = 'ymp:theme';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
 
@@ -21,13 +20,6 @@ function initialLang() {
   return (navigator.language || '').toLowerCase().startsWith('el') ? 'el' : 'en';
 }
 setLang(initialLang());
-
-$('#btn-theme').addEventListener('click', () => {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = next;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'dark' ? '#0a0b0a' : '#f4f5f2');
-  try { localStorage.setItem(THEME_KEY, next); } catch { }
-});
 
 const form = $('#auth-form');
 const resetForm = $('#reset-form');

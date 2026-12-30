@@ -2,30 +2,19 @@
   position: relative; display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh;
   background: #17211f;
 }
-:root[data-theme="light"] .auth-page { --ink-3: #62695f; background: #c9d8e4; }
 
 .auth-film { position: fixed; inset: 0; height: 100vh; height: 100lvh; z-index: -1; overflow: hidden; pointer-events: none; }
-.auth-scene { position: absolute; inset: 0; background: center / cover no-repeat; }
-.auth-scene.is-dusk { background-color: #17211f; }
-.auth-scene.is-day { background-color: #c9d8e4; opacity: 0; transition: opacity .7s ease; }
-:root[data-theme="light"] .auth-scene.is-day { opacity: 1; }
-:root[data-theme="dark"] .auth-scene.is-dusk, .auth-scene.is-dusk.is-ready { background-image: url("../img/login/park-dusk.webp"); }
-:root[data-theme="light"] .auth-scene.is-day, .auth-scene.is-day.is-ready { background-image: url("../img/login/park-day.webp"); }
+.auth-scene { position: absolute; inset: 0; background: #17211f url("../img/login/park-dusk.webp") center / cover no-repeat; }
 .auth-scene video {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
   opacity: 0; transition: opacity 1.2s ease;
 }
 .auth-scene.is-playing video { opacity: 1; }
 .auth-scene::after { content: ''; position: absolute; inset: 0; }
-.auth-scene.is-dusk::after {
+.auth-scene::after {
   background:
     linear-gradient(to top, rgba(8, 14, 13, .82), rgba(8, 14, 13, .5) 60px, transparent 190px),
     linear-gradient(to bottom, rgba(16, 27, 36, .38), rgba(16, 27, 36, .25) 26%, transparent 58%);
-}
-.auth-scene.is-day::after {
-  background:
-    linear-gradient(to top, rgba(14, 34, 30, .78), rgba(14, 34, 30, .5) 60px, transparent 190px),
-    linear-gradient(to bottom, rgba(226, 237, 245, .4), rgba(226, 237, 245, .25) 24%, transparent 50%);
 }
 
 .auth-top { position: absolute; top: 0; right: 0; display: flex; justify-content: flex-end; gap: 8px; padding: 20px 24px 0; }
@@ -41,12 +30,11 @@
 
 .auth-brand { display: flex; align-items: center; justify-content: center; gap: 13px; margin-bottom: 22px; }
 .auth-brand { position: relative; --halo: 16, 27, 36; }
-:root[data-theme="light"] .auth-brand { --halo: 226, 237, 245; }
 .auth-brand::before {
   content: ''; position: absolute; z-index: -1; inset: -120px -460px -120px; pointer-events: none;
   background: radial-gradient(closest-side, rgba(var(--halo), .24), rgba(var(--halo), .19) 30%, rgba(var(--halo), .09) 62%, transparent);
 }
-:root:not([data-theme="light"]) .auth-brand > * { filter: drop-shadow(0 1px 10px rgba(12, 22, 24, .45)); }
+.auth-brand > * { filter: drop-shadow(0 1px 10px rgba(12, 22, 24, .45)); }
 .auth-brand-mark { width: 50px; height: 50px; flex: none; translate: 0 1.5px; }
 .auth-wordmark { font-size: 38px; line-height: 1; }
 
@@ -147,5 +135,5 @@ html.auth-checking .auth { visibility: hidden; animation: auth-reveal 0s 2.5s fo
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .auth-scene.is-day, .auth-scene video { transition: none; }
+  .auth-scene video { transition: none; }
 }
