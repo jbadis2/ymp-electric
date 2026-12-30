@@ -159,6 +159,7 @@ export function createLayoutTool({ root, toast, changed }) {
   Object.assign(app, createTerrainView(app));
 
   app.afterLoad();
+  if (app.changedElsewhere()) app.askOtherTab();
   syncHistory();
   app.updateScale();
 

@@ -9,7 +9,7 @@ import { t } from '../../i18n.js?v=__BUILD__';
 
 export function createProject(app) {
   const {
-    toast, changed, $, fmtSurvey, projectDefaults, state, loadState, save, siteCentre, mapEl, cursorEl, map,
+    toast, changed, $, fmtSurvey, projectDefaults, state, loadState, save, settleTabs, siteCentre, mapEl, cursorEl, map,
     pushHistory, clearHistory, allPoints, insideAoi, aoiMercator, underlay,
   } = app;
   const { addPlots, moveOnto, refreshSource, forgetSources } = createImported(app);
@@ -129,6 +129,23 @@ export function createProject(app) {
     mapEl.focus();
   });
 
+  const tabDialog = $('#ly-tab-dialog');
+  function askOtherTab() {
+    if (tabDialog.open) return;
+    tabDialog.returnValue = '';
+    tabDialog.showModal();
+  }
+  tabDialog.addEventListener('close', () => {
+    if (tabDialog.returnValue === 'mine') { settleTabs(true); return; }
+    if (tabDialog.returnValue !== 'other') return;
+    const data = settleTabs(false);
+    clearProjectSession();
+    Object.assign(state, projectDefaults());
+    loadState(data);
+    afterLoad();
+    changed({ immediate: true });
+  });
+
   const hasWork = () => Boolean(state.sites.length || state.zones.length || state.roads.length || state.storage.length
     || state.manualElectrical.inverters.length || state.manualElectrical.substations.length);
 
@@ -162,5 +179,5 @@ export function createProject(app) {
     app.closeTerrain();
   }
 
-  return { addSite, moveOnto, refreshSource, afterLoad, hasWork, clearProjectSession };
+  return { addSite, moveOnto, refreshSource, afterLoad, hasWork, clearProjectSession, askOtherTab };
 }

@@ -1,12 +1,54 @@
 import { isGreeceLonLat } from './geo.js?v=__BUILD__';
 import { GRIDS, declaredSystem, inGrid } from './systems.js?v=__BUILD__';
 
-const DMS = /([NSEW])?\s*([-+]?\d+(?:[.,]\d+)?)\s*[°º]\s*(?:(\d+(?:[.,]\d+)?)\s*['’′]\s*)?(?:(\d+(?:[.,]\d+)?)\s*(?:["”″]|''|’’)?\s*)?([NSEW])?/gi;
 const value = (s) => Number(s.replace(',', '.'));
 const sexagesimal = (d, m = 0, s = 0) => (d < 0 || Object.is(d, -0) ? -1 : 1) * (Math.abs(d) + m / 60 + s / 3600);
 
+const tidy = (raw) => String(raw).replace(/[−–‐‑‒—]/g, '-').replace(/[΄´`‘’′ʹ]/g, "'").replace(/[“”„″]/g, '"').replace(/''/g, '"').replace(/[\u00a0\u2000-\u200a\u202f]/g, ' ').trim();
+
+function marked(s) {
+  const heads = [...s.matchAll(/(?:([NSEW])\s*)?([-+]?\d+(?:[.,]\d+)?)\s*[°º]/gi)];
+  const first = Boolean(heads[0]?.[1]);
+  return heads.map((h, i) => {
+    let rest = s.slice(h.index + h[0].length, heads[i + 1]?.index);
+    const take = (mark) => {
+      const m = new RegExp(`^\\s*(\\d+(?:[.,]\\d+)?)\\s*(${mark}|(?=[\\s,;NSEW]|$))`, 'i').exec(rest);
+      if (!m || (!m[2] && value(m[1]) >= 60)) return null;
+      rest = rest.slice(m[0].length);
+      return value(m[1]);
+    };
+    const whole = (raw) => !/[.,]/.test(raw);
+    let m = 0, sec = 0;
+    if (whole(h[2])) {
+      const before = rest, taken = take("'");
+      m = taken ?? 0;
+      if (taken === null || Number.isInteger(taken)) sec = take('"') ?? 0;
+      if (taken !== null && /^\s*"/.test(rest)) { rest = before; m = 0; sec = take('"') ?? 0; }
+    }
+    if (m >= 60 || sec >= 60 || (i + 1 < heads.length && /\d/.test(rest))) return NaN;
+    const v = sexagesimal(value(h[2]), m, sec), after = /^[\s,;]*([NSEW])(?![\p{L}\d])/iu.exec(rest)?.[1];
+    return /[SW]/i.test((first ? h[1] : after) || '') ? -v : v;
+  });
+}
+
+function unmarked(s) {
+  const words = s.replace(/([NSEW])(?=\s*[-+]?\d)|(?<=\d\s*)[NSEW](?=[\s,;]|$)/gi, ' ').split(/[;\s]+/).map((w) => w.replace(/^,+|,+$/g, '')).filter(Boolean);
+  const degree = (w) => /^\d{1,2}$/.test(w || ''), minute = (w, part) => (part ? /^\d{1,2}[.,]\d+$/ : /^\d{1,2}$/).test(w || '') && value(w) < 60;
+  const second = (w) => /^\d{1,2}(?:[.,]\d+)?$/.test(w || '') && value(w) < 60;
+  for (const size of [3, 2]) {
+    for (const from of [0, 1]) {
+      if (words.length < from + 2 * size || words.length > from + 2 * size + 1) continue;
+      const halves = [words.slice(from, from + size), words.slice(from + size, from + 2 * size)];
+      if (!halves.every((h) => degree(h[0]) && minute(h[1], size === 2) && (size === 2 || second(h[2])))) continue;
+      const [a, b] = halves.map((h) => sexagesimal(...h.map(value)));
+      if (isGreeceLonLat(a, b) || isGreeceLonLat(b, a)) return [a, b];
+    }
+  }
+  return null;
+}
+
 export function parseAngle(raw) {
-  const s = String(raw).trim().replace(/[−–]/g, '-');
+  const s = tidy(raw);
   const sign = /^[SW]|[SW]$/i.test(s) ? -1 : 1;
   const parts = s.replace(/[NSEW]/gi, '').trim().split(/[°º'"’”′″\s]+/).filter(Boolean).map(value);
   if (!parts.length || parts.length > 3 || !parts.every(Number.isFinite)) return NaN;
@@ -14,14 +56,10 @@ export function parseAngle(raw) {
 }
 
 export function columns(line) {
-  let s = String(line).replace(/[−–]/g, '-').replace(/\u00a0/g, ' ').trim();
-  if (/[°º]/.test(s)) {
-    const first = /^\s*[NSEW]/i.test(s);
-    return [...s.matchAll(DMS)].map(([, before, d, m, sec, after]) => {
-      const v = sexagesimal(value(d), m ? value(m) : 0, sec ? value(sec) : 0);
-      return /[SW]/i.test((first ? before : after) || '') ? -v : v;
-    });
-  }
+  let s = tidy(line);
+  if (/[°º]/.test(s)) return marked(s);
+  const plain = unmarked(s);
+  if (plain) return plain;
   const halves = s.split(/\s*[,;]\s+|;/).map((h) => h.trim().split(/\s+/));
   if (halves.length === 2 && halves[0].length > 1 && halves[0].length === halves[1].length
     && halves.every((h) => h.length < 4 && /^[-+]?\d{1,3}$/.test(h[0]) && h.slice(1).every((p) => value(p.replace(/[NSEW]$/i, '')) < 60))) return halves.map((h) => parseAngle(h.join(' ')));
@@ -92,21 +130,48 @@ export function parsePoint(line) {
   return how && pointOf(how, row);
 }
 
+const samePoint = (p, q) => Math.abs(p.lon - q.lon) < 1e-9 && Math.abs(p.lat - q.lat) < 1e-9;
+
+function otherColumns(how, rows) {
+  const read = rows.filter((r) => pointOf(how, r)), width = Math.max(0, ...read.map((r) => r.length));
+  const other = [...Array(width).keys()].find((c) => Math.abs(c - how.at) > 1 && read.length > 1
+    && read.filter((r) => pointOf({ ...how, at: c }, r)).length * 2 >= read.length);
+  if (other === undefined) return null;
+  const starts = [how.at, other].sort((a, b) => a - b), found = [[], []];
+  for (const [n, row] of rows.entries()) {
+    for (const [k, at] of starts.entries()) {
+      if (row[at] === undefined && row[at + 1] === undefined) continue;
+      const p = pointOf({ ...how, at }, row);
+      if (!p) return { n };
+      found[k].push({ ...p, n, id: k && at - 1 < starts[0] + 2 ? NaN : row[at - 1] });
+    }
+  }
+  const [left, right] = found, all = [...left, ...right], plain = (list) => list.map(({ lon, lat, sys }) => ({ lon, lat, sys }));
+  if (right.every((p) => left.some((q) => samePoint(p, q)))) return { points: plain(left) };
+  if (all.every((p) => Number.isInteger(p.id)) && new Set(all.map((p) => p.id)).size === all.length) return { points: plain(all.sort((a, b) => a.id - b.id)) };
+  if (left.length === right.length && right.slice(0, -1).every((p, i) => samePoint(p, left[i + 1]))) return { points: plain([...left, right.at(-1)]) };
+  return { n: right[0].n };
+}
+
 export function parsePointList(text) {
   const lines = String(text).split(/\r?\n/).map((l) => l.trim());
   const rows = lines.map((l) => (l ? columns(l) : []));
   const how = agree(rows.filter(pairs));
   const said = how?.kind[0] === 'egsa' ? declaredSystem(text).sys : null;
   if (/^utm/.test(said || '')) how.kind = [said, how.kind[1]];
-  const points = [], broken = [];
+  let points = [];
+  const broken = [];
   lines.forEach((l, i) => {
     const p = how && pointOf(how, rows[i]);
     if (p) points.push(p);
     else if (/\d/.test(l) && (points.length || /(^|[\s;,(=:])[-+]?(\d{5,}|\d+[.,°]\d*)/.test(l))) broken.push({ n: i + 1, text: l });
   });
+  const more = how && !broken.length ? otherColumns(how, rows) : null;
+  if (more?.points) points = more.points;
+  else if (more) broken.push({ n: more.n + 1, text: lines[more.n] });
   if (points.length > 3) {
     const f = points[0], e = points[points.length - 1];
-    if (Math.abs(f.lon - e.lon) < 1e-9 && Math.abs(f.lat - e.lat) < 1e-9) points.pop();
+    if (samePoint(f, e)) points.pop();
   }
   return { points, broken, sys: how?.kind[0] ?? null, by: said ? 'text' : how?.kind[0] === 'egsa' ? 'assumed' : 'numbers' };
 }

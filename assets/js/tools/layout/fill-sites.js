@@ -29,7 +29,7 @@ function groupsOf(sites, reach) {
 }
 
 export function fillSites(sites, zones, p, roads = [], junctions = true, ground = null, rules = 2) {
-  const place = (i, start = null) => fill(sites[i], zones, p, roads, sites, junctions, ground, { start, rules });
+  const place = (i, start = null, rough = false) => fill(sites[i], zones, p, roads, sites, junctions, ground, { start, rules, rough });
   const results = sites.map((_, i) => place(i));
   if (rules < 2 || sites.length < 2) return results;
   const { frame, geom } = results[0];
@@ -38,15 +38,18 @@ export function fillSites(sites, zones, p, roads = [], junctions = true, ground 
     const starts = group.map((i) => results[i].start).filter((start) => start !== undefined);
     if (starts.length) {
       const count = startsOf(p.pitch);
-      const tried = new Set([...starts, ...Array.from({ length: count }, (_, k) => starts[0] + (p.pitch * k) / count)]);
+      const tried = [...new Set([...starts, ...Array.from({ length: count }, (_, k) => starts[0] + (p.pitch * k) / count)])];
       let best = null;
-      for (const start of tried) {
-        const placed = group.map((i) => place(i, start)), panels = placed.reduce((sum, result) => sum + panelsOf(result), 0);
-        if (!best || panels > best.panels) best = { panels, placed };
+      const total = (placed) => placed.reduce((sum, result) => sum + panelsOf(result), 0);
+      const ranked = tried.map((start, order) => ({ start, order, most: total(group.map((i) => place(i, start, true))) })).sort((a, b) => b.most - a.most || a.order - b.order);
+      for (const { start, order, most } of ranked) {
+        if (best && most < best.panels) break;
+        const placed = group.map((i) => place(i, start)), panels = total(placed);
+        if (!best || panels > best.panels || (panels === best.panels && order < best.order)) best = { panels, placed, order };
       }
       group.forEach((i, k) => { results[i] = best.placed[k]; });
     }
-    const kept = [];
+    const reach = p.pitch * (spacing ? 3 : 1), kept = new Map(), band = ({ v }) => Math.floor(v / reach);
     for (const i of [...group].sort((a, b) => panelsOf(results[b]) - panelsOf(results[a]))) {
       const spans = results[i].tables.map((table) => {
         const [u, v] = frame.toUV(table.corners[0]), [end] = frame.toUV(table.corners[1]);
@@ -54,9 +57,9 @@ export function fillSites(sites, zones, p, roads = [], junctions = true, ground 
       });
       const clash = (a, b) => (spacing ? spacing.clash(a, b)
         : Math.min(a.end, b.end) - Math.max(a.u, b.u) > 1e-3 && Math.abs(a.v - b.v) > 1e-3 && Math.abs(a.v - b.v) < p.pitch - 1e-3);
-      const free = spans.filter((span) => !kept.some((other) => clash(span, other)));
+      const free = spans.filter((span) => ![-1, 0, 1].some((step) => kept.get(band(span) + step)?.some((other) => clash(span, other))));
       if (free.length < spans.length) results[i] = { ...results[i], tables: free.map(({ table }) => table) };
-      kept.push(...free);
+      for (const span of free) kept.set(band(span), [...(kept.get(band(span)) || []), span]);
     }
   }
   return results;

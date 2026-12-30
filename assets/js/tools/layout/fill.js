@@ -586,7 +586,7 @@ function placeCustomRun({ a, b, sizes }, g, p, allowed, fits) {
   return best;
 }
 
-export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary], junctions = true, ground = null, { start = null, rules = 2 } = {}) {
+export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary], junctions = true, ground = null, { start = null, rules = 2, rough = false } = {}) {
   const g = tableGeom(p);
   const A = p.azimuth * D2R;
   const r = [Math.cos(A), -Math.sin(A)];
@@ -621,7 +621,7 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
   const clearOfRoads = (open, v) => (roadParts.length && open.length ? subtractRoads(open, v, v + g.a, roadParts) : open);
   const freeAt = (v) => clearOfRoads(openAt(v), v);
   const hair = rules < 2 ? 0 : HAIR;
-  const fitsAt = (v) => (u1, u2) => boxFits([u1 + hair, v + hair, u2 - hair, v + g.a - hair], outer, p.setback, zs, p.keepout, roadParts);
+  const fitsAt = (v) => rough ? () => true : (u1, u2) => boxFits([u1 + hair, v + hair, u2 - hair, v + g.a - hair], outer, p.setback, zs, p.keepout, roadParts);
   const least = custom ? Math.min(...allowed.map((panels) => customWidth(panels, g, p))) : opt ? widthOf(g, p.gapMod, p.tableMode === 'row' ? 1 : minCols) : g.W;
   const spaced = (stretches) => keepGaps(stretches, {
     gap: p.tableMode === 'row' ? p.gapMod : p.gapTable, step: g.step, least, onColumns: !opt && p.align !== 'free',

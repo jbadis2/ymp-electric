@@ -1,4 +1,4 @@
-import { lonLatToMerc, mercToLonLat, planFrame, MERC_MAX } from './geo.js?v=__BUILD__';
+import { egsaToWgs, isGreeceLonLat, lonLatToMerc, mercToLonLat, planFrame, wgsToEgsa, MERC_MAX } from './geo.js?v=__BUILD__';
 
 const WORLD = 2 * MERC_MAX;
 const Z_MIN = 3, Z_MAX = 22;
@@ -7,15 +7,53 @@ export const BASEMAP = {
   maxNative: 19,
   tileSize: 1024,
   attribution: '© Ελληνικό Κτηματολόγιο',
-  url: (z, x, y, px) => {
-    const n = 2 ** z, ts = WORLD / n;
-    const [w, s] = mercToLonLat(-MERC_MAX + x * ts, MERC_MAX - (y + 1) * ts);
-    const [e, nn] = mercToLonLat(-MERC_MAX + (x + 1) * ts, MERC_MAX - y * ts);
-    return 'https://gis.ktimanet.gr/wms/wmsopen/wmsserver.aspx?SERVICE=WMS&VERSION=1.1.0&REQUEST=GetMap'
-      + `&LAYERS=BASEMAP&STYLES=&SRS=EPSG:4326&FORMAT=image/jpeg&WIDTH=${px}&HEIGHT=${px}`
-      + `&BBOX=${w.toFixed(8)},${s.toFixed(8)},${e.toFixed(8)},${nn.toFixed(8)}`;
-  },
+  url: (srs, box, px) => 'https://gis.ktimanet.gr/wms/wmsopen/wmsserver.aspx?SERVICE=WMS&VERSION=1.1.0&REQUEST=GetMap'
+    + `&LAYERS=BASEMAP&STYLES=&SRS=${srs}&FORMAT=image/jpeg&WIDTH=${px}&HEIGHT=${px}&BBOX=${box.join(',')}`,
 };
+
+const GRID_FROM = 11;
+const gridSide = (z) => 250 * 2 ** (17 - z);
+
+function worldTile(z, x, y) {
+  const ts = WORLD / 2 ** z, left = -MERC_MAX + x * ts, top = MERC_MAX - y * ts;
+  const box = [...mercToLonLat(left, top - ts), ...mercToLonLat(left + ts, top)].map((v) => v.toFixed(8));
+  return { key: `${z}/${x}/${y}`, z, srs: 'EPSG:4326', box, at: [left, top], u: [ts, 0], v: [0, -ts] };
+}
+
+function gridTile(z, i, j) {
+  const side = gridSide(z), E = i * side, N = j * side;
+  const corner = (e, n) => lonLatToMerc(...egsaToWgs(e, n));
+  const a = corner(E, N + side), b = corner(E + side, N + side), c = corner(E, N), d = corner(E + side, N);
+  const u = [0, 1].map((k) => (b[k] - a[k] + d[k] - c[k]) / 2), v = [0, 1].map((k) => (c[k] - a[k] + d[k] - b[k]) / 2);
+  const at = [0, 1].map((k) => (a[k] + b[k] + c[k] + d[k]) / 4 - (u[k] + v[k]) / 2);
+  return { key: `g${z}/${i}/${j}`, z, srs: 'EPSG:2100', box: [E, N, E + side, N + side], at, u, v };
+}
+
+export function tilesFor(z, [x0, y0, x1, y1]) {
+  const out = [];
+  if (!(x1 > x0 && y1 > y0)) return out;
+  if (z >= GRID_FROM && isGreeceLonLat(...mercToLonLat((x0 + x1) / 2, (y0 + y1) / 2))) {
+    const side = gridSide(z), rim = [];
+    for (let k = 0; k <= 4; k++) {
+      const x = x0 + ((x1 - x0) * k) / 4, y = y0 + ((y1 - y0) * k) / 4;
+      for (const p of [[x, y0], [x, y1], [x0, y], [x1, y]]) rim.push(wgsToEgsa(...mercToLonLat(...p)));
+    }
+    const range = (k) => { const v = rim.map((p) => p[k]); return [Math.floor(Math.min(...v) / side), Math.floor(Math.max(...v) / side)]; };
+    const [i0, i1] = range(0), [j0, j1] = range(1);
+    for (let j = j1; j >= j0; j--) {
+      for (let i = i0; i <= i1; i++) {
+        const t = gridTile(z, i, j), [ax, ay] = t.at, xs = [ax, ax + t.u[0], ax + t.v[0], ax + t.u[0] + t.v[0]], ys = [ay, ay + t.u[1], ay + t.v[1], ay + t.u[1] + t.v[1]];
+        if (Math.max(...xs) > x0 && Math.min(...xs) < x1 && Math.max(...ys) > y0 && Math.min(...ys) < y1) out.push(t);
+      }
+    }
+    return out;
+  }
+  const n = 2 ** z, ts = WORLD / n;
+  const tx0 = Math.max(0, Math.floor((x0 + MERC_MAX) / ts)), tx1 = Math.min(n - 1, Math.ceil((x1 + MERC_MAX) / ts) - 1);
+  const ty0 = Math.max(0, Math.floor((MERC_MAX - y1) / ts)), ty1 = Math.min(n - 1, Math.ceil((MERC_MAX - y0) / ts) - 1);
+  for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) out.push(worldTile(z, x, y));
+  return out;
+}
 
 export function groundScale(mx, my) {
   const frame = planFrame(...mercToLonLat(mx, my)), at = (dx, dy) => frame.toLocal(...mercToLonLat(mx + dx, my + dy));
@@ -54,7 +92,6 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
   function renderTiles() {
     const px = BASEMAP.tileSize, lz = Math.log2(px / 256);
     const tz = Math.max(lz, Math.min(BASEMAP.maxNative, Math.round(view.z))) - lz;
-    const n = 2 ** tz, ts = WORLD / n;
     const r = res();
     let [x0m, y1m] = screenToMerc(0, 0);
     let [x1m, y0m] = screenToMerc(W, H);
@@ -65,44 +102,38 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
       x0m = Math.max(x0m, clip[0]); y0m = Math.max(y0m, clip[1]);
       x1m = Math.min(x1m, clip[2]); y1m = Math.min(y1m, clip[3]);
     } else tilesEl.style.clipPath = '';
-    const tx0 = Math.max(0, Math.floor((x0m + MERC_MAX) / ts)), tx1 = Math.min(n - 1, Math.ceil((x1m + MERC_MAX) / ts) - 1);
-    const ty0 = Math.max(0, Math.floor((MERC_MAX - y1m) / ts)), ty1 = Math.min(n - 1, Math.ceil((MERC_MAX - y0m) / ts) - 1);
     const need = new Set();
     let allLoaded = true;
-    for (let ty = ty0; ty <= ty1; ty++) {
-      for (let tx = tx0; tx <= tx1; tx++) {
-        const key = `${tz}/${tx}/${ty}`;
-        need.add(key);
-        let t = tiles.get(key);
-        if (!t) {
-          const img = new Image();
-          img.alt = '';
-          img.decoding = 'async';
-          img.draggable = false;
-          t = { img, z: tz, x: tx, y: ty, loaded: false };
-          img.addEventListener('load', () => {
-            t.loaded = true;
-            img.classList.add('in'); schedule();
-          });
-          img.addEventListener('error', () => { t.loaded = true; t.failed = true; schedule(); });
-          img.src = BASEMAP.url(tz, tx, ty, px);
-          tilesEl.append(img);
-          tiles.set(key, t);
-        }
-        if (!t.loaded) allLoaded = false;
+    for (const tile of tilesFor(tz, [x0m, y0m, x1m, y1m])) {
+      need.add(tile.key);
+      let t = tiles.get(tile.key);
+      if (!t) {
+        const img = new Image();
+        img.alt = '';
+        img.decoding = 'async';
+        img.draggable = false;
+        t = { ...tile, img, loaded: false };
+        img.addEventListener('load', () => {
+          t.loaded = true;
+          img.classList.add('in'); schedule();
+        });
+        img.addEventListener('error', () => { t.loaded = true; t.failed = true; schedule(); });
+        img.src = BASEMAP.url(tile.srs, tile.box, px);
+        tilesEl.append(img);
+        tiles.set(tile.key, t);
       }
+      if (!t.loaded) allLoaded = false;
     }
     for (const [key, t] of tiles) {
       const current = need.has(key);
       if (!current && (allLoaded || !t.loaded || Math.abs(t.z - tz) > 3)) {
         t.img.remove(); tiles.delete(key); continue;
       }
-      const tsz = WORLD / 2 ** t.z;
-      const left = (-MERC_MAX + t.x * tsz - view.cx) / r + W / 2;
-      const top = (view.cy - (MERC_MAX - t.y * tsz)) / r + H / 2;
-      const size = tsz / r;
-      t.img.style.transform = `translate(${left.toFixed(2)}px, ${top.toFixed(2)}px)`;
-      t.img.style.width = t.img.style.height = `${(size + 0.6).toFixed(2)}px`;
+      const [left, top] = mercToScreen(...t.at), across = Math.hypot(...t.u), down = Math.hypot(...t.v);
+      const turn = [t.u[0] / across, -t.u[1] / across, t.v[0] / down, -t.v[1] / down].map((v) => v.toFixed(8));
+      t.img.style.transform = `matrix(${turn.join(',')},${left.toFixed(2)},${top.toFixed(2)})`;
+      t.img.style.width = `${(across / r + 0.6).toFixed(2)}px`;
+      t.img.style.height = `${(down / r + 0.6).toFixed(2)}px`;
       t.img.style.zIndex = current ? 2 : 1;
     }
   }

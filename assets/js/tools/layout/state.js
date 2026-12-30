@@ -10,6 +10,14 @@ import { t } from '../../i18n.js?v=__BUILD__';
 import { parseGround } from './terrain-pitch.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:layout:v1';
+const TAB_KEY = 'ymp:layout-tab';
+const contentOf = (text) => text?.replace(/,"view":\{[^{}]*\}\}$/, '}') ?? null;
+const inOrder = (key, value) => (value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.keys(value).filter((k) => key || k !== 'view').sort().map((k) => [k, value[k]])) : value);
+function sameContent(a, b) {
+  if (a === b || a === null || b === null) return a === b;
+  try { return JSON.stringify(JSON.parse(a), inOrder) === JSON.stringify(JSON.parse(b), inOrder); } catch { return false; }
+}
 export const NUM_FIELDS = ['setback', 'keepout', 'modLen', 'modWid', 'wp', 'cols', 'gapTable', 'tilt', 'azimuth', 'gapMod', 'pitch', 'minGap'];
 export const CONFIGS = ['1P', '2P', '3P', '4P', '1L', '2L', '3L', '4L'];
 export const ALIGNMENTS = ['grid', 'free', 'opt', 'custom'];
@@ -126,21 +134,40 @@ export function createStore(app) {
   }
   const snapshot = () => ({
     ymp: 'layout', v: 1,
-    view: state.view, sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
+    sites: state.sites, zones: state.zones, roads: state.roads, origin: state.origin,
     inputs: state.inputs, orient: state.orient, stack: state.stack, tableMode: state.tableMode, align: state.align, roadAlign: state.roadAlign,
     autoPitch: state.autoPitch, terrainPitch: state.terrainPitch, filled: state.filled, removed: [...state.removed], edits: state.edits, pin: state.pin,
     ...(state.filled && state.fill && { fill: { ...state.fill, stale: app.stale } }),
     manualElectrical: state.manualElectrical, ...(state.legacyElectrical && { legacyElectrical: state.legacyElectrical }),
     ...(state.storage.length && { storage: state.storage }), mountHeight: state.mountHeight,
-    project: state.project, sheet: state.sheet, aoi: state.aoi, underlay: state.underlay,
+    project: state.project, sheet: state.sheet, aoi: state.aoi, underlay: state.underlay, view: state.view,
   });
-  try { loadState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')); } catch { }
+  const stored = () => { try { return localStorage.getItem(STORAGE_KEY); } catch { return null; } };
+  const ownCopy = () => { try { return globalThis.sessionStorage?.getItem(TAB_KEY) ?? null; } catch { return null; } };
+  const keepCopy = (text) => { try { globalThis.sessionStorage?.setItem(TAB_KEY, text); } catch { try { globalThis.sessionStorage?.removeItem(TAB_KEY); } catch { } } };
+  const opened = ownCopy() ?? stored();
+  try { loadState(JSON.parse(opened || 'null')); } catch { }
+  let known = contentOf(opened), mine = null;
+  const changedElsewhere = () => {
+    const other = contentOf(stored());
+    if (other === null) return false;
+    if (!sameContent(other, known)) return true;
+    known = other;
+    return false;
+  };
   let saveTimer = null, unsaved = false;
   const writeSnapshot = () => {
     clearTimeout(saveTimer);
     saveTimer = null;
+    const text = JSON.stringify(snapshot()), content = contentOf(text);
+    keepCopy(text);
+    if (changedElsewhere()) {
+      if (!sameContent(content, mine)) { unsaved = true; app.askOtherTab?.(); }
+      return;
+    }
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot()));
+      localStorage.setItem(STORAGE_KEY, text);
+      known = mine = content;
       unsaved = false;
     } catch {
       if (!unsaved) app.toast?.(t('ly.err.nosave'), 9000);
@@ -154,6 +181,15 @@ export function createStore(app) {
       saveTimer = setTimeout(writeSnapshot, 300);
     }
   };
+  const settleTabs = (keep) => {
+    const text = stored();
+    known = contentOf(text);
+    if (keep) { unsaved = false; writeSnapshot(); return null; }
+    unsaved = false;
+    mine = null;
+    try { return JSON.parse(text); } catch { return null; }
+  };
+  window.addEventListener('storage', (e) => { if (e.key === STORAGE_KEY && changedElsewhere()) app.askOtherTab?.(); });
   window.addEventListener('pagehide', () => { if (saveTimer !== null) writeSnapshot(); });
   window.addEventListener('beforeunload', (e) => {
     if (saveTimer !== null) writeSnapshot();
@@ -242,7 +278,7 @@ export function createStore(app) {
   $('#ly-redo').addEventListener('click', redo);
 
   return {
-    projectDefaults, state, loadState, snapshot, save, siteCentre, geomState, sitesBefore, pushHistory, dropHistory, undo, redo, syncHistory,
+    projectDefaults, state, loadState, snapshot, save, changedElsewhere, settleTabs, siteCentre, geomState, sitesBefore, pushHistory, dropHistory, undo, redo, syncHistory,
     clearHistory,
   };
 }
