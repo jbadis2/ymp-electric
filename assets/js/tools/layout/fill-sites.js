@@ -28,7 +28,7 @@ function groupsOf(sites, reach) {
   return [...new Set(group)].map((g) => sites.flatMap((_, i) => (group[i] === g ? [i] : []))).filter((list) => list.length > 1);
 }
 
-export function fillSites(sites, zones, p, roads = [], junctions = true, ground = null, rules = 2) {
+export function fillSites(sites, zones, p, roads = [], junctions = true, ground = null, rules = 3) {
   const place = (i, start = null, rough = false) => fill(sites[i], zones, p, roads, sites, junctions, ground, { start, rules, rough });
   const results = sites.map((_, i) => place(i));
   if (rules < 2 || sites.length < 2) return results;

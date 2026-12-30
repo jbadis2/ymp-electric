@@ -180,7 +180,7 @@ export function createResults(app) {
       const keep = fillKeepouts(state.manualElectrical.substations, p.keepout);
       const junctions = !restoring || app.linkJunctions === true;
       const grid = !restoring || app.linkGrid === true ? 2 : null;
-      const rules = !restoring || app.linkRules === true ? 2 : null;
+      const rules = !restoring ? 3 : app.linkRules || null;
       const source = { ...fillGeometry(state), ...(grid && { grid }), ...(rules && { rules }), params: p, ...(keep.length && { keep }) };
       if (!p.terrainPitch) placeTables(source, grid ? siteLocal : localSites(source), junctions);
       else if (ground?.key === groundPlace()?.key) placeTables({ ...source, grid: 2, ground: { ...ground.value, latitude: lat } }, siteLocal, true);
@@ -279,8 +279,8 @@ export function createResults(app) {
     const previous = app.layout ? app.layout.placed : state.filled ? null : lastTables;
     const own = zones.slice(0, source.zones.length), fits = fitChecker(sites, own, p, roads);
     const onRoad = new Set();
-    if (!junctions && roads.length) {
-      const before = fitChecker(sites, own, p, roads, false);
+    if ((!junctions || (source.rules ?? 1) < 3) && roads.length) {
+      const before = fitChecker(sites, own, p, roads, junctions, source.rules ?? 1);
       for (const { id, corners } of candidates) if (!fits(corners) && before(corners)) onRoad.add(id);
     }
     app.layoutBase = { tables: candidates, geom, frame: f, params: p, fits, onRoad };

@@ -85,7 +85,7 @@ export function createShare(app) {
     if (state.zones.length) p.set('zones', state.zones.map(ringStr).join('|'));
     if (state.roads.length) p.set('roads', state.roads.map(roadStr).join('|'));
     if (state.filled && state.fill?.junctions) p.set('rj', '1');
-    if (state.filled && state.fill?.grid) p.set('g', state.fill.rules === 2 ? '2' : '1');
+    if (state.filled && state.fill?.grid) p.set('g', String(state.fill.rules || 1));
     if (state.filled && state.origin) p.set('o', state.origin.join(','));
     if (state.manualElectrical.substations.length) p.set('ss', state.manualElectrical.substations.map(stationStr).join('|'));
     if (state.storage.length) p.set('st', state.storage.map(storageStr).join('|'));
@@ -170,8 +170,8 @@ export function createShare(app) {
     state.roads = roads.filter(Boolean);
     state.filled = p.get('f') === '1' && state.roads.length === roads.length;
     app.linkJunctions = p.get('rj') === '1';
-    app.linkGrid = ['1', '2'].includes(p.get('g'));
-    app.linkRules = p.get('g') === '2';
+    app.linkGrid = ['1', '2', '3'].includes(p.get('g'));
+    app.linkRules = ['2', '3'].includes(p.get('g')) && Number(p.get('g'));
     if (p.has('zones')) state.zones = (p.get('zones') || '').split('|').map(parseRing).filter(Boolean);
     if (p.has('ss')) state.manualElectrical = parseManualElectrical({ v: 1, substations: parseStations(p.get('ss')) });
     if (p.has('st')) state.storage = parseSharedStorage(p.get('st'));

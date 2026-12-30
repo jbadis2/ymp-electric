@@ -586,7 +586,7 @@ function placeCustomRun({ a, b, sizes }, g, p, allowed, fits) {
   return best;
 }
 
-export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary], junctions = true, ground = null, { start = null, rules = 2, rough = false } = {}) {
+export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary], junctions = true, ground = null, { start = null, rules = 3, rough = false } = {}) {
   const g = tableGeom(p);
   const A = p.azimuth * D2R;
   const r = [Math.cos(A), -Math.sin(A)];
@@ -602,7 +602,7 @@ export function fill(boundary, zones, p, roads = [], roadBoundaries = [boundary]
 
   const outer = boundary.map(toUV);
   const zs = (zones || []).filter((z) => z && z.length >= 3).map((z) => z.map(toUV));
-  const roadParts = [...roadExclusions(roads, roadBoundaries, junctions), ...(p.roadAlign ? endClearances(roads) : [])].map((part) => {
+  const roadParts = [...roadExclusions(roads, roadBoundaries, junctions, rules), ...(p.roadAlign ? endClearances(roads) : [])].map((part) => {
     const ring = part.map(toUV), us = ring.map((point) => point[0]), vs = ring.map((point) => point[1]);
     return { ring, minU: Math.min(...us), maxU: Math.max(...us), minV: Math.min(...vs), maxV: Math.max(...vs) };
   });

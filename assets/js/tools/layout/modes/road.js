@@ -238,8 +238,13 @@ export function createRoadMode(app) {
     const lines = draggedPointLines(line, at, { closed: road.closed, was: kind === 'dup' ? null : start, axes: axesAt(frame, anchor) });
     return { frame, lines, others: line.filter((_, i) => i !== at), start };
   }
+  function pastCorner(pt, hover, { ends }) {
+    const [a, b] = ends.map((p) => scr(...p)), from = ([x, y]) => Math.hypot(x - hover.sx, y - hover.sy);
+    return Math.min(from(a), from(b)) < 0.01 && Math.hypot(pt.sx - hover.sx, pt.sy - hover.sy) > Math.hypot(a[0] - b[0], a[1] - b[1]) / 4;
+  }
   function aimRoad(pt) {
-    const hover = snapPt(pt), edge = !hover.snapped || hover.edge ? snapRoadEdge(pt) : null, strict = pt.e?.shiftKey;
+    const hover = snapPt(pt), near = snapRoadEdge(pt), strict = pt.e?.shiftKey;
+    const edge = near && (!hover.snapped || hover.edge || pastCorner(pt, hover, near)) ? near : null;
     const exact = Boolean(edge || hover.snapped), point = edge?.point || [hover.lon, hover.lat];
     const aim = { point, hover, edge: edge?.point, exact, lines: [] };
     const track = app.dragging?.track || drawingTrack();

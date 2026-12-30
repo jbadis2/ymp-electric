@@ -54,7 +54,7 @@ function parseSavedFill(value) {
     ...(stations.length && { keep: stations }),
     ...(junctions === true && { junctions }),
     ...([true, 1, 2].includes(grid) && { grid }),
-    ...(rules === 2 && { rules }),
+    ...([2, 3].includes(rules) && { rules }),
     ...(heights && { ground: heights }),
   };
 }
