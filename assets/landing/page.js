@@ -70,7 +70,7 @@ function sld(){
 function sizing(){
  let prev=0;
  return t=>{
- const count=12+Math.round(3*ease(t));
+ const count=13+Math.round(2*ease(t));
  if(count===prev)return;prev=count;
  const data=size({C3:count*2*.55+.01,C7:.55,C18:14,C19:2,C20:1,C8:49.5,C9:41.5,C13:-.25,C14:-.3,C21:180,C22:850});
  const ctx=scene.firstElementChild.getContext('2d');
