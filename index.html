@@ -401,7 +401,7 @@
       <div class="card sld-app">
         <div class="sld-bar">
           <button type="button" class="btn" id="sld-btn-new" data-i18n-title="sld.new.title"><span data-i18n="sld.new">Νέο</span></button>
-          <button type="button" class="btn" id="sld-btn-example" data-i18n-title="sld.example.title"><span data-i18n="sld.example">Παράδειγμα</span></button>
+          <div class="sld-tpl"><button type="button" class="btn" id="sld-btn-example" aria-haspopup="menu" aria-expanded="false" data-i18n-title="sld.templates.title"><span data-i18n="sld.templates">Πρότυπα</span></button><div class="sld-tpl-menu" id="sld-tpl-menu" role="menu" hidden></div></div>
           <button type="button" class="btn" id="sld-btn-open" data-i18n-title="sld.open.title"><span data-i18n="sld.open">Άνοιγμα</span></button>
           <button type="button" class="btn" id="sld-btn-save" data-i18n-title="sld.save.title"><span data-i18n="sld.save">Αποθήκευση</span></button>
           <input type="file" id="sld-file-input" accept=".json,application/json" hidden>
@@ -409,6 +409,9 @@
           <button type="button" class="btn icon" id="sld-btn-undo" data-i18n-title="sld.undo" data-i18n-aria="sld.undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 5L4 9.5l6.5 4.5zM10.5 9.5H15a4.75 4.75 0 0 1 0 9.5H8"/></svg></button>
           <button type="button" class="btn icon" id="sld-btn-redo" data-i18n-title="sld.redo" data-i18n-aria="sld.redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 5L20 9.5L13.5 14zM13.5 9.5H9a4.75 4.75 0 0 0 0 9.5h7"/></svg></button>
           <button type="button" class="btn icon" id="sld-btn-fit" data-i18n-title="sld.fit" data-i18n-aria="sld.fit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+          <span class="sld-sep"></span>
+          <button type="button" class="btn" id="sld-btn-renumber" data-i18n-title="sld.renumber.title"><span data-i18n="sld.renumber">Αρίθμηση</span></button>
+          <button type="button" class="btn" id="sld-btn-check" data-i18n-title="sld.check.title"><span data-i18n="sld.check">Έλεγχος</span></button>
           <span class="sld-grow"></span>
           <button type="button" class="btn sld-primary" id="sld-btn-preview" data-i18n-title="sld.preview.title">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8"/></svg>
@@ -441,7 +444,7 @@
       <div class="sld-preview" id="sld-preview" hidden role="dialog" aria-modal="true" data-i18n-aria="sld.pv.title">
         <div class="sld-pv-bar">
           <b data-i18n="sld.pv.title">Προεπισκόπηση φύλλου</b>
-          <label><span data-i18n="sld.pv.sheet">Φύλλο</span> <select id="sld-pv-size"><option>A3</option><option>A4</option></select></label>
+          <label><span data-i18n="sld.pv.sheet">Φύλλο</span> <select id="sld-pv-size"><option>A4</option><option>A3</option><option>A2</option><option>A1</option><option>A0</option></select></label>
           <label><select id="sld-pv-orient"><option value="landscape" data-i18n="sld.landscape">Οριζόντιο</option><option value="portrait" data-i18n="sld.portrait">Κατακόρυφο</option></select></label>
           <label><span data-i18n="sld.frame">Περίγραμμα</span> <select id="sld-pv-frame">
             <option value="classic" data-i18n="sld.frame.classic">Κλασικό</option>
@@ -457,6 +460,8 @@
           <button type="button" class="btn sld-primary" id="sld-pv-print" data-i18n-title="sld.pv.print.title"><span data-i18n="sld.pv.print">PDF / Εκτύπωση</span></button>
           <button type="button" class="btn" id="sld-pv-dxf" data-i18n-title="sld.pv.dxf.title">DXF</button>
           <button type="button" class="btn" id="sld-pv-svg">SVG</button>
+          <button type="button" class="btn" id="sld-pv-equip"><span data-i18n="sld.equip">Υλικά CSV</span></button>
+          <button type="button" class="btn" id="sld-pv-cables"><span data-i18n="sld.cables">Καλώδια CSV</span></button>
           <button type="button" class="btn icon" id="sld-pv-close" data-i18n-title="sld.pv.close" data-i18n-aria="sld.pv.close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
         </div>
         <div class="sld-pv-stage">

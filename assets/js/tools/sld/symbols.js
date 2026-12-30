@@ -1,63 +1,7 @@
 import { numberFormat } from '../../i18n.js?v=__BUILD__';
-const L = (x1, y1, x2, y2, o = {}) => ({ t: 'line', x1, y1, x2, y2, ...o });
-const P = (pts, closed = false, o = {}) => ({ t: 'pline', pts, closed, ...o });
-const R = (x, y, w, h, o = {}) => P([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], true, o);
-const C = (cx, cy, r) => ({ t: 'circle', cx, cy, r });
-const D = (cx, cy, r) => ({ t: 'dot', cx, cy, r });
-const T = (x, y, h, s, align = 'center', valign = 'middle') => ({ t: 'text', x, y, h, s, align, valign });
-
-function sine(cx, cy, w, amp, n = 16) {
-  const pts = [];
-  for (let i = 0; i <= n; i++) pts.push([cx - w / 2 + (w * i) / n, cy - amp * Math.sin((2 * Math.PI * i) / n)]);
-  return P(pts);
-}
-
-function arc(cx, cy, r, a0, a1, n = 12) {
-  const pts = [];
-  for (let i = 0; i <= n; i++) {
-    const a = ((a0 + ((a1 - a0) * i) / n) * Math.PI) / 180;
-    pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
-  }
-  return P(pts);
-}
-
-const dcMark = (x, y) => [L(x - 3, y - 1, x + 3, y - 1), L(x - 3, y + 1, x - 1.8, y + 1), L(x - 0.6, y + 1, x + 0.6, y + 1), L(x + 1.8, y + 1, x + 3, y + 1)];
-const acMark = (x, y, w = 6) => [sine(x, y, w, 1.2)];
-const earthMark = (x, y) => [L(x - 4, y, x + 4, y), L(x - 2.5, y + 1.75, x + 2.5, y + 1.75), L(x - 1, y + 3.5, x + 1, y + 3.5)];
-const S = (pts) => ({ t: 'solid', pts });
-
-const ports2 = (h = 15) => [
-  { id: 'a', x: 0, y: -h, d: 'up' },
-  { id: 'b', x: 0, y: h, d: 'down' },
-];
-
-const PIV = 4;
-const blade = () => [L(0, 15, 0, PIV), L(0, PIV, -4.75, -5.5)];
-const qDisconnector = () => [L(0, -15, 0, -5), L(-2, -5, 2, -5)];
-const qSwitchDisc = () => [L(0, -15, 0, -7.5), L(-1.9, -7.5, 1.9, -7.5), C(0, -6.25, 1.25)];
-const qBreaker = () => [L(0, -15, 0, -5), L(-1.4, -6.4, 1.4, -3.6), L(1.4, -6.4, -1.4, -3.6)];
-const qContactor = () => [L(0, -15, 0, -8.2), arc(0, -6.6, 1.6, 90, 270)];
-
-function bladeFuse() {
-  const [px, py, qx, qy] = [0, PIV, -4.75, -5.5];
-  const len = Math.hypot(qx - px, qy - py);
-  const ux = (qx - px) / len, uy = (qy - py) / len;
-  const vx = -uy, vy = ux;
-  const mx = (px + qx) / 2, my = (py + qy) / 2;
-  const a = 3, b = 1;
-  return P([
-    [mx - ux * a - vx * b, my - uy * a - vy * b],
-    [mx + ux * a - vx * b, my + uy * a - vy * b],
-    [mx + ux * a + vx * b, my + uy * a + vy * b],
-    [mx - ux * a + vx * b, my - uy * a + vy * b],
-  ], true);
-}
-
-function arrowFilled(x1, y1, x2, y2, s = 1.6) {
-  const a = Math.atan2(y2 - y1, x2 - x1), k = 0.4;
-  const bx = x2 - s * Math.cos(a), by = y2 - s * Math.sin(a);
-  return [L(x1, y1, bx, by), S([[x2, y2], [x2 - s * Math.cos(a - k), y2 - s * Math.sin(a - k)], [x2 - s * Math.cos(a + k), y2 - s * Math.sin(a + k)]])];
-}
+import { L, P, R, C, D, T, S, sine, arc, dcMark, acMark, earthMark, ports2, PIV, blade, qDisconnector, qSwitchDisc, qBreaker, qContactor, bladeFuse, arrowFilled } from './prims.js?v=__BUILD__';
+import { MV_SYMBOLS } from './symbols-mv.js?v=__BUILD__';
+import { PLANT_SYMBOLS } from './symbols-plant.js?v=__BUILD__';
 
 function buildDevice(p) {
   return {
@@ -164,7 +108,7 @@ function buildInverter(p) {
   });
   return {
     bbox: [-hw, -15, hw, 15],
-    ports: [...xs.map((x, i) => ({ id: 'dc' + (i + 1), x, y: -15, d: 'up' })), { id: 'ac', x: 0, y: 15, d: 'down' }],
+    ports: [...xs.map((x, i) => ({ id: 'dc' + (i + 1), x, y: -15, d: 'up' })), { id: 'ac', x: 0, y: 15, d: 'down' }, { id: 'com', x: -hw, y: 0, d: 'left', k: 'sig' }],
     prims,
   };
 }
@@ -186,7 +130,7 @@ function buildHybrid(p) {
     if (n > 1) prims.push(T(xs[i] + 0.8, -12.5, 1.5, String(i + 1), 'left'));
     ports.push({ id: 'pv' + (i + 1), x: xs[i], y: -15, d: 'up' });
   }
-  ports.push({ id: 'bat', x: bx, y: -15, d: 'up' }, { id: 'ac', x: 0, y: 15, d: 'down' }, { id: 'eps', x: hw + 5, y: 0, d: 'right' });
+  ports.push({ id: 'bat', x: bx, y: -15, d: 'up' }, { id: 'ac', x: 0, y: 15, d: 'down' }, { id: 'eps', x: hw + 5, y: 0, d: 'right' }, { id: 'com', x: -hw, y: 0, d: 'left', k: 'sig' });
   return { bbox: [-hw, -15, hw + 5, 15], ports, prims };
 }
 
@@ -210,7 +154,7 @@ function shift(q, f) {
   }
 }
 
-export const SYMBOLS = {
+const BASE_SYMBOLS = {
   pv_string: {
     name: 'Φ/Β string / συστοιχία',
     keywords: 'pv string array panel module φωτοβολταϊκό πλαίσιο συστοιχία στοιχειοσειρά',
@@ -286,7 +230,7 @@ export const SYMBOLS = {
     prims: [...qBreaker(), ...blade()],
   },
   rcd: {
-    name: 'Διαφορικός (RCCB)',
+    name: 'Διακόπτης διαφυγής έντασης, ΔΔΕ (RCCB)',
     keywords: 'rcd rccb residual current διαφορικός ρελέ διαρροής ΔΔΕ',
     cat: 'prot', prefix: 'F', iec: 'σύνθετο: S00290 + S00145 + S00327',
     bbox: [-14, -15, 2, 15], ports: ports2(),
@@ -384,7 +328,7 @@ export const SYMBOLS = {
   grid: {
     name: 'Δίκτυο ΧΤ / σημείο σύνδεσης',
     keywords: 'grid utility pcc network δίκτυο ΔΕΔΔΗΕ παροχή σημείο σύνδεσης',
-    cat: 'grid', prefix: '', iec: 'πρακτική ΔΕΔΔΗΕ (όχι ειδικό σύμβολο)', bbox: [-8, -8, 8, 15],
+    cat: 'grid', prefix: '', iec: 'σύμβολο έργου (όχι IEC 60617)', bbox: [-8, -8, 8, 15],
     ports: [{ id: 'a', x: 0, y: 15, d: 'down' }],
     prims: [R(-8, -8, 16, 16), L(-8 / 3, -8, -8 / 3, 8), L(8 / 3, -8, 8 / 3, 8), L(-8, -8 / 3, 8, -8 / 3), L(-8, 8 / 3, 8, 8 / 3), L(0, 8, 0, 15)],
     label: 'ΔΙΚΤΥΟ ΧΤ ΔΕΔΔΗΕ',
@@ -392,9 +336,9 @@ export const SYMBOLS = {
   load: {
     name: 'Φορτία',
     keywords: 'load consumer φορτίο κατανάλωση καταναλωτής',
-    cat: 'grid', prefix: '', iec: 'πρακτική ΔΕΔΔΗΕ (όχι ειδικό σύμβολο)', bbox: [-4, -15, 4, 5],
+    cat: 'grid', prefix: '', iec: 'πρακτική ΔΕΔΔΗΕ (όχι ειδικό σύμβολο)', bbox: [-1.5, -15, 1.5, 5],
     ports: [{ id: 'a', x: 0, y: -15, d: 'up' }],
-    prims: [L(0, -15, 0, 0), P([[-3.5, 0], [3.5, 0], [0, 5]], true)],
+    prims: arrowFilled(0, -15, 0, 5, 3),
   },
   socket: {
     name: 'Ρευματοδότης με γείωση',
@@ -428,7 +372,7 @@ export const SYMBOLS = {
   busbar: {
     name: 'Ζυγός',
     keywords: 'busbar bus ζυγός μπάρα',
-    cat: 'misc', prefix: '', iec: 'γραμμή αυξημένου πάχους',
+    cat: 'misc', prefix: 'W', iec: 'γραμμή αυξημένου πάχους',
     params: { taps: 7 },
     build: buildBar,
   },
@@ -461,11 +405,11 @@ export const SYMBOLS = {
   inverter_bi: {
     name: 'Αντιστροφέας μπαταρίας (αμφίδρομος)',
     keywords: 'battery inverter bidirectional ac coupled αντιστροφέας μπαταρίας αμφίδρομος',
-    cat: 'conv', prefix: 'T', iec: 'S00897', bbox: [-10, -15, 10, 15],
+    cat: 'conv', prefix: 'T', iec: 'S00897', bbox: [-10, -15, 11.5, 15],
     ports: [{ id: 'ac', x: 0, y: -15, d: 'up' }, { id: 'dc', x: 0, y: 15, d: 'down' }],
     prims: [
       R(-10, -10, 20, 20), L(-10, 10, 10, -10), ...acMark(-5, -5), ...dcMark(5, 5),
-      P([[-3, 8.5], [-4.5, 10], [-3, 11.5]]), P([[3, 8.5], [4.5, 10], [3, 11.5]]),
+      P([[8.5, -3], [10, -4.5], [11.5, -3]]), P([[8.5, 3], [10, 4.5], [11.5, 3]]),
       L(0, -10, 0, -15), L(0, 10, 0, 15),
     ],
   },
@@ -491,9 +435,9 @@ export const SYMBOLS = {
   changeover: {
     name: 'Μεταγωγικός διακόπτης (δίκτυο / EPS)',
     keywords: 'changeover transfer switch ats eps backup μεταγωγικός διακόπτης',
-    cat: 'prot', prefix: 'Q', iec: 'επαφή μεταγωγής (από S00227)', bbox: [-6, -15, 6, 15],
+    cat: 'prot', prefix: 'Q', iec: 'S00231', bbox: [-6, -15, 6, 15],
     ports: [{ id: 'a1', x: -5, y: -15, d: 'up' }, { id: 'a2', x: 5, y: -15, d: 'up' }, { id: 'b', x: 0, y: 15, d: 'down' }],
-    prims: [L(-5, -15, -5, -5), L(5, -15, 5, -5), L(0, 15, 0, PIV), L(0, PIV, -5, -5)],
+    prims: [L(-5, -15, -5, -5), L(5, -15, 5, -5), C(0, 4, 1), L(0, 15, 0, 5), L(0, 3, 0, -6.5)],
   },
   nc: {
     name: 'Επαφή ηρεμίας (NC)',
@@ -504,16 +448,16 @@ export const SYMBOLS = {
   relay_uf: {
     name: 'Ρελέ προστασίας διασύνδεσης (U/f)',
     keywords: 'interface protection relay nvp uf ρελέ προστασίας διασύνδεσης τάσης συχνότητας',
-    cat: 'prot', prefix: 'F', iec: 'S00327 (ρελέ μέτρησης)', bbox: [-6, -10, 10, 6],
+    cat: 'prot', prefix: 'B', iec: 'S00327 (ρελέ μέτρησης)', bbox: [-6, -10, 10, 6],
     ports: [{ id: 'a', x: 0, y: -10, d: 'up' }, { id: 'trip', x: 10, y: 0, d: 'right' }],
     prims: [R(-6, -6, 12, 12), T(0, -2.2, 2, 'U<>'), T(0, 2.4, 2, 'f<>'), L(0, -10, 0, -6), L(6, 0, 10, 0, { dashed: true })],
   },
   spd_t1: {
     name: 'Απαγωγός Τύπου 1 (σπινθηριστής)',
     keywords: 'spd type 1 spark gap lightning απαγωγός τύπου 1 κεραυνικός σπινθηριστής',
-    cat: 'prot', prefix: 'F', iec: 'S00371', bbox: [-4, -15, 4, 13],
+    cat: 'prot', prefix: 'F', iec: 'σύνθετο: S00371 + S00200', bbox: [-4, -15, 4, 13],
     ports: [{ id: 'a', x: 0, y: -15, d: 'up' }],
-    prims: [R(-3, -5, 6, 10), L(0, -15, 0, -3.6), S([[-1.2, -3.6], [1.2, -3.6], [0, -0.7]]), S([[-1.2, 3.6], [1.2, 3.6], [0, 0.7]]), L(0, 3.6, 0, 9), ...earthMark(0, 9)],
+    prims: [L(0, -15, 0, -3.6), S([[-1.2, -3.6], [1.2, -3.6], [0, -0.7]]), S([[-1.2, 3.6], [1.2, 3.6], [0, 0.7]]), L(0, 3.6, 0, 9), ...earthMark(0, 9)],
   },
   connector: {
     name: 'Σύνδεσμος (βύσμα / υποδοχή)',
@@ -531,7 +475,7 @@ export const SYMBOLS = {
   pe_bar: {
     name: 'Ζυγός γειώσεων (ΚΜΓ)',
     keywords: 'earthing busbar met κμγ ζυγός γειώσεων κύριος ακροδέκτης γείωσης',
-    cat: 'earth', prefix: '', iec: 'ζυγός + S00202',
+    cat: 'earth', prefix: 'W', iec: 'ζυγός + S00202',
     params: { taps: 5 },
     build: buildBar,
     label: 'ΚΜΓ (PE)',
@@ -545,28 +489,85 @@ export const SYMBOLS = {
   },
 };
 
+export const SYMBOLS = { ...BASE_SYMBOLS, ...MV_SYMBOLS, ...PLANT_SYMBOLS };
+
 export const DRAW_ITEMS = {
   box: { name: 'Πλαίσιο πίνακα', keywords: 'box panel enclosure πλαίσιο πίνακας περίβλημα' },
   text: { name: 'Κείμενο', keywords: 'text note κείμενο σημείωση' },
 };
 
+const BASE_GROUPS = [
+  ['pv', ['pv_string', 'pv_gen', 'inverter', 'hybrid', 'dcdc']],
+  ['storage', ['battery', 'inverter_bi', 'rectifier', 'generator']],
+  ['prot', ['breaker', 'switch_disc', 'isolator', 'fuse', 'fuse_disc', 'fuse_sw_disc', 'rcd', 'rcbo', 'spd', 'spd_t1', 'contactor', 'changeover']],
+  ['mv', []],
+  ['trafo', ['transformer', 'ct']],
+  ['relay', ['relay_uf']],
+  ['meter', ['meter_bi', 'meter', 'smart_meter', 'voltmeter', 'ammeter']],
+  ['control', ['switch', 'nc', 'coil', 'lamp']],
+  ['comms', []],
+  ['grid', ['grid', 'load', 'motor', 'socket', 'connector', 'device']],
+  ['earth', ['node', 'busbar', 'terminal', 'earth', 'pe', 'pe_bar', 'bonding']],
+];
+
 export const LIBRARY_GROUPS = [
-  { key: 'sld.grp.pv', items: ['pv_string', 'pv_gen', 'inverter', 'hybrid', 'inverter_bi', 'rectifier', 'dcdc', 'battery', 'generator', 'transformer'] },
-  { key: 'sld.grp.prot', items: ['switch_disc', 'isolator', 'fuse_disc', 'fuse_sw_disc', 'breaker', 'rcd', 'rcbo', 'fuse', 'spd', 'spd_t1', 'contactor', 'switch', 'nc', 'changeover', 'relay_uf'] },
-  { key: 'sld.grp.meter', items: ['meter_bi', 'meter', 'smart_meter', 'ct', 'voltmeter', 'ammeter', 'lamp', 'coil'] },
-  { key: 'sld.grp.grid', items: ['grid', 'load', 'motor', 'socket', 'connector', 'device'] },
-  { key: 'sld.grp.earth', items: ['node', 'busbar', 'terminal', 'earth', 'pe', 'pe_bar', 'bonding'] },
-  { key: 'sld.grp.draw', items: ['box', 'text'] },
+  ...BASE_GROUPS.map(([id, items]) => ({
+    id, key: 'sld.grp.' + id,
+    items: [...items, ...Object.keys(SYMBOLS).filter((type) => !BASE_SYMBOLS[type] && SYMBOLS[type].group === id)],
+  })),
+  { id: 'draw', key: 'sld.grp.draw', items: ['box', 'text'] },
 ];
 
 const cache = new Map();
 
 export const MAX_MPPT = 12, MAX_TAPS = 40, MAX_WP = 2000, MAX_BRAND = 40;
 
+function fieldParams(sym, p) {
+  const out = {};
+  for (const f of sym.fields) {
+    const v = p[f.key], base = sym.params[f.key];
+    if (f.type === 'int') out[f.key] = Math.min(f.max, Math.max(f.min, Math.floor(+v) || base));
+    else if (f.type === 'select') out[f.key] = f.options.some(([value]) => value === v) ? v : base;
+    else if (f.type === 'bool') out[f.key] = v === undefined ? !!base : !!v;
+    else out[f.key] = String(v ?? '').replace(/[\r\n]+/g, ' ').slice(0, f.maxLen || 14);
+  }
+  return out;
+}
+
+const hashText = (text) => {
+  let h = 5381;
+  for (const ch of text) h = (h * 33 + ch.codePointAt(0)) >>> 0;
+  return h.toString(36);
+};
+
+export const POLES = ['', '1P', '1P+N', '2P', '3P', '3P+N', '4P'];
+const POLE_TYPES = ['breaker', 'switch_disc', 'isolator', 'fuse', 'fuse_disc', 'fuse_sw_disc', 'rcd', 'rcbo', 'contactor', 'switch', 'changeover'];
+export const hasPoles = (type) => POLE_TYPES.includes(type) || !!SYMBOLS[type]?.poles;
+
+function poleMarks(poles, y) {
+  const count = parseInt(poles, 10), neutral = poles.endsWith('+N');
+  const total = count + (neutral ? 1 : 0), gap = 1.5;
+  const prims = [];
+  for (let i = 0; i < total; i++) {
+    const at = y + (i - (total - 1) / 2) * gap;
+    prims.push(L(-1.6, at + 0.9, 1.6, at - 0.9));
+    if (neutral && i === total - 1) prims.push(D(1.6, at - 0.9, 0.5));
+  }
+  return prims;
+}
+
 export function symParams(type, params) {
+  const own = ownParams(type, params);
+  if (!hasPoles(type)) return own;
+  const poles = POLES.includes(params?.poles) ? params.poles : '';
+  return poles ? { ...own, poles } : own;
+}
+
+function ownParams(type, params) {
   const sym = SYMBOLS[type];
   if (!sym || !sym.params) return null;
   const p = { ...sym.params, ...(params || {}) };
+  if (sym.fields) return fieldParams(sym, p);
   if ('text' in sym.params) return { text: String(p.text ?? '').slice(0, 14) };
   if ('mppt' in sym.params) return { mppt: Math.min(MAX_MPPT, Math.max(1, Math.floor(+p.mppt) || 1)) };
   if ('taps' in sym.params) return { taps: Math.min(MAX_TAPS, Math.max(2, Math.floor(+p.taps) || 2)) };
@@ -594,8 +595,15 @@ export function pvDesc(params) {
 }
 
 export function symKey(type, params) {
-  const p = symParams(type, params);
+  const poles = symParams(type, params)?.poles;
+  const key = ownKey(type, params);
+  return poles ? `${key}_${poles.replace('+', '')}` : key;
+}
+
+function ownKey(type, params) {
+  const p = ownParams(type, params);
   if (!p) return type;
+  if (SYMBOLS[type].fields) return `${type}_${hashText(JSON.stringify(p))}`;
   if ('text' in p) {
     let h = 0;
     for (const ch of p.text) h = (h * 31 + ch.codePointAt(0)) >>> 0;
@@ -605,8 +613,18 @@ export function symKey(type, params) {
   if ('taps' in p) return `${type}_${p.taps}`;
   const r = visibleItems(p.modules, p.show).join('-');
   const c = visibleItems(p.strings, p.show).join('-');
-  return `${type}_${r}_${c}_${p.outputs === 'each' && p.strings > 1 ? 'E' : 'C'}`.replace(/gap/g, 'G');
+  const key = `${type}_${r}_${c}_${p.outputs === 'each' && p.strings > 1 ? 'E' : 'C'}`.replace(/gap/g, 'G').replace(/-/g, '_');
+  return key.length > 27 ? `${type}_${hashText(key)}` : key;
 }
+
+const PORT_KINDS = {
+  pv_string: () => 'dc', pv_gen: () => 'dc', battery: () => 'dc', dcdc: () => 'dc',
+  inverter: (id) => (id.startsWith('dc') ? 'dc' : id === 'ac' ? 'ac' : 'sig'),
+  hybrid: (id) => (id.startsWith('pv') || id === 'bat' ? 'dc' : id === 'com' ? 'sig' : 'ac'),
+  inverter_bi: (id) => id, rectifier: (id) => (id === 'b' ? 'dc' : 'ac'),
+  relay_uf: (id) => (id === 'trip' ? 'sig' : undefined), smart_meter: (id) => (id === 'com' ? 'sig' : undefined), ct: (id) => (id === 's' ? 'sig' : undefined),
+  earth: () => 'pe', pe: () => 'pe', pe_bar: () => 'pe', bonding: () => 'pe',
+};
 
 export function symGeom(type, params) {
   const sym = SYMBOLS[type];
@@ -615,8 +633,12 @@ export function symGeom(type, params) {
   if (cache.has(key)) return cache.get(key);
   const base = sym.build ? sym.build(symParams(type, params)) : sym;
   let n = 0;
-  const prims = base.prims.map((q) => (q.t === 'text' ? { ...q, upright: true, tag: 'S' + (++n) } : q));
-  const g = { prims, ports: base.ports, bbox: base.bbox, key };
+  const poles = symParams(type, params)?.poles;
+  const drawn = poles ? [...base.prims, ...poleMarks(poles, sym.polesAt ?? 9.75)] : base.prims;
+  const prims = drawn.map((q) => (q.t === 'text' ? { ...q, upright: true, tag: 'S' + (++n) } : q));
+  const kindOf = PORT_KINDS[type];
+  const ports = kindOf ? base.ports.map((p) => { const k = p.k || kindOf(p.id); return k ? { ...p, k } : p; }) : base.ports;
+  const g = { prims, ports, bbox: base.bbox, key };
   cache.set(key, g);
   return g;
 }

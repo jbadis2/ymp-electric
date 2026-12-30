@@ -1,7 +1,7 @@
 import { drawingBBox } from './geom.js?v=__BUILD__';
 import { t } from '../../i18n.js?v=__BUILD__';
 
-export const SIZES = { A3: [420, 297], A4: [297, 210] };
+export const SIZES = { A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841] };
 
 export function sheetDims(sheet) {
   const [w, h] = SIZES[sheet.size] || SIZES.A3;

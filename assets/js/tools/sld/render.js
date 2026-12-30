@@ -17,7 +17,11 @@ export function textSVG(t, cls = 'fill', extra = '') {
   return `<text class="${cls}" x="${n(t.x)}" y="${n(t.y)}" font-size="${n(t.h * EM)}" text-anchor="${ANCHOR[t.align || 'left']}" dominant-baseline="${BASE[t.valign || 'baseline']}"${extra}>${esc(t.s)}</text>`;
 }
 
-export function primSVG(p, rot = 0) {
+export function primSVG(p, rot = 0, flip = false) {
+  if (p.upright && flip) {
+    const align = { left: 'right', right: 'left' }[p.align] || p.align;
+    return `<g transform="translate(${n(p.x)} ${n(p.y)}) scale(-1 1) rotate(${-rot}) translate(${n(-p.x)} ${n(-p.y)})">${primSVG({ ...p, align: rot ? p.align : align }, 0)}</g>`;
+  }
   if (p.upright && rot) return `<g transform="rotate(${-rot} ${n(p.x)} ${n(p.y)})">${primSVG(p, 0)}</g>`;
   const cls = [p.dashed ? 'dash' : '', p.width ? 'thick' : ''].filter(Boolean).join(' ');
   const c = cls ? ` class="${cls}"` : '';
@@ -64,12 +68,12 @@ function elementSVG(el, opt) {
   if (!sym || !g) return '';
   const [x0, y0, x1, y1] = g.bbox;
   const rot = el.rot || 0;
-  let s = `<g class="el sym cat-${sym.cat}${sel}" data-el="${el.id}" transform="translate(${n(el.x)} ${n(el.y)}) rotate(${rot})">`;
+  let s = `<g class="el sym cat-${sym.cat}${sel}" data-el="${el.id}" transform="translate(${n(el.x)} ${n(el.y)}) rotate(${rot})${el.flip ? ' scale(-1 1)' : ''}">`;
   if (opt.ui && opt.selected) {
     s += `<rect class="selbox" x="${n(x0 - 1.5)}" y="${n(y0 - 1.5)}" width="${n(x1 - x0 + 3)}" height="${n(y1 - y0 + 3)}" rx="1"/>`;
   }
   if (opt.ui) s += `<rect class="hit" x="${n(x0 - 1)}" y="${n(y0 - 1)}" width="${n(x1 - x0 + 2)}" height="${n(y1 - y0 + 2)}"/>`;
-  s += '<g class="geo">' + g.prims.map((p) => primSVG(p, rot)).join('') + '</g>';
+  s += '<g class="geo">' + g.prims.map((p) => primSVG(p, rot, el.flip)).join('') + '</g>';
   if (opt.ui) {
     for (const p of g.ports) {
       const busy = opt.busyPorts && opt.busyPorts.has(el.id + ':' + p.id) ? ' busy' : '';
@@ -91,7 +95,7 @@ function wireSVG(doc, w, opt) {
   if (!g) return { line: '', extra: '' };
   const pts = ptsAttr(g.pts);
   const sel = opt.selected ? ' sel' : '';
-  let line = `<g class="wire k-${w.kind}${sel}" data-wire="${w.id}">`;
+  let line = `<g class="wire k-${esc(w.kind)}${sel}" data-wire="${w.id}">`;
   if (opt.ui) line += `<polyline class="whit" points="${pts}"/>`;
   line += `<polyline class="wl" points="${pts}"/>`;
   const ticks = wireTicks(g.pts, w);
@@ -161,6 +165,6 @@ export function exportSVG(doc) {
   const { svg, W, H } = renderSheet(doc);
   const css = '.paper{fill:#fff}.frame rect{fill:none;stroke:#000;stroke-width:.25;stroke-linejoin:miter}.frame .w5{stroke-width:.5}.frame .w7{stroke-width:.7}.frame line,.geo *,.boxline,.wl,.tick{fill:none;stroke:#000;stroke-width:.25;stroke-linecap:round;stroke-linejoin:round}'
     + '.fill,.geo .fill,.geo text{fill:#000;stroke:none}text{font-family:Arial,Helvetica,sans-serif}.dash,.boxline{stroke-dasharray:2 1}'
-    + '.geo .thick{stroke-width:.7}.boxfill{display:none}.boxline{stroke-dasharray:4 1 .5 1}.k-sig .wl{stroke-dasharray:2 1}.jdot{fill:#000}';
+    + '.geo .thick{stroke-width:.7}.boxfill{display:none}.boxline{stroke-dasharray:4 1 .5 1}.k-sig .wl{stroke-dasharray:2 1}.k-mv .wl{stroke-width:.5}.jdot{fill:#000}';
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}"><style>${css}</style>${svg}</svg>\n`;
 }

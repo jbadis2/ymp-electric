@@ -1,7 +1,16 @@
 import { SYMBOLS, symGeom } from './symbols.js?v=__BUILD__';
 import { routeWithTraffic, addTraffic } from './router.js?v=__BUILD__';
+import { getLang } from '../../i18n.js?v=__BUILD__';
 
 export const GRID = 5;
+const NARROW = /[\s.,:;·'|!()\[\]\/iljtfrιίϊΐ-]/;
+const WIDE = /[mwWMΩω@%Φ]/;
+const UPPER = /[\p{Lu}+=×<>~±²³°]/u;
+export function textWidth(s, h) {
+  let w = 0;
+  for (const ch of String(s)) w += NARROW.test(ch) ? 0.45 : WIDE.test(ch) ? 1.2 : UPPER.test(ch) ? 0.97 : 0.79;
+  return w * h;
+}
 export const snap = (v, g = GRID) => Math.round(v / g) * g;
 
 export function rotPt(x, y, rot) {
@@ -11,6 +20,10 @@ export function rotPt(x, y, rot) {
     case 270: return [y, -x];
     default: return [x, y];
   }
+}
+
+export function elPt(el, x, y) {
+  return rotPt(el.flip ? -x : x, y, el.rot || 0);
 }
 
 const DIRV = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
@@ -27,20 +40,21 @@ export function portWorld(el, portId) {
   if (!g) return null;
   const p = g.ports.find((q) => q.id === portId);
   if (!p) return null;
-  const [x, y] = rotPt(p.x, p.y, el.rot || 0);
-  return { x: el.x + x, y: el.y + y, d: rotDir(p.d, el.rot || 0) };
+  const [x, y] = elPt(el, p.x, p.y);
+  const d = el.flip ? { left: 'right', right: 'left' }[p.d] || p.d : p.d;
+  return { x: el.x + x, y: el.y + y, d: rotDir(d, el.rot || 0) };
 }
 
 export function bboxWorld(el) {
   if (el.type === 'box') return [el.x, el.y, el.x + el.w, el.y + el.h];
   if (el.type === 'text') {
     const lines = (el.text || '').split('\n');
-    const w = Math.max(4, ...lines.map((l) => l.length * el.h * 0.62));
+    const w = Math.max(4, ...lines.map((l) => textWidth(l, el.h)));
     return [el.x, el.y, el.x + w, el.y + lines.length * el.h * 1.6];
   }
   const [a, b, c, d] = symGeom(el.type, el.params).bbox;
-  const p1 = rotPt(a, b, el.rot || 0);
-  const p2 = rotPt(c, d, el.rot || 0);
+  const p1 = elPt(el, a, b);
+  const p2 = elPt(el, c, d);
   return [
     el.x + Math.min(p1[0], p2[0]), el.y + Math.min(p1[1], p2[1]),
     el.x + Math.max(p1[0], p2[0]), el.y + Math.max(p1[1], p2[1]),
@@ -79,7 +93,7 @@ export function labelLayout(el) {
 let obsMemo = { sig: null, obstacles: [] };
 export function routingObstacles(doc) {
   const syms = doc.elements.filter((e) => SYMBOLS[e.type]);
-  const sig = syms.map((e) => `${e.id}:${e.type}:${e.x}:${e.y}:${e.rot || 0}:${e.params ? JSON.stringify(e.params) : ''}`).join('|');
+  const sig = syms.map((e) => `${e.id}:${e.type}:${e.x}:${e.y}:${e.rot || 0}${e.flip ? 'f' : ''}:${e.params ? JSON.stringify(e.params) : ''}`).join('|');
   if (sig !== obsMemo.sig) {
     obsMemo = {
       sig,
@@ -87,7 +101,7 @@ export function routingObstacles(doc) {
         if (e.type === 'node') return { x0: e.x, y0: e.y, x1: e.x, y1: e.y };
         if (e.type === 'busbar' || e.type === 'pe_bar') {
           const [l, , r] = symGeom(e.type, e.params).bbox;
-          const [ax, ay] = rotPt(l, 0, e.rot || 0), [bx, by] = rotPt(r, 0, e.rot || 0);
+          const [ax, ay] = elPt(e, l, 0), [bx, by] = elPt(e, r, 0);
           return { x0: e.x + Math.min(ax, bx), y0: e.y + Math.min(ay, by), x1: e.x + Math.max(ax, bx), y1: e.y + Math.max(ay, by) };
         }
         const [x0, y0, x1, y1] = bboxWorld(e);
@@ -99,9 +113,15 @@ export function routingObstacles(doc) {
 }
 
 let netMemo = { sig: null, paths: new Map(), dots: [] };
+let moving = null;
+export function setMoving(ids) {
+  moving = ids && ids.length ? new Set(ids) : null;
+}
+
 export function routeAll(doc) {
   const { sig: osig, obstacles } = routingObstacles(doc);
-  const sig = osig + '#' + doc.wires.map((w) => `${w.id}:${w.a.el}.${w.a.port}:${w.b.el}.${w.b.port}`).join('|');
+  const quick = moving && doc.wires.length > 40;
+  const sig = (quick ? 'moving' : '') + osig + '#' + doc.wires.map((w) => `${w.id}:${w.a.el}.${w.a.port}:${w.b.el}.${w.b.port}`).join('|');
   if (sig === netMemo.sig) return netMemo;
 
   const byId = new Map(doc.elements.map((e) => [e.id, e]));
@@ -114,18 +134,20 @@ export function routeAll(doc) {
   const add = (k) => { if (!parent.has(k)) parent.set(k, k); };
   for (const w of doc.wires) { const a = endKey(w.a), b = endKey(w.b); add(a); add(b); parent.set(find(a), find(b)); }
 
-  const occ = { edges: new Map(), corners: new Map(), points: new Map() };
+  const occ = { across: new Map(), down: new Map(), corners: new Map(), points: new Map() };
   const paths = new Map();
   for (const w of doc.wires) {
     const ea = byId.get(w.a.el), eb = byId.get(w.b.el);
     const pa = ea && portWorld(ea, w.a.port), pb = eb && portWorld(eb, w.b.port);
     if (!pa || !pb) continue;
     const net = find(endKey(w.a));
-    const pts = routeWithTraffic(pa, pb, obstacles, occ, net);
+    const kept = quick && !moving.has(w.a.el) && !moving.has(w.b.el) && netMemo.paths.get(w.id);
+    const pts = kept || routeWithTraffic(pa, pb, obstacles, occ, net);
     addTraffic(occ, pts, net);
     paths.set(w.id, pts);
   }
 
+  const nodeAt = new Set(doc.elements.filter((e) => e.type === 'node').map((e) => `${e.x}:${e.y}`));
   const dots = new Map();
   const ends = new Map();
   for (const w of doc.wires) {
@@ -133,7 +155,7 @@ export function routeAll(doc) {
     if (!pts) continue;
     for (const [end, seq] of [[w.a, pts], [w.b, [...pts].reverse()]]) {
       const el = byId.get(end.el);
-      if (!el || el.type === 'node') continue;
+      if (!el) continue;
       const k = `${end.el}.${end.port}`;
       if (!ends.has(k)) ends.set(k, []);
       ends.get(k).push(seq);
@@ -157,6 +179,7 @@ export function routeAll(doc) {
         let m = 0;
         while (m < dense[i].length && m < dense[j].length && Math.abs(dense[i][m][0] - dense[j][m][0]) < 1e-6 && Math.abs(dense[i][m][1] - dense[j][m][1]) < 1e-6) m++;
         const p = dense[i][Math.max(0, m - 1)];
+        if (m < 2 && nodeAt.has(`${p[0]}:${p[1]}`)) continue;
         dots.set(`${p[0]}:${p[1]}`, p);
       }
     }
@@ -178,13 +201,14 @@ export function drawingBBox(doc) {
     x0 = Math.min(x0, ax, bx); y0 = Math.min(y0, ay, by); x1 = Math.max(x1, ax, bx); y1 = Math.max(y1, ay, by);
   };
   const textBox = (t) => {
-    const w = String(t.s).length * t.h * 0.62;
+    const w = textWidth(t.s, t.h);
     const left = t.align === 'center' ? t.x - w / 2 : t.align === 'right' ? t.x - w : t.x;
     add(left, t.y - t.h, left + w, t.y + t.h * 0.3);
   };
   for (const el of doc.elements) {
     const b = bboxWorld(el);
     add(b[0], b[1], b[2], b[3]);
+    if (el.type === 'box' && el.text) textBox({ x: el.x + 2, y: el.y + 4.5, h: 2.5, s: el.text });
     if (SYMBOLS[el.type]) labelLayout(el).forEach(textBox);
   }
   for (const w of doc.wires) {
@@ -201,11 +225,12 @@ export function drawingBBox(doc) {
 
 export const WIRE_LABEL_H = 2.5;
 
-const fmtNum = (v) => String(v).trim().replace('.', ',');
+const fmtNum = (v) => (getLang() === 'en' ? String(v).trim().replace(',', '.') : String(v).trim().replace('.', ','));
 
 export function wireText(w) {
   const parts = [];
   const core = [];
+  if (w.tag && w.tag.trim()) parts.push(w.tag.trim());
   if (w.cable) core.push(w.cable.trim());
   const n = parseInt(w.cores, 10);
   const size = (w.size || '').toString().trim();

@@ -558,7 +558,7 @@ html[data-tool="home"] #btn-print { display: none; }
 html[data-tool="layout"] #btn-print { display: none; }
 
 #tool-sld {
-  --sld-dc: #fb923c; --sld-ac: #7fa6f5; --sld-pe: #9bdb6e; --sld-sig: #a3a3a3;
+  --sld-dc: #fb923c; --sld-ac: #7fa6f5; --sld-mv: #f472b6; --sld-pe: #9bdb6e; --sld-sig: #a3a3a3;
   --sld-pv: #fbbf24; --sld-conv: #c4b5fd; --sld-prot: #7fa6f5; --sld-meter: #5eead4;
   --sld-grid: #cbd5e1; --sld-earth: #9bdb6e; --sld-misc: #c4cac0;
   --sld-canvas: var(--surface); --sld-dot: var(--line-strong);
@@ -592,15 +592,37 @@ html[data-tool="sld"] .footer { display: none; }
 #tool-sld input[type="text"] { height: 38px; font-size: 14px; }
 #sld-lib-search { margin-bottom: 4px; }
 
-.sld-lib-title { margin: 14px 2px 6px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.sld-lib-title {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 2px; cursor: pointer; list-style: none;
+  font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3);
+}
+.sld-lib-title::-webkit-details-marker { display: none; }
+.sld-lib-title:hover, .sld-lib-group[open] > .sld-lib-title { color: var(--ink); }
+.sld-lib-title i { font: 500 11px var(--font-num); letter-spacing: 0; color: var(--ink-3); }
+.sld-lib-group { border-bottom: 1px solid var(--line); }
+.sld-lib-group[open] { padding-bottom: 12px; }
+.sld-tpl { position: relative; }
+.sld-tpl-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; min-width: 300px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); box-shadow: var(--shadow);
+}
+.sld-tpl-menu[hidden] { display: none; }
+.sld-tpl-menu button { display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font-size: 13px; text-align: left; cursor: pointer; }
+.sld-tpl-menu button:hover, .sld-tpl-menu button:focus-visible { background: var(--sun-soft); }
+.sld-chk { display: block; width: 100%; margin: 0 0 6px; padding: 9px 11px; border: 1px solid var(--line); border-left-width: 3px; border-radius: 6px; background: var(--surface-2); color: var(--ink); font-size: 13px; line-height: 1.4; text-align: left; }
+button.sld-chk { cursor: pointer; }
+.sld-chk.error { border-left-color: var(--danger); }
+.sld-chk.warn { border-left-color: var(--sun); }
+.sld-chk.ok { border-left-color: var(--ok); }
 .sld-lib-items { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
 .sld-lib-item {
   display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0;
   padding: 8px 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg);
-  font-size: 11.5px; line-height: 1.2; text-align: center; color: var(--ink-2); cursor: grab; overflow-wrap: break-word; hyphens: auto;
+  font-size: 10.5px; line-height: 1.2; text-align: center; color: var(--ink-2); cursor: grab; overflow-wrap: break-word; hyphens: auto;
   transition: border-color .15s, background-color .15s;
 }
 .sld-lib-item:hover { border-color: var(--sun); background: var(--sun-soft); color: var(--ink); }
+.sld-lib-item span { max-width: 100%; }
 .sld-lib-item svg { width: 40px; height: 40px; overflow: visible; }
 .sld-lib-item .geo * { fill: none; stroke: currentColor; stroke-width: .7; stroke-linecap: round; }
 .sld-lib-item .geo .fill { fill: currentColor; stroke: none; }
@@ -668,6 +690,8 @@ html[data-tool="sld"] .footer { display: none; }
 #sld-world .wire .tick { stroke-width: .4; stroke-linecap: round; }
 #sld-world .wire.k-dc .wl, #sld-world .wire.k-dc .tick { stroke: var(--sld-dc); }
 #sld-world .wire.k-ac .wl, #sld-world .wire.k-ac .tick { stroke: var(--sld-ac); }
+#sld-world .wire.k-mv .wl, #sld-world .wire.k-mv .tick { stroke: var(--sld-mv); }
+#sld-world .wire.k-mv .wl { stroke-width: .8; }
 #sld-world .wire.k-pe .wl, #sld-world .wire.k-pe .tick { stroke: var(--sld-pe); }
 #sld-world .wire.k-sig .wl, #sld-world .wire.k-sig .tick { stroke: var(--sld-sig); }
 #sld-world .wire.k-pe .wl { stroke-dasharray: 2 1; }
@@ -715,6 +739,7 @@ html[data-tool="sld"] .footer { display: none; }
 #sld-preview-sheet .dash { stroke-dasharray: 2 1; }
 #sld-preview-sheet .boxline { stroke-dasharray: 4 1 .5 1; }
 #sld-preview-sheet .k-sig .wl { stroke-dasharray: 2 1; }
+#sld-preview-sheet .k-mv .wl { stroke-width: .5; }
 #sld-preview-sheet .boxfill { display: none; }
 #sld-preview-sheet .jdot { fill: #000; }
 #sld-preview-sheet .sym { color: #000; }
@@ -738,6 +763,12 @@ html[data-tool="sld"] .footer { display: none; }
 @page sld-a3p { size: A3 portrait; margin: 0; }
 @page sld-a4l { size: A4 landscape; margin: 0; }
 @page sld-a4p { size: A4 portrait; margin: 0; }
+@page sld-a2l { size: 594mm 420mm; margin: 0; }
+@page sld-a2p { size: 420mm 594mm; margin: 0; }
+@page sld-a1l { size: 841mm 594mm; margin: 0; }
+@page sld-a1p { size: 594mm 841mm; margin: 0; }
+@page sld-a0l { size: 1189mm 841mm; margin: 0; }
+@page sld-a0p { size: 841mm 1189mm; margin: 0; }
 @media print {
   html[data-tool="sld"] body { background: #fff; }
   html[data-tool="sld"] .topbar, html[data-tool="sld"] .footer, html[data-tool="sld"] .sld-app,
@@ -750,6 +781,12 @@ html[data-tool="sld"] .footer { display: none; }
   #sld-preview-sheet[data-page="a3p"] { page: sld-a3p; width: 297mm; height: 420mm; }
   #sld-preview-sheet[data-page="a4l"] { page: sld-a4l; width: 297mm; height: 210mm; }
   #sld-preview-sheet[data-page="a4p"] { page: sld-a4p; width: 210mm; height: 297mm; }
+  #sld-preview-sheet[data-page="a2l"] { page: sld-a2l; width: 594mm; height: 420mm; }
+  #sld-preview-sheet[data-page="a2p"] { page: sld-a2p; width: 420mm; height: 594mm; }
+  #sld-preview-sheet[data-page="a1l"] { page: sld-a1l; width: 841mm; height: 594mm; }
+  #sld-preview-sheet[data-page="a1p"] { page: sld-a1p; width: 594mm; height: 841mm; }
+  #sld-preview-sheet[data-page="a0l"] { page: sld-a0l; width: 1189mm; height: 841mm; }
+  #sld-preview-sheet[data-page="a0p"] { page: sld-a0p; width: 841mm; height: 1189mm; }
 }
 
 html[data-tool="layout"] body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }

@@ -1,18 +1,19 @@
 import { SYMBOLS, symGeom } from './symbols.js?v=__BUILD__';
 import { sheetLayout } from './sheet.js?v=__BUILD__';
-import { labelLayout, wireGeom, wireLabelLayout, wireTicks, LABEL, rotPt, junctionDots } from './geom.js?v=__BUILD__';
+import { labelLayout, wireGeom, wireLabelLayout, wireTicks, LABEL, elPt, junctionDots } from './geom.js?v=__BUILD__';
 
 export const LAYERS = {
   SYMBOL: 'SLD-SYMBOL',
   DC: 'SLD-DC',
   AC: 'SLD-AC',
+  MV: 'SLD-MV',
   PE: 'SLD-PE',
   SIG: 'SLD-SIGNAL',
   TEXT: 'SLD-TEXT',
   FRAME: 'SLD-FRAME',
   PANEL: 'SLD-PANEL',
 };
-const WIRE_LAYER = { dc: LAYERS.DC, ac: LAYERS.AC, pe: LAYERS.PE, sig: LAYERS.SIG };
+const WIRE_LAYER = { dc: LAYERS.DC, ac: LAYERS.AC, mv: LAYERS.MV, pe: LAYERS.PE, sig: LAYERS.SIG };
 const STYLE = 'SLD';
 
 const num = (v) => {
@@ -183,12 +184,13 @@ function writeInsert(w, el, geo, sym, ox, oy, k, rot, place, withLabels) {
   w.g(0, 'INSERT').g(8, LAYERS.SYMBOL);
   if (hasAttr) w.g(66, 1);
   w.g(2, blockName(geo.key)).pt(ox, oy);
-  if (k !== 1) w.g(41, k).g(42, k).g(43, k);
+  if (k !== 1 || el.flip) w.g(41, el.flip ? -k : k).g(42, k).g(43, k);
   w.g(50, (360 - (rot || 0)) % 360);
   for (const p of uprights) {
     const [ax, ay] = place(p.x, p.y);
+    const align = el.flip && !rot ? { left: 'right', right: 'left' }[p.align] || p.align : p.align;
     w.g(0, 'ATTRIB').g(8, LAYERS.SYMBOL).pt(ax, ay).g(40, p.h * k).g(1, encodeText(p.s)).g(2, p.tag).g(70, 0).g(7, STYLE)
-      .g(72, HJ[p.align] || 0).pt(ax, ay, 11).g(74, VJ[p.valign] || 0);
+      .g(72, HJ[align] || 0).pt(ax, ay, 11).g(74, VJ[p.valign] || 0);
   }
   return hasAttr;
 }
@@ -232,7 +234,7 @@ export function buildDXF(doc) {
     const g = wireGeom(doc, wire);
     if (!g) continue;
     const layer = WIRE_LAYER[wire.kind] || LAYERS.AC;
-    writePolyline(w, layer, g.pts.map(([x, y]) => tfw(x, y)), false);
+    writePolyline(w, layer, g.pts.map(([x, y]) => tfw(x, y)), false, { width: wire.kind === 'mv' ? 0.5 : 0 });
     const ticks = wireTicks(g.pts, wire);
     if (ticks) {
       for (const l of ticks.lines) line(layer, l, tfw);
@@ -265,7 +267,7 @@ export function buildDXF(doc) {
     if (!sym) continue;
     const geo = symGeom(el.type, el.params);
     const [x, y] = tfw(el.x, el.y);
-    const place = (px, py) => { const [rx, ry] = rotPt(px, py, el.rot || 0); return tfw(el.x + rx, el.y + ry); };
+    const place = (px, py) => { const [rx, ry] = elPt(el, px, py); return tfw(el.x + rx, el.y + ry); };
     const hasAttr = writeInsert(w, el, geo, sym, x, y, k, el.rot || 0, place, true);
     if (!sym.noLabel) {
       const lab = labelLayout(el);

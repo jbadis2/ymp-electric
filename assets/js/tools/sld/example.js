@@ -1,5 +1,6 @@
 import { SYMBOLS, pvDesc } from './symbols.js?v=__BUILD__';
 import { symLabel } from './strings.js?v=__BUILD__';
+import { TEMPLATE_PAIRS } from './templates.js?v=__BUILD__';
 import { getLang } from '../../i18n.js?v=__BUILD__';
 
 const TXT = {
@@ -83,7 +84,7 @@ const PAIRS = [...Object.keys(TXT.en).filter((key) => key !== 'drawingNo').map((
 export function localTexts(doc) {
   const to = getLang();
   if (doc.lang === to) return doc;
-  const from = to === 'en' ? 'el' : 'en', written = new Map(PAIRS.map((pair) => [pair[from], pair[to]]));
+  const from = to === 'en' ? 'el' : 'en', written = new Map([...TEMPLATE_PAIRS, ...PAIRS].map((pair) => [pair[from], pair[to]]));
   const known = (text) => written.get(text) ?? text;
   for (const e of doc.elements) {
     if (typeof e.text === 'string') e.text = known(e.text);
@@ -93,7 +94,7 @@ export function localTexts(doc) {
     e.desc = [SYMBOLS[e.type] && first === symLabel(e.type, from) ? symLabel(e.type, to) : first, ...rest].join('\n');
   }
   const block = doc.sheet?.titleBlock;
-  for (const key of Object.keys(block || {})) block[key] = known(block[key]);
+  for (const key of Object.keys(block || {})) if (key !== 'drawingNo') block[key] = known(block[key]);
   doc.lang = to;
   return doc;
 }
