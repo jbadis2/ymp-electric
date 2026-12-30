@@ -16,7 +16,7 @@ const ringSide = (ring) => Math.sign(ring.reduce((area, a, i) => area + dot(norm
 export const MAX_SHIFT = 1000;
 
 export function parseRoad(value) {
-  const { points, width, offset = 0, shift = 0, closed } = value || {};
+  const { points, width, offset = 0, shift = 0, closed, truck } = value || {};
   if (!Number.isFinite(width) || !(width > 0) || !Number.isFinite(offset) || offset < 0
     || !Number.isFinite(shift) || Math.abs(shift) > MAX_SHIFT || !Array.isArray(points)) return null;
   const radius = width / 2 + offset;
@@ -35,7 +35,7 @@ export function parseRoad(value) {
     while (line.length > 1 && line[0][0] === line.at(-1)[0] && line[0][1] === line.at(-1)[1]) line.pop();
     if (!isLoop(line)) return null;
   } else if (line.length < 2) return null;
-  return { points: line, width, offset, ...(shift && { shift }), ...(loop && { closed: true }) };
+  return { points: line, width, offset, ...(shift && { shift }), ...(loop && { closed: true }), ...(truck === true && { truck }) };
 }
 
 function isLoop(points) {
@@ -81,6 +81,8 @@ export function nearestRoadEdge(point, rings, tolerance, fits = () => true) {
   return best;
 }
 
+export const TRUCK_RADIUS = 7.5;
+const leastRadius = (truck) => (truck ? TRUCK_RADIUS : 0);
 const TIGHT = 0.6, GENTLE = 6, MERGED = 2.5;
 const FLAT_TURN = 0.0447, SHARED_TURN = 150 * Math.PI / 180, ARC_TURN = Math.PI / 20;
 const END_KEEP = 0.45;
@@ -107,22 +109,22 @@ function drawnLine(points, width) {
   return out;
 }
 
-function sizeBend(list, i, width) {
+function sizeBend(list, i, width, least) {
   const bend = list[i], before = sub(bend.p, list[i - 1].p), after = sub(list[i + 1].p, bend.p);
   const turn = turnFrom(before, after), size = Math.abs(turn), tan = halfTan(turn);
   Object.assign(bend, { turn, tan, need: 0, want: 0 });
   if (size < FLAT_TURN || size > Math.PI - FLAT_TURN) return;
   const leg = Math.min(Math.hypot(...before) - bend.past[0], Math.hypot(...after) - bend.past[1]);
   const near = between((Math.PI - FLAT_TURN - size) * 9 / Math.PI, 0, 1);
-  const limit = Math.max(0, near * between(leg - 3.5 * width, 1.1 * width, MERGED * width) + Math.max(...bend.past));
-  bend.need = Math.min(TIGHT * width * tan, limit);
+  const limit = Math.max(0, near * Math.max(between(leg - 3.5 * width, 1.1 * width, MERGED * width), MERGED * least) + Math.max(...bend.past));
+  bend.need = Math.min(Math.max(TIGHT * width, least) * tan, limit);
   bend.want = Math.max(bend.need, Math.min(bend.goal ? bend.goal * tan : Math.min(usualTrim(turn, width), GENTLE * width * tan), limit));
 }
 
-function mergeBends(list, k, width, keep) {
-  const [a, b, c, d] = list.slice(k - 1, k + 3), short = gap(b.p, c.p), tight = TIGHT * width;
+function mergeBends(list, k, width, keep, least) {
+  const [a, b, c, d] = list.slice(k - 1, k + 3), short = gap(b.p, c.p), tight = Math.max(TIGHT * width, least);
   const u = unit(sub(b.p, a.p)), v = unit(sub(d.p, c.p)), turn = b.turn + c.turn;
-  const easy = between(usualTrim(turn, width) / Math.max(1e-9, halfTan(turn)), tight, MERGED * width);
+  const easy = between(usualTrim(turn, width) / Math.max(1e-9, halfTan(turn)), tight, MERGED * Math.max(width, least));
   const goal = tight + (easy - tight) * between(1 - short / (b.need + c.need), 0, 1);
   const first = k === 1, last = k + 3 === list.length, middle = add(b.p, sub(c.p, b.p), first ? 0 : last ? 1 : 0.5);
   if (short < 0.1 * width && !(first && last)) {
@@ -143,7 +145,7 @@ function mergeBends(list, k, width, keep) {
     const one = halfTan(turnFrom(u, w)), two = halfTan(turnFrom(w, v));
     return { s, p, q, back, on, radius: Math.min(Math.hypot(...w) / (one + two + EPS), (roomB - back) / (one + EPS), (roomC - on) / (two + EPS)) };
   };
-  const far = Math.min(MERGED * width, Math.max(roomB, roomC));
+  const far = Math.min(MERGED * Math.max(width, least), Math.max(roomB, roomC));
   let best = slide(0);
   for (let i = 1, before = best; i <= 24; i++) {
     const now = slide(far * i / 24);
@@ -170,9 +172,9 @@ function mergeBends(list, k, width, keep) {
   list.splice(k, 2, { p: best.p, past: [b.past[0] - best.back, 0], held: true }, { p: best.q, past: [0, c.past[1] - best.on], held: c.held });
 }
 
-function separateBends(line, width) {
+function separateBends(line, width, least) {
   const list = line.map((p) => ({ p, past: [0, 0] }));
-  for (let i = 1; i + 1 < list.length; i++) sizeBend(list, i, width);
+  for (let i = 1; i + 1 < list.length; i++) sizeBend(list, i, width, least);
   const keep = [[0, 1], [-1, -2]].map(([end, next]) => {
     const leg = gap(line.at(end), line.at(next));
     return Math.max(0.15 * leg, Math.min(END_KEEP * leg, leg - list.at(next).need));
@@ -186,8 +188,8 @@ function separateBends(line, width) {
       if (over > 1 + 1e-6 && over > 1.05 * worst) { worst = over; at = k; }
     }
     if (!at) break;
-    mergeBends(list, at, width, keep);
-    for (let i = Math.max(1, at - 1); i <= at + 2 && i + 1 < list.length; i++) sizeBend(list, i, width);
+    mergeBends(list, at, width, keep, least);
+    for (let i = Math.max(1, at - 1); i <= at + 2 && i + 1 < list.length; i++) sizeBend(list, i, width, least);
   }
   return { list, keep };
 }
@@ -213,15 +215,15 @@ function shareLegs(list, keep) {
   return trims;
 }
 
-export function smoothCentreline(points, width) {
+export function smoothCentreline(points, width, truck = false) {
   const line = drawnLine(points, width);
   if (line.length < 3 || !(width > 0)) return line;
   const [dx, dy] = sub(line.at(-1), line[0]);
-  return dx + 0.37 * dy < 0 ? roundBends(line.reverse(), width).reverse() : roundBends(line, width);
+  return dx + 0.37 * dy < 0 ? roundBends(line.reverse(), width, leastRadius(truck)).reverse() : roundBends(line, width, leastRadius(truck));
 }
 
-function roundBends(line, width) {
-  const { list, keep } = separateBends(line, width), trims = shareLegs(list, keep), result = [line[0]];
+function roundBends(line, width, least) {
+  const { list, keep } = separateBends(line, width, least), trims = shareLegs(list, keep), result = [line[0]];
   const put = (p) => { if (gap(p, result.at(-1)) > 1e-6) result.push(p); };
   for (let i = 1; i + 1 < list.length; i++) {
     const { p, turn, tan } = list[i], trim = trims[i];
@@ -290,12 +292,12 @@ function shiftToEdges(points, shift, boundaries) {
   return line;
 }
 
-export function prepareRoad(points, width, boundaries = [], { shift = 0, closed = false } = {}) {
+export function prepareRoad(points, width, boundaries = [], { shift = 0, closed = false, truck = false } = {}) {
   if (closed) return prepareLoop(points, width, shift);
   points = withoutStrayEnds(points, width, boundaries);
   const drawn = points;
   if (shift) points = shiftToEdges(points, shift, boundaries);
-  const axis = smoothCentreline(points, width);
+  const axis = smoothCentreline(points, width, truck);
   if (axis.length < 2) return { axis, segments: [], line: points };
   const besideCorner = (end, stop, dir) => {
     const snap = edgeAtEnd(stop, dir, boundaries), n = snap && normal(unit(snap.edge));

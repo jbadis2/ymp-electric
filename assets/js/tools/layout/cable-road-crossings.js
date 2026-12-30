@@ -57,8 +57,8 @@ export function cableRoadShapes(roads, rings) {
   const drawn = roads.filter(({ points, width }) => width > 0 && points.length >= 2);
   const paved = drawn.map((road) => ({ ...road, offset: 0 }));
   const network = drawn.length > 1 || drawn.some(({ shift, closed }) => shift || closed) ? roadNetwork(paved, rings || []) : null;
-  return drawn.flatMap(({ points, width, shift, closed }, i) => {
-    const road = prepareRoad(points, width, rings || [], { shift, closed });
+  return drawn.flatMap(({ points, width, shift, closed, truck }, i) => {
+    const road = prepareRoad(points, width, rings || [], { shift, closed, truck });
     const footprints = network ? network.roads[i].body : roadFootprints(road, width / 2);
     if (!footprints.length) return [];
     const shape = { segments: road.segments, footprints, radius: width / 2 };

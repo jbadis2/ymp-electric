@@ -37,7 +37,7 @@ export function createRoadMode(app) {
   const roadSize = () => ({ width: parseNum(roadWidth.value), offset: parseNum(roadOffset.value) });
   const sizeOk = ({ width, offset }) => width > 0 && offset >= 0 && Number.isFinite(width + 2 * offset);
   const shiftOk = () => Math.abs(shift) <= MAX_SHIFT;
-  const roadOfPanel = (points, at) => ({ points, ...roadSize(), ...(at && { shift: at }), ...(roadClosed() && { closed: true }) });
+  const roadOfPanel = (points, at) => ({ points, ...roadSize(), ...(at && { shift: at }), ...(roadClosed() && { closed: true }), ...(state.roads[app.roadEdit]?.truck && { truck: true }) });
   function roadDraft(points) {
     const road = roadOfPanel(points, shown);
     return sizeOk(road) ? road : { ...road, width: 0, offset: 0 };

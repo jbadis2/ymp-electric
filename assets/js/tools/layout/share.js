@@ -22,16 +22,16 @@ export function createShare(app) {
     const r = String(s || '').split(';').map((p) => p.split(',').map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
     return r.length >= 3 && r.every(([lon, lat]) => Math.abs(lon) <= 180 && Math.abs(lat) <= 85) ? r : null;
   };
-  const roadStr = ({ points, width, offset, shift = 0, closed }) => `${width},${offset}${closed ? `,${shift},1` : shift ? `,${shift}` : ''}~${ringStr(points)}`;
+  const roadStr = ({ points, width, offset, shift = 0, closed, truck }) => `${width},${offset}${truck ? `,${shift},${closed ? 1 : 0},1` : closed ? `,${shift},1` : shift ? `,${shift}` : ''}~${ringStr(points)}`;
   const parseSharedRoad = (s) => {
     const [size, line, extra] = s.split('~');
     const dims = size.split(',');
-    if (dims.length < 2 || dims.length > 4 || (dims.length === 4 && dims[3] !== '1') || dims.some((v) => !v.trim()) || !line || extra !== undefined) return null;
+    if (dims.length < 2 || dims.length > 5 || (dims.length === 4 && dims[3] !== '1') || (dims.length === 5 && (!['0', '1'].includes(dims[3]) || dims[4] !== '1')) || dims.some((v) => !v.trim()) || !line || extra !== undefined) return null;
     const [width, offset, shift] = dims.map(Number);
     const coords = line.split(';').map((p) => p.split(','));
     if (coords.some((p) => p.length !== 2 || p.some((v) => !v.trim()))) return null;
     const points = coords.map((p) => p.map(Number));
-    return parseRoad({ points, width, offset, ...(shift !== undefined && { shift }), ...(dims.length === 4 && { closed: true }) });
+    return parseRoad({ points, width, offset, ...(shift !== undefined && { shift }), ...(dims[3] === '1' && { closed: true }), ...(dims.length === 5 && { truck: true }) });
   };
   const stationStr = ({ point, length, width, rotation, kva, clearance, height }) =>
     [point[0], point[1], length, width, rotation, kva, clearance, height].join(',');

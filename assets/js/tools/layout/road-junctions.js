@@ -3,7 +3,7 @@ import { triangulate, unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import { ringArea, simpleParts } from './road-loop.js?v=__BUILD__';
 import {
   EDGE_TOLERANCE, add, axisSegments, dot, footprintParts, nearestRoadEdge, normal, prepareRoad,
-  smoothCentreline, sub, unit,
+  TRUCK_RADIUS, smoothCentreline, sub, unit,
 } from './roads.js?v=__BUILD__';
 import { ringHolds } from './ring.js?v=__BUILD__';
 import { roadExclusions as exclusionsBefore } from './road-junctions-before.js?v=__BUILD__';
@@ -129,7 +129,7 @@ function runFrom(end, pairs, run) {
     members.push(at);
     for (let i = 1; i < line.length; i++) {
       points.push(line[i]);
-      if (run.ring || dist(line[i - 1], line[i]) >= LONG_LEG * run.width) return { points, joints, members, cut: [0, 1].map((k) => mean(line[i - 1][k], line[i][k])) };
+      if (run.ring || dist(line[i - 1], line[i]) >= Math.max(LONG_LEG * run.width, run.truck ? 2.5 * TRUCK_RADIUS : 0)) return { points, joints, members, cut: [0, 1].map((k) => mean(line[i - 1][k], line[i][k])) };
     }
     const pair = pairs.find(({ ends, done }) => !done && ends.some((other) => other.shape === shape && other.key !== key));
     const next = pair?.ends.find((other) => !run.used.has(other.shape));
@@ -137,6 +137,7 @@ function runFrom(end, pairs, run) {
     pair.done = true;
     run.used.add(next.shape);
     run.width = Math.max(run.width, next.shape.width);
+    run.truck ||= next.shape.truck;
     joints.push(points.length - 1);
     at = next;
   }
@@ -145,11 +146,11 @@ function runFrom(end, pairs, run) {
 function bendThrough(pair, pairs) {
   if (pair.done) return;
   pair.done = true;
-  const [a, b] = pair.ends, run = { width: Math.max(a.shape.width, b.shape.width), used: new Set([a.shape, b.shape]), ring: a.shape === b.shape };
+  const [a, b] = pair.ends, run = { width: Math.max(a.shape.width, b.shape.width), truck: a.shape.truck || b.shape.truck, used: new Set([a.shape, b.shape]), ring: a.shape === b.shape };
   const before = runFrom(a, pairs, run), after = runFrom(b, pairs, run), at = before.points.length;
   const members = [...before.members.reverse().map(({ shape, key }) => ({ shape, to: key })), ...after.members.map(({ shape, key }) => ({ shape, to: otherEnd(key) }))];
   const joints = [...before.joints.reverse().map((i) => at - 1 - i), at, ...after.joints.map((i) => at + 1 + i)];
-  const line = [...before.points.reverse(), pair.at, ...after.points], curve = axisSegments(smoothCentreline(line, run.width));
+  const line = [...before.points.reverse(), pair.at, ...after.points], curve = axisSegments(smoothCentreline(line, run.width, run.truck));
   const stationOf = (p) => nearestOn(curve.segments, p).station, pathOf = (shape, lo, hi) => {
     const parts = between(shape, lo, hi);
     return parts.length ? [parts[0].a, ...parts.map((part) => part.b)] : [];
@@ -255,7 +256,7 @@ function connect(shapes, boundaries) {
     for (const { shape, key } of node) shape.line[key === 'start' ? 0 : shape.line.length - 1] = node.at;
     return true;
   });
-  for (const shape of new Set(inner.flat().map((end) => end.shape))) setAxis(shape, smoothCentreline(shape.line, shape.width));
+  for (const shape of new Set(inner.flat().map((end) => end.shape))) setAxis(shape, smoothCentreline(shape.line, shape.width, shape.truck));
   const pairs = [];
   for (const node of inner) {
     let pair = null, turn = node.length === 2 ? 0.94 : -STRAIGHT;
@@ -615,6 +616,7 @@ function roundCorners(outlines) {
       const angle = Math.acos(clamp(dot(p, q), -1, 1));
       corner.angle = Math.max(angle, 0.02);
       corner.radius = width * clamp(Math.sqrt(Math.tan(Math.min(angle, 3.1) / 2)), 0.25, 2.5);
+      if (corner.shapes.some(({ truck }) => truck) && (corner.shapes[0] !== corner.shapes[1] || corner.shapes[0].closed)) corner.radius = Math.max(corner.radius, TRUCK_RADIUS);
       corner.solve = () => {
         const at = (r) => tangentCircle(...corner.sides, r, outlines);
         let best = at(corner.radius);
@@ -832,8 +834,8 @@ function runsThrough(shape, other, lo, hi, shapes, axis = shape.segments) {
 }
 
 export function roadNetwork(roads, boundaries = []) {
-  const shapes = roads.map(({ points, width, offset = 0, shift = 0, closed = false }, index) => {
-    const shape = { index, width, offset, ...prepareRoad(points, width, boundaries, { shift, closed }) };
+  const shapes = roads.map(({ points, width, offset = 0, shift = 0, closed = false, truck = false }, index) => {
+    const shape = { index, width, offset, truck, ...prepareRoad(points, width, boundaries, { shift, closed, truck }) };
     shape.line = smoothCentreline(shape.line, 0);
     return shape;
   });
@@ -923,8 +925,8 @@ export function roadNetwork(roads, boundaries = []) {
 export function roadExclusions(roads, boundaries, junctions = true, rules = 3) {
   if (rules < 3) return exclusionsBefore(roads, boundaries, junctions);
   if (junctions) return roadNetwork(roads, boundaries).roads.flatMap(({ clear }) => clear);
-  return roads.flatMap(({ points, width, offset, shift, closed }) => {
-    const shape = prepareRoad(points, width, boundaries, { shift, closed });
+  return roads.flatMap(({ points, width, offset, shift, closed, truck }) => {
+    const shape = prepareRoad(points, width, boundaries, { shift, closed, truck });
     return footprintParts(shape, width / 2 + offset).map(({ ring }) => ring);
   });
 }

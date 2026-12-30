@@ -15,6 +15,7 @@ export function createSelectionBar(app) {
     clearance: $('#ly-ss-clearance'), rotation: $('#ly-ss-rotation'),
   };
   const road = { width: $('#ly-bar-road-width'), offset: $('#ly-bar-road-offset'), shift: $('#ly-bar-road-shift') };
+  const truck = $('#ly-bar-road-truck');
   const sections = [...bar.querySelectorAll('[data-bar]')];
   const remove = $('#ly-bar-delete');
   const project = () => state.manualElectrical;
@@ -154,6 +155,7 @@ export function createSelectionBar(app) {
       for (const key of ['width', 'offset']) if (document.activeElement !== road[key]) road[key].value = F.plain.format(size[key]);
       if (document.activeElement !== road.shift) road.shift.value = F.plain.format(size.shift ?? 0);
       road.shift.title = t(`ly.road.shift.${size.closed ? 'loop' : 'open'}`);
+      truck.setAttribute('aria-pressed', String(Boolean(size.truck)));
       return [t('ly.road.n', { n: i + 1 }), lengthOf(line)];
     },
     zone: ([i]) => [t('ly.zone.n', { n: i + 1 }), ringText(state.zones[i])],
@@ -260,6 +262,7 @@ export function createSelectionBar(app) {
       mapEl.focus();
     });
   }
+  on('#ly-bar-road-truck', () => { const i = first('road'); if (i != null) app.updateRoad(i, { truck: !state.roads[i].truck }); });
   on('#ly-bar-around', () => { const from = app.selected(); app.beginAround(boundaryOf(from), from); });
   on('#ly-ss-rotate', () => controls.rotateSubstation(90));
   on('#ly-ss-move', controls.startMoveSubstation);
