@@ -4,9 +4,9 @@ import { routeAvoid } from './router.js?v=__BUILD__';
 import { buildDXF } from './dxf.js?v=__BUILD__';
 import { snap, portWorld, drawingBBox, routingObstacles, bboxWorld, wireGeom } from './geom.js?v=__BUILD__';
 import { TITLE_FIELDS, tbCaption, FRAME_STYLES, frameStyle } from './sheet.js?v=__BUILD__';
-import { exampleDoc, emptyDoc, englishTexts } from './example.js?v=__BUILD__';
+import { exampleDoc, emptyDoc, localTexts } from './example.js?v=__BUILD__';
 import { symName, symLabel, newText } from './strings.js?v=__BUILD__';
-import { t as tr, inEnglish } from '../../i18n.js?v=__BUILD__';
+import { t as tr } from '../../i18n.js?v=__BUILD__';
 import { letterOf } from '../../keys.js?v=__BUILD__';
 
 const STORE_KEY = 'ymp:sld:v1';
@@ -37,7 +37,7 @@ function migrateDoc(d) {
   if (v < 2) migrateV2(d);
   if (v < 3) migrateV3(d);
   d.version = 3;
-  return englishTexts(d);
+  return localTexts(d);
 }
 
 function migrateV2(d) {
@@ -121,7 +121,7 @@ function changed(refreshInspector = false) {
 function undo() {
   if (!hist.past.length) return;
   hist.future.push(clone(state.doc));
-  state.doc = hist.past.pop();
+  state.doc = localTexts(hist.past.pop());
   hist.key = null;
   fixSelection();
   changed(true);
@@ -129,7 +129,7 @@ function undo() {
 function redo() {
   if (!hist.future.length) return;
   hist.past.push(clone(state.doc));
-  state.doc = hist.future.pop();
+  state.doc = localTexts(hist.future.pop());
   hist.key = null;
   fixSelection();
   changed(true);
@@ -782,12 +782,12 @@ function saveJSON() {
 }
 
 function exportDXF() {
-  download(baseName() + '.dxf', inEnglish(() => buildDXF(state.doc)), 'application/dxf');
+  download(baseName() + '.dxf', buildDXF(state.doc), 'application/dxf');
   setStatus(tr('sld.st.dxf'), 'ok');
 }
 
 function exportSvgFile() {
-  download(baseName() + '.svg', inEnglish(() => exportSVG(state.doc)), 'image/svg+xml');
+  download(baseName() + '.svg', exportSVG(state.doc), 'image/svg+xml');
   setStatus(tr('sld.st.svg'), 'ok');
 }
 
@@ -819,7 +819,7 @@ function newDoc(example) {
 
 const preview = $('#sld-preview');
 function renderPreview() {
-  const { svg: body, W, H, k } = inEnglish(() => renderSheet(state.doc));
+  const { svg: body, W, H, k } = renderSheet(state.doc);
   const sheet = $('#sld-preview-sheet');
   sheet.setAttribute('viewBox', `0 0 ${W} ${H}`);
   sheet.setAttribute('width', `${W}mm`);
@@ -895,6 +895,8 @@ return {
     });
   },
   onLangChange() {
+    localTexts(state.doc);
+    autosave();
     renderLibrary();
     renderInspector();
     scheduleRender();

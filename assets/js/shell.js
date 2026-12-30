@@ -128,20 +128,6 @@ langBtns.forEach((b) => b.addEventListener('click', () => {
   changed();
 }));
 
-let screenLang = null;
-const speak = (lang) => { setLang(lang); syncLang(); tools[active].onLangChange(); };
-window.addEventListener('beforeprint', () => {
-  if (screenLang || getLang() === 'en' || !['pitch', 'sizing'].includes(active)) return;
-  screenLang = getLang();
-  speak('en');
-});
-window.addEventListener('afterprint', () => {
-  if (!screenLang) return;
-  const lang = screenLang;
-  screenLang = null;
-  speak(lang);
-});
-
 $('#btn-share').addEventListener('click', async () => {
   const url = shareUrl();
   try {

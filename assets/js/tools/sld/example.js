@@ -1,5 +1,6 @@
 import { SYMBOLS, pvDesc } from './symbols.js?v=__BUILD__';
-import { symLabel, symLabelBefore } from './strings.js?v=__BUILD__';
+import { symLabel } from './strings.js?v=__BUILD__';
+import { getLang } from '../../i18n.js?v=__BUILD__';
 
 const TXT = {
   el: {
@@ -21,7 +22,7 @@ const TXT = {
 };
 
 export function exampleDoc() {
-  const x = TXT.en;
+  const x = TXT[getLang()];
   const el = (id, type, px, py, rot, tag, desc) => ({ id, type, x: px, y: py, rot, tag, desc, labelOffset: null });
   const wire = (id, a, b, kind, cable = {}) => {
     const [ae, ap] = a.split(':');
@@ -33,6 +34,7 @@ export function exampleDoc() {
   const pvText = pvDesc(pv);
   return {
     version: 3,
+    lang: getLang(),
     sheet: {
       size: 'A3',
       orient: 'landscape',
@@ -68,7 +70,7 @@ export function exampleDoc() {
 }
 
 export function emptyDoc() {
-  const x = TXT.en;
+  const x = TXT[getLang()];
   const d = exampleDoc();
   d.elements = [];
   d.wires = [];
@@ -76,17 +78,22 @@ export function emptyDoc() {
   return d;
 }
 
-const WRITTEN = new Map([...Object.keys(TXT.en).map((key) => [TXT.el[key], TXT.en[key]]), ['ΠΙΝΑΚΑΣ', 'PANEL'], ['Κείμενο', 'Text']]);
-export function englishTexts(doc) {
-  const known = (text) => WRITTEN.get(text) ?? text;
+const PAIRS = [...Object.keys(TXT.en).filter((key) => key !== 'drawingNo').map((key) => ({ el: TXT.el[key], en: TXT.en[key] })),
+  { el: 'ΠΙΝΑΚΑΣ', en: 'PANEL' }, { el: 'Κείμενο', en: 'Text' }];
+export function localTexts(doc) {
+  const to = getLang();
+  if (doc.lang === to) return doc;
+  const from = to === 'en' ? 'el' : 'en', written = new Map(PAIRS.map((pair) => [pair[from], pair[to]]));
+  const known = (text) => written.get(text) ?? text;
   for (const e of doc.elements) {
     if (typeof e.text === 'string') e.text = known(e.text);
     if (typeof e.desc !== 'string') continue;
     if (SYMBOLS[e.type]?.autoDesc) { e.desc = pvDesc(e.params); continue; }
     const [first, ...rest] = known(e.desc).split('\n');
-    e.desc = [SYMBOLS[e.type] && first === symLabelBefore(e.type) ? symLabel(e.type) : first, ...rest].join('\n');
+    e.desc = [SYMBOLS[e.type] && first === symLabel(e.type, from) ? symLabel(e.type, to) : first, ...rest].join('\n');
   }
   const block = doc.sheet?.titleBlock;
   for (const key of Object.keys(block || {})) block[key] = known(block[key]);
+  doc.lang = to;
   return doc;
 }

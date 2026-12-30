@@ -1,6 +1,7 @@
 import { restingPlane, tableSurface } from './terrain.js?v=__BUILD__';
 import { substationGeometry } from './substation.js?v=__BUILD__';
 import { isObject } from './site-objects.js?v=__BUILD__';
+import { t } from '../../i18n.js?v=__BUILD__';
 import { footing, groundRing, objectMesh, standing } from './object-solids.js?v=__BUILD__';
 
 export const ELEVATION_CREDIT = 'Elevation tiles via Mapterhorn, produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.';
@@ -103,7 +104,7 @@ function substationObjects(substations, frame, terrain, altitude, turn) {
     const n = k + 1, id = `substation-${n}`;
     const ring = substationGeometry(station).corners.map((p) => frame.toLocal(...p));
     const { points, place } = restingBox(ring, station.height, terrain, altitude, turn);
-    const name = attr(station.name?.trim() || `Substation ${n}`);
+    const name = attr(station.name?.trim() || t('ly.ss.n', { n }));
     return {
       geometry: mesh(id, points, BOX, 'substation'),
       node: `<node id="${id}-node" name="${name}">
@@ -192,7 +193,7 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, subs
         models.set(key, { id, geometry, node });
       }
       const n = scene.length + 1;
-      scene.push(`<node id="table-${n}" name="Table ${n}">
+      scene.push(`<node id="table-${n}" name="${attr(t('ly.x.table', { n }))}">
   <translate>${coords(turn([x0, y0, z0 - altitude]))}</translate>
   <instance_node url="#${id}-table">
     ${technique(`<pv:instance_table id="instance-table-${n}"><pv:instance_racks_array>
@@ -205,9 +206,9 @@ export function buildPvsyst({ layout, removed, terrain, clearance, project, subs
   }
   if (!moduleCount) throw new RangeError('A PVsyst scene requires active modules.');
   const time = now.toISOString();
-  const name = esc(project?.name?.trim() || 'PV Layout');
-  const moduleName = esc(project?.model?.trim() || `PV Layout ${wp} Wp`);
-  const ground = flat ? 'Ground elevations unavailable. The scene uses a flat reference terrain.' : `Terrain elevations are from the PV Layout 3D preview. ${ELEVATION_CREDIT}`;
+  const name = esc(project?.name?.trim() || t('ly.x.title'));
+  const moduleName = esc(project?.model?.trim() || `${t('ly.x.title')} ${wp} Wp`);
+  const ground = flat ? t('ly.x.groundFlat') : `${t('ly.x.groundReal')} ${ELEVATION_CREDIT}`;
   const comments = esc([ground, ...status].join(' '));
   const moduleData = `<pv:components><pv:modules><pv:module id="module-model">
   <pv:name>${moduleName}</pv:name><pv:nom_power>${scalar(wp)}</pv:nom_power>
@@ -251,7 +252,7 @@ ${[...models.values()].map(({ geometry }) => geometry).join('\n')}${after(object
 ${[...models.values()].map(({ node }) => node).join('\n')}
 </library_nodes>
 <library_visual_scenes><visual_scene id="site">
-<node id="terrain-node" name="Ground">
+<node id="terrain-node" name="${attr(t('ly.x.ground'))}">
   <instance_geometry url="#ground">${materialBinding('terrain')}
     ${technique('<pv:instance_terrain id="site-terrain"/>')}
   </instance_geometry>

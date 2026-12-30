@@ -10,12 +10,13 @@ import { terrainDesign } from './terrain-scene.js?v=__BUILD__';
 import { storageObjects } from './storage-report.js?v=__BUILD__';
 import { footing } from './object-solids.js?v=__BUILD__';
 import { inverterColor } from '../inverter-plan.js?v=__BUILD__';
-import { t } from '../../i18n.js?v=__BUILD__';
+import { getLang, inLanguage, t } from '../../i18n.js?v=__BUILD__';
 
 export function createExports(app) {
-  const { toast, $, F, state, snapshot, map, underlay, inEnglish } = app;
+  const { toast, $, F, state, snapshot, map, underlay } = app;
 
   const stamp = (day = new Date()) => [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  const fileName = (key, type) => `${t(`ly.x.file.${key}`)}-${stamp()}.${type}`;
   function download(name, data, type) {
     const blob = data instanceof Blob ? data : new Blob([data], { type });
     const url = URL.createObjectURL(blob);
@@ -30,12 +31,12 @@ export function createExports(app) {
   $('#ly-el-csv')?.addEventListener('click', () => {
     if (!app.electricalSolution?.dc.length && !app.electricalSolution?.ac.length && !app.electricalSolution?.substations?.length && !state.storage.length) return;
     const live = app.layout ? summary(app.layout.result, app.layout.params, state.removed) : null;
-    const xlsx = inEnglish(() => cableReportXlsx(app.electricalSolution, {
+    const xlsx = cableReportXlsx(app.electricalSolution, {
       name: state.project?.name?.trim(), modules: live?.modules, kwp: live?.kwp,
       wp: app.layout?.params.wp,
       substations: app.substationRows(), storage: storageObjects(state.storage),
-    }));
-    download(`pv-cables-${stamp()}.xlsx`, xlsx, XLSX_MIME);
+    });
+    download(fileName('cables', 'xlsx'), xlsx, XLSX_MIME);
   });
 
   function dxfModules() {
@@ -72,7 +73,7 @@ export function createExports(app) {
     const { name, client, location, designer, dwg, rev } = Object.fromEntries(Object.entries(pr).map(([key, value]) => [key, String(value ?? '').trim()]));
     return {
       title: name, subtitle: t(app.electricalDrawing?.inverters?.length ? 'ly.sh.electrical' : 'ly.p.drawing'),
-      client, location, designer, date: pr.date || stamp(), dwg, rev, rows,
+      crs: `${t('ly.sys.egsa')} (EPSG:2100)`, client, location, designer, date: pr.date || stamp(), dwg, rev, rows,
       labels: {
         title: t('ly.sh.title'), project: t('ly.p.name'), client: t('ly.p.client'), location: t('ly.p.location'), designer: t('ly.p.designer'),
         date: t('ly.p.date'), crs: t('ly.x.crs'), scale: t('ly.p.scale'), paper: t('ly.p.size'), dwg: t('ly.p.dwg'), rev: t('ly.p.rev'),
@@ -82,7 +83,7 @@ export function createExports(app) {
   }
   $('#ly-x-dxf').addEventListener('click', () => {
     if (!state.sites.length) { toast(t('ly.err.export')); return; }
-    const dxf = inEnglish(() => buildLayoutDXF({
+    const dxf = buildLayoutDXF({
       sites: state.sites, roads: state.roads, origin: state.origin, ...dxfModules(),
       electrical: app.electricalDrawing, cableOverview: true, info: dxfInfo(),
       labels: {
@@ -90,8 +91,8 @@ export function createExports(app) {
       },
       storage: storageObjects(state.storage),
       legend: { title: t('ly.p.legend'), label: (key) => t(`ly.lg.${key}`) },
-    }));
-    download(`pv-layout-${stamp()}.dxf`, dxf, 'application/dxf');
+    });
+    download(fileName('layout', 'dxf'), dxf, 'application/dxf');
   });
   const sldButton = $('#ly-x-sld-dxf');
   const sldStatus = $('#ly-x-sld-status');
@@ -117,8 +118,8 @@ export function createExports(app) {
     app.recompute?.();
     const report = refreshSingleLineExport();
     if (!report.ready) { toast(t('ly.sld.incomplete')); return; }
-    const dxf = inEnglish(() => buildSldDXF(report.model));
-    download(`pv-single-line-${stamp()}.dxf`, dxf, 'application/dxf');
+    const dxf = buildSldDXF(report.model);
+    download(fileName('sld', 'dxf'), dxf, 'application/dxf');
   });
   const layoutNotes = () => (app.layoutStatus?.() || []).map((status) => `${t('ly.p.layoutStatus')}: ${status}`);
   const pvsystButton = $('#ly-x-pvsyst');
@@ -130,10 +131,10 @@ export function createExports(app) {
       return;
     }
     const { bounds } = terrainDesign(state, layout, app.electricalSolution, layout.frame);
-    const clearance = heightFromProject(state.mountHeight), project = { ...state.project }, status = inEnglish(layoutNotes);
-    const [substations, storage] = inEnglish(() => [(state.manualElectrical?.substations || []).map((station) => ({
+    const clearance = heightFromProject(state.mountHeight), project = { ...state.project }, status = layoutNotes(), lang = getLang();
+    const substations = (state.manualElectrical?.substations || []).map((station) => ({
       ...station, name: app.electricalControls?.names.substation(station) ?? station.name,
-    })), storageObjects(state.storage)]);
+    })), storage = storageObjects(state.storage);
     pvsystButton.disabled = true;
     try {
       let terrain, flat = false;
@@ -143,8 +144,8 @@ export function createExports(app) {
         terrain = createTerrain(bounds, 1, 1, [0, 0, 0, 0]);
         flat = true;
       }
-      const file = inEnglish(() => buildPvsyst({ layout, removed, terrain, clearance, project, substations, storage, flat, status }));
-      download(`pv-layout-${stamp()}.pvc2`, file, 'application/xml');
+      const file = inLanguage(lang, () => buildPvsyst({ layout, removed, terrain, clearance, project, substations, storage, flat, status }));
+      download(fileName('layout', 'pvc2'), file, 'application/xml');
       if (flat) toast(t('ly.x.pvsystFlat'));
     } finally {
       pvsystButton.disabled = false;
@@ -172,11 +173,12 @@ export function createExports(app) {
     if (!state.sites.length) { toast(t('ly.err.export')); return; }
     const { sites, roads, origin } = state;
     const { layout } = app;
-    const data = inEnglish(() => ({
+    const lang = getLang();
+    const data = {
       ...structuredClone({ sites, roads, origin }),
       title: t('ly.x.title'), lines: [...app.summaryLines(), ...layoutNotes()], modules: [],
       names: kmlNames(), electrical: app.electricalSolution, storage: storageObjects(state.storage, (v) => F.plain.format(v)),
-    }));
+    };
     const removed = new Set(state.removed);
     if (layout?.result.tables.some(({ modules }) => modules.some(({ key }) => !removed.has(key)))) {
       const { frame, params } = layout;
@@ -191,7 +193,7 @@ export function createExports(app) {
           terrain = await app.loadProjectTerrain(frame, bounds, AbortSignal.timeout(12000));
         } catch {
           terrain = createTerrain(bounds, 1, 1, [0, 0, 0, 0]);
-          data.lines.push(inEnglish(() => t('ly.x.kmlFlat')));
+          data.lines.push(inLanguage(lang, () => t('ly.x.kmlFlat')));
           toast(t('ly.x.kmlFlat'));
         }
         data.roof = (corners, height) => {
@@ -214,13 +216,13 @@ export function createExports(app) {
         kmlButton.disabled = false;
       }
     }
-    download(`pv-layout-${stamp()}.kml`, inEnglish(() => buildLayoutKML(data)), 'application/vnd.google-earth.kml+xml');
+    download(fileName('layout', 'kml'), inLanguage(lang, () => buildLayoutKML(data)), 'application/vnd.google-earth.kml+xml');
   });
   $('#ly-x-save').addEventListener('click', () => {
     const underlayData = underlay.exportData();
     const data = snapshot();
     const json = underlayData ? JSON.stringify({ ...data, underlayData }) : JSON.stringify(data, null, 1);
-    download(`pv-layout-${stamp()}.json`, json, 'application/json');
+    download(fileName('layout', 'json'), json, 'application/json');
     toast(t('ly.toast.saved'));
   });
   $('#ly-x-png').addEventListener('click', async () => {
@@ -231,14 +233,14 @@ export function createExports(app) {
     const c = cv.getContext('2d');
     c.scale(k, k);
     c.fillStyle = '#1a1d1a'; c.fillRect(0, 0, W, H);
-    inEnglish(() => app.drawOverlay(c, map, true));
+    app.drawOverlay(c, map, true);
     const sc = app.niceScale(map.metresPerPixelAcross(), 140);
     const sx = W - sc.px - 24, sy = H - 26;
     c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.moveTo(sx, sy - 4); c.lineTo(sx, sy); c.lineTo(sx + sc.px, sy); c.lineTo(sx + sc.px, sy - 4); c.stroke();
-    app.label(c, inEnglish(() => (sc.m >= 1000 ? `${F.plain.format(sc.m / 1000)} km` : `${F.plain.format(sc.m)} m`)), sx + sc.px / 2, sy - 11);
+    app.label(c, sc.m >= 1000 ? `${F.plain.format(sc.m / 1000)} km` : `${F.plain.format(sc.m)} m`, sx + sc.px / 2, sy - 11);
     c.fillStyle = '#fff'; c.beginPath(); c.moveTo(W - 34, 16); c.lineTo(W - 26, 38); c.lineTo(W - 34, 33); c.lineTo(W - 42, 38); c.closePath(); c.fill();
     app.label(c, 'N', W - 34, 50, { bold: true });
-    cv.toBlob((b) => { if (b) download(`pv-layout-${stamp()}.png`, b, 'image/png'); }, 'image/png');
+    cv.toBlob((b) => { if (b) download(fileName('layout', 'png'), b, 'image/png'); }, 'image/png');
   });
 
   return { stamp, refreshSingleLineExport, invalidateSingleLineExport };

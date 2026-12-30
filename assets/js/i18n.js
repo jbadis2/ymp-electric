@@ -79,9 +79,9 @@ export function getLang() {
   return current;
 }
 
-export function inEnglish(run) {
+export function inLanguage(lang, run) {
   const before = current;
-  current = 'en';
+  setLang(lang);
   try { return run(); } finally { current = before; }
 }
 

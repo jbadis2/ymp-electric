@@ -1,3 +1,4 @@
+import { numberFormat } from '../../i18n.js?v=__BUILD__';
 import { drawLegend, LEGEND_HEAD, LEGEND_LAYER, LEGEND_ROW, textWidth } from './dxf-legend.js?v=__BUILD__';
 
 const WIDTH = 420, HEIGHT = 297, LEFT = 20, EDGE = 10, COLUMN = 106, STRIP = 22, AIR = 5;
@@ -38,7 +39,7 @@ function northArrow(dw, L, [x, y], u) {
 
 function scaleBar(dw, L, [x, y], length, u) {
   const h = 1.6 * u, th = 2.2 * u, seg = length / 4;
-  const fmt = (m) => (Number.isInteger(m) ? String(m) : m.toFixed(1));
+  const { format: fmt } = numberFormat(0, 1);
   for (let i = 0; i < 4; i++) {
     const a = x + i * seg, b = a + seg;
     const box = [[a, y], [b, y], [b, y + h], [a, y + h]];

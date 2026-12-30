@@ -1,4 +1,4 @@
-import { inEnglish, registerStrings, getLang, t } from '../../i18n.js?v=__BUILD__';
+import { registerStrings, getLang, t } from '../../i18n.js?v=__BUILD__';
 import { SYMBOLS } from './symbols.js?v=__BUILD__';
 
 registerStrings({
@@ -167,6 +167,6 @@ export function symName(type) {
 }
 
 const short = (name) => name.replace(/\s*\(.*\)\s*$/, '');
-export const symLabel = (type) => LABELS_EN[type] || short(SYMBOL_NAMES_EN[type] || SYMBOLS[type].name);
-export const symLabelBefore = (type) => SYMBOLS[type].label || short(SYMBOLS[type].name);
-export const newText = (type) => inEnglish(() => t(`sld.${type}.default`));
+export const symLabel = (type, lang = getLang()) => (lang === 'en' ? LABELS_EN[type] || short(SYMBOL_NAMES_EN[type] || SYMBOLS[type].name)
+  : SYMBOLS[type].label || short(SYMBOLS[type].name));
+export const newText = (type) => t(`sld.${type}.default`);

@@ -1,4 +1,4 @@
-import { t } from '../../i18n.js?v=__BUILD__';
+import { numberFormat, t } from '../../i18n.js?v=__BUILD__';
 import { buildXlsx, cellRef, colName, footerText, sheetRef } from './xlsx.js?v=__BUILD__';
 import { substationSheet } from './substation-report.js?v=__BUILD__';
 import { objectSheet, storageSheet } from './storage-report.js?v=__BUILD__';
@@ -237,14 +237,15 @@ function assumptionSheet(schedule, footer) {
   line('ly.el.xlsx.a.h0', metres(g.mountHeight), 'ly.el.xlsx.a.project.x');
   line('ly.el.xlsx.a.tilt', { v: g.tilt, s: cellStyle('data', 'text', { numFmt: 'General"°"', h: 'right' }) }, 'ly.el.xlsx.a.project.x');
   section('ly.el.xlsx.sec.constants');
+  const one = (v) => numberFormat(1, 1).format(v);
   line('ly.el.xlsx.a.snake', { v: c.snake, s: cellStyle('data', 'pct', { h: 'right' }) });
   line('ly.el.xlsx.a.boxEdge', metres(c.boxEdge));
   line('ly.el.xlsx.a.jumperSlack', metres(c.jumperSlack));
-  line('ly.el.xlsx.a.jumperMin', text(`${c.jumperMin.toFixed(1)} / ${c.jumperStep.toFixed(1)} m`));
+  line('ly.el.xlsx.a.jumperMin', text(`${one(c.jumperMin)} / ${one(c.jumperStep)} m`));
   line('ly.el.xlsx.a.invHeight', metres(c.invHeight));
   line('ly.el.xlsx.a.panelHeight', metres(c.panelHeight));
   line('ly.el.xlsx.a.termDC', metres(c.termInvDC));
-  line('ly.el.xlsx.a.termAC', text(`${c.termInvAC.toFixed(1)} / ${c.termPanel.toFixed(1)} m`));
+  line('ly.el.xlsx.a.termAC', text(`${one(c.termInvAC)} / ${one(c.termPanel)} m`));
   line('ly.el.xlsx.a.band', metres(c.trenchBand));
   line('ly.el.xlsx.a.gap', metres(c.structureGap));
   section('ly.el.xlsx.sec.formulas');

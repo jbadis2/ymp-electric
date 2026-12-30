@@ -1,3 +1,4 @@
+import { numberFormat } from '../../i18n.js?v=__BUILD__';
 const L = (x1, y1, x2, y2, o = {}) => ({ t: 'line', x1, y1, x2, y2, ...o });
 const P = (pts, closed = false, o = {}) => ({ t: 'pline', pts, closed, ...o });
 const R = (x, y, w, h, o = {}) => P([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], true, o);
@@ -584,7 +585,7 @@ export function pvDesc(params) {
   if (p.brand.trim()) lines.push(p.brand.trim());
   const count = p.strings > 1 ? `${p.strings} × ${p.modules}` : String(p.modules);
   if (p.wp) {
-    const kwp = ((p.strings * p.modules * p.wp) / 1000).toFixed(3).replace(/0$/, '');
+    const kwp = numberFormat(2, 3).format((p.strings * p.modules * p.wp) / 1000);
     lines.push(`${count} × ${p.wp} Wp = ${kwp} kWp`);
   } else {
     lines.push(`${count} × ... Wp`);

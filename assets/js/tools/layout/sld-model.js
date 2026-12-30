@@ -139,7 +139,7 @@ export function buildSldModel({ layout, removed = new Set(), stale = false, solu
     ready: true, issues: [], warnings: [...warnings],
     model: {
       project: metadata, moduleWp, moduleCount: active.size, kwp: active.size * moduleWp / 1000,
-      outlet: stations.length ? null : { name: 'AC panel' },
+      outlet: stations.length ? null : {},
       substations: [...byStation.values()].map(({ id, name, kva }) => ({ id, name: nameOf({ id, name }, 'SS'), kva })).sort((a, b) => a.id - b.id),
       inverters: devices.sort((a, b) => a.id - b.id), warnings: [...warnings],
     },

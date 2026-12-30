@@ -3,7 +3,7 @@ import { parseManualElectrical, solveManualElectrical, manualElectricalLayers } 
 import { createManualElectricalControls } from './manual-electrical-controls.js?v=__BUILD__';
 import { createStorageControls } from './storage-controls.js?v=__BUILD__';
 import { createUnderlay } from './underlay.js?v=__BUILD__';
-import { inEnglish, numberFormat, t, parseNum } from '../../i18n.js?v=__BUILD__';
+import { numberFormat, t, parseNum } from '../../i18n.js?v=__BUILD__';
 import { NUM_FIELDS, createStore } from './state.js?v=__BUILD__';
 import { createHitTest } from './hit.js?v=__BUILD__';
 import { createResults } from './results.js?v=__BUILD__';
@@ -43,9 +43,6 @@ export function createLayoutTool({ root, toast, changed }) {
     });
   };
   buildFormatters();
-  app.inEnglish = (run) => {
-    try { return inEnglish(() => { buildFormatters(); return run(); }); } finally { buildFormatters(); }
-  };
   const fmtLen = (m) => (m >= 100 ? `${F.m1.format(m)} m` : `${F.m2.format(m)} m`);
   const fmtArea = (a) => `${F.int.format(Math.round(a))} m² · ${F.m2.format(a / 1000)} ${t('ly.stremma')}`;
   const fmtSurvey = (a) => `${F.survey.format(a)} m² · ${F.m2.format(a / 1000)} ${t('ly.stremma')}`;

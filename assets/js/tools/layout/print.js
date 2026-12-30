@@ -9,7 +9,7 @@ export function createPrint(app) {
   let previewViewport = null, projTimer;
   const view = $('#ly-p-view');
   function renderPreview() {
-    const r = app.inEnglish(() => renderSheet({ ...app.sheetData(), viewport: view.value === 'map' ? previewViewport : null, workArea: aoiMercator() }));
+    const r = renderSheet({ ...app.sheetData(), viewport: view.value === 'map' ? previewViewport : null, workArea: aoiMercator() });
     sheetEl.setAttribute('viewBox', `0 0 ${r.W} ${r.H}`);
     sheetEl.setAttribute('width', `${r.W}mm`);
     sheetEl.setAttribute('height', `${r.H}mm`);

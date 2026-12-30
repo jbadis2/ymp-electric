@@ -3,6 +3,7 @@ import { joinSegments, nearestAci, simplifyPath } from './dxf-geometry.js?v=__BU
 import { DASHDOT, DASHED, dxfDocument, entity, Handles, STYLE, STYLE_BOLD, Writer } from './dxf-document.js?v=__BUILD__';
 import { drawnRoads, roadPolygons } from './dxf-roads.js?v=__BUILD__';
 import { placeEquipment } from './dxf-annotation.js?v=__BUILD__';
+import { numberFormat } from '../../i18n.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 import { substationGeometry } from './substation.js?v=__BUILD__';
 import { conductorShape } from './cable-clearance.js?v=__BUILD__';
@@ -595,7 +596,7 @@ const KML_NAMES = {
 };
 
 function equipmentMarks(solution, N, roofOf) {
-  const F = N.fields, out = { substations: [], inverters: [] };
+  const F = N.fields, metres = numberFormat(2, 2), out = { substations: [], inverters: [] };
   if (!solution) return out;
   const inverterName = (id) => N.inverter?.(id) || solution.inverterById?.get(id)?.name || `INV-${id + 1}`;
   const stationName = (id) => N.station?.(id) || solution.substationById?.get(id)?.name || `SS-${id + 1}`;
@@ -608,7 +609,7 @@ function equipmentMarks(solution, N, roofOf) {
     const roof = roofOf?.(corners, height) ?? (() => height);
     out.substations.push(placemark({
       name: `${name} · ${kva(station.kva)} kVA`, style: 'ss',
-      rows: [[F.kva, kva(station.kva)], [F.size, [station.length, station.width, station.height].filter(Number.isFinite).map((v) => v.toFixed(2)).join(' × ')],
+      rows: [[F.kva, kva(station.kva)], [F.size, [station.length, station.width, station.height].filter(Number.isFinite).map((v) => metres.format(v)).join(' × ')],
         [F.inverters, (station.inverters || []).map(inverterName).join(', ')]],
       data: { name, kva: station.kva, length_m: station.length, width_m: station.width, height_m: station.height },
       geometry: `<MultiGeometry>${point(centroid(corners), height && roof(centroid(corners)))}${height ? extruded(corners, roof) : poly(corners)}</MultiGeometry>`,
@@ -634,9 +635,10 @@ function equipmentMarks(solution, N, roofOf) {
 }
 
 function storageMarks(storage, N, roofOf) {
+  const metres = numberFormat(2, 2);
   return storage.map(({ name, type, corners, length, width, height, roof = roofOf?.(corners, height) ?? (() => height) }) => placemark({
     name, style: `st-${type}`,
-    rows: [[N.fields.kind, N.storageType(type)], [N.fields.size, [length, width, height].map((v) => v.toFixed(2)).join(' × ')]],
+    rows: [[N.fields.kind, N.storageType(type)], [N.fields.size, [length, width, height].map((v) => metres.format(v)).join(' × ')]],
     data: { name, type, length_m: length, width_m: width, height_m: height },
     geometry: `<MultiGeometry>${point(centroid(corners), roof(centroid(corners)))}${extruded(corners, roof)}</MultiGeometry>`,
   }));

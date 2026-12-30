@@ -1,3 +1,4 @@
+import { numberFormat } from '../../i18n.js?v=__BUILD__';
 import { lonLatToMerc, mercToLonLat, planFrame } from './geo.js?v=__BUILD__';
 import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { wholeShape } from './dxf-roads.js?v=__BUILD__';
@@ -490,7 +491,8 @@ export function renderSheet(d) {
   const Lm = niceLen((map.w * 0.24 * ratio) / 1000);
   const Lmm = Lm / (ratio / 1000);
   const sb = { x: map.x + 5, y: map.y + map.h - 5 };
-  const lenTxt = (v) => (v >= 1000 ? `${r2(v / 1000)} km` : `${r2(v)} m`);
+  const lengths = numberFormat(0, 2);
+  const lenTxt = (v) => (v >= 1000 ? `${lengths.format(v / 1000)} km` : `${lengths.format(v)} m`);
   o.push(`<rect x="${r2(sb.x - 2.5)}" y="${r2(sb.y - fs * 3.4)}" width="${r2(Lmm + 5 + fs * 2)}" height="${r2(fs * 3.4 + 2.5)}" rx="1" fill="#fff" fill-opacity="0.92" stroke="${LINE}" stroke-width="0.2"/>`);
   for (let i = 0; i < 4; i++) o.push(`<rect x="${r2(sb.x + (i * Lmm) / 4)}" y="${r2(sb.y - 1.6)}" width="${r2(Lmm / 4)}" height="1.2" fill="${i % 2 ? '#fff' : INK}" stroke="${INK}" stroke-width="0.2"/>`);
   o.push(text(sb.x, sb.y - 2.4, '0', { fs: fs * 0.75, mono: true, anchor: 'middle' }));
@@ -517,7 +519,7 @@ export function renderSheet(d) {
     o.push(`<rect x="${r2(c.x + pad)}" y="${r2(y2)}" width="${r2(c.w - 2 * pad)}" height="0.9" fill="${LIME}"/>`);
     return y2 + 3;
   };
-  const head = (c, y, s) => { o.push(text(c.x + pad, y + fs, s.toUpperCase(), { fs: fs * 0.8, bold: true, fill: GREEN })); return y + fs * 1.9; };
+  const head = (c, y, s) => { o.push(text(c.x + pad, y + fs, s.toLocaleUpperCase('el'), { fs: fs * 0.8, bold: true, fill: GREEN })); return y + fs * 1.9; };
   const rows = (c, y, list) => {
     const w = c.w - 2 * pad;
     for (const [lbl, val, warn] of list) {

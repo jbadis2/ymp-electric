@@ -1,3 +1,4 @@
+import { numberFormat, t } from '../../i18n.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 
 export const SLD_DXF_LAYERS = Object.freeze({
@@ -11,11 +12,12 @@ const OVERVIEW_CAPACITY = 16, STRING_CAPACITY = 13;
 const FONT = 'PV-SLD', BOLD = 'PV-SLD-BOLD';
 const integerCode = (code) => (code >= 60 && code <= 99) || (code >= 170 && code <= 179);
 const decimal = (n) => String(Math.round(n * 10000) / 10000);
-const power = (n) => `${Number(n.toFixed(3))} kWp`;
+const word = (key, params) => t(`ly.sx.${key}`, params);
+const power = (n) => `${numberFormat(0, 3).format(n)} kWp`;
 const invTag = ({ id }) => `INV-${id + 1}`;
 const strTag = ({ id }) => `STR ${id + 1}`;
-const ssTag = ({ id }) => `SS-${id + 1}`;
-const acRating = (inv) => Number.isFinite(inv.acKw) ? `${inv.acKw} kW AC` : 'AC rating not set';
+const ssTag = ({ id }) => t('ly.ss.n', { n: id + 1 });
+const acRating = (inv) => Number.isFinite(inv.acKw) ? `${numberFormat(0, 4).format(inv.acKw)} kW AC` : word('noRating');
 const totalStrings = (inverters) => inverters.reduce((n, inverter) => n + inverter.strings.length, 0);
 const chunks = (items, size) => Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
 const sheetRef = (n) => `SLD-${String(n).padStart(2, '0')}`;
@@ -113,65 +115,59 @@ function writeTables(w, width, height) {
   w.g(0, 'ENDSEC');
 }
 
+const WARNINGS = ['outside-site', 'crosses-block', 'crosses-table', 'empty-substations'];
 function frame(sheet, model, number, count, heading) {
   const project = model.project || {};
   sheet.rect(L.FRAME, 5, 5, W - 10, H - 10, 0.35);
   sheet.line(L.FRAME, 5, 34, 415, 34);
-  sheet.text(L.TEXT, 'PV SINGLE-LINE DIAGRAM  |  ' + heading, 12, 12, 4, { width: 290, bold: true });
+  sheet.text(L.TEXT, `${word('title')}  |  ${heading}`, 12, 12, 4, { width: 290, bold: true });
   sheet.text(L.TEXT, `${sheetRef(number)} / ${count}`, 408, 12, 3.2, { width: 90, align: 2, bold: true });
-  sheet.text(L.TEXT, clean(project.name) || 'PV layout', 12, 20, 3.5, { width: 396, bold: true });
-  sheet.text(L.TEXT, `${model.moduleCount} modules x ${model.moduleWp} Wp  |  ${power(model.kwp)} DC  |  ${model.inverters.length} inverters  |  ${totalStrings(model.inverters)} strings`, 12, 26, 2.8, { width: 396 });
-  sheet.text(L.TEXT, labelled('PV module', project.model), 12, 31, 2.6, { width: 396 });
+  sheet.text(L.TEXT, clean(project.name) || t('ly.x.title'), 12, 20, 3.5, { width: 396, bold: true });
+  sheet.text(L.TEXT, word('totals', { modules: model.moduleCount, wp: numberFormat(0, 4).format(model.moduleWp), power: power(model.kwp), inverters: model.inverters.length, strings: totalStrings(model.inverters) }), 12, 26, 2.8, { width: 396 });
+  sheet.text(L.TEXT, labelled(word('module'), project.model), 12, 31, 2.6, { width: 396 });
   sheet.line(L.FRAME, 5, 250, 415, 250);
-  sheet.text(L.NOTES, 'LAYOUT TOPOLOGY ONLY - ENGINEERING VERIFICATION REQUIRED. Not an issued electrical design.', 12, 255, 2.8, { width: 396, bold: true });
+  sheet.text(L.NOTES, word('note'), 12, 255, 2.8, { width: 396, bold: true });
   sheet.text(L.NOTES, model.substations?.length
-    ? 'AC collection and station internals are schematic. MPPT, voltage, winding/protection details, earthing and the upstream grid are not modelled.'
-    : 'AC collection is conceptual. MPPT, voltage, transformer/MV, protection, earthing and the upstream grid are not modelled.', 12, 260, 2.6, { width: 396 });
-  sheet.text(L.NOTES, 'One DC + and - home run per string. Cable sections are not modelled.', 12, 265, 2.6, { width: 396 });
-  const warningLabels = {
-    'outside-site': 'routes outside site',
-    'crosses-block': 'routes through zones or equipment',
-    'crosses-table': 'routes crossing PV tables',
-    'empty-substations': 'substations without connected inverters',
-  };
-  const warnings = (model.warnings || []).map((key) => warningLabels[key] || clean(key)).filter(Boolean);
-  if (warnings.length) sheet.text(L.NOTES, `REVIEW: ${warnings.join('; ')}. Check the original layout.`, 12, 270, 2.6, { width: 396, bold: true });
+    ? word('note.stations') : word('note.ac'), 12, 260, 2.6, { width: 396 });
+  sheet.text(L.NOTES, word('note.dc'), 12, 265, 2.6, { width: 396 });
+  const warnings = (model.warnings || []).map((key) => (WARNINGS.includes(key) ? word(`warn.${key}`) : clean(key))).filter(Boolean);
+  if (warnings.length) sheet.text(L.NOTES, word('review', { list: warnings.join('; ') }), 12, 270, 2.6, { width: 396, bold: true });
   sheet.line(L.FRAME, 5, 273, 415, 273);
   sheet.line(L.FRAME, 210, 273, 210, 292);
-  sheet.text(L.TEXT, labelled('Client', project.client), 12, 278, 2.6, { width: 190 });
-  sheet.text(L.TEXT, labelled('Location', project.location), 216, 278, 2.6, { width: 192 });
-  sheet.text(L.TEXT, labelled('Designer', project.designer), 12, 283, 2.6, { width: 190 });
-  sheet.text(L.TEXT, labelled('Drawing', project.dwg), 216, 283, 2.6, { width: 192 });
-  sheet.text(L.TEXT, labelled('Revision', project.rev), 12, 288, 2.6, { width: 190 });
-  sheet.text(L.TEXT, labelled('Date', project.date), 216, 288, 2.6, { width: 192 });
+  sheet.text(L.TEXT, labelled(word('client'), project.client), 12, 278, 2.6, { width: 190 });
+  sheet.text(L.TEXT, labelled(word('location'), project.location), 216, 278, 2.6, { width: 192 });
+  sheet.text(L.TEXT, labelled(word('designer'), project.designer), 12, 283, 2.6, { width: 190 });
+  sheet.text(L.TEXT, labelled(word('drawing'), project.dwg), 216, 283, 2.6, { width: 192 });
+  sheet.text(L.TEXT, labelled(word('revision'), project.rev), 12, 288, 2.6, { width: 190 });
+  sheet.text(L.TEXT, labelled(word('date'), project.date), 216, 288, 2.6, { width: 192 });
 }
 
 function drawOverview(sheet, model, { station, items, part, partCount }, detailPages) {
   const center = 210;
   let nodeY = 57;
   if (station) {
-    sheet.text(L.SUBSTATION, `${ssTag(station)} | Substation`, 12, 43, 3.5, { width: 119, bold: true });
-    if (clean(station.name) && clean(station.name) !== ssTag(station)) sheet.text(L.TEXT, station.name, 12, 49, 3, { width: 119 });
-    if (partCount > 1) sheet.text(L.TEXT, `Part ${part}/${partCount} (same station)`, 12, 55, 2.7, { width: 119 });
+    sheet.text(L.SUBSTATION, `${ssTag(station)} | ${t('ly.ss')}`, 12, 43, 3.5, { width: 119, bold: true });
+    if (clean(station.name) && ![ssTag(station), `SS-${station.id + 1}`].includes(clean(station.name))) sheet.text(L.TEXT, station.name, 12, 49, 3, { width: 119 });
+    if (partCount > 1) sheet.text(L.TEXT, word('part.station', { part, count: partCount }), 12, 55, 2.7, { width: 119 });
     sheet.rect(L.SUBSTATION, 136, 37, 148, 48, 0.25);
     sheet.rect(L.SUBSTATION, 183, 41, 54, 9, 0.25);
-    sheet.text(L.SUBSTATION, 'MV switchgear', center, 47, 2.9, { width: 49, align: 1 });
-    sheet.text(L.TEXT, 'Upstream not modelled', 242, 46, 2.6, { width: 38 });
+    sheet.text(L.SUBSTATION, word('mv'), center, 47, 2.9, { width: 49, align: 1 });
+    sheet.text(L.TEXT, word('upstream'), 242, 46, 2.6, { width: 38 });
     sheet.line(L.AC, center, 50, center, 52);
     sheet.circle(L.SUBSTATION, center, 57.5, 5.5);
     sheet.circle(L.SUBSTATION, center, 63.5, 5.5);
-    sheet.text(L.SUBSTATION, `Transformer ${station.kva} kVA`, 219, 61, 2.9, { width: 60, bold: true });
+    sheet.text(L.SUBSTATION, word('transformer', { kva: numberFormat(0, 4).format(station.kva) }), 219, 61, 2.9, { width: 60, bold: true });
     sheet.line(L.AC, center, 69, center, 72);
     sheet.rect(L.OUTLET, 183, 72, 54, 9, 0.25);
-    sheet.text(L.OUTLET, 'LV board', center, 78, 2.9, { width: 49, align: 1, bold: true });
+    sheet.text(L.OUTLET, word('lv'), center, 78, 2.9, { width: 49, align: 1, bold: true });
     nodeY = 81;
   } else {
     sheet.rect(L.OUTLET, 151, 40, 118, 17, 0.3);
-    sheet.text(L.OUTLET, clean(model.outlet?.name) || 'AC panel', center, 46, 3.5, { width: 108, align: 1, bold: true });
-    sheet.text(L.TEXT, partCount > 1 ? `Part ${part}/${partCount} (same AC outlet)` : 'Modelled AC outlet', center, 52, 2.6, { width: 108, align: 1 });
+    sheet.text(L.OUTLET, clean(model.outlet?.name) || t('ly.el.outlet'), center, 46, 3.5, { width: 108, align: 1, bold: true });
+    sheet.text(L.TEXT, partCount > 1 ? word('part.outlet', { part, count: partCount }) : word('outlet'), center, 52, 2.6, { width: 108, align: 1 });
   }
   if (!items.length) {
-    sheet.text(L.NOTES, 'No connected inverters in the layout', center, 96, 3, { width: 150, align: 1 });
+    sheet.text(L.NOTES, word('none'), center, 96, 3, { width: 150, align: 1 });
     return;
   }
   const rowY = (i) => (station ? 101 : 68) + Math.floor(i / 2) * 19.2;
@@ -183,24 +179,24 @@ function drawOverview(sheet, model, { station, items, part, partCount }, detailP
     sheet.dot(L.AC, center, y);
     sheet.rect(L.INVERTER, boxX, y - 7, 88, 14, 0.25);
     sheet.text(L.INVERTER, `${invTag(inv)} | ${acRating(inv)}`, boxX + 4, y - 2, 3, { width: 80, bold: true });
-    sheet.text(L.TEXT, `${inv.moduleCount} modules | ${power(inv.kwp)} | ${inv.strings.length} STR`, boxX + 4, y + 3, 2.6, { width: 80 });
+    sheet.text(L.TEXT, `${word('modules', { n: inv.moduleCount })} | ${power(inv.kwp)} | ${inv.strings.length} STR`, boxX + 4, y + 3, 2.6, { width: 80 });
     const pages = detailPages.get(inv.id);
     const refs = pages.length === 1 ? sheetRef(pages[0]) : `${sheetRef(pages[0])}-${sheetRef(pages.at(-1))}`;
-    sheet.text(L.TEXT, `DC details: ${refs}`, boxX + 4, y + 11, 2.6, { width: 80 });
+    sheet.text(L.TEXT, `${word('details')}: ${refs}`, boxX + 4, y + 11, 2.6, { width: 80 });
   });
 }
 
 function drawStringPanel(sheet, part, index, acPage, wp, station) {
   const { inverter: inv, strings, number, count } = part;
-  const x = index ? 216 : 12;
+  const left = index ? 216 : 12;
   const textWidth = 192;
   const tag = invTag(inv);
-  sheet.text(L.TEXT, `${tag}${count > 1 ? `  |  Part ${number}/${count} (same inverter)` : ''}`, x, 41, 3.6, { width: textWidth, bold: true });
-  if (clean(inv.name) && clean(inv.name) !== tag) sheet.text(L.TEXT, inv.name, x, 47, 3, { width: textWidth });
-  sheet.text(L.TEXT, `${inv.moduleCount} modules | ${power(inv.kwp)} DC | ${acRating(inv)} | ${inv.strings.length} strings total`, x, 53, 2.7, { width: textWidth });
-  const target = station ? `${ssTag(station)} LV board` : 'AC outlet';
-  sheet.text(L.TEXT, `To ${target} (see ${sheetRef(acPage)})`, x + 23, 60, 2.7, { width: textWidth - 23 });
-  const boxX = x + 4, boxW = 35, boxY = 68;
+  sheet.text(L.TEXT, `${tag}${count > 1 ? `  |  ${word('part.inverter', { part: number, count })}` : ''}`, left, 41, 3.6, { width: textWidth, bold: true });
+  if (clean(inv.name) && clean(inv.name) !== tag) sheet.text(L.TEXT, inv.name, left, 47, 3, { width: textWidth });
+  sheet.text(L.TEXT, `${word('modules', { n: inv.moduleCount })} | ${power(inv.kwp)} DC | ${acRating(inv)} | ${word('strings', { n: inv.strings.length })}`, left, 53, 2.7, { width: textWidth });
+  const target = station ? word('to.station', { name: ssTag(station) }) : word('to.outlet');
+  sheet.text(L.TEXT, word('to', { target, sheet: sheetRef(acPage) }), left + 23, 60, 2.7, { width: textWidth - 23 });
+  const boxX = left + 4, boxW = 35, boxY = 68;
   const rowY = (i) => 84 + 12.35 * i;
   const boxBottom = Math.max(100, rowY(strings.length - 1) + 6.5);
   sheet.rect(L.INVERTER, boxX, boxY, boxW, boxBottom - boxY, 0.3);
@@ -209,15 +205,15 @@ function drawStringPanel(sheet, part, index, acPage, wp, station) {
   sheet.line(L.INVERTER, boxX + 7, 77, boxX + boxW - 7, 85);
   sheet.text(L.INVERTER, 'DC', boxX + boxW / 2, 92, 3, { width: 29, align: 1, bold: true });
   strings.forEach((str, i) => {
-    const y = rowY(i), symbolX = x + 78, labelX = x + 95;
+    const y = rowY(i), symbolX = left + 78, labelX = left + 95;
     sheet.line(L.DC, boxX + boxW, y, symbolX, y);
-    sheet.line(L.DC, x + 55, y + 1.8, x + 57, y - 1.8);
-    sheet.line(L.DC, x + 58, y + 1.8, x + 60, y - 1.8);
+    sheet.line(L.DC, left + 55, y + 1.8, left + 57, y - 1.8);
+    sheet.line(L.DC, left + 58, y + 1.8, left + 60, y - 1.8);
     sheet.rect(L.STRING, symbolX, y - 4.2, 12, 8.4, 0.2);
     sheet.line(L.STRING, symbolX + 4, y - 4.2, symbolX + 4, y + 4.2);
     sheet.line(L.STRING, symbolX + 8, y - 4.2, symbolX + 8, y + 4.2);
     sheet.line(L.STRING, symbolX, y, symbolX + 12, y);
-    sheet.text(L.TEXT, `${strTag(str)} | ${str.moduleCount} x ${wp} Wp | ${power(str.kwp)}`, labelX, y + 1.05, 2.9, { width: textWidth - 95, bold: true });
+    sheet.text(L.TEXT, `${strTag(str)} | ${str.moduleCount} x ${numberFormat(0, 4).format(wp)} Wp | ${power(str.kwp)}`, labelX, y + 1.05, 2.9, { width: textWidth - 95, bold: true });
   });
 }
 
@@ -255,12 +251,12 @@ export function buildSldDXF(model) {
   const sheet = (i) => new Sheet(w, (i % cols) * (W + GAP), (rows - 1 - Math.floor(i / cols)) * (H + GAP));
   overviewPages.forEach((overview, i) => {
     const page = sheet(i);
-    frame(page, model, i + 1, count, 'AC OVERVIEW');
+    frame(page, model, i + 1, count, word('head.ac'));
     drawOverview(page, model, overview, detailPageRefs);
   });
   detailPages.forEach((items, i) => {
     const page = sheet(overviewPages.length + i);
-    frame(page, model, overviewPages.length + i + 1, count, 'INVERTER DC DETAILS');
+    frame(page, model, overviewPages.length + i + 1, count, word('head.dc'));
     if (items.length > 1) page.line(L.FRAME, 210, 34, 210, 250);
     items.forEach((part, index) => drawStringPanel(page, part, index, acPages.get(part.inverter.id), model.moduleWp, stationById.get(part.inverter.substationId)));
   });
