@@ -1,9 +1,9 @@
 (function () {
   try {
-    var fb = window.YMP_FIREBASE, key = window.YMP_KEY;
-    var on = (fb && fb.config && fb.config.apiKey) || (key && key.hash);
+    var fb = window.YMP_FIREBASE;
+    var on = fb && fb.config && fb.config.apiKey && fb.config.authDomain;
     if (!on) return;
-    if (localStorage.getItem('ymp:auth')) return;
+    if (localStorage.getItem('ymp:auth') === '1') return;
     document.documentElement.classList.add('auth-leaving');
     location.replace('login.html');
   } catch (e) { }

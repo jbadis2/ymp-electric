@@ -1,7 +1,7 @@
 import { LANGS, setLang, getLang, t, applyStatic } from './i18n.js?v=__BUILD__';
 import { errorKey } from './auth-strings.js?v=__BUILD__';
 import {
-  isConfigured, keyEnabled, signInOn, checkAccessKey, KEY_USER, watchUser, needsVerification, setHint, setAuthLang,
+  isConfigured, watchUser, needsVerification, setHint, setAuthLang,
   signIn, signUp, resetPassword, sendVerification, signOutUser,
 } from './auth.js?v=__BUILD__';
 import { createFartPlayer } from './fart-sound.js?v=__BUILD__';
@@ -45,11 +45,6 @@ function setView(next) {
   for (const b of tabs) b.setAttribute('aria-selected', String(b.dataset.authTab === next));
   for (const el of document.querySelectorAll('[data-only]')) el.hidden = el.dataset.only !== next;
   fields.password.autocomplete = next === 'signup' ? 'new-password' : 'current-password';
-  const takesName = next === 'signin' && keyEnabled;
-  fields.email.type = takesName ? 'text' : 'email';
-  fields.email.autocomplete = takesName ? 'username' : 'email';
-  fields.email.inputMode = takesName ? 'text' : 'email';
-  $('#f-email-label').textContent = t(takesName ? 'auth.login' : 'auth.email');
   clearErrors();
   $('#reset-done').hidden = true;
   $('#verify-msg').hidden = true;
@@ -62,8 +57,7 @@ function renderTexts() {
   const titleKey = { signin: 'auth.title.signin', signup: 'auth.title.signup', reset: 'auth.title.reset', verify: 'auth.title.verify' }[view];
   $('#auth-title').textContent = t(titleKey);
   $('#auth-submit').textContent = t(view === 'signup' ? 'auth.submit.signup' : 'auth.submit.signin');
-  const takesName = view === 'signin' && keyEnabled;
-  $('#f-email-label').textContent = t(takesName ? 'auth.login' : 'auth.email');
+  $('#f-email-label').textContent = t('auth.email');
   document.title = `${t('auth.page')} · PlotVolt`;
 }
 
@@ -100,8 +94,8 @@ function busy(container, on) {
   for (const b of container.querySelectorAll('button')) b.disabled = on;
 }
 
-function goToApp(kind = true) {
-  setHint(kind);
+function goToApp() {
+  setHint(true);
   location.replace('./');
 }
 
@@ -112,10 +106,8 @@ form.addEventListener('submit', async (e) => {
   clearErrors();
   const email = fields.email.value.trim();
   const password = fields.password.value;
-  const byKey = view === 'signin' && keyEnabled && !email.includes('@');
   let ok = true;
-  if (byKey) { if (!email) { fieldError(fields.email, 'auth.err.login'); ok = false; } }
-  else if (!EMAIL_RE.test(email)) { fieldError(fields.email, 'auth.err.email'); ok = false; }
+  if (!EMAIL_RE.test(email)) { fieldError(fields.email, 'auth.err.email'); ok = false; }
   if (view === 'signup') {
     if (password.length < MIN_PASSWORD) { fieldError(fields.password, 'auth.err.short'); ok = false; }
     else if (fields.password2.value !== password) { fieldError(fields.password2, 'auth.err.match'); ok = false; }
@@ -126,25 +118,12 @@ form.addEventListener('submit', async (e) => {
 
   busy(form, true);
   if (view === 'signin') rejectedSound.arm();
-  if (byKey) {
-    let checked = Boolean(window.crypto?.subtle);
-    const match = await checkAccessKey(email, password).catch(() => { checked = false; return false; });
-    if (match) {
-      try { localStorage.setItem(KEY_USER, email); } catch { }
-      goToApp('key');
-      return;
-    }
-    formError($('#auth-error'), 'auth.err.key');
-    if (checked) rejectedSound.play();
-    busy(form, false);
-    return;
-  }
   try {
     if (view === 'signup') {
       const { user } = await signUp(email, password);
       if (needsVerification(user)) {
-        await sendVerification(user).catch(() => {});
         showVerify(user);
+        await sendVerification(user).catch((err) => formError($('#verify-error'), errorKey(err?.code)));
       }
     } else {
       await signIn(email, password);
@@ -263,8 +242,7 @@ $('#year').textContent = String(new Date().getFullYear());
 syncLang();
 setView('signin');
 
-if (!signInOn) location.replace('./');
-else if (!isConfigured) document.documentElement.classList.remove('auth-checking');
+if (!isConfigured) location.replace('./');
 else watchUser((user) => {
   document.documentElement.classList.remove('auth-checking');
   if (!user) { setHint(false); return; }

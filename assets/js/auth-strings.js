@@ -10,7 +10,6 @@ export const AUTH_STRINGS = {
     'auth.title.reset': 'Νέος κωδικός',
     'auth.title.verify': 'Επιβεβαίωσε το email σου',
     'auth.email': 'Email',
-    'auth.login': 'Email ή όνομα χρήστη',
     'auth.password': 'Κωδικός',
     'auth.password2': 'Επανάληψη κωδικού',
     'auth.show': 'Εμφάνιση κωδικού',
@@ -28,12 +27,10 @@ export const AUTH_STRINGS = {
     'auth.verify.pending': 'Το email δεν έχει επιβεβαιωθεί ακόμα.',
     'auth.other': 'Σύνδεση με άλλο λογαριασμό',
     'auth.err.email': 'Γράψε ένα έγκυρο email.',
-    'auth.err.login': 'Γράψε το email ή το όνομα χρήστη.',
     'auth.err.password': 'Γράψε τον κωδικό σου.',
     'auth.err.short': 'Τουλάχιστον 8 χαρακτήρες.',
     'auth.err.match': 'Οι κωδικοί δεν ταιριάζουν.',
     'auth.err.credentials': 'Λάθος email ή κωδικός.',
-    'auth.err.key': 'Λάθος όνομα χρήστη ή κωδικός.',
     'auth.err.exists': 'Υπάρχει ήδη λογαριασμός με αυτό το email. Συνδέσου.',
     'auth.err.weak': 'Ο κωδικός είναι πολύ αδύναμος.',
     'auth.err.many': 'Πολλές προσπάθειες. Δοκίμασε ξανά σε λίγα λεπτά.',
@@ -51,7 +48,6 @@ export const AUTH_STRINGS = {
     'auth.title.reset': 'New password',
     'auth.title.verify': 'Confirm your email',
     'auth.email': 'Email',
-    'auth.login': 'Email or username',
     'auth.password': 'Password',
     'auth.password2': 'Repeat password',
     'auth.show': 'Show password',
@@ -69,12 +65,10 @@ export const AUTH_STRINGS = {
     'auth.verify.pending': 'Your email is not confirmed yet.',
     'auth.other': 'Use another account',
     'auth.err.email': 'Enter a valid email.',
-    'auth.err.login': 'Enter your email or username.',
     'auth.err.password': 'Enter your password.',
     'auth.err.short': 'At least 8 characters.',
     'auth.err.match': 'The passwords do not match.',
     'auth.err.credentials': 'Wrong email or password.',
-    'auth.err.key': 'Wrong username or password.',
     'auth.err.exists': 'An account with this email already exists. Sign in instead.',
     'auth.err.weak': 'This password is too weak.',
     'auth.err.many': 'Too many attempts. Try again in a few minutes.',
@@ -103,6 +97,7 @@ export function errorKey(code) {
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
     case 'auth/popup-blocked': return 'auth.err.popup';
+    case 'auth/operation-not-allowed':
     case 'ymp/not-configured': return 'auth.err.config';
     default: return 'auth.err.generic';
   }

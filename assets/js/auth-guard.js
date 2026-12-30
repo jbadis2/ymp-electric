@@ -1,5 +1,5 @@
 import {
-  isConfigured, signInOn, watchUser, needsVerification, setHint, getHint, signOutUser, KEY_USER,
+  isConfigured, watchUser, needsVerification, setHint, signOutUser,
 } from './auth.js?v=__BUILD__';
 
 const $ = (sel) => document.querySelector(sel);
@@ -35,15 +35,7 @@ function showAccount(name, label = name) {
   box.hidden = false;
 }
 
-const hint = getHint();
-if (!signInOn) {
-} else if (hint === 'key') {
-  let name = '';
-  try { name = localStorage.getItem(KEY_USER) || ''; } catch { }
-  showAccount(name || '?');
-} else if (!isConfigured) {
-  toLogin();
-} else {
+if (isConfigured) {
   watchUser((user) => {
     if (!user || needsVerification(user)) { toLogin(); return; }
     setHint(true);
