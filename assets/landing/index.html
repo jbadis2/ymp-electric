@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="el"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PlotVolt — Σχεδιασμός φωτοβολταϊκών</title>
+<meta name="description" content="Χωροθέτηση φωτοβολταϊκών σε 3D, απόσταση σειρών, διαστασιολόγηση strings και μονογραμμικά σχέδια στον browser.">
+<meta name="theme-color" content="#0a0b0a">
+<link rel="icon" href="../img/icon.svg">
+<link rel="preload" href="field.jpg" as="image">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../css/styles.css?v=__BUILD__">
+<link rel="stylesheet" href="page.css?v=__BUILD__">
+<script type="module" src="page.js?v=__BUILD__"></script>
+</head><body>
+<main>
+<section class="hero-stage" id="top">
+<header><a class="brand" href="#top" aria-label="PlotVolt">
+      <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+        <defs><linearGradient id="ympStringGrad" gradientUnits="userSpaceOnUse" x1="0" y1="-26" x2="0" y2="26"><stop offset=".25"/><stop offset=".62"/><stop offset="1"/></linearGradient></defs>
+        <path class="mark-line" transform="translate(32 32) rotate(-20)" d="M-12.5 -22.8H12.5A26 26 0 0 1 23.37 -11.4H-23.37A26 26 0 0 0 -26 0H26A26 26 0 0 1 23.37 11.4H-23.37A26 26 0 0 0 -12.5 22.8H12.5"/>
+      </svg>
+      <span class="brand-text">
+        <span class="wordmark">
+          <svg class="wordmark-svg" viewBox="220 28 712 146" aria-hidden="true">
+            <defs><linearGradient id="plotvoltGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0"/><stop offset=".5"/><stop offset="1"/></linearGradient></defs>
+            <path fill="url(#plotvoltGrad)" d="M578 47.5A12 12 0 0 1 600 37.5L641 144.5L678.5 51C682 42 690 38 704 31.6Q709.5 29.5 707.5 35L657.5 160Q653 171.5 641 171.5T624.5 160Z"/>
+            <path fill="currentColor" d="M246.5 124.5V154c0 10-8.5 15-21 16.5q-3 .2-3-3V44a13 13 0 0 1 13-13H283a46.75 46.75 0 0 1 0 93.5ZM246.5 52.5V103H283a25.25 25.25 0 0 0 0-50.5ZM343.5 48c0-9 8-12.5 21-16.7q3.5-1.2 3.5 2.5V159a12.25 12.25 0 0 1-24.5 0ZM382.3 120a52.7 52.7 0 1 1 105.4 0a52.7 52.7 0 1 1 -105.4 0ZM404.8 120a30.2 30.2 0 1 0 60.4 0a30.2 30.2 0 1 0 -60.4 0ZM511 54c0-10 8.5-13 20-16.7q3.5-1.2 3.5 2.5V67.5h21.5a10 10 0 0 1 0 20h-21.5V134q0 15 14.5 15h10a11 11 0 0 1 0 22h-6c-27 0-42-14-42-40V87.5h-3.5a10 10 0 0 1 0-20h3.5ZM685.8 120a52.7 52.7 0 1 1 105.4 0a52.7 52.7 0 1 1 -105.4 0ZM708.3 120a30.2 30.2 0 1 0 60.4 0a30.2 30.2 0 1 0 -60.4 0ZM805.5 48c0-9 8-12.5 21-16.7q3.5-1.2 3.5 2.5V159a12.25 12.25 0 0 1-24.5 0ZM870.5 54c0-10 8.5-13 20-16.7q3.5-1.2 3.5 2.5V67.5h21.5a10 10 0 0 1 0 20h-21.5V134q0 15 14.5 15h10a11 11 0 0 1 0 22h-6c-27 0-42-14-42-40V87.5h-3.5a10 10 0 0 1 0-20h3.5Z"/>
+          </svg>
+        </span>
+        
+      </span>
+    </a>
+<nav><a href="#tools" data-en="Tools">Εργαλεία</a><a href="#files" data-en="Exports">Εξαγωγές</a></nav>
+<div class="actions"><div class="languages"><button lang="el" aria-pressed="true">EL</button><button lang="en" aria-pressed="false">EN</button></div>
+<a class="signin" href="../../login.html" lang="en">Sign in <span>↗</span></a></div></header>
+<div class="message">
+<h1><span data-en="Solar design.">Σχεδιασμός Φ/Β.</span><br><span data-en="From plot to grid">Από τη γη στο δίκτυο</span><i>.</i></h1>
+<p data-en="Lay out your site, size your strings and draw the single-line diagram, all in your browser.">Χωροθέτηση, διαστασιολόγηση και μονογραμμικό σχέδιο για το φωτοβολταϊκό σου έργο, μέσα από τον browser.</p>
+<a class="cta" href="#tools"><span data-en="Explore the tools">Δες τα εργαλεία</span> <span aria-hidden="true">↓</span></a>
+</div>
+<div class="rail">
+<a href="#layout"><svg viewBox="0 0 32 32"><path d="M2 12 16 5l14 7-14 7zM2 17l14 7 14-7M2 22l14 7 14-7M9 9l14 7M9 16l14-7"/></svg>PV Layout</a>
+<a href="#pitch"><svg viewBox="0 0 32 32"><path d="M2 26h28M4 25l10-9v9M18 25l10-9v9M8 9l10 16"/><circle cx="6" cy="6" r="3"/></svg>Pitch Calculator</a>
+<a href="#sizing"><svg viewBox="0 0 32 32"><path d="M4 5h24v15H4zM12 5v15M20 5v15M4 12.5h24M16 20v7M10 27h12"/></svg>PV Sizing</a>
+<a href="#sld"><svg viewBox="0 0 32 32"><path d="M11 3h10v9H11zM11 12l10-9M16 12v6M5 18h22M7 18v5m18-5v5M4 23h6v6H4zM22 23h6v6h-6z"/></svg>SLD Editor</a>
+</div></section>
+<section class="showcase" id="tools">
+<h2 data-en="See the tools in action.">Τα εργαλεία στην πράξη.</h2>
+<div class="display"><div id="choices"></div>
+<div class="screen"><div id="scene"></div><div class="readout"><output></output><button id="toggle" aria-label="Παύση">Ⅱ</button></div></div>
+</div></section>
+<section id="files"><h2 data-en="Take your design further.">Από τη μελέτη στο αρχείο.</h2>
+<div class="formats"><article><b>PDF &amp; DXF</b><p data-en="Print a sheet or continue working on your layout or single-line diagram in CAD.">Εκτύπωσε το φύλλο του έργου ή συνέχισε τη χωροθέτηση και το μονογραμμικό σε CAD.</p></article>
+<article><b>KML &amp; PVsyst</b><p data-en="View the site in Google Earth or import the 3D layout and terrain into PVsyst.">Δες τη χωροθέτηση στο Google Earth ή εισήγαγε την τρισδιάστατη σκηνή και το έδαφος στο PVsyst.</p></article>
+<article><b>Excel</b><p data-en="Export cable lengths from your PV Layout project for your materials list.">Εξήγαγε τα μήκη καλωδίων από το PV Layout για την προμέτρηση υλικών.</p></article></div>
+<a class="cta" href="../../login.html"><span data-en="Open PlotVolt">Άνοιξε το PlotVolt</span> ↗</a></section>
+</main>
+<footer><small>© PlotVolt</small><a href="#top"><span data-en="Back to top">Στην αρχή</span> ↑</a></footer></body></html>

@@ -5,6 +5,6 @@
     if (!on) return;
     if (localStorage.getItem('ymp:auth') === '1') return;
     document.documentElement.classList.add('auth-leaving');
-    location.replace('login.html');
+    location.replace(location.hash ? 'login.html' : 'assets/landing/');
   } catch (e) { }
 })();
