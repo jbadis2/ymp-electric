@@ -1,7 +1,7 @@
 import { landArea, localFrame, lonLatToMerc, planFrame, mercToLonLat, wgsToEgsa } from './geo.js?v=__BUILD__';
 import {
   DEFAULTS, LIMITS, autoPitch, parseTableSizes, validate, tableGeom, selfIntersects, sitesOverlap,
-  carryRemoved, summary, tableBreakdown, edgeLengths,
+  area, carryRemoved, summary, tableBreakdown, edgeLengths,
 } from './fill.js?v=__BUILD__';
 import { fillSites } from './fill-sites.js?v=__BUILD__';
 import { assignIds, fitChecker, applyEdits, hasEdits, findConflicts, closeTables, emptyEdits } from './edit.js?v=__BUILD__';
@@ -20,6 +20,8 @@ import { heightFromProject } from './terrain.js?v=__BUILD__';
 import { terrainDesign } from './terrain-scene.js?v=__BUILD__';
 import { packGround, spacingText, unpackGround } from './terrain-pitch.js?v=__BUILD__';
 import { sheetCableRows, sheetStationRows } from './sheet.js?v=__BUILD__';
+
+const MAX_PANELS = 2_000_000;
 
 export function createResults(app) {
   const { changed, toast, root, $, F, fmtLen, fmtArea, state, save, form, map, electricalControls, pushHistory, underlay } = app;
@@ -103,8 +105,11 @@ export function createResults(app) {
   }
   function siteChanged({ follow = true } = {}) {
     const gone = (follow && app.storageControls?.followBoundary()) || 0;
+    const before = follow && state.roads.length ? app.storageControls?.underRoads?.() : null;
     app.renderZones();
     recompute();
+    const over = before && [...app.storageControls.underRoads()].filter(([key]) => !before.has(key)).map(([, name]) => name);
+    if (over?.length) toast(t('ly.road.over', { names: over.slice(0, 5).join(', ') + (over.length > 5 ? ` +${over.length - 5}` : '') }), 5000);
     return gone;
   }
   function afterEdit() {
@@ -171,6 +176,7 @@ export function createResults(app) {
       app.stale = !!app.layout && (saved.stale || paramsChanged(p, saved.params)
         || geometryKey(saved) !== geometryKey(state));
     } else if (doFill && lastParams && siteLocal && !lastError) {
+      const was = app.clipboard && state.fill;
       const keep = fillKeepouts(state.manualElectrical.substations, p.keepout);
       const junctions = !restoring || app.linkJunctions === true;
       const grid = !restoring || app.linkGrid === true ? 2 : null;
@@ -179,6 +185,7 @@ export function createResults(app) {
       if (!p.terrainPitch) placeTables(source, grid ? siteLocal : localSites(source), junctions);
       else if (ground?.key === groundPlace()?.key) placeTables({ ...source, grid: 2, ground: { ...ground.value, latitude: lat } }, siteLocal, true);
       else awaitsGround = restoring;
+      if (was && JSON.stringify(was) !== JSON.stringify(state.fill)) app.clipboard = null;
     } else if (app.layout) {
       app.stale = paramsChanged(p, app.layout.params) || !state.fill
         || geometryKey(state.fill) !== geometryKey(state);
@@ -264,7 +271,9 @@ export function createResults(app) {
       if (sitesOverlap(sites[i], sites[j])) { lastError = t('ly.err.overlap', { a: i + 1, b: j + 1 }); return; }
     }
 
-    const p = source.params;
+    const p = source.params, shape = tableGeom(p);
+    const expected = sites.reduce((sum, ring) => sum + area(ring), 0) * shape.cols * p.stack / (shape.step * p.pitch);
+    if (expected > MAX_PANELS) { lastError = t('ly.err.huge', { n: F.int.format(MAX_PANELS) }); return; }
     const { geom, candidates, zones, roads } = tablesOf(source, { f, sites }, junctions);
     if (!candidates.length && !lastError) lastError = t('ly.err.none');
     const previous = app.layout ? app.layout.placed : state.filled ? null : lastTables;

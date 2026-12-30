@@ -25,7 +25,7 @@ export const TABLE_SIZES_TEXT_MAX = 1000;
 export const URL_KEYS = { setback: 'sb', keepout: 'ko', modLen: 'ml', modWid: 'mw', wp: 'wp', cols: 'nc', gapTable: 'gt', tilt: 'b', azimuth: 'az', gapMod: 'gm', pitch: 'd', minGap: 'mg' };
 const GREECE = { lon: 23.9, lat: 38.4, z: 6.6 };
 export const hasSavedView = (view) => view && [view.lon, view.lat, view.z].every(Number.isFinite);
-const point = (p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [p[0], p[1]] : null;
+const point = (p) => Array.isArray(p) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 85 && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [p[0], p[1]] : null;
 function ring(r) {
   if (!Array.isArray(r) || r.length < 3) return null;
   const points = r.map(point);
@@ -234,6 +234,7 @@ export function createStore(app) {
     state.edits = parseEdits(g.e);
     state.manualElectrical = parseManualElectrical(g.el);
     state.storage = parseStorage(g.st);
+    app.electricalControls?.pruneSelection?.();
     app.selectedVertex = null; app.selectedZone = -1; app.selectedSite = app.selectedRoad = -1; app.drawing = null;
     app.cmd = null; app.tableDrag = null; app.selBox = null;
     if (app.mode === 'road' || app.mode === 'electrical') app.setMode('pan');

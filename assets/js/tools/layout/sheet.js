@@ -565,6 +565,7 @@ export function renderSheet(d) {
       [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="rgba(255,90,75,0.25)" stroke="#e5483b" stroke-width="0.35" stroke-dasharray="1.2 0.8"/>`, d.tx.legend[1]],
       [`<rect x="0" y="0" width="${r2(sw)}" height="${r2(h)}" fill="${PV}" stroke="${PV_FRAME}" stroke-width="0.15"/>`, d.tx.legend[2]],
     ];
+    if (!d.zones.length) items.splice(1, 1);
     if (roads.length) items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ROAD}"/>`, d.tx.road]);
     if (roads.some(({ margin }) => margin.length)) items.push([`<rect width="${r2(sw)}" height="${r2(h)}" fill="${ROAD_MARGIN}" stroke="${GREEN}" stroke-width="0.15"/>`, d.tx.roadMargin]);
     if (equipment.length && d.tx.inverter) items.push([inverterMark(sw / 2, h / 2, INK), d.tx.inverter]);

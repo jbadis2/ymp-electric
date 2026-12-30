@@ -62,10 +62,21 @@ export function createProject(app) {
     const r = dlgParse();
     if (r.points.length < 3 || r.broken.length) return;
     dlg.close();
-    addPlots({ plots: [{ outer: r.points.map((p) => [p.lon, p.lat]), holes: [] }], zones: [], sys: r.sys, by: r.by });
+    addPlots({ plots: (r.rings || [r.points]).map((ring) => ({ outer: ring.map((p) => [p.lon, p.lat]), holes: [] })), zones: [], sys: r.sys, by: r.by, also: r.also });
     dlgText.value = '';
   });
 
+  function unread(data) {
+    const count = (list) => (Array.isArray(list) ? list.length : 0), from = data.manualElectrical, to = state.manualElectrical;
+    return [
+      ['ly.sites', count(data.sites) > state.sites.length],
+      ['ly.zones', count(data.zones) > state.zones.length],
+      ['ly.roads', count(data.roads) > state.roads.length],
+      ['ly.p.pv', data.filled === true && Boolean(data.fill) && !state.fill],
+      ['ly.ob.section', count(data.storage) > state.storage.length],
+      ['ly.manual.title', ['strings', 'inverters', 'substations', 'routes'].some((key) => count(from?.[key]) > count(to[key]))],
+    ].filter(([, lost]) => lost).map(([key]) => t(key));
+  }
   const fileInput = $('#ly-file');
   let fileRead = 0;
   $('#ly-btn-file').addEventListener('click', () => fileInput.click());
@@ -84,6 +95,8 @@ export function createProject(app) {
     let data;
     try { data = JSON.parse(text); } catch { }
     if (data?.ymp === 'layout') {
+      const wrong = data.v > 1 ? 'ly.open.newer' : Array.isArray(data.sites) || 'boundary' in data ? '' : 'ly.open.bad';
+      if (wrong) { errEl.textContent = t(wrong); return; }
       if (app.hasWork() && !window.confirm(t('ly.open.replace'))) return;
       $('#ly-ul-err').textContent = '';
       clearProjectSession();
@@ -92,7 +105,9 @@ export function createProject(app) {
       if (data.underlayData) underlay.adopt(data.underlayData);
       afterLoad();
       if (state.sites.length && !state.aoi && !hasSavedView(data.view)) map.fitLonLat(allPoints());
-      toast(t('ly.toast.opened'));
+      const lost = unread(data);
+      if (lost.length) toast(`${t('ly.toast.opened')} · ${t('ly.open.part', { list: lost.join(', ') })}`, 9000);
+      else toast(t('ly.toast.opened'));
       return;
     }
     const read = parsePlots(text);

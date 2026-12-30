@@ -1,7 +1,7 @@
 import { t } from '../../i18n.js?v=__BUILD__';
 import { availableStringIds, manualModuleKey, manualRouteAnchors, manualRouteKey } from './manual-electrical.js?v=__BUILD__';
 import { createStringTool } from './string-tool.js?v=__BUILD__';
-import { groupTables, stringFromTables, tableLines } from './manual-stringing.js?v=__BUILD__';
+import { groupTables, shorterLinks, stringFromTables, tableLines } from './manual-stringing.js?v=__BUILD__';
 import { assignInverterPlan } from '../inverter-plan.js?v=__BUILD__';
 import { hitsRing, insideRing, routeStringCables } from './cable-router.js?v=__BUILD__';
 import { quadHitsBox } from './edit.js?v=__BUILD__';
@@ -17,6 +17,13 @@ import { ringHolds } from './ring.js?v=__BUILD__';
 
 const stringName = (id) => `STR ${id + 1}`;
 const inverterName = ({ id, name }) => name || `INV-${id + 1}`;
+const FAR_LINK = 25;
+const sameName = (a, b) => a.trim().toLocaleUpperCase() === b.trim().toLocaleUpperCase();
+const longestLink = (modules, place) => modules.reduce((most, ref, i) => {
+  if (!i) return 0;
+  const a = place(modules[i - 1]), b = place(ref);
+  return Math.max(most, Math.hypot(b.x - a.x, b.y - a.y));
+}, 0);
 const substationName = ({ id, name }) => name || t('ly.ss.n', { n: id + 1 });
 const samePoint = (a, b) => a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-10;
 const DC_SIDES = ['positive', 'negative'];
@@ -260,6 +267,7 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
   }
 
   const selected = () => selection;
+  const pruneSelection = () => { selection = pruned(selection); };
   function setSelection(next) {
     selection = next && { kind: next.kind, ids: new Set(next.ids) };
     leftover = null;
@@ -530,13 +538,18 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
     if (!liveLayout()) { toast(t('ly.manual.hint.fill')); return; }
     const size = stringSize(), taken = app.layout.manualAssignments;
     const open = (mod) => Boolean(mod) && !state.removed.has(mod.key) && !taken?.has(mod.key);
-    const refs = new Map(), tables = [];
+    const refs = new Map(), spots = new Map(), tables = [];
     for (const table of app.layout.result.tables) {
       const mods = table.modules.map((_, slot) => findModule(table.id, slot)).map((mod) => (open(mod) ? mod : null));
       const count = mods.filter(Boolean).length;
       if (!count) continue;
       const cells = table.modules.map((module, slot) => (mods[slot] ? { ...module, key: mods[slot].key } : null));
-      for (const mod of mods) if (mod) refs.set(mod.key, mod.ref);
+      mods.forEach((mod, slot) => {
+        if (!mod) return;
+        const { corners: c } = table.modules[slot];
+        refs.set(mod.key, mod.ref);
+        spots.set(mod.ref, { x: (c[0][0] + c[2][0]) / 2, y: (c[0][1] + c[2][1]) / 2, table: table.id });
+      });
       tables.push({
         ...table, modules: cells.filter(Boolean),
         ...(count < table.modules.length && { levels: tableLines(table).map((line) => line.map((slot) => cells[slot]).filter(Boolean)).filter((line) => line.length) }),
@@ -548,11 +561,16 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
     const wired = lengths.map(() => []);
     for (const [key, { string }] of assignInverterPlan(tables, { inverters: [{ strings: lengths }] }).assignments) wired[string].push(refs.get(key));
     const data = project(), ids = availableStringIds(new Set(data.strings.map(({ id }) => id)));
-    const added = wired.filter((modules) => modules.length).map((modules) => ({ id: ids.next().value, modules, inverter: null, reversed: false }));
+    const { modLen, modWid } = app.layout.params, place = (ref) => spots.get(ref);
+    const added = wired.filter((modules) => modules.length)
+      .map((modules) => ({ id: ids.next().value, modules: shorterLinks(modules, place, 1.5 * Math.max(modLen, modWid)), inverter: null, reversed: false }));
+    const far = added.map(({ id, modules }) => ({ id, metres: longestLink(modules, place) })).filter(({ metres }) => metres > FAR_LINK);
     selection = null;
     commit({ ...data, strings: [...data.strings, ...added] });
     const last = added.at(-1);
-    toast([t('ly.strings.done', { n: added.length }), rest && t('ly.strings.short', { string: stringName(last.id), n: last.modules.length, size })].filter(Boolean).join(' · '));
+    toast([t('ly.strings.done', { n: added.length }), rest && t('ly.strings.short', { string: stringName(last.id), n: last.modules.length, size }),
+      far.length && t('ly.strings.far', { m: Math.round(Math.max(...far.map(({ metres }) => metres))), strings: far.slice(0, 5).map(({ id }) => stringName(id)).join(', ') + (far.length > 5 ? ` +${far.length - 5}` : '') })]
+      .filter(Boolean).join(' · '), far.length ? 8000 : undefined);
   }
 
   const tablesOf = (ids) => ids.map((id) => app.layout.result.tables.find((table) => table.id === id)).filter(Boolean);
@@ -908,7 +926,10 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
     if (action.type === 'inverter') {
       const id = data.nextInverter;
       selection = null;
-      stop({ ...data, nextInverter: id + 1, inverters: [...data.inverters, { id, point }] });
+      const taken = (label) => data.inverters.some((item) => sameName(inverterName(item), label));
+      let n = id;
+      while (taken(inverterName({ id: n }))) n++;
+      stop({ ...data, nextInverter: id + 1, inverters: [...data.inverters, { id, point, ...(n !== id && { name: inverterName({ id: n }) }) }] });
     } else if (action.type === 'move') {
       stop(moveInverter(action.id, point));
     } else if (action.type === 'outlet') {
@@ -1173,7 +1194,10 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
   const startMove = () => { if (inverter()) start({ type: 'move', id: inverter().id }); };
   function rename(value) {
     const item = inverter(), data = project(), name = value.trim();
-    if (item && name !== (item.name || '')) commit({ ...data, inverters: data.inverters.map((entry) => (entry.id === item.id ? { ...entry, name } : entry)) });
+    if (!item || name === (item.name || '')) return;
+    const label = inverterName({ id: item.id, name });
+    if (data.inverters.some((entry) => entry.id !== item.id && sameName(inverterName(entry), label))) { toast(t('ly.manual.nameTaken', { name: label })); return; }
+    commit({ ...data, inverters: data.inverters.map((entry) => (entry.id === item.id ? { ...entry, name } : entry)) });
   }
   function drawRoutes(keys) {
     const routes = keys.map(routeOf);
@@ -1283,7 +1307,7 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
     snapRoute: () => action?.type === 'route' || action?.type === 'trench',
     modulesOfStrings: (ids) => modulesOf(project().strings.filter(({ id }) => ids.has(id))),
     open,
-    selected, setSelection, stringsIn, invertersIn, equipmentAt, lineAt, deleteSelected,
+    selected, setSelection, pruneSelection, stringsIn, invertersIn, equipmentAt, lineAt, deleteSelected,
     dragTarget, startDrag, dragTo, finishDrag, cancelDrag, dragPreview, cablePreview, dragging: () => Boolean(drag),
     eraseTarget, eraseBoxTarget, erase, followTables, followBlocked, dropStringsOn,
     connect, placeInverter, startMove, rename, drawRoutes, cableParts, cableStrings, routeStrings, routeInverter, placeOutlet, linesOf, stringsOf, dcKeys,

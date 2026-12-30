@@ -77,8 +77,8 @@ export function createInteraction(app) {
     mapEl.dataset.mode = m;
     app.aoiActions.hidden = m !== 'aoi';
     app.aoiConfirm.disabled = !app.aoiDraft;
-    app.aoiTool.disabled = !!state.aoi;
-    app.aoiTool.title = t(state.aoi ? 'ly.aoi.locked' : 'ly.t.aoi');
+    app.aoiTool.setAttribute('aria-pressed', String(m === 'aoi' || !!state.aoi));
+    app.aoiTool.title = t(state.aoi ? 'ly.aoi.unlock' : 'ly.t.aoi');
     app.aoiTool.setAttribute('aria-label', app.aoiTool.title);
     statusMsg.textContent = m === 'road' ? app.roadStatus() : m === 'draw' || m === 'zone' ? t('ly.st.draw') : m === 'erase' ? t('ly.st.erase') : m === 'measure' ? t('ly.st.measure') : m === 'aoi' ? t('ly.st.aoi') : '';
     app.syncEditUi();
@@ -86,7 +86,10 @@ export function createInteraction(app) {
     map.redraw();
   }
 
-  for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.addEventListener('click', () => { setMode(b.dataset.mode); mapEl.focus(); });
+  for (const b of root.querySelectorAll('.ly-tool[data-mode]')) b.addEventListener('click', () => {
+    if (b.dataset.mode === 'aoi' && state.aoi) app.unlockAoi(); else setMode(b.dataset.mode);
+    mapEl.focus();
+  });
   $('#ly-btn-draw').addEventListener('click', () => { setMode(app.mode === 'draw' ? 'pan' : 'draw'); mapEl.focus(); });
   $('#ly-btn-zone').addEventListener('click', () => { setMode(app.mode === 'zone' ? 'pan' : 'zone'); mapEl.focus(); });
 

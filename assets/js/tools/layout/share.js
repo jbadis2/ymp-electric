@@ -20,7 +20,7 @@ export function createShare(app) {
     && r.every((p, j) => p.every((v, k) => Math.abs(v - b[i][j][k]) < 1.01e-7)));
   const parseRing = (s) => {
     const r = String(s || '').split(';').map((p) => p.split(',').map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
-    return r.length >= 3 ? r : null;
+    return r.length >= 3 && r.every(([lon, lat]) => Math.abs(lon) <= 180 && Math.abs(lat) <= 85) ? r : null;
   };
   const roadStr = ({ points, width, offset, shift = 0, closed }) => `${width},${offset}${closed ? `,${shift},1` : shift ? `,${shift}` : ''}~${ringStr(points)}`;
   const parseSharedRoad = (s) => {

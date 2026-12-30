@@ -61,6 +61,8 @@ export function groundScale(mx, my) {
   return { x: length(at(-100, 0), at(100, 0)), y: length(at(0, -100), at(0, 100)) };
 }
 
+const RETRY = 3000, MAX_RETRIES = 4;
+
 export function createMap(container, { handler = {}, onRender = () => {}, onView = () => {}, showTiles = true } = {}) {
   const tilesEl = document.createElement('div');
   tilesEl.className = 'ly-tiles';
@@ -72,7 +74,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
 
   const view = { cx: 0, cy: 0, z: 6 };
   let W = 0, H = 0, dpr = 1;
-  const tiles = new Map();
+  const tiles = new Map(), misses = new Map();
   let raf = 0;
 
   const res = (z = view.z) => WORLD / 256 / 2 ** z;
@@ -107,6 +109,7 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
     for (const tile of tilesFor(tz, [x0m, y0m, x1m, y1m])) {
       need.add(tile.key);
       let t = tiles.get(tile.key);
+      if (t?.failed && performance.now() >= t.again) { t.img.remove(); tiles.delete(tile.key); t = null; }
       if (!t) {
         const img = new Image();
         img.alt = '';
@@ -115,9 +118,17 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
         t = { ...tile, img, loaded: false };
         img.addEventListener('load', () => {
           t.loaded = true;
+          misses.delete(tile.key);
           img.classList.add('in'); schedule();
         });
-        img.addEventListener('error', () => { t.loaded = true; t.failed = true; schedule(); });
+        img.addEventListener('error', () => {
+          const n = (misses.get(tile.key) || 0) + 1, wait = RETRY * 2 ** (n - 1);
+          misses.set(tile.key, n);
+          t.loaded = t.failed = true;
+          t.again = n > MAX_RETRIES ? Infinity : performance.now() + wait;
+          if (n <= MAX_RETRIES) setTimeout(schedule, wait + 50);
+          schedule();
+        });
         img.src = BASEMAP.url(tile.srs, tile.box, px);
         tilesEl.append(img);
         tiles.set(tile.key, t);
@@ -137,6 +148,12 @@ export function createMap(container, { handler = {}, onRender = () => {}, onView
       t.img.style.zIndex = current ? 2 : 1;
     }
   }
+
+  globalThis.window?.addEventListener?.('online', () => {
+    misses.clear();
+    for (const t of tiles.values()) if (t.failed) t.again = 0;
+    schedule();
+  });
 
   function resize() {
     const r = container.getBoundingClientRect();

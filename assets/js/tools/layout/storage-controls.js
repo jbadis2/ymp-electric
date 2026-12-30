@@ -70,6 +70,13 @@ export function createStorageControls(app) {
   }
   const obstacles = () => electricalObstacles(state.manualElectrical, rowsAt);
   const around = () => ({ sites: state.sites, others: state.storage, obstacles: obstacles(), roads: app.roadShapes?.roads || [] });
+  function underRoads() {
+    const roads = app.roadShapes?.roads || [], found = new Map();
+    if (!roads.length) return found;
+    for (const item of state.storage) if (item.type !== 'gate' && onRoad(item, roads)) found.set(`storage:${item.id}`, nameOf(item));
+    for (const item of obstacles()) if (onRoad(item, roads)) found.set(item.id, equipmentName(item));
+    return found;
+  }
   function inTheWay(item, next) {
     const apart = (other, { point }) => Math.hypot(...localFrame(...other.point).toLocal(...point));
     const smaller = next.length <= item.length && next.width <= item.width && next.rotation === item.rotation;
@@ -399,7 +406,7 @@ export function createStorageControls(app) {
   for (const id of ['end', 'draft-end', 'draft-cancel']) $(`#ly-st-${id}`).addEventListener('click', stop);
 
   return {
-    picked, hit, inBox, refuses, followBoundary, drop, deleteSelected, duplicate, rotate, update, key, startMove, stop, reset, refresh, projectOpened,
+    picked, hit, inBox, refuses, followBoundary, underRoads, drop, deleteSelected, duplicate, rotate, update, key, startMove, stop, reset, refresh, projectOpened,
     startDrag, dragTo, finishDrag, cancelDrag, dragging: () => Boolean(drag), moving: () => action?.kind === 'move', view, draft, syncBar,
   };
 }

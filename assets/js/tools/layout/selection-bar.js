@@ -224,7 +224,11 @@ export function createSelectionBar(app) {
     const [id] = controls.cableStrings();
     if (id != null) app.select({ kind: 'cable', ids: new Set(part.value === 'both' ? controls.dcKeys(id) : controls.dcKeys(id).filter((key) => key.startsWith(part.value))) });
   });
-  nameField.addEventListener('change', () => controls.rename(nameField.value));
+  nameField.addEventListener('change', () => {
+    controls.rename(nameField.value);
+    const item = controls.pickedInverter();
+    if (item) nameField.value = controls.names.inverter(item);
+  });
   ownerField.addEventListener('change', () => { controls.setInverterSubstation(ownerField.value === '' ? null : Number(ownerField.value)); mapEl.focus(); });
   const number = (field) => { const v = String(field.value).trim() ? Number(String(field.value).replace(',', '.')) : NaN; return Number.isFinite(v) ? v : null; };
   kwField.addEventListener('change', () => controls.setInverterKw(kwField.value === '' ? null : number(kwField)));

@@ -22,7 +22,7 @@ const num = (v) => {
 
 export function encodeText(s) {
   let out = '';
-  for (const ch of String(s).replace(/[\r\n]+/g, ' ')) {
+  for (const ch of String(s).replace(/[\r\n]+/g, ' ').replace(/%{2,}/g, (run) => '%%%'.repeat(run.length))) {
     const c = ch.codePointAt(0);
     if (c >= 32 && c < 127) out += ch;
     else if (c <= 0xffff) out += '\\U+' + c.toString(16).toUpperCase().padStart(4, '0');

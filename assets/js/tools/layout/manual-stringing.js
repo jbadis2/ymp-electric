@@ -369,6 +369,34 @@ function groupUp(items, size, apart, reach) {
   }
 }
 
+export function shorterLinks(items, place, near, gain = 1) {
+  const pieces = [];
+  const apart = (a, b) => { const p = place(a), q = place(b); return Math.hypot(p.x - q.x, p.y - q.y); };
+  items.forEach((item, i) => {
+    const last = items[i - 1];
+    if (i && (place(last).table === place(item).table || apart(last, item) <= near)) pieces.at(-1).push(item);
+    else pieces.push([item]);
+  });
+  if (pieces.length < 2) return items;
+  const ends = pieces.map((piece) => [[piece[0], piece.at(-1)], [piece.at(-1), piece[0]]]);
+  let costs = [0, 0];
+  const from = [];
+  for (let i = 1; i < pieces.length; i++) {
+    const ways = [0, 1].map((way) => [0, 1].map((before) => costs[before] + apart(ends[i - 1][before][1], ends[i][way][0])));
+    from.push(ways.map(([a, b]) => (b < a - EPS ? 1 : 0)));
+    costs = ways.map(([a, b]) => Math.min(a, b));
+  }
+  const now = pieces.slice(1).reduce((sum, piece, i) => sum + apart(pieces[i].at(-1), piece[0]), 0);
+  if (now - Math.min(...costs) <= gain) return items;
+  let way = costs[1] < costs[0] - EPS ? 1 : 0;
+  const out = [];
+  for (let i = pieces.length - 1; i >= 0; i--) {
+    out.unshift(...(way ? [...pieces[i]].reverse() : pieces[i]));
+    if (i) way = from[i - 1][way];
+  }
+  return out;
+}
+
 export function groupTables({ tables, size, live = () => true, free = () => true, reach = 25 }) {
   const groups = [], left = [], sets = [];
   for (const table of tables) {

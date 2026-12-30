@@ -18,7 +18,7 @@ function readKml(text) {
   const open = [];
   const own = /<Style id="site">/.test(text) && /<Style id="pv">/.test(text);
   const tag = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<!\w[^>]*>|<(\/?)(?:[\w.-]+:)?([\w.-]+)[^>]*?(\/?)>/g;
-  let at = 0, started = false;
+  let at = 0, started = false, styled = 0, layered = 0;
   const top = () => open[open.length - 1];
   const within = (name) => open.findLast((el) => el.name === name);
   const layerName = () => open.filter((el) => el.name === 'folder' && el.label).map((el) => el.label).pop() || '';
@@ -33,8 +33,8 @@ function readKml(text) {
       else if (parent?.name !== 'point') shapes.push({ kind: 'line', rings: [points] });
     } else if (el.name === 'polygon') shapes.push({ kind: 'polygon', rings: [el.outer[0], ...el.holes], extra: el.outer.slice(1) });
     else if (el.name === 'track') shapes.push({ kind: 'line', rings: [[]] });
-    else if (el.name === 'placemark') for (const s of shapes) if (s.style === undefined) s.style = el.style;
-    if (['coordinates', 'polygon', 'track'].includes(el.name)) for (const s of shapes) s.layer ??= layerName();
+    else if (el.name === 'placemark') for (; styled < shapes.length; styled++) shapes[styled].style = el.style;
+    if (['coordinates', 'polygon', 'track'].includes(el.name)) for (; layered < shapes.length; layered++) shapes[layered].layer = layerName();
   };
   for (let m; (m = tag.exec(text));) {
     if (open.length) top().text += text.slice(at, m.index) + (m[1] ?? '');

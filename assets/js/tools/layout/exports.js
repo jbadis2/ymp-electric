@@ -15,7 +15,7 @@ import { t } from '../../i18n.js?v=__BUILD__';
 export function createExports(app) {
   const { toast, $, F, state, snapshot, map, underlay, inEnglish } = app;
 
-  const stamp = () => new Date().toISOString().slice(0, 10);
+  const stamp = (day = new Date()) => [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
   function download(name, data, type) {
     const blob = data instanceof Blob ? data : new Blob([data], { type });
     const url = URL.createObjectURL(blob);

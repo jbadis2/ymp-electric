@@ -56,7 +56,7 @@ export function createPrint(app) {
   $('#ly-p-close').addEventListener('click', closePreview);
   $('#ly-p-print').addEventListener('click', printSheet);
   $('#ly-x-print').addEventListener('click', openPreview);
-  printEl.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
+  globalThis.document?.addEventListener?.('keydown', (e) => { if (e.key === 'Escape' && !printEl.hidden) closePreview(); });
   function refreshPreview() { if (!printEl.hidden) renderPreview(); }
 
   return { openPreview, closePreview, printSheet, refreshPreview };

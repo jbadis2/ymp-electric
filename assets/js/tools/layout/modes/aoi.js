@@ -18,6 +18,14 @@ export function createAoiMode(app) {
     mapEl.focus();
   });
 
+  app.unlockAoi = () => {
+    state.aoi = null;
+    map.setClip(null);
+    app.setMode('pan');
+    save(true);
+    changed();
+  };
+
   app.modes.aoi = {
     down(pt) {
       if (!insideAoi(pt.lon, pt.lat)) return false;

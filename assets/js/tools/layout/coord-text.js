@@ -153,11 +153,24 @@ function otherColumns(how, rows) {
   return { n: right[0].n };
 }
 
+function ringsOf(points) {
+  const rings = [];
+  let from = 0;
+  for (let i = 1; i < points.length; i++) {
+    if (i - from < 3 || !samePoint(points[i], points[from])) continue;
+    rings.push(points.slice(from, i));
+    from = ++i;
+  }
+  const rest = points.slice(from);
+  if (rest.length > 2) rings.push(rest);
+  return rings.length > 1 && (!rest.length || rest.length > 2) ? rings : null;
+}
+
 export function parsePointList(text) {
   const lines = String(text).split(/\r?\n/).map((l) => l.trim());
   const rows = lines.map((l) => (l ? columns(l) : []));
   const how = agree(rows.filter(pairs));
-  const said = how?.kind[0] === 'egsa' ? declaredSystem(text).sys : null;
+  const named = how?.kind[0] === 'egsa' ? declaredSystem(text) : null, said = named?.sys;
   if (/^utm/.test(said || '')) how.kind = [said, how.kind[1]];
   let points = [];
   const broken = [];
@@ -169,9 +182,11 @@ export function parsePointList(text) {
   const more = how && !broken.length ? otherColumns(how, rows) : null;
   if (more?.points) points = more.points;
   else if (more) broken.push({ n: more.n + 1, text: lines[more.n] });
-  if (points.length > 3) {
+  const rings = broken.length ? null : ringsOf(points);
+  if (rings) points = rings.flat();
+  else if (points.length > 3) {
     const f = points[0], e = points[points.length - 1];
     if (samePoint(f, e)) points.pop();
   }
-  return { points, broken, sys: how?.kind[0] ?? null, by: said ? 'text' : how?.kind[0] === 'egsa' ? 'assumed' : 'numbers' };
+  return { points, ...(rings && { rings }), ...(named?.also.length && { also: named.also }), broken, sys: how?.kind[0] ?? null, by: said ? 'text' : how?.kind[0] === 'egsa' ? 'assumed' : 'numbers' };
 }
