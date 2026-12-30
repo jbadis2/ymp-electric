@@ -1,8 +1,7 @@
 import { wgsToEgsa } from './geo.js?v=__BUILD__';
-import { geographicRoads } from './road-junctions.js?v=__BUILD__';
 import { joinSegments, nearestAci, simplifyPath } from './dxf-geometry.js?v=__BUILD__';
 import { DASHDOT, DASHED, dxfDocument, entity, Handles, STYLE, STYLE_BOLD, Writer } from './dxf-document.js?v=__BUILD__';
-import { drawnRoads } from './dxf-roads.js?v=__BUILD__';
+import { drawnRoads, roadPolygons } from './dxf-roads.js?v=__BUILD__';
 import { placeEquipment } from './dxf-annotation.js?v=__BUILD__';
 import { encodeText } from '../sld/dxf.js?v=__BUILD__';
 import { substationGeometry } from './substation.js?v=__BUILD__';
@@ -556,6 +555,10 @@ const coords = (pts) => pts.map(([lon, lat, height]) =>
   `${lon.toFixed(8)},${lat.toFixed(8)},${height == null ? '0' : height.toFixed(3)}`).join(' ');
 const ring = (pts) => coords([...pts, pts[0]]);
 const poly = (pts, elevated = false) => `<Polygon>${elevated ? '<altitudeMode>relativeToGround</altitudeMode>' : ''}<outerBoundaryIs><LinearRing><coordinates>${ring(pts)}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
+const holed = ([outer, ...holes]) => `<Polygon>${[outer, ...holes].map((pts, i) => {
+  const side = i ? 'innerBoundaryIs' : 'outerBoundaryIs';
+  return `<${side}><LinearRing><coordinates>${ring(pts)}</coordinates></LinearRing></${side}>`;
+}).join('')}</Polygon>`;
 const extruded = (pts, roof) => `<Polygon><extrude>1</extrude><altitudeMode>relativeToGround</altitudeMode><outerBoundaryIs><LinearRing><coordinates>${ring(pts.map(([lon, lat]) => [lon, lat, roof([lon, lat])]))}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
 const point = ([lon, lat], height) => (height
   ? `<Point><altitudeMode>relativeToGround</altitudeMode><coordinates>${coords([[lon, lat, height]])}</coordinates></Point>`
@@ -671,7 +674,7 @@ export function buildLayoutKML(d) {
     parts.push(`<LookAt><longitude>${lon.toFixed(8)}</longitude><latitude>${lat.toFixed(8)}</latitude><heading>${heading.toFixed(1)}</heading><tilt>53</tilt><range>${range.toFixed(1)}</range><altitudeMode>clampToGround</altitudeMode></LookAt>`);
   }
   parts.push('<Style id="site"><LineStyle><color>ff3cf0c8</color><width>2.5</width></LineStyle><PolyStyle><fill>0</fill></PolyStyle></Style>');
-  const { roads } = geographicRoads(d.roads, d.sites, d.origin);
+  const roads = roadPolygons(d.roads, d.sites, d.origin);
   if (roads.length) parts.push('<Style id="road"><PolyStyle><color>ff8b8277</color><outline>0</outline></PolyStyle></Style>');
   parts.push('<Style id="pv"><LineStyle><color>ffffc09f</color><width>0.6</width></LineStyle><PolyStyle><color>e66e3a1f</color></PolyStyle></Style>');
   const el = equipmentMarks(d.electrical, N, d.roof);
@@ -694,8 +697,8 @@ export function buildLayoutKML(d) {
 
   const siteItems = [];
   (d.sites || []).forEach((b, i) => siteItems.push(`<Placemark><name>${esc(N.site(i + 1))}</name><styleUrl>#site</styleUrl>${poly(b)}</Placemark>`));
-  const roadItems = roads.flatMap(({ body }, i) => (body.length
-    ? [`<Placemark><name>${esc(N.road(i + 1))}</name><styleUrl>#road</styleUrl><MultiGeometry>${body.map((r) => poly(r)).join('')}</MultiGeometry></Placemark>`] : []));
+  const roadItems = roads.flatMap((polygons, i) => (polygons.length
+    ? [`<Placemark><name>${esc(N.road(i + 1))}</name><styleUrl>#road</styleUrl><MultiGeometry>${polygons.map(holed).join('')}</MultiGeometry></Placemark>`] : []));
   const moduleItems = (d.modules || []).length
     ? [`<Placemark><name>${esc(N.modules)}</name><styleUrl>#pv</styleUrl><MultiGeometry>${d.modules.map((m) => poly(m, m[0].length === 3)).join('')}</MultiGeometry></Placemark>`]
     : [];

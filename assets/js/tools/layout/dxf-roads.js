@@ -4,6 +4,7 @@ import { unionOutline } from './dxf-geometry.js?v=__BUILD__';
 import { ringHolds } from './ring.js?v=__BUILD__';
 
 const SHORT = 0.05;
+const CRUMB = 0.25;
 const UNDER = [1, 0.9, 1.1, 0.5, 0.25];
 
 const boxes = new WeakMap();
@@ -117,8 +118,9 @@ function underlap(rings, own, other, depth, isCovered) {
 
 function closedRings(pieces) {
   const rings = unionOutline(pieces);
-  return rings.length && rings.every(({ closed }) => closed) ? rings.map(({ points }) => points).filter(hasArea) : null;
+  return rings.length && rings.every(({ closed }) => closed) ? rings.map(({ points }) => points).filter((ring) => Math.abs(signedArea(ring)) > CRUMB) : null;
 }
+export const wholeShape = (rings) => closedRings(rings) || rings;
 const within = (rings, point) => rings.reduce((odd, ring) => (inRing(ring, point) ? !odd : odd), false);
 
 function fillsOf(roads) {
@@ -142,6 +144,14 @@ function fillsOf(roads) {
   roads.forEach(({ against }, i) => lay(i, against.filter((k) => paved.includes(k))));
   roads.forEach((_, i) => lay(i, paved.filter((k) => k !== i)));
   return fills;
+}
+
+export function roadPolygons(roads, sites, origin) {
+  return drawnRoads(roads, sites, origin, (point) => point).map(({ fills }) => fills.flatMap((paths) => {
+    const outer = paths.filter((ring) => signedArea(ring) > 0).map((ring) => ({ ring, size: signedArea(ring), holes: [] })).sort((a, b) => a.size - b.size);
+    for (const hole of paths) if (signedArea(hole) < 0) outer.find(({ ring }) => inRing(ring, hole[0]))?.holes.push(hole);
+    return outer.length ? outer.map(({ ring, holes }) => [ring, ...holes]) : paths.map((ring) => [ring]);
+  }));
 }
 
 export function drawnRoads(roads = [], sites = [], origin, project) {
