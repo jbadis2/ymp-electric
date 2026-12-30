@@ -4,6 +4,7 @@ import {
   isConfigured, watchUser, needsVerification, setHint, setAuthLang,
   signIn, signUp, resetPassword, sendVerification, signOutUser,
 } from './auth.js?v=__BUILD__';
+import { isOldLogin } from './old-login.js?v=__BUILD__';
 import { createFartPlayer } from './fart-sound.js?v=__BUILD__';
 
 const LANG_KEY = 'ymp:lang';
@@ -78,6 +79,7 @@ function clearErrors() {
     box.querySelector('input').removeAttribute('aria-invalid');
   }
   for (const el of document.querySelectorAll('.auth-error')) { el.hidden = true; el.textContent = ''; }
+  $('#auth-upgraded').hidden = true;
 }
 for (const input of Object.values(fields)) {
   input.addEventListener('input', () => {
@@ -106,6 +108,16 @@ form.addEventListener('submit', async (e) => {
   clearErrors();
   const email = fields.email.value.trim();
   const password = fields.password.value;
+  if (view === 'signin' && password && !email.includes('@')) {
+    busy(form, true);
+    const old = await isOldLogin(email, password).catch(() => false);
+    busy(form, false);
+    if (old) {
+      form.reset();
+      $('#auth-upgraded').hidden = false;
+      return;
+    }
+  }
   let ok = true;
   if (!EMAIL_RE.test(email)) { fieldError(fields.email, 'auth.err.email'); ok = false; }
   if (view === 'signup') {
