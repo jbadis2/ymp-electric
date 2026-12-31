@@ -42,7 +42,7 @@ export function buildSldModel({ layout, removed = new Set(), stale = false, solu
   const moduleWp = layout.params?.wp;
   if (!positive(moduleWp)) issue('invalid-module-power');
 
-  const inverters = list(solution?.inverters), strings = list(solution?.strings);
+  const inverters = list(solution?.inverters), strings = list(solution?.strings).filter((str) => !(str?.pending > 0));
   const byInverter = new Map();
   for (const inverter of inverters) {
     if (!idValid(inverter?.id) || !point(inverter.point) || byInverter.has(inverter.id)) continue;
@@ -100,24 +100,27 @@ export function buildSldModel({ layout, removed = new Set(), stale = false, solu
       id: str.id, moduleCount: refs.length, kwp: refs.length * moduleWp / 1000,
     });
   }
-  if (assigned.size !== active.size) issue('unassigned-modules');
+  if (!assigned.size) issue('unassigned-modules');
+  const looseModules = active.size - assigned.size;
+  if (looseModules) warnings.add('loose-modules');
 
   const devices = [], usedStations = new Set();
   for (const inverter of byInverter.values()) {
     const strings = stringsByInverter.get(inverter.id) || [];
-    if (!strings.length) issue('empty-inverters');
+    const spare = !strings.length;
+    if (spare) warnings.add('empty-inverters');
     const ac = acByInverter.get(inverter.id) || [], route = ac[0];
     const substationId = stations.length ? (solution.owners?.get(inverter.id) ?? inverter.owner ?? null) : null;
     const station = byStation.get(substationId), destination = outletOf(inverter.id);
     if (stations.length ? (!station || !samePoint(destination, station.panel)) : !point(destination)) issue('no-outlet');
     if (station) usedStations.add(station.id);
     if (ROUTE_WARNINGS.includes(route?.issue)) warnings.add(route.issue);
-    if (ac.length !== 1 || route.kind !== 'ac' || (route.issue && !ROUTE_WARNINGS.includes(route.issue))
-      || !validRun(route, inverter.point, destination)) {
+    if (!spare && (ac.length !== 1 || route.kind !== 'ac' || (route.issue && !ROUTE_WARNINGS.includes(route.issue))
+      || !validRun(route, inverter.point, destination))) {
       issue('missing-ac-routes');
     }
     const quantities = acSchedule.get(inverter.id) || [], installed = quantities[0];
-    if (quantities.length !== 1 || installed.status !== 'ok' || installed.station !== substationId || !positive(installed.total)) {
+    if (!spare && (quantities.length !== 1 || installed.status !== 'ok' || installed.station !== substationId || !positive(installed.total))) {
       issue('missing-ac-routes');
     }
     const moduleCount = strings.reduce((sum, item) => sum + item.moduleCount, 0);
@@ -138,7 +141,7 @@ export function buildSldModel({ layout, removed = new Set(), stale = false, solu
   return {
     ready: true, issues: [], warnings: [...warnings],
     model: {
-      project: metadata, moduleWp, moduleCount: active.size, kwp: active.size * moduleWp / 1000,
+      project: metadata, moduleWp, moduleCount: assigned.size, kwp: assigned.size * moduleWp / 1000, looseModules,
       outlet: stations.length ? null : {},
       substations: [...byStation.values()].map(({ id, name, kva }) => ({ id, name: nameOf({ id, name }, 'SS'), kva })).sort((a, b) => a.id - b.id),
       inverters: devices.sort((a, b) => a.id - b.id), warnings: [...warnings],

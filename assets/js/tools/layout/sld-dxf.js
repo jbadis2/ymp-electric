@@ -138,7 +138,11 @@ function writeTables(w, width, height) {
   w.g(0, 'ENDSEC');
 }
 
-const WARNINGS = ['outside-site', 'crosses-block', 'crosses-table', 'empty-substations'];
+const WARNINGS = ['outside-site', 'crosses-block', 'crosses-table', 'empty-substations', 'loose-modules', 'empty-inverters'];
+export function sldWarnings(model) {
+  const params = { n: numberFormat(0).format(model.looseModules || 0), list: numberRanges(model.inverters.filter(({ strings }) => !strings.length).map(({ id }) => id)) };
+  return (model.warnings || []).map((key) => (WARNINGS.includes(key) ? word(`warn.${key}`, params) : clean(key))).filter(Boolean);
+}
 const BAR = 0.9, DEVICE = 0.35;
 
 function measureInverter(inverter) {
@@ -154,9 +158,9 @@ function measureInverter(inverter) {
   const tag = invTag(inverter), name = clean(inverter.name);
   const names = name && name !== tag ? wrap(name, CELL - STEM - BOX / 2 - 3) : [];
   const infoHeight = 3 + LINE * (names.length + 2);
-  const lead = Math.max(LEAD, infoHeight - BOX + 13) + (groups.length - 1) * FAN;
+  const lead = Math.max(LEAD, infoHeight - BOX + 13) + Math.max(0, groups.length - 1) * FAN;
   const pvHeight = Math.max(PV_H, ...groups.map(({ labels }) => 3 + LINE * (labels.length + 1)));
-  return { inverter, tag, names, groups, lead, width: groups.length * CELL, height: FEED + BOX + lead + pvHeight };
+  return { inverter, tag, names, groups, lead, width: Math.max(1, groups.length) * CELL, height: FEED + BOX + (groups.length ? lead + pvHeight : LINE) };
 }
 
 function splitRows(units, limit) {
@@ -241,7 +245,7 @@ function drawFrame(sheet, model) {
   sheet.line(L.FRAME, title + TITLE_W / 2, top + 24, title + TITLE_W / 2, bottom);
   sheet.text(L.TEXT, word('stamp'), stamp + STAMP_W / 2, top + 5, 2.5, { width: STAMP_W - 6, align: 1 });
 
-  const warnings = (model.warnings || []).map((key) => (WARNINGS.includes(key) ? word(`warn.${key}`) : clean(key))).filter(Boolean);
+  const warnings = sldWarnings(model);
   const paragraphs = [
     [word('totals', { modules: model.moduleCount, wp: numberFormat(0, 4).format(model.moduleWp), power: power(model.kwp), inverters: model.inverters.length, strings: totalStrings(model.inverters) }), true],
     [clean(project.model) && `${word('module')}: ${clean(project.model)}`, false],
@@ -338,7 +342,7 @@ function drawStation(sheet, block, left, top) {
 }
 
 export function buildSldDXF(model) {
-  if (!model?.inverters?.length || model.inverters.some((inv) => !inv.strings?.length)) throw new TypeError('A complete SLD model is required');
+  if (!model?.inverters?.length || !model.inverters.some((inv) => inv.strings?.length)) throw new TypeError('A complete SLD model is required');
   const stations = model.substations || [];
   const members = (id) => model.inverters.filter((inv) => inv.substationId === id).map(measureInverter);
   const groups = stations.length ? stations.map((station) => ({ station, units: members(station.id) })).filter(({ units }) => units.length)

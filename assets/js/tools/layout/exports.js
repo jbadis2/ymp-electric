@@ -1,6 +1,6 @@
 import { buildLayoutDXF, buildLayoutKML } from './export.js?v=__BUILD__';
 import { buildSldModel } from './sld-model.js?v=__BUILD__';
-import { buildSldDXF } from './sld-dxf.js?v=__BUILD__';
+import { buildSldDXF, sldWarnings } from './sld-dxf.js?v=__BUILD__';
 import { buildPvsyst } from './pvsyst.js?v=__BUILD__';
 import { cableReportXlsx } from './cable-report.js?v=__BUILD__';
 import { XLSX_MIME } from './xlsx.js?v=__BUILD__';
@@ -104,7 +104,7 @@ export function createExports(app) {
     if (sldButton) sldButton.disabled = !report.ready;
     if (sldStatus) {
       sldStatus.textContent = report.ready
-        ? t(report.warnings?.length ? 'ly.sld.readyWarning' : 'ly.sld.ready')
+        ? t(report.warnings.length ? 'ly.sld.readyWarning' : 'ly.sld.ready', { list: sldWarnings(report.model).join('; ') })
         : report.issues.map((issue) => t(`ly.sld.issue.${issue}`)).join(' ');
     }
     return report;
