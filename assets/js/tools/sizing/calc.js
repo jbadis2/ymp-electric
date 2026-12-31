@@ -75,7 +75,7 @@ export function calculate(input) {
   const F18 = temperatureVoltage(C8, C13, -35);
   const F19 = temperatureVoltage(C9, C14, 40);
   const F8 = C21 === null ? '' : roundUp(divide(C21, F19));
-  const F9 = C22 === null ? '' : roundUp(divide(C22, F18));
+  const F9 = C22 === null ? '' : roundDown(divide(C22, F18));
   const F12 = F6 === '' ? '' : roundDown(divide(F6, F7));
   const F13 = C19 === null ? '' : multiply(C19, C20);
   const F14 = F12 === '' ? '' : multiply(F12, F7);
@@ -137,7 +137,7 @@ export function balanceStrings(row, { F8, F9 }) {
 export function bestStringLayout(panels, preferred, { F8, F9, F13 }) {
   if (!Number.isSafeInteger(panels) || panels < 1) return null;
   const min = Number.isSafeInteger(F8) && F8 > 0 ? F8 : 1;
-  const max = Number.isSafeInteger(F9) && F9 > 0 ? F9 : panels;
+  const max = Number.isSafeInteger(F9) ? F9 : panels;
   const inputs = Number.isSafeInteger(F13) && F13 > 0 ? F13 : Infinity;
   const target = Number.isFinite(preferred) && preferred > 0 ? preferred : null;
 
