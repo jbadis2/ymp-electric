@@ -109,6 +109,7 @@ function language(l){
  lang=l;document.documentElement.lang=l;setLang(l);
  document.title=tr('PlotVolt — Σχεδιασμός φωτοβολταϊκών','PlotVolt — Solar design');
  document.querySelectorAll('[data-en]').forEach(el=>{el.dataset.el??=el.textContent;el.textContent=tr(el.dataset.el,el.dataset.en)});
+ document.querySelectorAll('[data-en-alt]').forEach(el=>{el.dataset.elAlt??=el.alt;el.alt=tr(el.dataset.elAlt,el.dataset.enAlt)});
  document.querySelectorAll('.languages button').forEach(btn=>btn.setAttribute('aria-pressed',btn.lang===l));
  $('#choices').innerHTML=Object.entries(products).map(([id,[name,el,en]])=>'<button id="pick-'+id+'" aria-controls="desc-'+id+'">'+name+'</button><p hidden id="desc-'+id+'">'+tr(el,en)+'</p>').join('');
  for(const id of Object.keys(products))$('#pick-'+id).onclick=()=>choose(id);
