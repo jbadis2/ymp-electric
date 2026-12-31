@@ -489,7 +489,7 @@ export function createResults(app) {
       rows.push([t('ly.p.setbacks'), `${fmtLen(p.setback)} / ${fmtLen(p.keepout)}`]);
     }
     const solution = app.electricalSolution, drawing = app.electricalDrawing;
-    const placed = solution.inverters.length, strung = solution.strings.filter(({ pending }) => !pending).length;
+    const placed = solution.inverters.length, strung = solution.strings.filter(({ gone }) => !gone).length;
     if (placed || strung) rows.push([t('ly.p.invStrings'), `${F.int.format(placed)} / ${F.int.format(strung)}`]);
     const acMissing = solution.schedule?.ac.filter(({ status }) => status === 'ac-missing').length || 0;
     if (acMissing) rows.push([t('ly.el.xlsx.inv.ac-missing'), F.int.format(acMissing), true]);

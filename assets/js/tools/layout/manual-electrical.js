@@ -168,7 +168,7 @@ function stringWiring(layout, modules, points) {
 export function solveManualElectrical({ project = parseManualElectrical(), layout = null, removed = new Set(), origin = null, stale = false, sites = [], blocks = [], geometry = null } = {}) {
   const inverters = project.inverters.map((entry) => ({ ...entry, inverter: entry.id, color: inverterColor(entry.id) }));
   const inverterById = new Map(inverters.map((entry) => [entry.id, entry]));
-  const stringByModule = new Map();
+  const stringByModule = new Map(), current = Boolean(!stale && layout?.moduleByRef);
   const strings = project.strings.map((string) => {
     const points = string.modules.map((ref) => {
       const key = manualModuleKey(ref);
@@ -181,7 +181,7 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
       positive: string.reversed ? points.at(-1) : points[0],
       negative: string.reversed ? points[0] : points.at(-1),
     };
-    return { ...string, points, pending, terminals };
+    return { ...string, points, pending, terminals, ...(current && pending && pending === points.length && { gone: true }) };
   });
   const stringById = new Map(strings.map((entry) => [entry.id, entry]));
   const stations = project.substations || [];
@@ -194,7 +194,7 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
   const outletOf = (id) => (substations.length ? substationById.get(owners.get(id))?.panel ?? null : project.acPoint);
   for (const entry of inverters) entry.owner = owners.get(entry.id) ?? null;
   const solution = {
-    manual: true, inverters, inverterById, strings, stringById, stringByModule, outlet: project.acPoint, trenches: project.trenches,
+    manual: true, current, inverters, inverterById, strings, stringById, stringByModule, outlet: project.acPoint, trenches: project.trenches,
     substations, substationById, owners, outletOf,
   };
 

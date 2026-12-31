@@ -318,6 +318,7 @@ export function cableSchedule({ solution, frame = null, tables = [], geometry = 
 
   for (const run of solution.dc || []) {
     const source = stringOf.get(run.string) || {};
+    if (source.gone) continue;
     const { inverter, string } = run;
     const item = {
       string, inverter, modules: run.placed ?? source.modules?.length ?? 0, expected: run.expected ?? source.modules?.length ?? 0,

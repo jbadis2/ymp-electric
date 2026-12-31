@@ -52,6 +52,8 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
   const idsOf = (kind) => (selection?.kind === kind ? selection.ids : new Set());
   const picked = () => { const ids = idsOf('strings'); return ids.size ? project().strings.filter(({ id }) => ids.has(id)) : []; };
   const refreshMap = () => { refresh(); map.redraw(); };
+  const isGone = (id) => Boolean(solution().stringById?.get(id)?.gone);
+  const present = () => project().strings.filter(({ id }) => !isGone(id));
   const stringById = (id) => project().strings.find((entry) => entry.id === id);
   const inverterById = (id) => project().inverters.find((entry) => entry.id === id);
   const inverter = () => { const [id] = idsOf('inverter'); return id == null ? null : inverterById(id); };
@@ -315,18 +317,20 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
     el('auto-route').disabled = active || !autoRouteTargets().length;
 
     el('find').hidden = !data.strings.length && !data.inverters.length;
-    el('string').disabled = !data.strings.length;
+    const chosen = new Set(strings.map(({ id }) => id)), listed = data.strings.filter(({ id }) => !isGone(id) || chosen.has(id));
+    const everyOne = strings.length > 1 && strings.length === listed.length && listed.length === present().length;
+    el('string').disabled = !listed.length;
     el('inverter').disabled = !data.inverters.length;
     const stringOptions = [['', '—']];
-    if (data.strings.length > 1) stringOptions.push(['all', t('ly.manual.allStrings')]);
-    if (strings.length > 1 && strings.length < data.strings.length) stringOptions.push(['multiple', t('ly.manual.manyStrings', { n: strings.length })]);
-    for (const item of [...data.strings].sort((a, b) => a.id - b.id)) stringOptions.push([item.id, stringName(item.id)]);
-    setOptions(el('string'), stringOptions, strings.length > 1 ? (strings.length === data.strings.length ? 'all' : 'multiple') : strings[0]?.id);
+    if (listed.length > 1) stringOptions.push(['all', t('ly.manual.allStrings')]);
+    if (strings.length > 1 && !everyOne) stringOptions.push(['multiple', t('ly.manual.manyStrings', { n: strings.length })]);
+    for (const item of [...listed].sort((a, b) => a.id - b.id)) stringOptions.push([item.id, stringName(item.id)]);
+    setOptions(el('string'), stringOptions, strings.length > 1 ? (everyOne ? 'all' : 'multiple') : strings[0]?.id);
     setOptions(el('inverter'), [['', '—'], ...data.inverters.map((item) => [item.id, inverterName(item)])], target?.id);
 
     const warnings = [];
     const outside = solution().dc.reduce((n, { drawing: lines }) => n + lines.filter(({ issue }) => issue === 'outside-site').length, 0);
-    const unrouted = data.routes.filter(({ pending }) => pending).length;
+    const unrouted = data.routes.filter(({ pending, kind, string }) => pending && (kind === 'ac' || !isGone(string))).length;
     if (outside) warnings.push(t('ly.manual.outsideRoutes', { n: outside }));
     const crossing = solution().dc.reduce((n, { drawing: lines }) => n + lines.filter(({ issue }) => issue === 'crosses-table').length, 0)
       + solution().ac.filter(({ issue }) => issue === 'crosses-table').length;
@@ -1142,8 +1146,11 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
   const rotateSubstation = (by) => { const item = substation(); if (item) updateSubstation({ rotation: item.rotation + by }); };
   function dcKwp() {
     const wp = app.layout?.params?.wp ?? parseNum(state.inputs?.wp);
-    const panels = new Map();
-    for (const { inverter: id, modules } of project().strings) if (id != null) panels.set(id, (panels.get(id) || 0) + modules.length);
+    const panels = new Map(), { current, stringById: solved } = solution();
+    for (const { id: string, inverter: id, modules } of project().strings) {
+      const missing = (current && solved?.get(string)?.pending) || 0;
+      if (id != null) panels.set(id, (panels.get(id) || 0) + modules.length - missing);
+    }
     return (id) => ((panels.get(id) || 0) * (Number.isFinite(wp) ? wp : 0)) / 1000;
   }
   const loads = () => substationLoads(project().substations || [], project().inverters, solution().owners || new Map(), dcKwp());
@@ -1251,7 +1258,7 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
   el('cancel').addEventListener('click', () => stop());
   el('string').addEventListener('change', ({ target: { value } }) => {
     if (value === 'multiple') return;
-    const ids = new Set(value === 'all' ? project().strings.map(({ id }) => id) : value === '' ? [] : [Number(value)]);
+    const ids = new Set(value === 'all' ? present().map(({ id }) => id) : value === '' ? [] : [Number(value)]);
     find(some('strings', ids), value === 'all' ? [] : modulesOf(project().strings.filter(({ id }) => ids.has(id))).map(({ center }) => center));
   });
   el('inverter').addEventListener('change', ({ target: { value } }) => {
