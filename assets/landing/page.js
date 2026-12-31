@@ -6,10 +6,10 @@ let lang='el', selected='', paused=matchMedia('(prefers-reduced-motion: reduce)'
 const tr=(el,en)=>lang==='el'?el:en;
 const num=(v,n=0)=>v.toLocaleString(lang==='el'?'el-GR':'en-GB',{maximumFractionDigits:n,minimumFractionDigits:n});
 const products={
- layout:['PV Layout','Όρισε το περίγραμμα, τοποθέτησε τις σειρές και δες το πάρκο σε 3D. Σχεδίασε τις οδεύσεις των καλωδίων και μέτρησε τα μήκη τους.','Draw the boundary, place the rows and view the site in 3D. Plan cable routes and measure their lengths.'],
- pitch:['Pitch Calculator','Άλλαξε την κλίση των πλαισίων και δες πώς μεταβάλλεται η απόσταση των σειρών για το ηλιακό μεσημέρι του χειμερινού ηλιοστασίου.','Change the module tilt and see how row spacing changes for solar noon at the winter solstice.'],
- sizing:['PV Sizing','Συνδύασε πλαίσια και inverters, δες το εύρος πλαισίων ανά string και σύγκρινε τον λόγο DC/AC.','Pair modules with inverters, see the range of modules per string and compare DC/AC ratios.'],
- sld:['SLD Editor','Σύνδεσε τα strings, τον inverter και τις προστασίες στον καμβά. Δες το σχέδιο σε φύλλο με πινακίδα πριν από την εξαγωγή.','Connect strings, the inverter and protection devices on the canvas. Preview the drawing with its title block before export.']
+ layout:['PV Layout','Ορίζεις το οικόπεδο και τις αποστάσεις και το γεμίζεις με σειρές. Βλέπεις πόσα πλαίσια χωράνε και πόσα kWp βγαίνουν.','Set the site boundary and the spacing, then fill it with rows. You see how many modules fit and the kWp they give.'],
+ pitch:['Pitch Calculator','Δίνεις γεωγραφικό πλάτος, κλίση και διαστάσεις και παίρνεις το pitch. Οι σειρές δεν σκιάζουν η μία την άλλη το ηλιακό μεσημέρι της 21ης Δεκεμβρίου.','Enter the latitude, tilt and dimensions to get the pitch. Rows do not shade each other at solar noon on 21 December.'],
+ sizing:['PV Sizing','Βάζεις τα στοιχεία του πλαισίου και του inverter και την ισχύ που θέλεις. Παίρνεις πλαίσια ανά string, πλήθος inverters και λόγο DC/AC.','Enter the module and inverter data and your target power. You get modules per string, the number of inverters and the DC/AC ratio.'],
+ sld:['SLD Editor','Σχεδιάζεις το μονογραμμικό με έτοιμα σύμβολα ή ξεκινάς από πρότυπο. Ο έλεγχος σου δείχνει τι έμεινε ασύνδετο και ποιες γειώσεις λείπουν.','Draw the single-line diagram with ready-made symbols or start from a template. The check shows what is unconnected and which earthing is missing.']
 };
 const ease=t=>.5-.5*Math.cos(2*Math.PI*t);
 const video=document.createElement('video');
@@ -52,7 +52,7 @@ function choose(id){
 }
 function language(l){
  lang=l;document.documentElement.lang=l;
- document.title=tr('PlotVolt — Σχεδιασμός φωτοβολταϊκών','PlotVolt — Solar design');
+ document.title=tr('PlotVolt — Σχεδιασμός φωτοβολταϊκών πάρκων','PlotVolt — Solar park design');
  document.querySelectorAll('[data-en]').forEach(el=>{el.dataset.el??=el.textContent;el.textContent=tr(el.dataset.el,el.dataset.en)});
  document.querySelectorAll('[data-en-alt]').forEach(el=>{el.dataset.elAlt??=el.alt;el.alt=tr(el.dataset.elAlt,el.dataset.enAlt)});
  document.querySelectorAll('.languages button').forEach(btn=>btn.setAttribute('aria-pressed',btn.lang===l));

@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="el"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PlotVolt — Σχεδιασμός φωτοβολταϊκών</title>
-<meta name="description" content="Χωροθέτηση φωτοβολταϊκών σε 3D, απόσταση σειρών, διαστασιολόγηση strings και μονογραμμικά σχέδια στον browser.">
+<title>PlotVolt — Σχεδιασμός φωτοβολταϊκών πάρκων</title>
+<meta name="description" content="Σχεδίασε φωτοβολταϊκά πάρκα στον browser: χωροθέτηση, απόσταση σειρών, strings και μονογραμμικό. Εξαγωγή σε PDF, DXF, KML, PVsyst και Excel.">
 <meta name="theme-color" content="#0a0b0a">
 <link rel="icon" href="../img/icon.svg">
 <link rel="preload" href="field.jpg" as="image">
@@ -33,9 +33,9 @@
 <div class="actions"><div class="languages"><button lang="el" aria-pressed="true">EL</button><button lang="en" aria-pressed="false">EN</button></div>
 <a class="signin" href="../../login.html" lang="en">Sign in <span>↗</span></a></div></header>
 <div class="message">
-<h1><span data-en="Solar design.">Σχεδιασμός Φ/Β.</span><br><span data-en="From plot to grid">Από τη γη στο δίκτυο</span><i>.</i></h1>
-<p data-en="Lay out your site, size your strings and draw the single-line diagram, all in your browser.">Χωροθέτηση, διαστασιολόγηση και μονογραμμικό σχέδιο για το φωτοβολταϊκό σου έργο, μέσα από τον browser.</p>
-<a class="cta" href="#tools"><span data-en="Explore the tools">Δες τα εργαλεία</span> <span aria-hidden="true">↓</span></a>
+<h1><span data-en="Design solar parks">Σχεδίασε φωτοβολταϊκά</span><br><span data-en="in your browser">πάρκα στον browser</span><i>.</i></h1>
+<p data-en="Lay out the site, work out row spacing and strings, and draw the single-line diagram.">Κάνεις τη χωροθέτηση, υπολογίζεις την απόσταση των σειρών και τα strings και σχεδιάζεις το μονογραμμικό.</p>
+<a class="cta" href="#tools"><span data-en="See how it works">Δες πώς δουλεύει</span> <span aria-hidden="true">↓</span></a>
 </div>
 <div class="rail">
 <a href="#layout"><svg viewBox="0 0 32 32"><path d="M2 12 16 5l14 7-14 7zM2 17l14 7 14-7M2 22l14 7 14-7M9 9l14 7M9 16l14-7"/></svg>PV Layout</a>
@@ -44,23 +44,23 @@
 <a href="#sld"><svg viewBox="0 0 32 32"><path d="M11 3h10v9H11zM11 12l10-9M16 12v6M5 18h22M7 18v5m18-5v5M4 23h6v6H4zM22 23h6v6h-6z"/></svg>SLD Editor</a>
 </div></section>
 <section class="showcase" id="tools">
-<h2 data-en="Four tools, one project.">Τέσσερα εργαλεία, μία μελέτη.</h2>
+<h2 data-en="What each tool does">Τι κάνει κάθε εργαλείο</h2>
 <div class="display"><div id="choices"></div>
 <div class="screen"><div id="scene"></div><div class="readout"><output aria-live="off"></output><button id="toggle" aria-label="Παύση">Ⅱ</button></div></div>
 </div></section>
 <section class="desk">
-<div class="lead"><h2 data-en="The whole site on one screen.">Όλο το πάρκο σε μία οθόνη.</h2>
-<p data-en="In PV Layout you place rows, roads and cable routes on the map, then view the site in 3D.">Στο PV Layout τοποθετείς σειρές, δρόμους και οδεύσεις καλωδίων πάνω στον χάρτη και βλέπεις το πάρκο σε 3D.</p></div>
+<div class="lead"><h2 data-en="See your layout in 3D">Δες τη χωροθέτηση σε 3D</h2>
+<p data-en="In PV Layout you work on the map or on your own topographic survey in DXF. Open the same layout in 3D to see the rows, roads and substations on the terrain.">Στο PV Layout δουλεύεις πάνω στον χάρτη ή στο τοπογραφικό σου σε DXF. Ανοίγεις την ίδια χωροθέτηση σε 3D και βλέπεις τις σειρές, τους δρόμους και τους υποσταθμούς πάνω στο ανάγλυφο.</p></div>
 <img src="engineer-desk.webp" width="1600" height="900" loading="lazy" decoding="async" alt="Μηχανικός στο γραφείο του δουλεύει τη χωροθέτηση φωτοβολταϊκού πάρκου στο PV Layout, σε μεγάλη οθόνη" data-en-alt="Engineer at a desk working on a solar park layout in PV Layout on a large monitor">
 </section>
-<section id="files"><h2 data-en="Ready for CAD, PVsyst and Excel.">Έτοιμο για CAD, PVsyst και Excel.</h2>
-<div class="formats"><article><b>PDF &amp; DXF</b><p data-en="Print the sheet with its title block, or carry on with the layout and the single-line diagram in CAD.">Τύπωσε το φύλλο με την πινακίδα του ή συνέχισε τη χωροθέτηση και το μονογραμμικό σε CAD.</p></article>
-<article><b>KML &amp; PVsyst</b><p data-en="See the site in Google Earth, or take the 3D scene and the terrain into PVsyst.">Δες το πάρκο στο Google Earth ή πέρασε την τρισδιάστατη σκηνή και το έδαφος στο PVsyst.</p></article>
-<article><b>Excel</b><p data-en="Get the cable lengths from PV Layout in a spreadsheet, ready for your bill of quantities.">Πάρε τα μήκη των καλωδίων από το PV Layout σε πίνακα, έτοιμα για την προμέτρηση.</p></article></div></section>
+<section id="files"><h2 data-en="Carry on in CAD, PVsyst and Excel">Συνέχισε τη δουλειά σε CAD, PVsyst και Excel</h2>
+<div class="formats"><article><b>PDF &amp; DXF</b><p data-en="Print the layout and the single-line diagram on a sheet with a title block, or export them to DXF. The layout DXF is in GGRS87 coordinates.">Τυπώνεις τη χωροθέτηση και το μονογραμμικό σε φύλλο με πινακίδα ή τα βγάζεις σε DXF. Το DXF της χωροθέτησης είναι σε συντεταγμένες ΕΓΣΑ87.</p></article>
+<article><b>KML &amp; PVsyst</b><p data-en="Open the KML to see the park in Google Earth. For the shading study, import the 3D scene with modules and terrain into PVsyst.">Με το KML βλέπεις το πάρκο στο Google Earth. Στο PVsyst περνάς τη σκηνή 3D, με τα πλαίσια και το έδαφος, για τον υπολογισμό των σκιάσεων.</p></article>
+<article><b>Excel</b><p data-en="Get DC and AC cable lengths, trench lengths and a purchase list that includes spare cable.">Παίρνεις τα μήκη των καλωδίων DC και AC, τα χαντάκια και λίστα αγοράς με απόθεμα.</p></article></div></section>
 <section class="start">
 <img src="engineer-field.webp" width="1600" height="1200" loading="lazy" decoding="async" alt="Μηχανικός σε φωτοβολταϊκό πάρκο κρατά laptop με το PlotVolt ανοιχτό και σηκώνει τον αντίχειρα" data-en-alt="Engineer in a solar park holding a laptop with PlotVolt open and giving a thumbs up">
-<div><h2 data-en="Design done. Time to build.">Η μελέτη βγήκε. Σειρά έχει το έργο.</h2>
-<p data-en="Draw the site boundary and start with the first row. PlotVolt runs in your browser, with nothing to install.">Σχεδίασε το περίγραμμα και ξεκίνα από την πρώτη σειρά. Το PlotVolt ανοίγει στον browser, χωρίς εγκατάσταση.</p>
+<div><h2 data-en="Try it on a site of your own">Δοκίμασέ το σε ένα δικό σου οικόπεδο</h2>
+<p data-en="Draw the boundary on the map or load it from a KML or DXF file. All you need is an account, with nothing to install.">Σχεδίασε το όριο στον χάρτη ή φόρτωσέ το από KML ή DXF. Χρειάζεσαι μόνο έναν λογαριασμό, χωρίς εγκατάσταση.</p>
 <a class="cta" href="../../login.html"><span data-en="Open PlotVolt">Άνοιξε το PlotVolt</span> <span aria-hidden="true">↗</span></a></div>
 </section>
 </main>
