@@ -44,7 +44,7 @@ function choose(id){
  for(const btn of document.querySelectorAll('#choices button')){
  const active=btn.id==='pick-'+id;btn.setAttribute('aria-expanded',active);btn.nextElementSibling.hidden=!active;
  }
- const name='demo-'+id+(id==='sld'?'-'+lang:'');
+ const name='demo-'+id+(id==='sld'?'-'+lang:id==='pitch'&&lang==='en'?'-en':'');
  if(video.dataset.name!==name){
  video.dataset.name=name;video.poster=name+'.webp?v=__BUILD__';video.src=name+'.mp4?v=__BUILD__';
  }
