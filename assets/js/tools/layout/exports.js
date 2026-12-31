@@ -29,12 +29,10 @@ export function createExports(app) {
   const liveModules = () => (app.layout ? app.layout.result.tables.flatMap((tb) => tb.modules.filter((md) => !state.removed.has(md.key))) : []);
   const toLL = (c) => c.map(([x, y]) => app.layout.frame.toLonLat(x, y));
   $('#ly-el-csv')?.addEventListener('click', () => {
-    if (!app.electricalSolution?.dc.length && !app.electricalSolution?.ac.length && !app.electricalSolution?.substations?.length && !state.storage.length) return;
+    if (!app.electricalSolution?.dc.length && !app.electricalSolution?.ac.length) return;
     const live = app.layout ? summary(app.layout.result, app.layout.params, state.removed) : null;
     const xlsx = cableReportXlsx(app.electricalSolution, {
-      name: state.project?.name?.trim(), modules: live?.modules, kwp: live?.kwp,
-      wp: app.layout?.params.wp,
-      substations: app.substationRows(), storage: storageObjects(state.storage),
+      name: state.project?.name?.trim(), kwp: live?.kwp,
     });
     download(fileName('cables', 'xlsx'), xlsx, XLSX_MIME);
   });

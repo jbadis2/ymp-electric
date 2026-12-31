@@ -1,14 +1,13 @@
 import { numberFormat, t } from '../../i18n.js?v=__BUILD__';
+import { brandLogo } from './brand-logo.js?v=__BUILD__';
 import { buildXlsx, cellRef, colName, footerText, sheetRef } from './xlsx.js?v=__BUILD__';
-import { substationSheet } from './substation-report.js?v=__BUILD__';
-import { objectSheet, storageSheet } from './storage-report.js?v=__BUILD__';
 import { cableSchedule } from './cable-quantities.js?v=__BUILD__';
 
 const C = {
-  lime: 'C8F03C', limeSoft: 'EFF9CF', limeEdge: 'A9CF1F', ink: '141814', ink2: '4B5249', ink3: '7B8378',
+  lime: 'C8F03C', limeSoft: 'EFF9CF', limeEdge: 'A9CF1F', ink: '141814', ink2: '4B5249',
   line: 'C9CEC3', zebra: 'F4F5F2', ok: '3F6212', warn: 'A11D1D', warnFill: 'FBEAEA',
 };
-const NUM = { m: '#,##0.0', int: '#,##0', kwp: '#,##0.00', date: 'dd/mm/yyyy', pct: '0%' };
+const NUM = { m: '#,##0.0', int: '#,##0' };
 
 const box = { border: 'thin', borderColor: C.line, v: 'center' };
 const ROW = {
@@ -16,343 +15,252 @@ const ROW = {
   sub: { fill: C.limeSoft, bold: true },
   total: { fill: C.lime, bold: true, color: C.ink, border: { top: 'medium', bottom: 'thin', left: 'thin', right: 'thin' }, borderColor: C.limeEdge },
 };
-const FORMAT = { text: {}, center: { h: 'center' }, m: { numFmt: NUM.m }, int: { numFmt: NUM.int }, pct: { numFmt: NUM.pct } };
+const FORMAT = { text: {}, center: { h: 'center' }, m: { numFmt: NUM.m }, int: { numFmt: NUM.int } };
 const S = {
   title: { bold: true, size: 16, color: C.ink, v: 'center' },
-  subtitle: { size: 10, color: C.ink3, v: 'center' },
+  line: { size: 10, color: C.ink2, v: 'center' },
+  warn: { size: 10, bold: true, color: C.warn, v: 'center' },
   head: { ...box, bold: true, color: C.ink, fill: C.lime, borderColor: C.limeEdge, h: 'center', wrap: true },
-  label: { ...box, color: C.ink2, fill: C.zebra },
-  section: { bold: true, color: C.ink, size: 11, v: 'center' },
 };
 const cellStyle = (kind, format = 'text', extra = {}) => ({ ...box, ...FORMAT[format], ...ROW[kind], ...extra });
-const statusStyle = (kind, ok) => cellStyle(kind, 'text', { h: 'left', indent: 1, ...(ok ? { color: C.ok } : { color: C.warn, fill: C.warnFill }) });
+const statusStyle = (kind, ok) => cellStyle(kind, 'text', { h: 'left', indent: 1, wrap: true, ...(ok ? { color: C.ok } : { color: C.warn, fill: C.warnFill }) });
 const zebra = (i) => (i % 2 ? 'zebra' : 'data');
 
 const DC_ISSUES = ['incomplete', 'no-inverter', 'lead-too-short', 'manual-unrouted', 'outside-site', 'crosses-table'];
-const dcStatus = (issues) => (issues.length
-  ? issues.map((code) => t(DC_ISSUES.includes(code) ? `ly.el.xlsx.dc.${code}` : 'ly.el.xlsx.check')).join(', ') : t('ly.el.xlsx.ok'));
+const issuesOf = ({ issues, positive, negative }) => (issues.length || (Number.isFinite(positive) && Number.isFinite(negative)) ? issues : ['unknown']);
+const dcOk = (item) => !issuesOf(item).length;
+const dcStatus = (item) => (dcOk(item) ? t('ly.el.xlsx.ok')
+  : issuesOf(item).map((code) => t(DC_ISSUES.includes(code) ? `ly.el.xlsx.dc.${code}` : 'ly.el.xlsx.check')).join(', '));
 const inverterStatus = ({ status, issue }) => (status === 'ok' ? t(issue ? `ly.el.xlsx.inv.${issue}` : 'ly.el.xlsx.ok') : t(`ly.el.xlsx.inv.${status}`));
 const inverterOk = ({ status, issue }) => status === 'ok' && !issue;
 
-const sum = (values) => values.reduce((total, v) => total + (Number.isFinite(v) ? v : 0), 0);
+const num = (v) => (Number.isFinite(v) ? v : null);
+const sum = (values) => {
+  const known = values.filter(Number.isFinite);
+  return known.length ? known.reduce((total, v) => total + v, 0) : null;
+};
+const cell = (v, f, s) => ({ v, ...(f && v !== null && { f }), s });
 const range = (col, first, last) => `${cellRef(first, col)}:${cellRef(last, col)}`;
 const absRange = (col, first, last) => `$${colName(col)}$${first + 1}:$${colName(col)}$${last + 1}`;
-const head = (keys, extra = {}) => keys.map((key) => ({ v: typeof key === 'string' ? t(key, extra) : key.text, s: S.head }));
-const num = (v) => (Number.isFinite(v) ? v : null);
-
-const subtotal = (kind, col, first, last, value, format = 'm') => (last < first
-  ? { v: value, s: cellStyle(kind, format) }
-  : { v: value, f: `SUBTOTAL(9,${range(col, first, last)})`, s: cellStyle(kind, format) });
+const outside = (sheet, row, col) => `${sheetRef(sheet)}!${cellRef(row, col)}`;
+const head = (keys, extra) => ({ cells: keys.map((key) => ({ v: t(`ly.el.xlsx.col.${key}`, extra), s: S.head })), height: 30 });
+const blank = (kind) => ({ v: null, s: cellStyle(kind) });
 
 function namesOf(solution) {
   const inverter = (id) => (id == null ? '—' : solution.inverterById?.get(id)?.name || `INV-${id + 1}`);
   const station = (id) => solution.substationById?.get(id)?.name || t('ly.ss.n', { n: id + 1 });
   const destination = ({ station: id, hasDestination }) => (!hasDestination ? '—' : id == null ? t('ly.el.outlet') : station(id));
   const string = (id) => `STR ${id + 1}`;
-  return { inverter, station, destination, string };
+  return { inverter, destination, string };
 }
 
-const sheetBase = (name, footer, widths, extra = {}) => ({
-  name, footer, landscape: true, fitWidth: true, freeze: { rows: 2 }, printTitles: [0, 1],
-  columns: widths.map((width) => ({ width })), ...extra,
-});
-const titleRow = (key, count) => ({ cells: [{ v: t(key), s: S.title }, ...Array(Math.max(0, count - 1)).fill({})], height: 28 });
+const LOGO_GAP = 14;
+const pixels = (width) => width * 7 + 5;
+function header(title, lines, widths) {
+  let col = 0;
+  for (let x = 0; x < brandLogo.width + LOGO_GAP && col < widths.length - 1; col++) x += pixels(widths[col]);
+  const texts = [{ v: title, s: S.title }, ...lines];
+  const heights = texts.map((_, i) => (i ? 15 : 24));
+  const missing = (brandLogo.height + 6) * 0.75 - heights.reduce((total, h) => total + h, 0);
+  const rows = texts.map((text, i) => ({ cells: [...Array(col).fill({}), text], height: heights[i] + Math.max(0, missing) / texts.length }));
+  rows.push({ cells: [], height: 6 });
+  return {
+    rows, merges: texts.map((_, i) => `${cellRef(i, col)}:${cellRef(i, widths.length - 1)}`),
+    images: [{ data: brandLogo.data, col: 0, row: 0, width: brandLogo.width, height: brandLogo.height, name: 'PlotVolt' }],
+  };
+}
 
-function dcSheet(schedule, names, footer) {
-  const keys = ['ly.el.xlsx.col.inverter', 'ly.el.xlsx.col.string', 'ly.el.xlsx.col.modules', 'ly.el.xlsx.col.wiring', 'ly.el.xlsx.col.jumpersPcs',
-    'ly.el.xlsx.col.jumpersM', 'ly.el.xlsx.col.extension', 'ly.el.xlsx.col.positive', 'ly.el.xlsx.col.negative', 'ly.el.xlsx.col.dcTotal', 'ly.el.xlsx.col.status'];
-  const rows = [titleRow('ly.el.xlsx.dcTitle', 1), { cells: head(keys), height: 34 }];
+const sheetOf = (name, footer, widths, titleRow, extra) => ({
+  name, footer, landscape: true, fitWidth: true, printTitles: [titleRow, titleRow], columns: widths.map((width) => ({ width })), ...extra,
+});
+
+const DC_WIDTHS = [14, 11, 11, 13, 13, 15, 12, 12, 14, 40];
+const DC_COL = { positive: 3, negative: 4, extension: 5, jumpers: 6, jumperMetres: 7, total: 8 };
+const LENGTHS = ['positive', 'negative', 'extension', 'jumperMetres'];
+
+function dcSheet(schedule, names, lines, footer) {
+  const { rows, merges, images } = header(t('ly.el.xlsx.dcTitle'), lines, DC_WIDTHS);
+  const headRow = rows.length;
+  rows.push(head(['inverter', 'string', 'modules', 'positive', 'negative', 'extension', 'jumpersPcs', 'jumpersM', 'dcTotal', 'status']));
+  const start = rows.length;
   const groups = new Map();
   for (const item of [...schedule.strings].sort((a, b) => (a.inverter ?? Infinity) - (b.inverter ?? Infinity) || a.string - b.string)) {
-    if (!groups.has(item.inverter)) groups.set(item.inverter, []);
-    groups.get(item.inverter).push(item);
+    if (!groups.has(item.inverter)) groups.set(item.inverter, { inverter: item.inverter, items: [] });
+    groups.get(item.inverter).items.push(item);
   }
-  const lengthKeys = ['jumperMetres', 'extension', 'positive', 'negative'];
-  const valueOf = (item, key) => (key === 'jumperMetres' ? (item.jumpers ? item.jumperMetres : null) : num(item[key]));
-  const subtotals = [];
-  for (const [inverter, items] of groups) {
-    const first = rows.length;
+  const valueOf = (item, key) => (key === 'jumperMetres' && !item.jumpers ? null : num(item[key]));
+  const metres = (items) => Object.fromEntries(LENGTHS.map((key) => [key, sum(items.map((item) => valueOf(item, key)))]));
+  const totals = (kind, items, values, formula) => {
+    const at = (col, v, format = 'm') => cell(v, formula(col), cellStyle(kind, format));
+    return [
+      at(2, sum(items.map(({ modules }) => modules)), 'int'),
+      at(DC_COL.positive, values.positive), at(DC_COL.negative, values.negative), at(DC_COL.extension, values.extension),
+      at(DC_COL.jumpers, sum(items.map(({ jumpers }) => jumpers)), 'int'), at(DC_COL.jumperMetres, values.jumperMetres),
+      at(DC_COL.total, sum(Object.values(values))), blank(kind),
+    ];
+  };
+  for (const group of groups.values()) {
+    const { inverter, items } = group, first = rows.length;
     items.forEach((item, i) => {
-      const kind = zebra(i), r = rows.length + 1;
-      const lengths = lengthKeys.map((key) => valueOf(item, key));
-      const any = lengths.some((v) => v !== null);
+      const kind = zebra(i), r = rows.length + 1, values = metres([item]);
       rows.push([
         { v: names.inverter(inverter), s: cellStyle(kind, 'center') },
         { v: names.string(item.string), s: cellStyle(kind, 'center') },
         { v: item.modules, s: cellStyle(kind, 'int') },
-        { v: t(`ly.el.xlsx.wiring.${item.wiring}`), s: cellStyle(kind, 'center') },
-        { v: item.jumpers, s: cellStyle(kind, 'int') },
-        ...lengths.map((v) => ({ v, s: cellStyle(kind, 'm') })),
-        any ? { v: sum(lengths), f: `F${r}+G${r}+H${r}+I${r}`, s: cellStyle(kind, 'm', { bold: true }) } : { v: null, s: cellStyle(kind, 'm', { bold: true }) },
-        { v: dcStatus(item.issues), s: statusStyle(kind, !item.issues.length) },
+        ...['positive', 'negative', 'extension'].map((key) => ({ v: values[key], s: cellStyle(kind, 'm') })),
+        { v: item.jumpers, s: cellStyle(kind, 'int') }, { v: values.jumperMetres, s: cellStyle(kind, 'm') },
+        cell(sum(Object.values(values)), `D${r}+E${r}+F${r}+H${r}`, cellStyle(kind, 'm', { bold: true })),
+        { v: dcStatus(item), s: statusStyle(kind, dcOk(item)) },
       ]);
     });
     const last = rows.length - 1;
-    subtotals.push(rows.length);
-    const add = (key) => sum(items.map((item) => valueOf(item, key)));
+    Object.assign(group, { row: rows.length, metres: metres(items) });
     rows.push([
-      { v: names.inverter(inverter), s: cellStyle('sub', 'center') },
-      { v: t('ly.el.xlsx.subtotal'), s: cellStyle('sub', 'center') },
-      subtotal('sub', 2, first, last, sum(items.map(({ modules }) => modules)), 'int'), { s: cellStyle('sub') },
-      subtotal('sub', 4, first, last, sum(items.map(({ jumpers }) => jumpers)), 'int'),
-      ...lengthKeys.map((key, i) => subtotal('sub', 5 + i, first, last, add(key))),
-      subtotal('sub', 9, first, last, sum(items.map(({ total }) => total))), { s: cellStyle('sub') },
+      { v: names.inverter(inverter), s: cellStyle('sub', 'center') }, { v: t('ly.el.xlsx.subtotal'), s: cellStyle('sub', 'center') },
+      ...totals('sub', items, group.metres, (col) => `SUM(${range(col, first, last)})`),
     ]);
   }
-  const end = rows.length - 1;
-  rows.push({ cells: [], height: 6 });
-  const totalRow = rows.length;
-  const all = schedule.strings;
+  const end = rows.length - 1, totalRow = rows.length, all = metres(schedule.strings);
   rows.push({ cells: [
-    { v: t('ly.el.xlsx.total'), s: cellStyle('total') }, { s: cellStyle('total') },
-    subtotal('total', 2, 2, end, sum(all.map(({ modules }) => modules)), 'int'), { s: cellStyle('total') },
-    subtotal('total', 4, 2, end, sum(all.map(({ jumpers }) => jumpers)), 'int'),
-    ...lengthKeys.map((key, i) => subtotal('total', 5 + i, 2, end, sum(all.map((item) => valueOf(item, key))))),
-    subtotal('total', 9, 2, end, sum(all.map(({ total }) => total))), { s: cellStyle('total') },
+    { v: t('ly.el.xlsx.total'), s: cellStyle('total') }, blank('total'),
+    ...totals('total', schedule.strings, all, (col) => `SUMIF(${absRange(1, start, end)},"STR *",${absRange(col, start, end)})`),
   ], height: 20 });
+  merges.push(`A${totalRow + 1}:B${totalRow + 1}`);
+  const name = t('ly.el.xlsx.sheet.dc');
   return {
-    sheet: sheetBase(t('ly.el.xlsx.sheet.dc'), footer, [11, 9, 9, 13, 10, 10, 12, 11, 11, 12, 30], {
-      merges: ['A1:K1', `A${totalRow + 1}:B${totalRow + 1}`], autoFilter: `A2:K${end + 1}`, rows,
+    name, groups, totalRow,
+    sheet: sheetOf(name, footer, DC_WIDTHS, headRow, {
+      freeze: { rows: headRow + 1 }, autoFilter: `A${headRow + 1}:J${end + 1}`, merges, images, rows,
     }),
-    totalRow,
   };
 }
 
-function cableSheet(schedule, names, footer) {
-  const keys = ['ly.el.xlsx.col.tag', 'ly.el.xlsx.col.kind', 'ly.el.xlsx.col.from', 'ly.el.xlsx.col.to', 'ly.el.xlsx.col.route', 'ly.el.xlsx.col.vertical',
-    'ly.el.xlsx.col.term', 'ly.el.xlsx.col.slack', 'ly.el.xlsx.col.sum', 'ly.el.xlsx.col.type', 'ly.el.xlsx.col.colour'];
-  const rows = [titleRow('ly.el.xlsx.cablesTitle', 1), { cells: head(keys), height: 34 }];
-  const ends = (cable) => {
-    const str = cable.string == null ? '' : names.string(cable.string);
-    if (cable.kind === 'dc+') return [`${str} +`, names.inverter(cable.inverter)];
-    if (cable.kind === 'dc-') return [`${str} −`, names.inverter(cable.inverter)];
-    if (cable.kind === 'ac') return [names.inverter(cable.inverter), names.destination({ station: cable.station, hasDestination: true })];
-    return [str, str];
-  };
-  schedule.cables.forEach((cable, i) => {
-    const kind = zebra(i), r = rows.length + 1, [from, to] = ends(cable);
-    const parts = cable.kind === 'jumper' ? [null, null, null, null] : [cable.route, cable.vertical, cable.term, cable.slack];
-    rows.push([
-      { v: cable.tag, s: cellStyle(kind, 'text', { bold: true }) },
-      { v: t(`ly.el.xlsx.kind.${cable.kind}`), s: cellStyle(kind, 'center') },
-      { v: from, s: cellStyle(kind) }, { v: to, s: cellStyle(kind) },
-      ...parts.map((v) => ({ v: num(v), s: cellStyle(kind, 'm') })),
-      cable.kind === 'jumper' ? { v: cable.total, s: cellStyle(kind, 'm', { bold: true }) }
-        : { v: cable.total, f: `E${r}+F${r}+G${r}+H${r}`, s: cellStyle(kind, 'm', { bold: true }) },
-      { v: cable.type || '—', s: cellStyle(kind) },
-      { v: cable.colour ? t(`ly.el.xlsx.colour.${cable.colour}`) : '—', s: cellStyle(kind, 'center') },
-    ]);
-  });
-  const first = 2, end = rows.length - 1;
-  rows.push({ cells: [], height: 6 });
-  const totalRow = rows.length;
-  rows.push({ cells: [
-    { v: t('ly.el.xlsx.total'), s: cellStyle('total') }, ...Array(7).fill({ s: cellStyle('total') }),
-    subtotal('total', 8, first, end, sum(schedule.cables.map(({ total }) => total))), { s: cellStyle('total') }, { s: cellStyle('total') },
-  ], height: 20 });
-  return {
-    sheet: sheetBase(t('ly.el.xlsx.sheet.cables'), footer, [14, 12, 16, 16, 11, 11, 12, 10, 11, 18, 10], {
-      merges: ['A1:K1'], autoFilter: `A2:K${end + 1}`, rows,
-    }),
-    first, end,
-  };
-}
+const AC_WIDTHS = [16, 20, 24, 13, 14, 15, 14, 14, 40];
+const AC_TOTAL = 7;
 
-function inverterSheet(schedule, names, footer) {
-  const keys = ['ly.el.xlsx.col.inverter', 'ly.el.xlsx.col.to', 'ly.el.xlsx.col.route', 'ly.el.xlsx.col.vertical', 'ly.el.xlsx.col.term',
-    'ly.el.xlsx.col.slack', 'ly.el.xlsx.col.acTotal', 'ly.el.xlsx.col.type', 'ly.el.xlsx.col.status'];
-  const rows = [titleRow('ly.el.xlsx.invTitle', 1), { cells: head(keys), height: 34 }];
+function acSheet(schedule, names, lines, footer) {
+  const { rows, merges, images } = header(t('ly.el.xlsx.acTitle'), lines, AC_WIDTHS);
+  const headRow = rows.length;
+  rows.push(head(['from', 'to', 'type', 'route', 'vertical', 'term', 'slack', 'acTotal', 'status']));
+  const first = rows.length, rowOf = new Map();
+  const parts = ['route', 'vertical', 'term', 'slack'];
   [...schedule.ac].sort((a, b) => a.inverter - b.inverter).forEach((row, i) => {
-    const kind = zebra(i), r = rows.length + 1, measured = Number.isFinite(row.total);
+    const kind = zebra(i), r = rows.length + 1, total = num(row.total);
+    rowOf.set(row.inverter, rows.length);
     rows.push([
-      { v: names.inverter(row.inverter), s: cellStyle(kind, 'center') },
-      { v: names.destination(row), s: cellStyle(kind) },
-      ...[row.route, row.vertical, row.term, row.slack].map((v) => ({ v: num(v), s: cellStyle(kind, 'm') })),
-      measured ? { v: row.total, f: `C${r}+D${r}+E${r}+F${r}`, s: cellStyle(kind, 'm', { bold: true }) } : { v: null, s: cellStyle(kind, 'm', { bold: true }) },
-      { v: measured ? schedule.settings.acType || '—' : '—', s: cellStyle(kind) },
+      { v: names.inverter(row.inverter), s: cellStyle(kind, 'center') }, { v: names.destination(row), s: cellStyle(kind) },
+      { v: (total !== null && schedule.settings.acType) || '—', s: cellStyle(kind) },
+      ...parts.map((key) => ({ v: num(row[key]), s: cellStyle(kind, 'm') })),
+      cell(total, `D${r}+E${r}+F${r}+G${r}`, cellStyle(kind, 'm', { bold: true })),
       { v: inverterStatus(row), s: statusStyle(kind, inverterOk(row)) },
     ]);
   });
-  const end = rows.length - 1;
-  rows.push({ cells: [], height: 6 });
-  const totalRow = rows.length;
+  const end = rows.length - 1, totalRow = rows.length;
   rows.push({ cells: [
-    { v: t('ly.el.xlsx.total'), s: cellStyle('total') }, { s: cellStyle('total') },
-    ...[2, 3, 4, 5, 6].map((col) => subtotal('total', col, 2, end, sum(schedule.ac.map((row) => row[['route', 'vertical', 'term', 'slack', 'total'][col - 2]])))),
-    { s: cellStyle('total') }, { s: cellStyle('total') },
+    { v: t('ly.el.xlsx.total'), s: cellStyle('total') }, blank('total'), blank('total'),
+    ...[...parts, 'total'].map((key, i) => cell(sum(schedule.ac.map((row) => row[key])), `SUM(${range(3 + i, first, end)})`, cellStyle('total', 'm'))),
+    blank('total'),
   ], height: 20 });
+  const name = t('ly.el.xlsx.sheet.ac');
   return {
-    sheet: sheetBase(t('ly.el.xlsx.sheet.inverters'), footer, [14, 18, 11, 11, 12, 10, 12, 18, 30], {
-      merges: ['A1:I1'], autoFilter: `A2:I${end + 1}`, rows,
+    name, rowOf, totalRow,
+    sheet: sheetOf(name, footer, AC_WIDTHS, headRow, {
+      freeze: { rows: headRow + 1 }, autoFilter: `A${headRow + 1}:I${end + 1}`, merges, images, rows,
     }),
-    totalRow,
   };
 }
 
-function trenchSheet(schedule, footer) {
-  const keys = ['ly.el.xlsx.col.trench', 'ly.el.xlsx.col.length', 'ly.el.xlsx.col.dcMax', 'ly.el.xlsx.col.acMax', 'ly.el.xlsx.col.depth'];
-  const rows = [titleRow('ly.el.xlsx.trenchTitle', 1), { cells: head(keys), height: 34 }];
-  schedule.trenches.forEach((trench, i) => {
-    const kind = zebra(i);
-    rows.push([
-      { v: t('ly.el.trench.n', { n: trench.index + 1 }), s: cellStyle(kind, 'center') },
-      { v: trench.length, s: cellStyle(kind, 'm', { bold: true }) },
-      { v: trench.dc, s: cellStyle(kind, 'int') }, { v: trench.ac, s: cellStyle(kind, 'int') },
-      { v: trench.depth, s: cellStyle(kind, 'text', { numFmt: '0.00' }) },
-    ]);
-  });
-  const end = rows.length - 1;
-  rows.push({ cells: [], height: 6 });
-  const totalRow = rows.length;
-  rows.push({ cells: [
-    { v: t('ly.el.xlsx.trenchTotal'), s: cellStyle('total') },
-    subtotal('total', 1, 2, end, schedule.trenchTotal), { s: cellStyle('total') }, { s: cellStyle('total') }, { s: cellStyle('total') },
-  ], height: 20 });
-  rows.push({ cells: [], height: 8 });
-  rows.push([{ v: t('ly.el.xlsx.ground'), s: S.label }, { v: schedule.groundWithoutTrench, s: cellStyle('data', 'm', { bold: true }) }]);
-  return {
-    sheet: sheetBase(t('ly.el.xlsx.sheet.trenches'), footer, [40, 12, 16, 16, 11], {
-      merges: ['A1:E1'], ...(schedule.trenches.length && { autoFilter: `A2:E${end + 1}` }), rows,
-    }),
-    totalRow,
-  };
-}
+const SUMMARY_WIDTHS = [34, 24, 11, 13, 17, 20, 13, 46];
+const DC_ITEMS = { dcPos: 'positive', dcNeg: 'negative', extension: 'extension', jumper: 'jumperMetres' };
 
-function assumptionSheet(schedule, footer) {
-  const { settings: s, geometry: g, constants: c } = schedule;
-  const rows = [titleRow('ly.el.xlsx.assumeTitle', 1), { cells: head(['ly.el.xlsx.col.param', 'ly.el.xlsx.col.value', 'ly.el.xlsx.col.explain']), height: 22 }];
-  const metres = (v) => ({ v, s: cellStyle('data', 'text', { numFmt: '0.00 "m"', h: 'right' }) });
-  const text = (v) => ({ v, s: cellStyle('data', 'text', { h: 'right' }) });
-  const section = (key) => rows.push({ cells: [{ v: t(key), s: { ...S.section, fill: C.limeSoft } }, { s: { fill: C.limeSoft } }, { s: { fill: C.limeSoft } }], height: 20 });
-  const line = (key, value, explain = `${key}.x`) => rows.push([
-    { v: t(key), s: cellStyle('data') }, value, { v: t(explain), s: cellStyle('data', 'text', { wrap: true, color: C.ink2 }) },
-  ]);
-  section('ly.el.xlsx.sec.inputs');
-  line('ly.el.xlsx.a.lead', metres(s.lead));
-  line('ly.el.xlsx.a.trench', metres(s.trench));
-  line('ly.el.xlsx.a.reserve', { v: s.reserve / 100, s: cellStyle('data', 'pct', { h: 'right' }) });
-  line('ly.el.xlsx.a.dcType', text(s.dcType || '—'), 'ly.el.xlsx.a.type.x');
-  line('ly.el.xlsx.a.acType', text(s.acType || '—'), 'ly.el.xlsx.a.type.x');
-  section('ly.el.xlsx.sec.project');
-  line('ly.el.xlsx.a.h0', metres(g.mountHeight), 'ly.el.xlsx.a.project.x');
-  line('ly.el.xlsx.a.tilt', { v: g.tilt, s: cellStyle('data', 'text', { numFmt: 'General"°"', h: 'right' }) }, 'ly.el.xlsx.a.project.x');
-  section('ly.el.xlsx.sec.constants');
-  const one = (v) => numberFormat(1, 1).format(v);
-  line('ly.el.xlsx.a.snake', { v: c.snake, s: cellStyle('data', 'pct', { h: 'right' }) });
-  line('ly.el.xlsx.a.boxEdge', metres(c.boxEdge));
-  line('ly.el.xlsx.a.jumperSlack', metres(c.jumperSlack));
-  line('ly.el.xlsx.a.jumperMin', text(`${one(c.jumperMin)} / ${one(c.jumperStep)} m`));
-  line('ly.el.xlsx.a.invHeight', metres(c.invHeight));
-  line('ly.el.xlsx.a.panelHeight', metres(c.panelHeight));
-  line('ly.el.xlsx.a.termDC', metres(c.termInvDC));
-  line('ly.el.xlsx.a.termAC', text(`${one(c.termInvAC)} / ${one(c.termPanel)} m`));
-  line('ly.el.xlsx.a.band', metres(c.trenchBand));
-  line('ly.el.xlsx.a.gap', metres(c.structureGap));
-  section('ly.el.xlsx.sec.formulas');
-  for (const key of ['dc', 'ext', 'jumper', 'ac', 'order']) line(`ly.el.xlsx.f.${key}`, { s: cellStyle('data') });
-  rows.push({ cells: [], height: 8 });
-  rows.push([{ v: t('ly.el.xlsx.flat'), s: S.subtitle }]);
-  return sheetBase(t('ly.el.xlsx.sheet.assumptions'), footer, [40, 14, 60], { merges: ['A1:C1', `A${rows.length}:C${rows.length}`], rows });
-}
-
-function summarySheet(solution, schedule, names, project, refs, footer) {
-  const rows = [
-    { cells: [{ v: t('ly.el.xlsx.title'), s: S.title }], height: 30 },
-    { cells: project.name ? [{ v: project.name, s: S.subtitle }] : [], height: project.name ? 18 : 8 },
+function summaryLines(schedule, project, place) {
+  const { lead, trench } = schedule.settings, short = numberFormat(0, 2);
+  const count = (key, n) => `${t(`ly.el.xlsx.${key}`)}: ${n}`;
+  const facts = [
+    Number.isFinite(project.kwp) && `${short.format(project.kwp)} kWp`,
+    count('inverters', schedule.inverters.length), count('strings', schedule.strings.length),
   ];
-  const merges = ['A1:G1', 'A2:G2'];
-  const value = (format, extra = {}) => cellStyle('data', format, { h: 'left', bold: true, ...extra });
-  const info = (label, cell) => {
-    merges.push(`B${rows.length + 1}:C${rows.length + 1}`);
-    rows.push([{ v: t(label), s: S.label }, cell, { s: value('text') }]);
-  };
-  rows.push({ cells: [], height: 8 });
-  if (project.name) info('ly.el.xlsx.project', { v: project.name, s: value('text') });
-  info('ly.el.xlsx.date', { v: project.date, s: value('text', { numFmt: NUM.date }) });
-  if (Number.isFinite(project.modules)) info('ly.el.xlsx.modules', { v: project.modules, s: value('int') });
-  if (Number.isFinite(project.wp)) info('ly.el.xlsx.moduleWp', { v: project.wp, s: value('int') });
-  if (Number.isFinite(project.kwp)) info('ly.el.xlsx.kwp', { v: project.kwp, s: value('text', { numFmt: NUM.kwp }) });
-  info('ly.el.xlsx.inverters', { v: schedule.inverters.length, s: value('int') });
-  if (solution.substations?.length) info('ly.el.xlsx.substations', { v: solution.substations.length, s: value('int') });
-  info('ly.el.xlsx.strings', { v: schedule.strings.length, s: value('int') });
-  const flagged = schedule.strings.filter(({ issues }) => issues.length).length;
-  info('ly.el.xlsx.flagged', { v: flagged, s: value('int', flagged ? { color: C.warn } : {}) });
+  const inputs = [`${t('ly.el.xlsx.a.lead')}: ${short.format(lead)} m`, `${t('ly.el.xlsx.a.trench')}: ${short.format(trench)} m`];
+  const flagged = schedule.strings.filter((item) => !dcOk(item)).length;
+  const without = (status) => schedule.ac.filter((row) => row.status === status).length;
+  const warnings = [['flagged', flagged], ...['ac-missing', 'no-destination'].map((status) => [`inv.${status}`, without(status)])]
+    .filter(([, n]) => n).map(([key, n]) => count(key, n));
+  return [
+    ...place, { v: facts.filter(Boolean).join(' · '), s: S.line }, { v: inputs.join(' · '), s: S.line },
+    ...(warnings.length ? [{ v: warnings.join(' · '), s: S.warn }] : []),
+  ];
+}
 
-  const r = schedule.settings.reserve;
-  rows.push({ cells: [], height: 12 });
-  rows.push({ cells: [{ v: t('ly.el.xlsx.purchase'), s: S.section }], height: 20 });
-  rows.push({ cells: head(['ly.el.xlsx.col.item', 'ly.el.xlsx.col.type', 'ly.el.xlsx.col.colour', 'ly.el.xlsx.col.pieces',
-    'ly.el.xlsx.col.installed', 'ly.el.xlsx.col.reserve', 'ly.el.xlsx.col.order'], { r }), height: 32 });
-  const cableRef = (col) => `${sheetRef(refs.cables.name)}!${absRange(col, refs.cables.first, Math.max(refs.cables.first, refs.cables.end))}`;
-  const kindOf = { dcPos: 'dc+', dcNeg: 'dc-', extension: 'extension', jumper: 'jumper', ac: 'ac' };
-  const purchaseRow = (line, kind) => {
-    const n = rows.length + 1;
-    const installed = line.item === 'trench'
-      ? { v: line.installed, f: `${sheetRef(refs.trenches.name)}!B${refs.trenches.totalRow + 1}` }
-      : { v: line.installed, f: `SUMIF(${cableRef(1)},"${t(`ly.el.xlsx.kind.${kindOf[line.item]}`)}",${cableRef(8)})` };
+function summarySheet(schedule, names, project, place, dc, ac, footer) {
+  const { rows, merges, images } = header(t('ly.el.xlsx.title'), summaryLines(schedule, project, place), SUMMARY_WIDTHS);
+  const { reserve } = schedule.settings;
+  const purchase = head(['item', 'type', 'colour', 'pieces', 'installed', 'order'], { r: numberFormat(0, 2).format(reserve) });
+  const lines = schedule.purchase.filter(({ installed }) => installed > 1e-9);
+  let i = 0;
+  const lineRow = (line) => {
+    const kind = zebra(i++), r = rows.length + 1, trench = line.item === 'trench';
+    const source = trench ? null : line.item === 'ac' ? outside(ac.name, ac.totalRow, AC_TOTAL) : outside(dc.name, dc.totalRow, DC_COL[DC_ITEMS[line.item]]);
     rows.push([
       { v: t(`ly.el.xlsx.item.${line.item}`), s: cellStyle(kind) },
       { v: line.type || '—', s: cellStyle(kind) },
       { v: line.colour ? t(`ly.el.xlsx.colour.${line.colour}`) : '—', s: cellStyle(kind, 'center') },
       { v: line.pieces, s: cellStyle(kind, 'int') },
-      { ...installed, s: cellStyle(kind, 'm') },
-      line.item === 'trench' ? { v: null, s: cellStyle(kind, 'm') } : { v: line.reserve, f: `E${n}*${r / 100}`, s: cellStyle(kind, 'm') },
-      line.item === 'trench' ? { v: line.order, f: `E${n}`, s: cellStyle(kind, 'm', { bold: true }) }
-        : { v: line.order, f: `ROUNDUP(E${n}+F${n},0)`, s: cellStyle(kind, 'int', { bold: true }) },
+      cell(line.installed, source, cellStyle(kind, 'm')),
+      trench ? { v: null, s: cellStyle(kind, 'int') } : cell(line.order, `ROUNDUP(ROUND(E${r}*(1+${reserve}%),6),0)`, cellStyle(kind, 'int', { bold: true })),
     ]);
-    return n;
   };
-  const lines = schedule.purchase.filter(({ installed }) => installed > 1e-9);
-  const dcRows = [], acRows = [];
-  let i = 0;
-  for (const line of lines.filter(({ item }) => ['dcPos', 'dcNeg', 'extension', 'jumper'].includes(item))) dcRows.push(purchaseRow(line, zebra(i++)));
-  for (const line of lines.filter(({ item }) => item === 'ac')) acRows.push(purchaseRow(line, zebra(i++)));
-  for (const line of lines.filter(({ item }) => item === 'trench')) purchaseRow(line, zebra(i++));
-  const totalRow = (label, lineRows, items) => {
-    const pick = (key) => sum(items.map((line) => line[key]));
-    const cell = (col, cached, format) => ({ v: cached, ...(lineRows.length && { f: lineRows.map((n) => `${colName(col)}${n}`).join('+') }), s: cellStyle('total', format) });
-    rows.push({ cells: [
-      { v: t(label), s: cellStyle('total') }, { s: cellStyle('total') }, { s: cellStyle('total') }, { s: cellStyle('total') },
-      cell(4, pick('installed'), 'm'), cell(5, pick('reserve'), 'm'), cell(6, pick('order'), 'int'),
-    ], height: 20 });
+  const section = (label, own) => {
+    if (!own.length) return;
+    const first = rows.length;
+    own.forEach(lineRow);
+    const last = rows.length - 1;
+    const total = (col, key, format) => cell(sum(own.map((line) => line[key])), `SUM(${range(col, first, last)})`, cellStyle('total', format));
+    rows.push([{ v: t(label), s: cellStyle('total') }, blank('total'), blank('total'), blank('total'), total(4, 'installed', 'm'), total(5, 'order', 'int')]);
   };
-  totalRow('ly.el.xlsx.sumDc', dcRows, lines.filter(({ item }) => ['dcPos', 'dcNeg', 'extension', 'jumper'].includes(item)));
-  totalRow('ly.el.xlsx.sumAc', acRows, lines.filter(({ item }) => item === 'ac'));
+  if (lines.length) {
+    rows.push(purchase);
+    section('ly.el.xlsx.sumDc', lines.filter(({ item }) => item in DC_ITEMS));
+    section('ly.el.xlsx.sumAc', lines.filter(({ item }) => item === 'ac'));
+    lines.filter(({ item }) => item === 'trench').forEach(lineRow);
+    rows.push({ cells: [], height: 10 });
+  }
 
-  rows.push({ cells: [], height: 12 });
-  rows.push({ cells: [{ v: t('ly.el.xlsx.perInverter'), s: S.section }], height: 20 });
-  rows.push({ cells: head(['ly.el.xlsx.col.inverter', 'ly.el.xlsx.col.acTo', 'ly.el.xlsx.col.strings', 'ly.el.xlsx.col.modules',
-    'ly.el.xlsx.col.positive', 'ly.el.xlsx.col.negative', 'ly.el.xlsx.col.extJump', 'ly.el.xlsx.col.ac', 'ly.el.xlsx.col.status']), height: 32 });
+  const headRow = rows.length;
+  rows.push(head(['inverter', 'acTo', 'strings', 'positive', 'negative', 'extJump', 'ac', 'status']));
   const first = rows.length;
+  const placed = new Set(schedule.inverters.map(({ inverter }) => inverter));
+  const entries = [...schedule.inverters.map(({ inverter }) => inverter), ...[...(dc?.groups.keys() || [])].filter((id) => !placed.has(id))];
   const acOf = new Map(schedule.ac.map((row) => [row.inverter, row]));
-  schedule.inverters.forEach((row, k) => {
-    const kind = zebra(k), ac = acOf.get(row.inverter) || row;
+  const columns = { strings: [], positive: [], negative: [], extJump: [], ac: [] };
+  entries.forEach((id, k) => {
+    const kind = zebra(k), route = acOf.get(id), group = dc?.groups.get(id), own = group?.metres || {};
+    const flagged = (group?.items || []).filter((item) => !dcOk(item)).length;
+    const remarks = [route && !inverterOk(route) && inverterStatus(route), flagged && `${t('ly.el.xlsx.flagged')}: ${flagged}`].filter(Boolean);
+    const from = (keys) => cell(sum(keys.map((key) => own[key])),
+      keys.filter((key) => Number.isFinite(own[key])).map((key) => outside(dc.name, group.row, DC_COL[key])).join('+'), cellStyle(kind, 'm'));
+    const values = {
+      strings: { v: group?.items.length || 0, s: cellStyle(kind, 'int') },
+      positive: from(['positive']), negative: from(['negative']), extJump: from(['extension', 'jumperMetres']),
+      ac: cell(num(route?.total), ac && outside(ac.name, ac.rowOf.get(id), AC_TOTAL), cellStyle(kind, 'm')),
+    };
+    for (const key of Object.keys(columns)) columns[key].push(values[key].v);
     rows.push([
-      { v: names.inverter(row.inverter), s: cellStyle(kind, 'center') },
-      { v: names.destination(row), s: cellStyle(kind) },
-      { v: row.strings, s: cellStyle(kind, 'int') }, { v: row.modules, s: cellStyle(kind, 'int') },
-      { v: row.positive, s: cellStyle(kind, 'm') }, { v: row.negative, s: cellStyle(kind, 'm') }, { v: row.extJump, s: cellStyle(kind, 'm') },
-      { v: num(row.ac), s: cellStyle(kind, 'm') },
-      { v: inverterStatus(ac), s: statusStyle(kind, inverterOk(ac)) },
+      { v: names.inverter(id), s: cellStyle(kind, 'center') }, { v: route ? names.destination(route) : '—', s: cellStyle(kind) },
+      ...Object.values(values), { v: remarks.join(' · ') || t('ly.el.xlsx.ok'), s: statusStyle(kind, !remarks.length) },
     ]);
   });
   const last = rows.length - 1;
-  const column = (col, format, cached) => ({ v: cached, ...(last >= first && { f: `SUM(${range(col, first, last)})` }), s: cellStyle('total', format) });
-  const inv = schedule.inverters;
-  rows.push({ cells: [
-    { v: t('ly.el.xlsx.total'), s: cellStyle('total') }, { s: cellStyle('total') },
-    column(2, 'int', sum(inv.map(({ strings }) => strings))), column(3, 'int', sum(inv.map(({ modules }) => modules))),
-    column(4, 'm', sum(inv.map(({ positive }) => positive))), column(5, 'm', sum(inv.map(({ negative }) => negative))),
-    column(6, 'm', sum(inv.map(({ extJump }) => extJump))), column(7, 'm', sum(inv.map(({ ac }) => ac))), { s: cellStyle('total') },
-  ], height: 20 });
-  rows.push({ cells: [], height: 8 });
-  merges.push(`A${rows.length + 1}:I${rows.length + 1}`);
-  rows.push({ cells: [{ v: t('ly.el.xlsx.noteLengths'), s: S.subtitle }], height: 18 });
-  return {
-    name: t('ly.el.xlsx.sheet.summary'), footer, landscape: true, fitWidth: true, gridLines: false,
-    columns: [34, 20, 10, 9, 14, 13, 14, 12, 30].map((width) => ({ width })), merges, rows,
-  };
+  if (entries.length) {
+    rows.push([
+      { v: t('ly.el.xlsx.total'), s: cellStyle('total') }, blank('total'),
+      ...Object.entries(columns).map(([key, values], c) => cell(sum(values), `SUM(${range(2 + c, first, last)})`, cellStyle('total', key === 'strings' ? 'int' : 'm'))),
+      blank('total'),
+    ]);
+  }
+  return sheetOf(t('ly.el.xlsx.sheet.summary'), footer, SUMMARY_WIDTHS, headRow, { gridLines: false, merges, images, rows });
 }
+
+const dayText = (d) => [d.getDate(), d.getMonth() + 1, d.getFullYear()].map((n) => String(n).padStart(2, '0')).join('/');
 
 export function cableReportWorkbook(solution, project = {}) {
   const schedule = solution.schedule || cableSchedule({ solution });
@@ -360,28 +268,11 @@ export function cableReportWorkbook(solution, project = {}) {
   const date = project.date || new Date();
   const title = t('ly.el.xlsx.title');
   const footer = `&L&8${footerText(project.name ? `${title} · ${project.name}` : title)}&R&8&P / &N`;
-  const dc = dcSheet(schedule, names, footer);
-  const cables = cableSheet(schedule, names, footer);
-  const inverters = inverterSheet(schedule, names, footer);
-  const trenches = trenchSheet(schedule, footer);
-  const refs = {
-    cables: { name: cables.sheet.name, first: cables.first, end: cables.end },
-    trenches: { name: trenches.sheet.name, totalRow: trenches.totalRow },
-  };
-  const summary = summarySheet(solution, schedule, names, { ...project, date }, refs, footer);
-  const cable = new Map();
-  for (const row of schedule.ac) {
-    if (row.station == null) continue;
-    const entry = cable.get(row.station) || { metres: 0, missing: 0 };
-    entry.metres += Number.isFinite(row.total) ? row.total : 0;
-    if (row.status === 'ac-missing') entry.missing++;
-    cable.set(row.station, entry);
-  }
-  const stations = substationSheet(project.substations, footer, cable), storage = storageSheet(project.storage, footer), objects = objectSheet(project.storage, footer);
-  return {
-    title, creator: 'PlotVolt', date,
-    sheets: [summary, dc.sheet, cables.sheet, inverters.sheet, ...(stations ? [stations] : []), ...(storage ? [storage] : []), ...(objects ? [objects] : []), trenches.sheet, assumptionSheet(schedule, footer)],
-  };
+  const place = [{ v: [project.name, dayText(date)].filter(Boolean).join(' · '), s: S.line }];
+  const dc = schedule.strings.length ? dcSheet(schedule, names, place, footer) : null;
+  const ac = schedule.ac.some(({ total }) => Number.isFinite(total)) ? acSheet(schedule, names, place, footer) : null;
+  const summary = summarySheet(schedule, names, project, place, dc, ac, footer);
+  return { title, creator: 'PlotVolt', date, sheets: [summary, dc?.sheet, ac?.sheet].filter(Boolean) };
 }
 
 export const cableReportXlsx = (solution, project) => buildXlsx(cableReportWorkbook(solution, project));

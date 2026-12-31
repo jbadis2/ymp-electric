@@ -2,6 +2,8 @@ export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsh
 
 const NS_MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const NS_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const NS_DRAWING = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const NS_SHEET_DRAWING = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing';
 const NS_PKG_REL = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
 const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -194,7 +196,7 @@ function paneXml({ rows = 0, cols = 0 } = {}) {
     + `<selection pane="${pane}" activeCell="${topLeft}" sqref="${topLeft}"/>`;
 }
 
-function worksheetXml(sheet, selected, styles, strings) {
+function worksheetXml(sheet, selected, styles, strings, drawingId) {
   const rows = (sheet.rows || []).map((row) => (Array.isArray(row) ? { cells: row } : row));
   let maxCol = 0;
   const body = rows.map(({ cells = [], height }, r) => {
@@ -221,6 +223,7 @@ function worksheetXml(sheet, selected, styles, strings) {
     + '<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.6" header="0.3" footer="0.3"/>'
     + `<pageSetup${attrs({ paperSize: 9, orientation: sheet.landscape ? 'landscape' : 'portrait', fitToWidth: fit ? 1 : undefined, fitToHeight: fit ? 0 : undefined })}/>`
     + footer
+    + (drawingId ? `<drawing r:id="${drawingId}"/>` : '')
     + '</worksheet>';
 }
 
@@ -246,20 +249,83 @@ function rels(list) {
     + '</Relationships>';
 }
 
+const EMU_PER_PIXEL = 9525;
+const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+const wholeNumber = (value, min) => Number.isInteger(value) && value >= min;
+
+function checkImage({ data, col, row, width, height }) {
+  if (!(data instanceof Uint8Array) || PNG_SIGNATURE.some((byte, i) => data[i] !== byte)) throw new Error('buildXlsx: an image must be PNG bytes');
+  if (!wholeNumber(col, 0) || !wholeNumber(row, 0)) throw new Error('buildXlsx: an image needs a col and a row');
+  if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) throw new Error('buildXlsx: an image needs a width and a height');
+}
+
+const sameBytes = (a, b) => a === b || (a.length === b.length && a.every((byte, i) => byte === b[i]));
+
+function drawingXml(images, relIds) {
+  const anchors = images.map(({ col, row, width, height, name }, i) => {
+    const size = `cx="${Math.round(width * EMU_PER_PIXEL)}" cy="${Math.round(height * EMU_PER_PIXEL)}"`;
+    const label = name || `Picture ${i + 1}`;
+    return `<xdr:oneCellAnchor><xdr:from><xdr:col>${col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext ${size}/>`
+      + `<xdr:pic><xdr:nvPicPr><xdr:cNvPr${attrs({ id: i + 2, name: label, descr: label })}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>`
+      + `<xdr:blipFill><a:blip r:embed="${relIds[i]}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>`
+      + `<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${size}/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>`
+      + '<xdr:clientData/></xdr:oneCellAnchor>';
+  }).join('');
+  return XML_HEAD + `<xdr:wsDr xmlns:xdr="${NS_SHEET_DRAWING}" xmlns:a="${NS_DRAWING}" xmlns:r="${NS_REL}">${anchors}</xdr:wsDr>`;
+}
+
+function createDrawings(sheets) {
+  const media = [];
+  const mediaIndex = (data) => {
+    const found = media.findIndex((stored) => sameBytes(stored, data));
+    return found < 0 ? media.push(data) - 1 : found;
+  };
+  const drawings = [];
+  sheets.forEach((sheet, sheetIndex) => {
+    const images = sheet.images || [];
+    if (!images.length) return;
+    images.forEach(checkImage);
+    const own = [];
+    const relIds = images.map(({ data }) => {
+      const index = mediaIndex(data);
+      if (!own.includes(index)) own.push(index);
+      return `rId${own.indexOf(index) + 1}`;
+    });
+    const n = drawings.length + 1;
+    drawings.push({
+      sheetIndex,
+      part: `xl/drawings/drawing${n}.xml`,
+      files: [
+        { name: `xl/worksheets/_rels/sheet${sheetIndex + 1}.xml.rels`, data: rels([['rId1', `${NS_REL}/drawing`, `../drawings/drawing${n}.xml`]]) },
+        { name: `xl/drawings/drawing${n}.xml`, data: drawingXml(images, relIds) },
+        { name: `xl/drawings/_rels/drawing${n}.xml.rels`, data: rels(own.map((index, i) => [`rId${i + 1}`, `${NS_REL}/image`, `../media/image${index + 1}.png`])) },
+      ],
+    });
+  });
+  return {
+    has: (sheetIndex) => drawings.some((drawing) => drawing.sheetIndex === sheetIndex),
+    parts: drawings.map(({ part }) => part),
+    files: [...drawings.flatMap(({ files }) => files), ...media.map((data, i) => ({ name: `xl/media/image${i + 1}.png`, data }))],
+  };
+}
+
 export function buildXlsx({ sheets, title = '', creator = '', date = new Date(), font = { name: 'Calibri', size: 11 } }) {
   if (!sheets?.length) throw new Error('buildXlsx: at least one sheet is required');
   const used = new Set();
   const named = sheets.map((sheet, i) => ({ ...sheet, name: sheetName(sheet.name, i, used) }));
   const styles = createStyles(font);
   const strings = createSharedStrings();
-  const sheetFiles = named.map((sheet, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: worksheetXml(sheet, i === 0, styles, strings) }));
+  const drawings = createDrawings(named);
+  const sheetFiles = named.map((sheet, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: worksheetXml(sheet, i === 0, styles, strings, drawings.has(i) ? 'rId1' : '') }));
   const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
   const contentTypes = XML_HEAD + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
     + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
     + '<Default Extension="xml" ContentType="application/xml"/>'
+    + (drawings.parts.length ? '<Default Extension="png" ContentType="image/png"/>' : '')
     + `<Override PartName="/xl/workbook.xml" ContentType="${CT}.sheet.main+xml"/>`
     + named.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}.worksheet+xml"/>`).join('')
+    + drawings.parts.map((part) => `<Override PartName="/${part}" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`).join('')
     + `<Override PartName="/xl/styles.xml" ContentType="${CT}.styles+xml"/>`
     + `<Override PartName="/xl/sharedStrings.xml" ContentType="${CT}.sharedStrings+xml"/>`
     + '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
@@ -306,6 +372,7 @@ export function buildXlsx({ sheets, title = '', creator = '', date = new Date(),
     { name: 'xl/workbook.xml', data: workbook },
     { name: 'xl/_rels/workbook.xml.rels', data: workbookRels },
     ...sheetFiles,
+    ...drawings.files,
     { name: 'xl/styles.xml', data: styles.xml() },
     { name: 'xl/sharedStrings.xml', data: strings.xml() },
   ], date);

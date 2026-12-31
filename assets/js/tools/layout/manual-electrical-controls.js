@@ -360,7 +360,7 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
       const field = el(`cable-${key}`);
       if (field && field !== document.activeElement) field.value = String(data.cable?.[key] ?? CABLE_DEFAULTS[key]);
     }
-    el('csv').disabled = !solution().dc.some(({ metres }) => metres > 0) && !solution().ac.some(({ metres }) => metres > 0) && !data.substations?.length && !state.storage?.length;
+    el('csv').disabled = !solution().dc.some(({ metres }) => metres > 0) && !solution().ac.some(({ metres }) => metres > 0);
     refreshStations();
 
     refreshDraft();
