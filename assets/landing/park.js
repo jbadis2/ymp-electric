@@ -24,7 +24,7 @@ export function makePark(){
    const key=[w,h,Math.floor(t*80)].join();
    if(key===last||!w||!h)return;last=key;
    renderer.resize(w,h);
-   const view={azimuth:.35-.24*Math.cos(t*Math.PI*2),pitch:.62+.12*Math.cos(t*Math.PI*2),zoom:w<600?.68:1,target:[0,0]};
+   const view={azimuth:.35-.24*Math.cos(t*Math.PI*2),pitch:.62+.12*Math.cos(t*Math.PI*2),zoom:1,target:[0,0]};
    renderer.draw(renderer.fit(view,.8),.8);
   }};
  }catch{
