@@ -126,7 +126,7 @@ export function createResults(app) {
     surfaces.flatMap(({ body }) => body.map(mercator))];
   const roadSnapsWithout = (index) => roadSnaps(geographicRoads(state.roads.filter((_, i) => i !== index), state.sites, state.origin));
   app.roadShapes = geographicRoads(); app.roadSnapSites = []; app.roadSnapRoads = [];
-  function recompute(doFill = false, { restoring = false } = {}) {
+  function recompute(doFill = false, { restoring = false, measured = restoring && !app.linkSteady } = {}) {
     const p = readParams();
     const lat = state.origin ? state.origin[1] : state.view.lat;
     if (state.autoPitch) {
@@ -183,7 +183,7 @@ export function createResults(app) {
       const rules = !restoring ? 3 : app.linkRules || null;
       const source = { ...fillGeometry(state), ...(grid && { grid }), ...(rules && { rules }), params: p, ...(keep.length && { keep }) };
       if (!p.terrainPitch) placeTables(source, grid ? siteLocal : localSites(source), junctions);
-      else if (ground?.key === groundPlace()?.key) placeTables({ ...source, grid: 2, ground: { ...ground.value, latitude: lat } }, siteLocal, true);
+      else if (ground?.key === groundPlace()?.key) placeTables({ ...source, grid: 2, ground: { ...(measured ? ground.measured : { ...ground.value, steady: true }), latitude: lat } }, siteLocal, true);
       else awaitsGround = restoring;
       if (was && JSON.stringify(was) !== JSON.stringify(state.fill)) app.clipboard = null;
     } else if (app.layout) {
@@ -191,10 +191,10 @@ export function createResults(app) {
         || geometryKey(state.fill) !== geometryKey(state);
     }
     if (restoring && awaitsGround) loadGround().then((ok) => {
-      if (ok) recompute(true);
+      if (ok) recompute(true, { measured });
       else if (ok === false) { state.filled = false; save(); changed(); }
     });
-    if (restoring) app.linkJunctions = app.linkGrid = app.linkRules = false;
+    if (restoring) app.linkJunctions = app.linkGrid = app.linkRules = app.linkSteady = false;
     if (restoring && !app.layout && !awaitsGround) state.filled = false;
     if (!state.filled) state.fill = null;
     if (doFill && lastError && app.layout) app.stale = true;
@@ -228,7 +228,7 @@ export function createResults(app) {
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(12000)]);
         const terrain = await app.loadProjectTerrain(place.frame, place.bounds, signal);
         if (request.signal.aborted) return null;
-        ground = { key: place.key, value: packGround(terrain) };
+        ground = { key: place.key, value: packGround(terrain), measured: packGround(terrain.measured || terrain) };
       }
     } catch { failed = true; }
     finally { if (groundRequest === request) groundRequest = null; }

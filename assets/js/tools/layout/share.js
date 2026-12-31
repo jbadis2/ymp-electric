@@ -86,6 +86,7 @@ export function createShare(app) {
     if (state.roads.length) p.set('roads', state.roads.map(roadStr).join('|'));
     if (state.filled && state.fill?.junctions) p.set('rj', '1');
     if (state.filled && state.fill?.grid) p.set('g', String(state.fill.rules || 1));
+    if (state.filled && state.fill?.ground?.steady) p.set('gs', '1');
     if (state.filled && state.origin) p.set('o', state.origin.join(','));
     if (state.manualElectrical.substations.length) p.set('ss', state.manualElectrical.substations.map(stationStr).join('|'));
     if (state.storage.length) p.set('st', state.storage.map(storageStr).join('|'));
@@ -93,7 +94,7 @@ export function createShare(app) {
     if (edits && edits.length <= EDITS_MAX) p.set('ed', edits);
     return p;
   }
-  const design = (p) => [...p].filter(([key]) => !['tool', 'lang', 'v', 'bm', 'site', 'sites', 'rj', 'g', 'o'].includes(key))
+  const design = (p) => [...p].filter(([key]) => !['tool', 'lang', 'v', 'bm', 'site', 'sites', 'rj', 'g', 'gs', 'o'].includes(key))
     .map(([key, text]) => `${key}=${text.replace(/-?\d+\.\d{10,}/g, (n) => Number(n).toFixed(10))}`).sort().join('&');
   const linkDialog = $?.('#ly-link-dialog');
   let linked = null;
@@ -171,6 +172,7 @@ export function createShare(app) {
     state.filled = p.get('f') === '1' && state.roads.length === roads.length;
     app.linkJunctions = p.get('rj') === '1';
     app.linkGrid = ['1', '2', '3'].includes(p.get('g'));
+    app.linkSteady = p.get('gs') === '1';
     app.linkRules = ['2', '3'].includes(p.get('g')) && Number(p.get('g'));
     if (p.has('zones')) state.zones = (p.get('zones') || '').split('|').map(parseRing).filter(Boolean);
     if (p.has('ss')) state.manualElectrical = parseManualElectrical({ v: 1, substations: parseStations(p.get('ss')) });

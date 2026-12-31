@@ -1,5 +1,5 @@
 import { localFrame } from './geo.js?v=__BUILD__';
-import { createTerrain, fetchTerrain, MAX_MOUNT_HEIGHT } from './terrain.js?v=__BUILD__';
+import { createTerrain, fetchTerrain, MAX_MOUNT_HEIGHT, steadyTerrain } from './terrain.js?v=__BUILD__';
 import { terrainDesign, terrainScene } from './terrain-scene.js?v=__BUILD__';
 import { terrainRenderer } from './terrain-render.js?v=__BUILD__';
 import { approached, dragged, gripped, landed, overHill, settled, shifted, turned, walked } from './terrain-moves.js?v=__BUILD__';
@@ -95,7 +95,8 @@ export function createTerrainView(app) {
   async function loadProjectTerrain(siteFrame, bounds, signal) {
     const key = JSON.stringify([siteFrame.toLonLat(0, 0), bounds]);
     if (cache?.key === key) return cache.terrain;
-    const ground = await fetchTerrain(siteFrame, bounds, signal);
+    const measured = await fetchTerrain(siteFrame, bounds, signal);
+    const ground = { ...steadyTerrain(measured), measured };
     if (!signal.aborted) cache = { key, terrain: ground };
     return ground;
   }

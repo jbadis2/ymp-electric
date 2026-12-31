@@ -48,6 +48,51 @@ export function createTerrain([west, south, east, north], columns, rows, elevati
   return { bounds: [west, south, east, north], columns, rows, dx, dy, point, cell, height, trianglesUnder };
 }
 
+const HEIGHT_STEP = 0.5;
+const STEADY_REACH = 60;
+
+function levelAt(samples) {
+  const size = 6, sums = Array.from({ length: size }, () => new Float64Array(size + 1));
+  for (const [u, v, weight, h] of samples) {
+    const terms = [1, u, v, u * u, u * v, v * v];
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) sums[r][c] += weight * terms[r] * terms[c];
+      sums[r][size] += weight * terms[r] * h;
+    }
+  }
+  for (let i = 0; i < size; i++) {
+    let best = i;
+    for (let r = i + 1; r < size; r++) if (Math.abs(sums[r][i]) > Math.abs(sums[best][i])) best = r;
+    [sums[i], sums[best]] = [sums[best], sums[i]];
+    if (Math.abs(sums[i][i]) < 1e-9) return 0;
+    for (let r = 0; r < size; r++) {
+      if (r === i) continue;
+      const factor = sums[r][i] / sums[i][i];
+      for (let c = i; c <= size; c++) sums[r][c] -= factor * sums[i][c];
+    }
+  }
+  return sums[0][size] / sums[0][0];
+}
+
+export function steadyTerrain(terrain) {
+  const { bounds, columns, rows, point, height } = terrain, [west, south, east, north] = bounds;
+  const step = Math.min(STEADY_REACH, east - west, north - south) / 6, reach = Math.floor(STEADY_REACH / step), around = [];
+  for (let i = -reach; i <= reach; i++) for (let j = -reach; j <= reach; j++) {
+    const dx = i * step, dy = j * step, u = dx / STEADY_REACH, v = dy / STEADY_REACH, weight = 1 - u * u - v * v;
+    if (weight > 1e-9) around.push([dx, dy, u, v, weight]);
+  }
+  const heights = [];
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= columns; i++) {
+    const [x, y, h] = point(i, j), samples = [];
+    for (const [dx, dy, u, v, weight] of around) {
+      const px = x + dx, py = y + dy;
+      if (px >= west && px <= east && py >= south && py <= north) samples.push([u, v, weight, height([px, py]) - h]);
+    }
+    heights.push(h + Math.max(-HEIGHT_STEP / 2, Math.min(HEIGHT_STEP / 2, levelAt(samples))));
+  }
+  return createTerrain(bounds, columns, rows, heights);
+}
+
 export function clipGround(triangle, ring) {
   const side = Math.sign(ring.reduce((area, p, i) => area + cross(ring[0], p, ring[(i + 1) % ring.length]), 0));
   if (!side) return [];

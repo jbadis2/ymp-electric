@@ -12,12 +12,12 @@ export function packGround({ bounds, columns, rows, point }) {
 export const unpackGround = ({ bounds, columns, rows, heights }) => createTerrain(bounds, columns, rows, heights.map((h) => h / 100));
 
 export function parseGround(value) {
-  const { bounds, columns, rows, heights, latitude } = value || {};
+  const { bounds, columns, rows, heights, latitude, steady } = value || {};
   const size = (n) => Number.isInteger(n) && n >= 1 && n <= 200;
   if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite) || !(bounds[2] > bounds[0]) || !(bounds[3] > bounds[1])
     || !size(columns) || !size(rows) || !Array.isArray(heights) || heights.length !== (columns + 1) * (rows + 1)
     || !heights.every(Number.isFinite) || !Number.isFinite(latitude)) return null;
-  return { bounds: [...bounds], columns, rows, heights: [...heights], latitude };
+  return { bounds: [...bounds], columns, rows, heights: [...heights], latitude, ...(steady === true && { steady }) };
 }
 
 function steepest(terrain, back) {
