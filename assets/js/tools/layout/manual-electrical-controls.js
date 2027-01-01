@@ -118,7 +118,7 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
   }
   const autoRouteTargets = () => project().strings.filter(({ id, inverter: owner }) => owner != null && solution().stringById.get(id)?.terminals);
 
-  const cableBlocks = (data) => [...state.zones, ...(data.substations || []).map((station) => substationRing(station)), ...(state.storage || []).filter(blocksCables).map((item) => storageFootprint(item))]
+  const cableBlocks = (data) => [...(data.substations || []).map((station) => substationRing(station)), ...(state.storage || []).filter(blocksCables).map((item) => storageFootprint(item))]
     .map((ring) => ring.map((p) => app.layout.frame.toLocal(...p)));
 
   const acEnds = (data) => {

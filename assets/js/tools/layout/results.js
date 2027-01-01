@@ -34,7 +34,7 @@ export function createResults(app) {
 
   const electricalSolutionFor = (project) => solveManualElectrical({
     project, layout: app.layout, removed: state.removed, origin: state.origin, stale: app.stale,
-    sites: project === state.manualElectrical ? state.sites : [], blocks: [...state.zones, ...(state.storage || []).filter(blocksCables).map((item) => storageFootprint(item))],
+    sites: project === state.manualElectrical ? state.sites : [], blocks: (state.storage || []).filter(blocksCables).map((item) => storageFootprint(item)),
     geometry: { mountHeight: heightFromProject(state.mountHeight) },
   });
 
