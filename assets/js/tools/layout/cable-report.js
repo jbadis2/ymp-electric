@@ -26,7 +26,7 @@ const cellStyle = (kind, format = 'text', extra = {}) => ({ ...box, ...FORMAT[fo
 const statusStyle = (kind, ok) => cellStyle(kind, 'text', { h: 'left', indent: 1, wrap: true, ...(ok ? { color: C.ok } : { color: C.warn, fill: C.warnFill }) });
 const zebra = (i) => (i % 2 ? 'zebra' : 'data');
 
-const DC_ISSUES = ['incomplete', 'no-inverter', 'lead-too-short', 'manual-unrouted', 'outside-site', 'crosses-table'];
+const DC_ISSUES = ['incomplete', 'no-inverter', 'lead-too-short', 'manual-unrouted', 'outside-site', 'crosses-table', 'crosses-block'];
 const issuesOf = ({ issues, positive, negative }) => (issues.length || (Number.isFinite(positive) && Number.isFinite(negative)) ? issues : ['unknown']);
 const dcOk = (item) => !issuesOf(item).length;
 const dcStatus = (item) => (dcOk(item) ? t('ly.el.xlsx.ok')

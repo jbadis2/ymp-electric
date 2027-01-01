@@ -1,4 +1,5 @@
 import { CABLE_CONSTANTS, insideFrame, routeRuns, spatialIndex, tableFrames } from './cable-quantities.js?v=__BUILD__';
+import { buildACRoutes } from './ac-routes.js?v=__BUILD__';
 import { laneShape } from './cable-graphics.js?v=__BUILD__';
 import { continuousRows, insideRing, routeStringCables } from './cable-router.js?v=__BUILD__';
 import { cleanCableLine } from './cable-run.js?v=__BUILD__';
@@ -103,34 +104,6 @@ export function conductorShape(points, { lane, spread = Math.abs(lane), room }, 
 }
 
 const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-function joinAt(way, line) {
-  for (let i = 1; i < way.length; i++) {
-    const a = way[i - 1], b = way[i], size = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    let first = null;
-    for (let k = 1; k < line.length; k++) {
-      const c = line[k - 1], d = line[k], len = Math.hypot(d[0] - c[0], d[1] - c[1]);
-      if (size < 1e-9 || len < 1e-9) continue;
-      const ca = cross(c, d, a) / len, cb = cross(c, d, b) / len;
-      const at = Math.abs(ca) < 1e-4 && Math.abs(cb) < 1e-4 ? [0, 1] : ca * cb <= 0 || Math.min(Math.abs(ca), Math.abs(cb)) < 1e-4 ? [Math.min(1, Math.max(0, ca / (ca - cb)))] : [];
-      for (const t of at) {
-        const p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        const s = ((p[0] - c[0]) * (d[0] - c[0]) + (p[1] - c[1]) * (d[1] - c[1])) / (len * len);
-        if (s < -1e-4 || s > 1 + 1e-4) continue;
-        if (!first || t < first.t - 1e-9 || (t < first.t + 1e-9 && k > first.k)) first = { t, k, p };
-      }
-    }
-    if (first) return { way: [...way.slice(0, i), first.p], rest: line.slice(first.k) };
-  }
-  return null;
-}
-function stopAt({ way, rest }, end) {
-  const k = way.findIndex((p, i) => i && segmentDistance(end, way[i - 1], p) < 1);
-  if (k < 0) return { way, rest };
-  const a = way[k - 1], b = way[k], dx = b[0] - a[0], dy = b[1] - a[1];
-  const t = Math.max(0, Math.min(1, ((end[0] - a[0]) * dx + (end[1] - a[1]) * dy) / (dx * dx + dy * dy)));
-  return { way: [...way.slice(0, k), [a[0] + dx * t, a[1] + dy * t]], rest: [end] };
-}
-const planLength = (line) => line.slice(1).reduce((sum, [x, y], i) => sum + Math.hypot(x - line[i][0], y - line[i][1]), 0);
 const tidy = (line) => line.filter((p, i) => !i || Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) > 1e-6);
 
 export const clearOf = (rings, points) => rings.filter((ring) => !points.some((p) => insideRing(ring, p)));
@@ -184,6 +157,12 @@ function underMetres(points, index, ends) {
 
 const insideMetres = (points, blocks) => pieces(points, blocks).reduce((sum, { middle, metres }) => sum + (blocks.some((ring) => within(ring, middle)) ? metres : 0), 0);
 
+export function blockedRoute(points, blocks) {
+  const reach = (line, k) => [Math.min(...line.map((p) => p[k])), Math.max(...line.map((p) => p[k]))], spans = [0, 1].map((k) => reach(points, k));
+  const near = clearOf(blocks, [points[0], points.at(-1)]).filter((ring) => spans.every(([lo, hi], k) => { const [from, to] = reach(ring, k); return from < hi && to > lo; }));
+  return near.length > 0 && insideMetres(points, near) > 0.01;
+}
+
 export function acIssue(points, { index, sites, blocks }) {
   const line = cleanCableLine(points);
   if (outsideMetres(line, sites) > 0.01) return 'outside-site';
@@ -209,39 +188,32 @@ function wayBetween(from, to, { tables, continuous, sites, trenches, blocks, rea
 }
 
 export function aroundTables(routes, { tables, index, sites, trenches, blocks = [], continuous = false }) {
-  return routes.map((route) => {
-    if (route.points.length < 2) return route;
-    const own = clearOf(blocks, [route.points[0], route.points.at(-1)]);
-    const open = (p) => !index.at(p) && !own.some((ring) => insideRing(ring, p)) && (!sites.length || sites.some((ring) => holds(ring, p)));
-    const inTrench = ([a, b]) => trenches.some((line) => line.some((q, k) => k && [a, b].every((p) => segmentDistance(p, line[k - 1], q) < 0.3)));
-    let out = route;
-    for (const end of route.points.length > 2 ? [0, 1] : [0]) {
-      const flip = (line) => (end ? [...line].reverse() : line);
-      const line = flip(out.points), leg = line.slice(0, 2), rest = line.slice(1);
-      const direct = foreignMetres(leg, index, undefined, { along: true }) > 0.01;
-      if (!direct && inTrench(leg)) continue;
-      const targets = direct || line.length < 3 ? new Set([line[1], line.at(-1)]) : line.slice(1, -1).filter((p, i) => !i || open(p));
-      const under = (way) => underMetres(way, index, planLength([way.at(-1), line.at(-1)]) < 1e-6 ? 2 : 1);
-      const bad = (way, whole) => outsideMetres(way, sites) + insideMetres(way, own) + under(direct ? whole : way);
-      let least = bad(leg, line), best = null, wider = true;
-      for (const reach of [40, Infinity]) {
-        if (least <= 0.01 || !wider) break;
-        wider = false;
-        for (const to of targets) {
-          if (!direct && least <= 0.01) break;
-          const way = wayBetween(line[0], to, { tables, continuous, sites, trenches, blocks: own, reach });
-          if (!way) continue;
-          wider ||= under(tidy(way)) > 0.01;
-          const met = joinAt(way, rest) || (to === rest[0] && { way, rest: rest.slice(1) });
-          for (const joined of [met && (direct ? met : stopAt(met, line.at(-1))), direct && to === line.at(-1) && { way, rest: [] }]) {
-            if (!joined) continue;
-            const points = tidy([...joined.way, ...joined.rest]), metres = planLength(points), faults = bad(tidy(joined.way), points);
-            if (faults < least - 0.01 || (joined.rest.length && direct && best && faults < least + 0.01 && metres < best.metres - 0.01)) { best = { points, metres }; least = faults; }
-          }
-        }
+  const [a, b] = tables[0].corners, size = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const own = (points, ends) => clearOf(blocks, ends > 1 ? [points[0], points.at(-1)] : [points[0]]);
+  const reach = {
+    axis: [(b[0] - a[0]) / size, (b[1] - a[1]) / size],
+    faults: (points, ends) => (points.length < 2 ? 0 : outsideMetres(points, sites) + insideMetres(points, own(points, ends)) + underMetres(points, index, ends)),
+    around: (from, to, ends) => {
+      const found = [];
+      for (const wide of [40, Infinity]) {
+        const way = wayBetween(from, to, { tables, continuous, sites, trenches, blocks: own([from, to], ends), reach: wide });
+        if (way) found.push(way);
+        if (way && reach.faults(way, ends) <= 0.01) break;
       }
-      if (best) out = { ...out, points: flip(best.points), metres: best.metres };
-    }
-    return out;
+      return found;
+    },
+  };
+  const groups = new Map(), out = [...routes];
+  routes.forEach(({ points }, i) => {
+    if (points.length < 2) return;
+    const key = points.at(-1).join(',');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ inverter: i, point: points[0] });
   });
+  for (const inverters of groups.values()) {
+    for (const { inverter: i, issue, ...route } of buildACRoutes({ trenches, inverters, acPoint: routes[inverters[0].inverter].points.at(-1), approaches: true, reach })) {
+      if (!issue) { const { direct, ...kept } = routes[i]; out[i] = { ...kept, ...route }; }
+    }
+  }
+  return out;
 }

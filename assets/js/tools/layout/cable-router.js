@@ -33,6 +33,7 @@ const EDGE_LANE = 1.7;
 const FAR_SIDE = 40;
 const ONE_EXIT = 12;
 const SAME_LANE = 0.5;
+const VERGE_REACH = 10;
 const TRENCH_BAND = 0.5;
 const OUTSIDE = 2;
 const DEVICE = 0.4;
@@ -852,8 +853,10 @@ function solveGroup({ requests, grid, U, V, boxes, boxById, starts, inverter, co
   const drawn = ({ entries }) => ({ paths: new Map([...entries].map(([key, { runs }]) => [key, runs])) });
   if (rule.row) return drawn(winner);
   if (winner.bridges && !grid.through && !grid.every) {
-    const free = solve(roadBridgeOptions(grid, starts[0].id, inverter, false, true)[0], null).crossed;
-    for (const { pair } of [...free.values()].filter(({ pair }) => !winner.crossed.has(pair.join())).sort((a, b) => b.count - a.count).slice(0, MORE_CROSSINGS)) {
+    const free = solve(roadBridgeOptions(grid, starts[0].id, inverter, false, true)[0], null), gains = new Map();
+    for (const [key, { real, pairs }] of free.entries) for (const [way] of pairs) gains.set(way, (gains.get(way) || 0) + (winner.entries.get(key)?.real ?? Infinity) - real);
+    const ranked = [...free.crossed].filter(([way]) => !winner.crossed.has(way)).sort(([, a], [, b]) => b.count - a.count);
+    for (const [, { pair }] of [...new Set([...ranked.slice(0, MORE_CROSSINGS), ...ranked.filter(([way]) => gains.get(way) > rule.crossing).sort(([a], [b]) => gains.get(b) - gains.get(a)).slice(0, 2)])]) {
       const more = addCrossing(winner.bridges, grid, pair), found = more && solve(more, null);
       if (found && better(found, winner)) winner = found;
     }
@@ -920,7 +923,11 @@ function gridLines({ boxes, blocks, inSite, roadShapes, trenchLines, ends, inver
     }
     const lane = (values, edge, side, gap, at) => {
       if (gap < MIN_GAP - EPS) return;
-      if (gap <= ONE_LANE) { values.push(edge + side * gap / 2); return; }
+      if (gap <= ONE_LANE) {
+        values.push(edge + side * gap / 2);
+        if (!rule.row && blocks.some((ring) => at.length && reaches(ring, box, values === us ? 0 : 1, edge, edge + side * (gap / 2 + MARGIN)))) values.push(edge + side * EDGE_OFFSET);
+        return;
+      }
       const shut = (m) => at.filter((point) => blocked(point(edge + side * m))).length, least = Math.min(...CLEAR.map(shut));
       if (least === at.length || (rule.row && least)) return;
       const by = CLEAR.find((m) => shut(m) === least);
@@ -963,6 +970,28 @@ function gridLines({ boxes, blocks, inSite, roadShapes, trenchLines, ends, inver
     for (const { uv, ground } of [positive, negative]) { vs.push(uv[1]); if (ground) us.push(uv[0]); }
   }
   return { us, vs, moduleLines, gaps };
+}
+
+function reaches(ring, { u0, u1, v0, v1 }, k, from, to) {
+  const [lo, hi] = k ? [u0, u1] : [v0, v1], off = ring.map((p) => p[k]), on = ring.map((p) => p[1 - k]);
+  return Math.min(...off) < Math.max(from, to) && Math.max(...off) > Math.min(from, to) && Math.min(...on) < hi && Math.max(...on) > lo;
+}
+
+function vergeLines(roadShapes, boxes, us, vs) {
+  return [[us, vs, 'u0', 'u1', 'v0', 'v1'], [vs, us, 'v0', 'v1', 'u0', 'u1']].map(([values, lines, a0, a1, b0, b1], along) => {
+    const more = [];
+    for (const [at, spans] of (cableRoadCuts(roadShapes, us, vs)?.[along] || []).entries()) for (const { low, high, transverse } of spans) {
+      if (!transverse) continue;
+      for (const [edge, side] of [[low, -1], [high, 1]]) {
+        const next = side < 0 ? values[lowerBound(values, edge + EPS) - 1] : values[lowerBound(values, edge - EPS)], to = edge + side * MARGIN;
+        if (next !== undefined && Math.abs(next - edge) <= VERGE_REACH) continue;
+        if (to < values[0] || to > values.at(-1) || more.some((value) => Math.abs(value - to) < HOOK)) continue;
+        if (boxes.some((box) => lines[at] > box[b0] - EDGE_OFFSET && lines[at] < box[b1] + EDGE_OFFSET && Math.max(edge, to) > box[a0] && Math.min(edge, to) < box[a1])) continue;
+        more.push(to);
+      }
+    }
+    return more;
+  });
 }
 
 const freeOf = (blocks, points) => blocks.filter((ring) => !points.some((p) => insideRing(ring, p)));
@@ -1054,7 +1083,12 @@ export function routeStringCables({
         const of = (k) => { const all = segments.flatMap(({ a, b }) => [a[k], b[k]]); return (Math.min(...all) + Math.max(...all)) / 2; };
         us.push(of(0)); vs.push(of(1));
       }
-      const U = unique(us).filter((u) => u >= u0 && u <= u1), V = unique(vs).filter((v) => v >= v0 && v <= v1);
+      let U = unique(us).filter((u) => u >= u0 && u <= u1), V = unique(vs).filter((v) => v >= v0 && v <= v1);
+      if (pavement && !rule.row) {
+        const [more, across] = vergeLines(roadShapes, near, U, V);
+        if (more.length) U = unique([...U, ...more]);
+        if (across.length) V = unique([...V, ...across]);
+      }
       const nodeOf = ([u, v]) => nearestIndex(V, v) * U.length + nearestIndex(U, u);
       const source = nodeOf(inverter);
       const ground = buildGrid({ boxes: near, blocks: around, rings: within, us: U, vs: V, source });

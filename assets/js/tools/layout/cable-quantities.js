@@ -125,6 +125,7 @@ export function measureRoute(points, near, c = CABLE_CONSTANTS) {
   const runs = routeRuns(points, near);
   runs.forEach((run, i) => {
     run.structure = Boolean(run.table) || (i > 0 && i < runs.length - 1 && runs[i - 1].table && runs[i + 1].table && run.plan <= c.structureGap + 1e-9);
+    if (run.structure && !run.table) run.length = Math.hypot(run.plan, tableHeight(runs[i + 1].table, run.pieces.at(-1).b) - tableHeight(runs[i - 1].table, run.pieces[0].a));
   });
   let table3D = 0, ground = 0;
   const changes = [];
@@ -137,13 +138,14 @@ export function measureRoute(points, near, c = CABLE_CONSTANTS) {
       if (table) changes.push({ z: tableHeight(table, at), at });
     }
   });
-  return { runs, table3D, ground, changes, endsOnGround: runs.length > 0 && !runs.at(-1).structure };
+  const end = runs.at(-1);
+  return { runs, table3D, ground, changes, endsOnGround: runs.length > 0 && !end.structure, endHeight: end?.table ? tableHeight(end.table, end.pieces.at(-1).b) : null };
 }
 
 export function homeRunLength(points, near, settings, c = CABLE_CONSTANTS) {
   const m = measureRoute(points, near, c);
   const route = m.table3D + m.ground;
-  const vertical = m.changes.reduce((sum, { z }) => sum + z + settings.trench, 0) + (m.endsOnGround ? settings.trench + c.invHeight : 0);
+  const vertical = m.changes.reduce((sum, { z }) => sum + z + settings.trench, 0) + (m.endsOnGround ? settings.trench + c.invHeight : m.endHeight === null ? 0 : Math.abs(m.endHeight - c.invHeight));
   const slack = c.snake * route;
   return { route, vertical, term: c.termInvDC, slack, total: route + vertical + c.termInvDC + slack, risers: m.changes.map(({ at }) => at), table3D: m.table3D, ground: m.ground };
 }

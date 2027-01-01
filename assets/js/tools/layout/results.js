@@ -371,6 +371,7 @@ export function createResults(app) {
     if (state.fill === previous) { state.edits = edits; app.rebuildLayout(); } else pushHistory(before);
     app.syncEditUi();
     if (lastError) { toast(lastError); return; }
+    app.electricalControls.followBlocked();
     const lost = app.electricalSolution.strings.filter(({ pending }) => pending).length;
     const back = removed.size - state.removed.size;
     const notes = [lost && t('ly.refill.lost', { n: F.int.format(lost) }), back > 0 && t('ly.refill.back', { n: F.int.format(back) })].filter(Boolean);

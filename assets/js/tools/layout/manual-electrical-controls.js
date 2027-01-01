@@ -3,6 +3,7 @@ import { availableStringIds, manualModuleKey, manualRouteAnchors, manualRouteKey
 import { createStringTool } from './string-tool.js?v=__BUILD__';
 import { groupTables, shorterLinks, stringFromTables, tableLines } from './manual-stringing.js?v=__BUILD__';
 import { assignInverterPlan } from '../inverter-plan.js?v=__BUILD__';
+import { cableRoadShapes, runsInRoad } from './cable-road-crossings.js?v=__BUILD__';
 import { hitsRing, insideRing, routeStringCables } from './cable-router.js?v=__BUILD__';
 import { quadHitsBox } from './edit.js?v=__BUILD__';
 import { localFrame } from './geo.js?v=__BUILD__';
@@ -247,9 +248,11 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
     const moved = new Set(tableIds), owners = new Set(project().strings
       .filter(({ inverter: id, modules }) => id != null && modules.some(({ tableId }) => moved.has(tableId))).map(({ inverter: id }) => id));
     if (!liveLayout()) return;
+    const local = (p) => app.layout.frame.toLocal(...p);
+    const roads = cableRoadShapes((state.roads || []).map((road) => ({ ...road, points: road.points.map(local) })), state.sites.map((ring) => ring.map(local)));
     const blocks = cableBlocks(project()), inTheWay = (line) => {
-      const points = line.map((p) => app.layout.frame.toLocal(...p));
-      return blocks.some((ring) => !insideRing(ring, points.at(-1)) && points.some((p, i) => i && hitsRing(points[i - 1], p, ring)));
+      const points = line.map(local);
+      return blocks.some((ring) => !insideRing(ring, points.at(-1)) && points.some((p, i) => i && hitsRing(points[i - 1], p, ring))) || runsInRoad(points, roads);
     };
     for (const { inverter: id, drawing } of app.electricalSolutionFor(project()).dc) {
       if (id != null && drawing.some(({ automatic, issue, points }) => automatic && (issue === 'crosses-table' || inTheWay(points)))) owners.add(id);
@@ -335,6 +338,8 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
     const crossing = solution().dc.reduce((n, { drawing: lines }) => n + lines.filter(({ issue }) => issue === 'crosses-table').length, 0)
       + solution().ac.filter(({ issue }) => issue === 'crosses-table').length;
     if (crossing) warnings.push(t('ly.manual.crossingRoutes', { n: crossing }));
+    const blocked = solution().dc.reduce((n, { drawing: lines }) => n + lines.filter(({ issue }) => issue === 'crosses-block').length, 0);
+    if (blocked) warnings.push(t('ly.manual.blockedRoutes', { n: blocked }));
     for (const [issue, text] of [['outside-site', 'ly.manual.outsideAc'], ['crosses-block', 'ly.manual.blockedAc']]) {
       const n = solution().ac.filter((route) => route.issue === issue).length;
       if (n) warnings.push(t(text, { n }));
@@ -1221,7 +1226,7 @@ export function createManualElectricalControls(app, { commit: keep, begin, end }
       const lengths = run ? scheduleLengths(solution().schedule, route) : null;
       return {
         key: keys[i], ...route, metres: run?.metres ?? null, installed: lengths?.total ?? null, route: lengths?.route ?? null,
-        state: !saved ? (run?.automatic ? 'trench' : 'none') : saved.pending || !manualRouteAnchors(solution(), route) ? 'pending'
+        state: !saved ? (run?.automatic ? (run.direct ? 'automatic' : 'trench') : 'none') : saved.pending || !manualRouteAnchors(solution(), route) ? 'pending'
           : run?.issue === 'outside-site' ? 'outside' : run?.issue === 'crosses-block' ? 'blocked' : run?.issue === 'crosses-table' ? 'crosses' : saved.automatic ? 'automatic' : 'saved',
       };
     });

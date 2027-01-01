@@ -1,7 +1,9 @@
 import { prepareRoad, roadFootprints } from './roads.js?v=__BUILD__';
+import { ringHolds } from './ring.js?v=__BUILD__';
 import { roadNetwork } from './road-junctions.js?v=__BUILD__';
 
 const EPS = 1e-7;
+const IN_ROAD = 0.5;
 const MAX_CROSSING_CHOICES = 3;
 const LOOP_CROSSING = 1.6;
 const EVERY_CROSSING = 10;
@@ -64,6 +66,24 @@ export function cableRoadShapes(roads, rings) {
     const shape = { segments: road.segments, footprints, radius: width / 2 };
     const edges = closed ? roadNetwork([paved[i]], rings || []).surfaces.flatMap(({ outlined, body }) => (outlined ? body : [])) : [];
     return [closed ? { ...shape, closed, edges } : shape];
+  });
+}
+
+export function runsInRoad(points, shapes) {
+  return shapes.some(({ footprints, radius, closed }) => {
+    const end = points.at(-1);
+    if (closed || footprints.some((ring) => ringHolds(ring, ...end))) return false;
+    return points.some((b, i) => {
+      if (!i) return false;
+      const a = points[i - 1], size = Math.hypot(b[0] - a[0], b[1] - a[1]), count = Math.ceil(size / IN_ROAD);
+      let run = 0;
+      for (let k = 0; k < count; k++) {
+        const t = (k + 0.5) / count, x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+        run = footprints.some((ring) => ringHolds(ring, x, y)) ? run + size / count : 0;
+        if (run > 2 * radius * LOOP_CROSSING) return true;
+      }
+      return false;
+    });
   });
 }
 

@@ -6,7 +6,7 @@ import { sharedManualSegments } from './manual-route-overview.js?v=__BUILD__';
 import { bridgeFinder } from './manual-stringing.js?v=__BUILD__';
 import { buildACRoutes } from './ac-routes.js?v=__BUILD__';
 import { cableSchedule, conductorLanes, parseCableSettings } from './cable-quantities.js?v=__BUILD__';
-import { acIssue, aroundTables, clearOf, foreignMetres, laneRoom, tableIndex } from './cable-clearance.js?v=__BUILD__';
+import { acIssue, aroundTables, blockedRoute, clearOf, foreignMetres, laneRoom, tableIndex } from './cable-clearance.js?v=__BUILD__';
 import { MAX_SUBSTATIONS, SUBSTATION_LIMITS, parseSubstation, substationGeometry, substationOwners } from './substation.js?v=__BUILD__';
 
 const SIDES = ['positive', 'negative'];
@@ -221,7 +221,7 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
     const metres = spans.reduce((sum, [x, y], i) => sum + Math.hypot(x - local[i][0], y - local[i][1]), 0);
     const outside = route.kind !== 'ac' && boundaries.length
       && spans.some((point, i) => !segmentWithinSites(local[i], point, boundaries));
-    const issue = route.kind === 'ac' ? issueOf(route.inverter, local) : outside ? 'outside-site' : crossesTable(local, tablesOfString(route.string)) ? 'crosses-table' : null;
+    const issue = route.kind === 'ac' ? issueOf(route.inverter, local) : outside ? 'outside-site' : crossesTable(local, tablesOfString(route.string)) ? 'crosses-table' : index && blockedRoute(local, rings) ? 'crosses-block' : null;
     const path = { ...route, points, metres, ...(issue && { issue }), ...(index && route.kind !== 'ac' && { room: laneRoom(local, index) }) };
     if (route.kind === 'ac') ac.push({ ...path, issue });
     else {
@@ -253,7 +253,7 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
         const route = found.find(({ inverter }) => inverter === entry.id);
         if (route && !route.issue && route.points.length >= 2) {
           const points = dedupeLine([entry.point, ...route.points.slice(1, -1).map((p) => frame.toLonLat(...p)), end]);
-          ac.push({ kind: 'ac', inverter: entry.id, points, metres: route.metres, automatic: true, issue: issueOf(entry.id, route.points) });
+          ac.push({ kind: 'ac', inverter: entry.id, points, metres: route.metres, automatic: true, ...(route.direct && { direct: true }), issue: issueOf(entry.id, route.points) });
         } else acMissing.push({ inverter: entry.id, points: [entry.point, end] });
       }
     }
@@ -273,6 +273,7 @@ export function solveManualElectrical({ project = parseManualElectrical(), layou
     else if (drawn.length < SIDES.length) issues.push('manual-unrouted');
     if (drawn.some(({ issue }) => issue === 'outside-site')) issues.push('outside-site');
     if ([...bridges, ...drawn].some(({ issue }) => issue === 'crosses-table')) issues.push('crosses-table');
+    if (drawn.some(({ issue }) => issue === 'crosses-block')) issues.push('crosses-block');
     return {
       inverter, string: id, mode: 'manual', expected: modules.length, placed: modules.length - pending,
       drawing, terminals, issues,
