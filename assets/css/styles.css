@@ -541,11 +541,8 @@ html.auth-leaving body { visibility: hidden; }
 .brand-mark { transition: width .4s cubic-bezier(.2, .8, .2, 1), height .4s cubic-bezier(.2, .8, .2, 1); }
 .wordmark { transition: font-size .4s cubic-bezier(.2, .8, .2, 1); }
 @media (min-width: 681px) {
-  html[data-tool="home"] .topbar { display: grid; grid-template-columns: 1fr auto 1fr; padding-top: 34px; }
-  html[data-tool="home"] .brand { grid-column: 2; gap: 16px; }
-  html[data-tool="home"] .top-actions { grid-column: 3; justify-self: end; }
-  html[data-tool="home"] .brand-mark { width: 54px; height: 54px; translate: 0 1.5px; }
-  html[data-tool="home"] .wordmark { font-size: 38px; }
+  html[data-tool="home"] .brand-mark { width: 40px; height: 40px; translate: 0 1px; }
+  html[data-tool="home"] .wordmark { font-size: 30px; }
   html[data-tool="home"] .brand-tag { display: none; }
 }
 @media (max-width: 680px) {

@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&family=Sofia+Sans:wght@400;500&display=swap">
   <link rel="stylesheet" href="assets/css/styles.css?v=__BUILD__">
   <link rel="stylesheet" href="assets/css/home.css?v=__BUILD__">
   <script src="assets/js/firebase-config.js?v=__BUILD__"></script>
@@ -95,30 +95,27 @@
   <main id="main" class="layout" tabindex="-1">
 
     <section class="tool home" data-tool="home" id="tool-home" hidden>
-      <div class="home-stage" id="home-stage" aria-hidden="true"></div>
       <h1 class="home-title" data-i18n="home.title">Εργαλειοθήκη</h1>
-      <nav class="home-grid" data-i18n-aria="tools.aria">
-        <button type="button" class="home-card" data-home-tool="pitch">
-          <span class="home-num" aria-hidden="true">1</span>
-          <span class="home-body"><b data-i18n="tool.pitch">Pitch Calculator</b><small data-i18n="tool.pitch.sub">Απόσταση σειρών</small></span>
-          <svg class="home-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-        </button>
-        <button type="button" class="home-card" data-home-tool="sizing">
-          <span class="home-num" aria-hidden="true">2</span>
-          <span class="home-body"><b data-i18n="tool.sizing">PV Sizing</b><small data-i18n="tool.sizing.sub">Πλαίσια, inverters, strings</small></span>
-          <svg class="home-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-        </button>
-        <button type="button" class="home-card" data-home-tool="sld">
-          <span class="home-num" aria-hidden="true">3</span>
-          <span class="home-body"><b data-i18n="tool.sld">SLD Editor</b><small data-i18n="tool.sld.sub">Μονογραμμικό, PDF, DXF</small></span>
-          <svg class="home-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-        </button>
-        <button type="button" class="home-card" data-home-tool="layout">
-          <span class="home-num" aria-hidden="true">4</span>
-          <span class="home-body"><b data-i18n="tool.layout">PV Layout</b><small data-i18n="tool.layout.sub">Χωροθέτηση σε χάρτη</small></span>
-          <svg class="home-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-        </button>
-      </nav>
+      <div class="home-scene">
+        <div class="home-view">
+          <div class="home-plate" id="home-plate">
+            <svg class="home-cap" viewBox="-174 -174 348 348" aria-hidden="true">
+              <defs><clipPath id="homeCapEdge"><circle r="174"/></clipPath></defs>
+              <g clip-path="url(#homeCapEdge)" fill="none" stroke-width="348">
+                <path class="home-fingers" d="M-171.875 0H174"/>
+                <path class="home-bars" d="M0 -165.8V174"/>
+                <path class="home-pointer" d="M0 0H174"/>
+              </g>
+            </svg>
+            <nav class="home-dial" data-i18n-aria="tools.aria">
+              <button type="button" class="home-pos" data-home-tool="pitch"><b data-i18n="tool.pitch">Pitch Calculator</b><small data-i18n="tool.pitch.sub">Απόσταση σειρών</small></button>
+              <button type="button" class="home-pos" data-home-tool="sizing"><b data-i18n="tool.sizing">PV Sizing</b><small data-i18n="tool.sizing.sub">Πλαίσια, inverters, strings</small></button>
+              <button type="button" class="home-pos" data-home-tool="sld"><b data-i18n="tool.sld">SLD Editor</b><small data-i18n="tool.sld.sub">Μονογραμμικό, PDF, DXF</small></button>
+              <button type="button" class="home-pos" data-home-tool="layout"><b data-i18n="tool.layout">PV Layout</b><small data-i18n="tool.layout.sub">Χωροθέτηση σε χάρτη</small></button>
+            </nav>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section class="tool" data-tool="pitch" id="tool-pitch" role="tabpanel" hidden>

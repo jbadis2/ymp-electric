@@ -1,50 +1,26 @@
-const PARK = 'park';
-const root = document.documentElement;
-const hover = matchMedia('(hover: hover)');
-const src = (name) => `assets/img/home/${name}-dusk.webp?v=${root.dataset.build}`;
+const REST = '-90deg';
 
 export function initHome() {
   try { sessionStorage.removeItem('ymp:menu'); } catch { }
-  const stage = document.getElementById('home-stage');
-  const cards = [...document.querySelectorAll('.home-card[data-home-tool]')];
-  const pics = new Map([PARK, ...cards.map((c) => c.dataset.homeTool)].map((name) => {
-    const img = new Image();
-    img.alt = ''; img.decoding = 'async'; img.draggable = false;
-    img.dataset.pic = name;
-    stage.append(img);
-    return [name, img];
-  }));
+  const root = document.documentElement;
+  const plate = document.getElementById('home-plate');
+  const spots = [...plate.querySelectorAll('.home-pos[data-home-tool]')];
 
-  const load = (name) => {
-    const img = pics.get(name), url = src(name);
-    if (img.getAttribute('src') !== url) img.src = url;
-  };
-  let shown = PARK;
-  const views = () => {
-    if (hover.matches && root.dataset.tool === 'home') for (const name of pics.keys()) load(name);
-  };
-  pics.get(PARK).addEventListener('load', views);
-  const sync = () => {
-    if (root.dataset.tool === 'home') { load(PARK); load(shown); }
+  const turn = (spot) => {
+    for (const s of spots) s.classList.toggle('on', s === spot);
+    plate.classList.toggle('set', Boolean(spot));
+    plate.style.setProperty('--turn', spot ? getComputedStyle(spot).getPropertyValue('--a') : REST);
   };
 
-  const show = (name) => {
-    shown = name;
-    if (root.dataset.tool === 'home') load(name);
-    for (const [n, img] of pics) img.classList.toggle('on', n === name);
-  };
   let timer = 0;
-  const point = (name, wait) => { clearTimeout(timer); timer = setTimeout(show, wait, name); };
-  for (const c of cards) {
-    c.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') point(c.dataset.homeTool, 60); });
-    c.addEventListener('focus', () => { if (c.matches(':focus-visible')) point(c.dataset.homeTool, 0); });
-    c.addEventListener('pointerleave', () => point(PARK, 160));
-    c.addEventListener('blur', () => point(PARK, 160));
+  const point = (spot, wait) => { clearTimeout(timer); timer = setTimeout(turn, wait, spot); };
+  for (const s of spots) {
+    s.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') point(s, 40); });
+    s.addEventListener('pointerdown', () => point(s, 0));
+    s.addEventListener('focus', () => { if (s.matches(':focus-visible')) point(s, 0); });
+    s.addEventListener('pointerleave', () => point(null, 220));
+    s.addEventListener('blur', () => point(null, 220));
   }
-  new MutationObserver(() => {
-    clearTimeout(timer);
-    show(PARK);
-    sync();
-  }).observe(root, { attributes: true, attributeFilter: ['data-tool'] });
-  sync();
+  new MutationObserver(() => point(null, 0)).observe(root, { attributes: true, attributeFilter: ['data-tool'] });
+  addEventListener('resize', () => { const on = spots.find((s) => s.classList.contains('on')); if (on) turn(on); });
 }
