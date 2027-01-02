@@ -128,11 +128,29 @@ export async function readDatasheet(pages, scanner, progress = () => {}) {
       scanned.add(number);
     }
   }
+  let base = 0;
+  if (best === plain) {
+    const first = current;
+    for (const pass of [1, 2]) {
+      const again = await Promise.all(order.slice(0, 3).map((number) => seen(number, pass)));
+      for (const page of again) {
+        const trial = first.map((old) => (old.number === page.number ? page : old));
+        const found = read(trial);
+        if (found.score <= best.score) continue;
+        best = found;
+        current = trial;
+        base = pass;
+        scanned.clear();
+        scanned.add(page.number);
+      }
+      if (best !== plain) break;
+    }
+  }
   if (best === plain) return plain;
   if ([...scanned].every((number) => current.find((p) => p.number === number).repaired)) return { ...best, models: best.models.map((model) => ({ ...model, scanned: true })) };
   const readings = [best];
   let result = { models: [], open: true };
-  for (const pass of [1, 2]) {
+  for (const pass of [1, 2, 0].filter((n) => n !== base)) {
     const again = new Map(await Promise.all([...scanned].map(async (number) => [number, await seen(number, pass)])));
     readings.push(read(current.map((old) => again.get(old.number) ?? old)));
     result = voted(readings);
