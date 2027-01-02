@@ -1,4 +1,6 @@
 import { calculate, DEFAULTS, LIMITS, sizingInverterGroups, validate } from './calc.js?v=__BUILD__';
+import { createDatasheetDrop } from './datasheet/datasheet-drop.js?v=__BUILD__';
+import { SHEET_FIELDS, sharedValues } from './datasheet/datasheet-values.js?v=__BUILD__';
 import { getLang, getLocale, t } from './i18n.js?v=__BUILD__';
 
 const STORAGE_KEY = 'ymp:sizing:v1';
@@ -63,7 +65,7 @@ export function createSizingTool({ root, toast, changed }) {
     }));
   }
 
-  const state = { inputs: defaultTexts() };
+  const state = { inputs: defaultTexts(), origins: {}, sheets: {} };
 
   function loadStored() {
     try {
@@ -71,19 +73,64 @@ export function createSizingTool({ root, toast, changed }) {
       for (const field of fields) {
         const value = stored?.inputs?.[field];
         if (typeof value === 'string') state.inputs[field] = field in LIMITS ? value : value.slice(0, 80);
+        const origin = stored?.origins?.[field];
+        if (origin && typeof origin.kind === 'string') state.origins[field] = origin;
+      }
+      for (const kind of Object.keys(SHEET_FIELDS)) {
+        const sheet = stored?.sheets?.[kind];
+        if (Array.isArray(sheet?.options) && sheet.options.length) state.sheets[kind] = sheet;
       }
     } catch { }
   }
 
   function persist() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ inputs: state.inputs }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ inputs: state.inputs, origins: state.origins, sheets: state.sheets }));
     } catch { }
     changed();
   }
 
   function syncForm() {
     for (const field of fields) form.elements.namedItem(field).value = state.inputs[field];
+  }
+
+  function showOrigins() {
+    for (const field of Object.values(SHEET_FIELDS).flat()) {
+      const label = form.elements.namedItem(field).closest('.field').querySelector('.lbl');
+      const origin = state.origins[field];
+      let tag = label.parentElement.querySelector('.sz-origin');
+      if (!origin) {
+        tag?.remove();
+        continue;
+      }
+      if (!tag) {
+        tag = el('span', 'sz-origin');
+        label.after(tag);
+      }
+      tag.dataset.kind = origin.kind;
+      tag.textContent = t(`origin.${origin.kind}`, { split: origin.split ?? '' });
+      tag.title = [origin.page ? t('origin.page', { n: origin.page }) : '', origin.text ?? ''].filter(Boolean).join(' · ');
+    }
+  }
+
+  function applySheet(kind, { options, index }) {
+    const values = index >= 0 ? options[index].values : sharedValues(options);
+    for (const field of SHEET_FIELDS[kind]) {
+      const hit = values[field];
+      state.inputs[field] = hit ? (field in LIMITS ? localizedNumber(hit.value) : String(hit.value).slice(0, 80)) : '';
+      state.origins[field] = hit ? { kind: hit.origin, page: hit.page, text: hit.text, split: hit.split }
+        : { kind: index >= 0 ? 'missing' : 'choose' };
+    }
+    syncForm();
+    render();
+    openFirstIncomplete();
+    persist();
+  }
+
+  function forgetSheets() {
+    state.origins = {};
+    for (const kind of Object.keys(state.sheets)) delete state.sheets[kind];
+    drop.clearErrors();
   }
 
   function showErrors(errors) {
@@ -233,6 +280,7 @@ export function createSizingTool({ root, toast, changed }) {
     const groups = noInverters ? [] : sizingInverterGroups(result, H6);
     renderGroups(groups, H6, result);
     renderSteps(input, errors);
+    showOrigins();
   }
 
   const steps = [...root.querySelectorAll('.sz-step')];
@@ -284,6 +332,7 @@ export function createSizingTool({ root, toast, changed }) {
   form.addEventListener('input', ({ target }) => {
     if (!fields.includes(target.name)) return;
     state.inputs[target.name] = target.value;
+    delete state.origins[target.name];
     render();
     persist();
   });
@@ -312,6 +361,7 @@ export function createSizingTool({ root, toast, changed }) {
 
   $('#sz-reset').addEventListener('click', () => {
     state.inputs = defaultTexts();
+    forgetSheets();
     syncForm();
     render();
     openFirstIncomplete();
@@ -320,6 +370,7 @@ export function createSizingTool({ root, toast, changed }) {
   });
 
   loadStored();
+  const drop = createDatasheetDrop({ root, host: $('#sz-fields'), sheets: state.sheets, apply: applySheet });
   syncForm();
   render();
   openFirstIncomplete();
@@ -332,6 +383,7 @@ export function createSizingTool({ root, toast, changed }) {
       reformatInputs();
       syncForm();
       render();
+      drop.render();
     },
     hashParams() {
       const params = new URLSearchParams();
@@ -349,6 +401,7 @@ export function createSizingTool({ root, toast, changed }) {
     applyHash(params) {
       if (!fields.some(field => params.has(field))) return;
       state.inputs = defaultTexts();
+      forgetSheets();
       for (const field of fields) {
         if (!params.has(field)) continue;
         const value = params.get(field);
