@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="assets/css/styles.css?v=__BUILD__">
   <link rel="stylesheet" href="assets/css/home.css?v=__BUILD__">
   <link rel="stylesheet" href="assets/css/datasheet.css?v=__BUILD__">
+  <link rel="stylesheet" href="assets/css/cables.css?v=__BUILD__">
   <script src="assets/js/firebase-config.js?v=__BUILD__"></script>
   <script src="assets/js/auth-gate.js?v=__BUILD__"></script>
   <script src="assets/js/intro-gate.js?v=__BUILD__"></script>
@@ -113,6 +114,7 @@
               <button type="button" class="home-pos" data-home-tool="sizing"><b data-i18n="tool.sizing">PV Sizing</b><small data-i18n="tool.sizing.sub">Πλαίσια, inverters, strings</small></button>
               <button type="button" class="home-pos" data-home-tool="sld"><b data-i18n="tool.sld">SLD Editor</b><small data-i18n="tool.sld.sub">Μονογραμμικό, PDF, DXF</small></button>
               <button type="button" class="home-pos" data-home-tool="layout"><b data-i18n="tool.layout">PV Layout</b><small data-i18n="tool.layout.sub">Χωροθέτηση σε χάρτη</small></button>
+              <button type="button" class="home-pos" data-home-tool="cables"><b data-i18n="tool.cables">Cable Sizing</b><small data-i18n="tool.cables.sub">Διατομή, πτώση τάσης</small></button>
             </nav>
           </div>
         </div>
@@ -1001,6 +1003,8 @@
         </div>
       </dialog>
     </section>
+
+    <section class="tool" data-tool="cables" id="tool-cables" role="tabpanel" hidden></section>
   </main>
 
   <footer class="footer">

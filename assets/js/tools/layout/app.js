@@ -180,6 +180,21 @@ export function createLayoutTool({ root, toast, changed }) {
       app.updateScale();
       app.refreshPreview();
     },
+    cableDesign() {
+      const { schedule, bundles, acBundles, inverterById, strings } = app.electricalSolution;
+      if (!schedule || !strings.length) return null;
+      const name = (id) => inverterById.get(id)?.name || `INV-${id + 1}`;
+      const dc = schedule.strings.filter(({ positive, negative, modules }) => Number.isFinite(positive) && Number.isFinite(negative) && modules > 0);
+      const ac = schedule.ac.filter(({ total }) => Number.isFinite(total));
+      const most = (list) => (list || []).reduce((max, { count }) => Math.max(max, count), 1);
+      return {
+        name: state.project?.name?.trim() || '', stale: app.stale, inverters: schedule.ac.length,
+        dc: dc.map(({ string, inverter, modules, total }) => ({ id: string, name: `${name(inverter)} · STR ${string + 1}`, modules, metres: total })),
+        ac: ac.map(({ inverter, total }) => ({ id: inverter, name: name(inverter), kw: inverterById.get(inverter)?.kw ?? null, metres: total })),
+        missing: { dc: schedule.strings.length - dc.length, ac: schedule.ac.length - ac.length },
+        together: { dc: most(bundles), ac: most(acBundles) },
+      };
+    },
     hashParams: app.hashParams,
     applyHash: app.applyHash,
     shareNote: app.shareNote,

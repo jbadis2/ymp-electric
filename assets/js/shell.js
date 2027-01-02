@@ -3,6 +3,7 @@ import { createPitchTool } from './tools/pitch/app.js?v=__BUILD__';
 import { createSizingTool } from './tools/sizing/app.js?v=__BUILD__';
 import { createSldTool } from './tools/sld/app.js?v=__BUILD__';
 import { createLayoutTool } from './tools/layout/app.js?v=__BUILD__';
+import { createCablesTool } from './tools/cables/app.js?v=__BUILD__';
 import { initHome } from './home.js?v=__BUILD__';
 
 const LANG_KEY = 'ymp:lang';
@@ -13,6 +14,7 @@ const FACTORIES = {
   sizing: createSizingTool,
   sld: createSldTool,
   layout: createLayoutTool,
+  cables: createCablesTool,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -63,7 +65,7 @@ function changed({ immediate = false } = {}) {
 
 for (const sec of sections) {
   const id = sec.dataset.tool;
-  if (FACTORIES[id]) tools[id] = FACTORIES[id]({ root: sec, toast, changed });
+  if (FACTORIES[id]) tools[id] = FACTORIES[id]({ root: sec, toast, changed, design: () => tools.layout?.cableDesign(), open: (to) => goTo(to) });
 }
 
 const toolTitle = (id) => (id === HOME ? t('tool.home') : t(`tool.${id}`));
