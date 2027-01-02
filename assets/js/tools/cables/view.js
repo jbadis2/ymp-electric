@@ -37,7 +37,7 @@ const cable = (kind) => `
 
 const hero = `
   <div class="card cb-hero" data-hero>
-    <div class="cb-stage"><div class="cb-art" data-art role="img" data-i18n-aria="cb.picture"></div><div class="cb-cut" data-cut aria-hidden="true"></div></div>
+    <div class="cb-stage" data-stage><div class="cb-art" data-art role="img" data-i18n-aria="cb.picture"></div><div class="cb-cut" data-cut aria-hidden="true"></div></div>
     <div class="cb-answer">
       <div class="cb-answer-main">
         <p class="eyebrow"><span class="step">2</span> ${text('result')}</p>
@@ -47,8 +47,8 @@ const hero = `
     <p class="cb-left" data-out="hot" hidden></p>
       </div>
       <dl class="metrics">
-        <div class="accent"><dt data-i18n="cb.m.drop"></dt><dd><span data-out="percent">—</span><small data-out="volts"></small></dd></div>
-        <div><dt data-i18n="cb.m.iz"></dt><dd><span data-out="iz">—</span><small data-out="need"></small></dd></div>
+        <div class="accent"><dt data-i18n="cb.m.drop"></dt><dd><span data-out="percent">—</span><small data-out="volts"></small></dd><i class="cb-bar" data-bar="drop" aria-hidden="true"></i></div>
+        <div><dt data-i18n="cb.m.iz"></dt><dd><span data-out="iz">—</span><small data-out="need"></small></dd><i class="cb-bar" data-bar="load" aria-hidden="true"></i></div>
         <div><dt data-i18n="cb.m.loss"></dt><dd><span data-out="loss">—</span><small data-out="lossPercent"></small></dd></div>
         <div><dt data-i18n="cb.m.reach"></dt><dd><span data-out="reach">—</span><small data-out="reachAt"></small></dd></div>
       </dl>
@@ -58,7 +58,7 @@ const hero = `
 const part = (kind) => `
   <section class="card cb-part" data-part="${kind}">
     <div class="card-head"><h3 data-i18n="cb.plan.${kind}"></h3></div>
-    <div class="cb-art" data-art role="img" data-i18n-aria="cb.picture"></div>
+    <div class="cb-stage" data-stage><div class="cb-art" data-art role="img" data-i18n-aria="cb.picture"></div><div class="cb-cut" data-cut aria-hidden="true"></div></div>
     <p class="hero-value"><output data-out="size">—</output><span class="unit" data-out-unit>mm²</span></p>
     <p class="cb-type" data-out="type"></p>
     <p class="cb-why" data-out="why" role="status"></p>

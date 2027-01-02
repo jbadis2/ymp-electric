@@ -1,6 +1,9 @@
-import { numberFormat, parseNum, t } from '../../i18n.js?v=__BUILD__';
-import { cableArt, crossSection } from './cable-art.js?v=__BUILD__';
+import { getLang, numberFormat, parseNum, t } from '../../i18n.js?v=__BUILD__';
+import { cableLayers } from './cable-art.js?v=__BUILD__';
 import { DEFAULTS, GAPS, LAYINGS, MIN_SIZE, SIZES, SOILS, canShine, conductorTemp, defaultTemp, inGround, resistance, sizeCable, sizeGroup } from './calc.js?v=__BUILD__';
+import { roll, settle as rest, swap, tilt } from './motion.js?v=__BUILD__';
+import { layingScene } from './scene.js?v=__BUILD__';
+import { readNumber } from './numbers.js?v=__BUILD__';
 import { markup } from './view.js?v=__BUILD__';
 import './strings.js?v=__BUILD__';
 
@@ -82,12 +85,30 @@ export function createCablesTool({ root, toast, changed, design, open }) {
     const body = own.cores === 1 ? `3 × (1×${s})` : `${own.cores}×${s}`;
     return `${many}${many && own.cores === 1 ? `[${body}]` : many ? `(${body})` : body} mm² ${metal}/${own.insulation.toUpperCase()} 0.6/1 kV${own.cores === 1 ? ' + PE' : ''}`;
   };
-  const drawn = new WeakMap();
+  const shown = new WeakMap();
   function draw(node, make, options, uid) {
-    const key = JSON.stringify(options);
-    if (drawn.get(node) === key) return;
-    drawn.set(node, key);
-    node.innerHTML = make({ ...options, uid });
+    swap(node, JSON.stringify(options), (turn) => make({ ...options, uid: `${uid}${turn}` }), options.size);
+  }
+  const layers = (options) => { const { art, flow } = cableLayers(options); return art + flow; };
+  function stage(box, own, look, circuits, uid) {
+    draw(box.querySelector('[data-art]'), layers, look, `${uid}a`);
+    const place = { laying: own.laying, count: Number.isFinite(circuits) ? circuits : 1, gap: own.kind === 'dc' ? 0 : own.gap, sun: canShine(own.kind, own.laying) && own.sun === 1, soil: own.soil };
+    draw(box.querySelector('[data-cut]'), ({ uid: id, size }) => layingScene({ ...look, size }, place, id), { ...look, ...place }, `${uid}c`);
+  }
+  function pace(box, ratio) {
+    box.querySelector('[data-stage]').style.setProperty('--cb-run', `${(4.2 - 2.9 * Math.min(1, Math.max(0, ratio || 0))).toFixed(2)}s`);
+  }
+  function bar(box, key, value) {
+    const node = box.querySelector(`[data-bar="${key}"]`);
+    node.style.setProperty('--v', Number.isFinite(value) ? Math.min(1, Math.max(0, value)).toFixed(4) : 0);
+    node.classList.toggle('over', value > 1 + 1e-9);
+  }
+  function number(box, size) {
+    const node = box.querySelector('[data-out="size"]'), last = shown.get(node);
+    shown.set(node, size);
+    if (size == null) rest(node, '—');
+    else if (last !== size) roll(node, last, size, SIZES, input);
+    else if (node.textContent === '—') rest(node, input(size));
   }
   const put = (box, key, value) => { const node = box.querySelector(`[data-out="${key}"]`); if (node) node.textContent = value; };
 
@@ -138,20 +159,26 @@ export function createCablesTool({ root, toast, changed, design, open }) {
     }
   }
 
-  function sizeButtons(box, rows, chosen, auto, note) {
-    box.replaceChildren(...rows.map((row) => {
-      const button = document.createElement('button');
+  function sizeButtons(box, rows, chosen, auto, metal, note) {
+    const same = [...box.children].map(({ dataset }) => dataset.size).join() === rows.map(({ size }) => size).join();
+    if (!same) box.replaceChildren(...rows.map(({ size }) => {
+      const button = document.createElement('button'), disc = document.createElement('span');
       button.type = 'button';
-      button.className = `cb-size${row.ok ? ' ok' : ''}${row.size === auto ? ' auto' : ''}`;
-      button.dataset.size = row.size;
-      button.setAttribute('aria-pressed', String(row.size === chosen));
-      const name = document.createElement('b'), sub = document.createElement('small'), bar = document.createElement('i');
-      name.textContent = input(row.size);
-      sub.textContent = note(row);
-      button.append(name, sub, bar);
-      button.title = t('cb.size.pick', { s: input(row.size) });
+      button.dataset.size = size;
+      disc.className = 'cb-disc';
+      disc.style.setProperty('--d', `${(5 + 1.72 * Math.sqrt(size)).toFixed(1)}px`);
+      button.append(disc, ...['b', 'small', 'i'].map((tag) => document.createElement(tag)));
       return button;
     }));
+    box.dataset.metal = metal;
+    rows.forEach((row, i) => {
+      const button = box.children[i];
+      button.className = `cb-size${row.ok ? ' ok' : ''}${row.size === auto ? ' auto' : ''}`;
+      button.setAttribute('aria-pressed', String(row.size === chosen));
+      button.querySelector('b').textContent = input(row.size);
+      button.querySelector('small').textContent = note(row);
+      button.title = t('cb.size.pick', { s: input(row.size) });
+    });
   }
 
   function warm(box, result, row) {
@@ -179,13 +206,15 @@ export function createCablesTool({ root, toast, changed, design, open }) {
     const pinned = Boolean(row && state.pin === row.size && state.pin !== result.size);
     const least = MIN_SIZE[own.kind === 'dc' ? 'dc' : own.material];
     const look = picture(own, row?.size ?? result.rows?.at(-1)?.size ?? Math.max(least, 16));
-    draw(hero.querySelector('[data-art]'), cableArt, look, 'cb1a');
-    draw(hero.querySelector('[data-cut]'), crossSection, look, 'cb1c');
+    stage(hero, own, look, own.group * own.parallel, 'cb1');
+    pace(hero, row ? result.ib / row.iz : 0);
+    bar(hero, 'drop', row ? row.percent / own.limit : NaN);
+    bar(hero, 'load', row ? result.need / row.iz : NaN);
     hero.classList.toggle('bad', result.ok && !row?.ok);
     hero.classList.toggle('off', !row);
     hero.querySelector('[data-out-unit]').hidden = !row;
     box.querySelector('[data-auto]').hidden = !pinned;
-    put(hero, 'size', row ? input(row.size) : '—');
+    number(hero, row?.size);
     put(hero, 'type', row ? typeOf(own, row.size) : '');
     put(hero, 'why', !result.ok ? t(result.errors.some(({ code }) => code !== 'required') ? 'cb.fix' : 'cb.fill')
       : !row ? t(own.kind === 'dc' ? 'cb.none.dc' : 'cb.none', { max: input(result.rows.at(-1).size) })
@@ -200,7 +229,7 @@ export function createCablesTool({ root, toast, changed, design, open }) {
     put(hero, 'reachAt', row ? t('cb.m.reach.at', { p: input(own.limit) }) : '');
     warm(hero, result, row);
     offerParallel(box, own, result.ok && !row);
-    sizeButtons(box.querySelector('[data-sizes]'), result.ok ? result.rows : [], row?.size, result.size,
+    sizeButtons(box.querySelector('[data-sizes]'), result.ok ? result.rows : [], row?.size, result.size, own.kind === 'dc' ? 'tin' : own.material,
       (item) => (item.okCurrent ? `${fmt(item.percent)} %` : t('cb.plan.weak')));
     put(box, 'basis', t(own.kind === 'dc' ? 'cb.basis.dc' : 'cb.basis.ac'));
     explain(box.querySelector('[data-how]'), own, result, row);
@@ -285,11 +314,12 @@ export function createCablesTool({ root, toast, changed, design, open }) {
     showErrors(scopes[scope], errors);
     const row = result.ok ? result.rows.find(({ size }) => size === state.pins[scope]) || result.rows.find(({ size }) => size === result.size) : null;
     solved[scope] = row ? { row, result } : null;
-    draw(box.querySelector('[data-art]'), cableArt, picture(own, row?.size ?? (scope === 'dc' ? 6 : 95)), `cbp${scope}`);
+    stage(box, own, picture(own, row?.size ?? (scope === 'dc' ? 6 : 95)), (own.group ?? together(scope)) * own.parallel, `cbp${scope}`);
+    pace(box, row ? row.tight.ib / row.tight.iz : 0);
     box.classList.toggle('off', !row);
     box.classList.toggle('bad', Boolean(result.ok && !row?.ok));
     box.querySelector('[data-out-unit]').hidden = !row;
-    put(box, 'size', row ? input(row.size) : '—');
+    number(box, row?.size);
     put(box, 'type', row ? typeOf(own, row.size) : '');
     put(box, 'why', result.none ? t(`cb.plan.no${scope}`) : !result.ok ? t(errors.some(({ code }) => code !== 'required') ? 'cb.fix' : 'cb.fill')
       : !row ? t(scope === 'dc' ? 'cb.none.dc' : 'cb.none', { max: input(result.rows.at(-1).size) })
@@ -306,7 +336,7 @@ export function createCablesTool({ root, toast, changed, design, open }) {
     put(box, 'by', critical ? nameOf(critical.id) : '—');
     put(box, 'group', row ? `${result.env.circuits} · × ${fmt(result.env.factors.group)}` : '—');
     put(box, 'loss', row ? `${watts(row.loss)} · ${fmt(100 * row.loss / result.power)} %` : '—');
-    sizeButtons(box.querySelector('[data-sizes]'), result.ok ? result.rows : [], row?.size, result.size,
+    sizeButtons(box.querySelector('[data-sizes]'), result.ok ? result.rows : [], row?.size, result.size, own.kind === 'dc' ? 'tin' : own.material,
       (item) => (item.ok ? t('cb.plan.fits') : !item.okCurrent ? t('cb.plan.weak') : t('cb.plan.over', { n: item.over })));
     const left = box.querySelector('[data-out="left"]'), missing = plan.missing[scope];
     left.hidden = !missing;
@@ -374,7 +404,7 @@ export function createCablesTool({ root, toast, changed, design, open }) {
   for (const [scope, box] of Object.entries(scopes)) {
     box.addEventListener('input', ({ target }) => {
       if (!target.name) return;
-      const own = inputs(scope), raw = target.value.trim(), value = raw ? parseNum(raw) : null;
+      const own = inputs(scope), raw = target.value.trim(), value = raw ? readNumber(raw, target.name, getLang()) : null;
       typed[scope][target.name] = target.value;
       if (target.name.startsWith('amps:')) state.plan.ac.amps[target.name.slice(5)] = value;
       else own[target.name] = value;
@@ -383,9 +413,10 @@ export function createCablesTool({ root, toast, changed, design, open }) {
       save();
     });
     box.addEventListener('focusout', ({ target }) => {
-      if (!target.name || !Number.isFinite(parseNum(target.value))) return;
+      const value = target.name ? readNumber(target.value, target.name, getLang()) : NaN;
+      if (!Number.isFinite(value)) return;
       delete typed[scope][target.name];
-      target.value = input(parseNum(target.value));
+      target.value = input(value);
     });
     box.addEventListener('submit', (event) => event.preventDefault());
     box.addEventListener('click', ({ target }) => {
@@ -446,6 +477,7 @@ export function createCablesTool({ root, toast, changed, design, open }) {
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
 
+  for (const node of root.querySelectorAll('[data-stage]')) tilt(node);
   load();
 
   return {

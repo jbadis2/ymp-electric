@@ -157,6 +157,7 @@ class Scene {
     this.o = o;
     this.defs = [];
     this.n = 0;
+    this.flows = [];
   }
   id(tag) {
     this.n += 1;
@@ -200,6 +201,11 @@ function curve(p) {
   const m = (b - a) * 0.5;
   return { from: a, c: `C${f(a + m)} ${f(y0)} ${f(b - m)} ${f(y1)} ${f(b)} ${f(y1)}H${f(x1)}` };
 }
+
+const run = (p, more) => {
+  const c = curve(p);
+  return `M${f(p.x0)} ${f(p.y0)}H${f(c.from)}${c.c}H${f(p.x1 + more)}`;
+};
 
 function band(p, r, s0, s1, e0, e1) {
   const { x0, y0, x1, y1, lead = 16, tail = 20 } = p;
@@ -426,6 +432,7 @@ function multiArt(sc, o, d) {
         r: rk, skin: o.insulation, name: names[p.i], ri: rc, emerge: true, shadow: 0.55,
       });
       out += `<use href="#${conductor(sc, rc, len, metal, d.fine, o.size)}" x="${f(p.xe)}" y="${f(p.ye)}"/>`;
+      sc.flows.push({ name: names[p.i], rc, d: run({ x0: p.x0, y0: p.y0, x1: p.xe, y1: p.ye, lead: 10, tail: 46 }, len) });
     });
   return wrap(sc, out, Math.min(276, cy + ro + 40));
 }
@@ -444,6 +451,7 @@ function singles(sc, o, d, list, scale, cy) {
     const y = c.p.y1;
     out += tube(sc, { p: { x0: x, y0: y, x1: x + step, y1: y, lead: 4, tail: 4 }, r: rk, skin: o.insulation, name: c.core, ri: rc, emerge: true });
     out += `<use href="#${conductor(sc, rc, len, metal, d.fine, o.size)}" x="${f(x + step)}" y="${f(y)}"/>`;
+    sc.flows.push({ name: c.sheath === 'sheath' ? c.core : c.sheath, rc, d: run(c.p, step + len) });
   });
   return wrap(sc, out, cy);
 }
@@ -478,15 +486,46 @@ function pairArt(sc, o, d) {
   return singles(sc, o, d, list, scale, Math.min(276, cy + ro * 2 + 40));
 }
 
-export function cableArt(opts) {
-  const o = norm(opts);
+function build(o) {
   const sc = new Scene(o);
   const d = dims(o);
+  const draw = { multi: multiArt, trefoil: trefoilArt, pair: pairArt }[o.layout];
   sc.ao = sc.grad([[0, '#000', 0.72], [0.45, '#000', 0.26], [1, '#000', 0]], [0, 0, 1, 0]);
   sc.soft = sc.radial([[0, '#000', 0.85], [0.72, '#000', 0.7], [1, '#000', 0]]);
-  if (o.layout === 'multi') return multiArt(sc, o, d);
-  if (o.layout === 'trefoil') return trefoilArt(sc, o, d);
-  return pairArt(sc, o, d);
+  return { svg: draw(sc, o, d), flows: sc.flows };
+}
+
+const PHASE = { brown: 0, black: 1, grey: 2 };
+
+export function cableLayers(opts) {
+  const o = norm(opts);
+  const { svg, flows } = build(o);
+  const poly = o.kind === 'ac' && !(o.layout === 'multi' && o.cores === 3);
+  const live = flows
+    .map(({ name, rc, d }) => {
+      if (name === 'gy' || name === 'pen' || (poly && name === 'blue')) return '';
+      const back = name === 'blue' || (o.kind === 'dc' && name === 'black');
+      const kind = `cb-f${poly ? PHASE[name] ?? 0 : 0}${back ? ' cb-back' : ''}`;
+      const w = clamp(rc * 0.34, 2.4, 6);
+      return `<g class="${kind}"><path pathLength="100" d="${d}" stroke-width="${f(w * 2.6)}" stroke-opacity=".2"/><path pathLength="100" d="${d}" stroke-width="${f(w)}"/></g>`;
+    })
+    .join('');
+  return { art: svg, flow: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" class="cb-flow" aria-hidden="true" focusable="false"><g transform="rotate(-6 360 150)" fill="none" stroke-linecap="round">${live}</g></svg>` };
+}
+
+export const cableArt = (opts) => build(norm(opts)).svg;
+
+export function sectionBox(opts) {
+  const o = norm(opts);
+  const d = dims(o);
+  if (o.layout === 'multi') {
+    const r = clamp(64 * Math.pow(d.ro / 5.5, 0.2), 58, 94);
+    return { w: r, h: r };
+  }
+  const tre = o.layout === 'trefoil';
+  const r = clamp((tre ? 31 : 33) * Math.pow(d.ro / (tre ? 5 : 3), 0.2), 27, 94 / (tre ? 2.1547 : 2));
+  if (tre) return { w: r * 2.1547, h: r * 2.1547 };
+  return opts.only ? { w: r, h: r } : { w: r * 2, h: r };
 }
 
 function disc(sc, x, y, r, alb, k, ad, tag) {
@@ -560,7 +599,9 @@ export function crossSection(opts) {
     conductorCut(sc, o, d.rc * s, d.fine);
     const spots = tre
       ? place(3, R * 1.1547, Math.PI / 2).map((p, i) => [100 + p.u, 99 - p.v + R * 0.29, 'sheath', ['brown', 'black', 'grey'][i]])
-      : [[100 - R, 99, 'red', 'natural'], [100 + R, 99, 'black', 'natural']];
+      : opts?.only
+        ? [[100, 99, opts.only, 'natural']]
+        : [[100 - R, 99, 'red', 'natural'], [100 + R, 99, 'black', 'natural']];
     spots.forEach((p) => (body += shadow(p[0], p[1], R)));
     spots.forEach((p) => {
       const dk = p[2] !== 'red';
